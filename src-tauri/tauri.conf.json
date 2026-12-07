@@ -4,9 +4,9 @@
   "version": "../package.json",
   "identifier": "dev.nova.commandcenter",
   "build": {
-    "beforeDevCommand": "node scripts/build-helpers.mjs && npm run dev",
+    "beforeDevCommand": "node scripts/build-helpers.mjs && node scripts/build-stream-page.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node scripts/build-helpers.mjs && npm run build",
+    "beforeBuildCommand": "node scripts/build-helpers.mjs && node scripts/build-stream-page.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {

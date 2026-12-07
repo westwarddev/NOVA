@@ -150,6 +150,12 @@ pub fn show_mark<R: Runtime>(app: &AppHandle<R>, mark: Mark, keep: bool) {
     follow(app);
 }
 
+/// The banner shown now, if any.
+#[cfg_attr(test, allow(dead_code))]
+pub fn banner_text() -> Option<String> {
+    with(|g| g.banner.clone())
+}
+
 /// The banner while NOVA controls mouse and keyboard; `None` removes it.
 pub fn banner<R: Runtime>(app: &AppHandle<R>, text: Option<String>) {
     let display = text.as_ref().and_then(|_| crate::control::input::cursor()).and_then(|(x, y)| display_at(app, x, y));

@@ -105,6 +105,16 @@ fn connection<R: Runtime>(app: &AppHandle<R>, key: &KeyPair, stream: TcpStream, 
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT)).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
+    // NOVA Stream (1.14) shares this port: its page and its WebSocket go there.
+    match crate::stream::route(&stream) {
+        crate::stream::Route::Companion => {}
+        crate::stream::Route::Page => return crate::stream::serve_page(stream),
+        crate::stream::Route::Stream => return crate::stream::serve_stream(app, stream, stop),
+        crate::stream::Route::Other => {
+            crate::stream::not_found(stream);
+            return Ok(());
+        }
+    }
     let config = WebSocketConfig::default().max_message_size(Some(protocol::MAX_SMALL_FRAME_BYTES)).max_frame_size(Some(protocol::MAX_SMALL_FRAME_BYTES));
     let mut ws = tungstenite::accept_with_config(stream, Some(config)).map_err(|e| e.to_string())?;
     let Message::Text(text) = ws.read().map_err(|e| e.to_string())? else { return Err("expected a handshake".into()) };

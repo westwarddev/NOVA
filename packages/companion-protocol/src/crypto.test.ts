@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/crypto.json";
-import { approvalProof, b64, dh, keyPair, open, pairingKey, phoneSessionKeys, seal, SecureChannel, unb64, utf8 } from "./crypto";
+import { approvalProof, b64, dh, keyPair, open, pairingKey, phoneSessionKeys, seal, SecureChannel, streamKeys, unb64, utf8 } from "./crypto";
 
 const input = (name: keyof typeof fixture.inputs) => unb64(fixture.inputs[name]);
 
@@ -47,6 +47,13 @@ describe("companion crypto", () => {
 
   it("refuses an all-zero public key", () => {
     expect(() => dh(input("deviceStatic"), new Uint8Array(32))).toThrow();
+  });
+
+  it("derives the stream keys like the PC", () => {
+    const { id, secret, pageNonce, pcNonce } = fixture.stream;
+    const keys = streamKeys(unb64(secret), unb64(pageNonce), unb64(pcNonce), id);
+    expect(b64(keys.up)).toBe(fixture.expected.streamUp);
+    expect(b64(keys.down)).toBe(fixture.expected.streamDown);
   });
 
   it("encodes base64url like Node", () => {

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#07070C" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="NOVA Stream" />
+    <title>NOVA Stream</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307070C'/%3E%3Ccircle cx='32' cy='32' r='14' fill='none' stroke='%238B7CFF' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%2350E3C2'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #07070c;
+        --glass: rgba(20, 20, 32, 0.82);
+        --line: rgba(255, 255, 255, 0.12);
+        --text: #f4f4fa;
+        --muted: rgba(244, 244, 250, 0.62);
+        --accent: #8b7cff;
+        --green: #50e3c2;
+        --red: #ff5a6e;
+      }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; }
+      canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; touch-action: none; display: block; }
+      button { font: inherit; color: inherit; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.08); border-radius: 999px; padding: 7px 12px; min-height: 36px; cursor: pointer; touch-action: manipulation; }
+      button.on { background: var(--accent); border-color: transparent; color: #fff; }
+      button.danger { background: rgba(255, 90, 110, 0.18); border-color: rgba(255, 90, 110, 0.4); }
+      #bar { position: fixed; left: 8px; right: 8px; top: max(8px, env(safe-area-inset-top)); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; border-radius: 22px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 2; }
+      #bar.hidden { display: none; }
+      .group { display: flex; gap: 4px; flex-wrap: wrap; }
+      .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+      #status { display: flex; align-items: center; gap: 6px; padding: 0 6px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+      #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+      #dot.ok { background: var(--green); }
+      #dot.bad { background: var(--red); }
+      #show { position: fixed; right: max(10px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); z-index: 2; display: none; background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+      #keys { position: fixed; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); display: none; flex-direction: column; gap: 6px; padding: 8px; border-radius: 20px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 2; }
+      #keys.open { display: flex; }
+      #keys .row { display: flex; gap: 6px; flex-wrap: wrap; }
+      #keys input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+      #blenderKeys { display: none; }
+      body.blender #blenderKeys { display: flex; }
+      #panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(120% 80% at 50% 0%, #1b1640 0%, var(--bg) 60%); z-index: 3; }
+      #panel.gone { display: none; }
+      .card { max-width: 420px; width: 100%; padding: 22px; border-radius: 24px; background: var(--glass); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+      .card h1 { margin: 0; font-size: 22px; }
+      .card p { margin: 0; color: var(--muted); }
+      .logo { width: 48px; height: 48px; border-radius: 14px; background: var(--bg); display: grid; place-items: center; border: 1px solid var(--line); }
+      #toast { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 14px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line); z-index: 4; display: none; }
+      #tip { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); padding: 12px 14px; border-radius: 16px; background: var(--glass); border: 1px solid var(--line); z-index: 2; display: none; gap: 10px; align-items: center; }
+      #tip.open { display: flex; }
+      #tip span { flex: 1; color: var(--muted); font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="screen"></canvas>
+    <div id="bar">
+      <div id="status"><span id="dot"></span><span id="statusText">Verbinde …</span></div>
+      <div class="group" id="displays"></div>
+      <span class="sep"></span>
+      <div class="group" id="modes">
+        <button data-mode="view">Ansehen</button>
+        <button data-mode="mouse">Maus</button>
+        <button data-mode="blender">Blender</button>
+      </div>
+      <div class="group" id="latches">
+        <button data-mod="shift">Shift</button>
+        <button data-mod="ctrl">Strg</button>
+        <button data-mod="alt">Alt</button>
+      </div>
+      <span class="sep"></span>
+      <div class="group" id="qualities">
+        <button data-q="0" title="Schnell, weniger scharf">Schnell</button>
+        <button data-q="1">Mittel</button>
+        <button data-q="2" title="Scharf, braucht gutes WLAN">Scharf</button>
+      </div>
+      <span class="sep"></span>
+      <div class="group">
+        <button id="keyboard">Tastatur</button>
+        <button id="full">Vollbild</button>
+        <button id="hide" title="Leiste ausblenden">Ausblenden</button>
+        <button id="stop" class="danger">Beenden</button>
+      </div>
+    </div>
+    <button id="show">☰</button>
+    <div id="keys">
+      <div class="row">
+        <input id="text" type="text" placeholder="Text für den PC" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" />
+        <button id="sendText">Senden</button>
+      </div>
+      <div class="row">
+        <button data-key="esc">Esc</button>
+        <button data-key="tab">Tab</button>
+        <button data-key="enter">Enter</button>
+        <button data-key="backspace">⌫</button>
+        <button data-key="delete">Entf</button>
+        <button data-key="ctrl+z">Rückgängig</button>
+        <button data-key="ctrl+s">Speichern</button>
+        <button data-key="ctrl+c">Kopieren</button>
+        <button data-key="ctrl+v">Einfügen</button>
+      </div>
+      <div class="row" id="blenderKeys">
+        <button data-key="num1">Vorne</button>
+        <button data-key="num3">Rechts</button>
+        <button data-key="num7">Oben</button>
+        <button data-key="num0">Kamera</button>
+        <button data-key="num5">Persp.</button>
+        <button data-key="numdecimal">Fokus</button>
+        <button data-key="g">G</button>
+        <button data-key="r">R</button>
+        <button data-key="s">S</button>
+        <button data-key="x">X</button>
+      </div>
+    </div>
+    <div id="tip">
+      <span>Tipp: Chrome-Menü ⋮ → „Zum Startbildschirm hinzufügen“. Dann öffnest du NOVA Stream wie eine App, ohne neuen Link.</span>
+      <button id="tipClose">OK</button>
+    </div>
+    <div id="panel">
+      <div class="card">
+        <div class="logo"><svg width="28" height="28" viewBox="0 0 64 64"><circle cx="32" cy="32" r="16" fill="none" stroke="#8B7CFF" stroke-width="7" /><circle cx="32" cy="32" r="5" fill="#50E3C2" /></svg></div>
+        <h1 id="panelTitle">NOVA Stream</h1>
+        <p id="panelText">Verbinde mit deinem PC …</p>
+        <button id="panelButton" style="display: none"></button>
+      </div>
+    </div>
+    <div id="toast"></div>
+    <!--SCRIPT-->
+  </body>
+</html>

@@ -369,7 +369,16 @@ fn key_code(name: &str) -> Option<(u16, bool)> {
     if let Some(number) = name.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=24).contains(n)) {
         return Some((0x6F + number, false));
     }
+    // The number pad: Blender's views (num1 front, num3 side, num7 top) and others.
+    if let Some(digit) = name.strip_prefix("num").and_then(|n| n.parse::<u16>().ok()).filter(|n| *n <= 9) {
+        return Some((0x60 + digit, false));
+    }
     Some(match name {
+        "numdecimal" => (0x6E, false),
+        "numplus" => (0x6B, false),
+        "numminus" => (0x6D, false),
+        "nummultiply" => (0x6A, false),
+        "numdivide" => (0x6F, true),
         "enter" | "return" => (0x0D, false),
         "esc" | "escape" => (0x1B, false),
         "tab" => (0x09, false),
@@ -457,7 +466,7 @@ pub fn page_lines(elements: &[(String, String, Option<String>)]) -> String {
     }
 }
 
-pub use win::{act_on, element_bounds, installed_programs, page_elements, read_window, send_input, show_quietly, startup_programs, steam_folder, use_element, use_page_element, window_action, windows};
+pub use win::{act_on, element_bounds, installed_programs, page_elements, press_combo, read_window, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows};
 
 #[cfg(windows)]
 mod win {
@@ -686,6 +695,18 @@ mod win {
         events.push(key(combo.key, 0, extended | KEYEVENTF_KEYUP));
         events.extend(combo.modifiers.iter().rev().map(|m| key(*m, 0, KEYEVENTF_KEYUP)));
         events
+    }
+
+    /// A key combination to whatever window is in front (NOVA Stream: the person on the
+    /// phone chose it, looking at the screen).
+    pub fn press_combo(combo: &Combo) -> Result<(), String> {
+        send(&combo_events(combo))
+    }
+
+    /// Text to whatever window is in front, as typed characters (NOVA Stream).
+    pub fn type_text(text: &str) -> Result<(), String> {
+        let events: Vec<INPUT> = text.encode_utf16().flat_map(|unit| [key(0, unit, KEYEVENTF_UNICODE), key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]).collect();
+        send(&events)
     }
 
     /// Brings the window up, then sends keys and text. Checked before each step:
@@ -1096,6 +1117,8 @@ mod win {
     pub fn steam_folder() -> Option<std::path::PathBuf> { None }
     pub fn close_windows_of(_: &[u32]) -> usize { 0 }
     pub fn window_action(_: &Target, _: WindowVerb) -> Result<(), String> { Err(NO.into()) }
+    pub fn press_combo(_: &Combo) -> Result<(), String> { Err(NO.into()) }
+    pub fn type_text(_: &str) -> Result<(), String> { Err(NO.into()) }
     pub fn send_input(_: &Target, _: &[Combo], _: u32, _: Option<&str>) -> Result<u32, String> { Err(NO.into()) }
     pub fn read_window(_: &Target) -> Result<Vec<(String, String, Option<String>)>, String> { Err(NO.into()) }
     pub fn use_element(_: &Target, _: &str, _: Option<&str>, _: usize, _: Option<&str>) -> Result<String, String> { Err(NO.into()) }
@@ -1202,6 +1225,11 @@ mod tests {
         assert!(parse_combo("ctrl").is_err());
         assert!(parse_combo("a+b").is_err());
         assert!(parse_combo("explode").is_err());
+        // The number pad, for Blender's views.
+        assert_eq!(parse_combo("num1").unwrap().key, 0x61);
+        assert_eq!(parse_combo("num7").unwrap().key, 0x67);
+        assert_eq!(parse_combo("numdecimal").unwrap().key, 0x6E);
+        assert!(parse_combo("num10").is_err());
         assert_eq!(clamp_repeat(0), 1);
         assert_eq!(clamp_repeat(10_000), MAX_REPEAT);
     }

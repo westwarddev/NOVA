@@ -27,6 +27,7 @@ mod replay;
 mod shell;
 pub mod speech;
 mod storage;
+mod stream;
 mod system;
 mod backdrop;
 mod online_voice;

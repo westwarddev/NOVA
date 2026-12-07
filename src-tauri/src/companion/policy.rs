@@ -45,6 +45,10 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         Media { .. } | SetTimer { .. } | CancelTimers(_) | OpenUrl(_) => Tier::Free,
         // Calling off a shutdown only makes things safer.
         CancelPower | PowerStatus => Tier::Free,
+        // NOVA Stream (1.14): a link gives the screen, mouse and keyboard to whoever opens it,
+        // so it follows the phone's mode; ending, checking and taking access away are free.
+        Stream(crate::stream::Command::Start { .. }) => Tier::Approve,
+        Stream(_) => Tier::Free,
         // Decided 2026-12-03 (1.13.4): the phone may do at the PC what the user can, typing and
         // sending in terminals and apps included. SECURITY: a PowerShell command is shown on the
         // phone and needs the fingerprint every time, in every mode (`always_asked`).

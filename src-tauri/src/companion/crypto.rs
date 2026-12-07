@@ -104,6 +104,14 @@ pub fn pc_session_keys(pc: &KeyPair, pc_eph: &KeyPair, device_pub: &[u8; 32], de
     Some(SessionKeys { up: okm[..32].try_into().unwrap(), down: okm[32..].try_into().unwrap() })
 }
 
+/// NOVA Stream (1.14): keys for one browser session from the device's (or the one-time
+/// link's) secret and both sides' fresh nonces. Mirrors `streamKeys` in crypto.ts.
+pub fn stream_keys(secret: &[u8; 32], page_nonce: &[u8], pc_nonce: &[u8], id: &str) -> SessionKeys {
+    let salt = [page_nonce, pc_nonce].concat();
+    let okm: [u8; 64] = hkdf(secret, &salt, format!("nova-stream v1 {id}").as_bytes());
+    SessionKeys { up: okm[..32].try_into().unwrap(), down: okm[32..].try_into().unwrap() }
+}
+
 /// The phone's side (mirrors `phoneSessionKeys` in TS), for the end-to-end test.
 #[cfg(all(test, feature = "companion-e2e"))]
 pub fn phone_session_keys(device: &KeyPair, device_eph: &KeyPair, pc_pub: &[u8; 32], pc_eph_pub: &[u8; 32], phone_nonce: &[u8], pc_nonce: &[u8], device_id: &str) -> Option<SessionKeys> {
@@ -267,6 +275,18 @@ mod tests {
         assert!(!verify_approval(&approval, "r-1", expires + 1, &proof));
         assert!(!verify_approval(&[0u8; 32], "r-1", expires, &proof));
         assert!(!verify_approval(&approval, "r-1", expires, "not base64!"));
+    }
+
+    #[test]
+    fn derives_the_stream_keys_like_the_browser() {
+        let f = fixture();
+        let stream = &f["stream"];
+        let secret = unb64_32(stream["secret"].as_str().unwrap()).unwrap();
+        let (page, pc) = (unb64(stream["pageNonce"].as_str().unwrap()).unwrap(), unb64(stream["pcNonce"].as_str().unwrap()).unwrap());
+        let keys = stream_keys(&secret, &page, &pc, stream["id"].as_str().unwrap());
+        assert_eq!(b64(&keys.up), expected(&f, "streamUp"));
+        assert_eq!(b64(&keys.down), expected(&f, "streamDown"));
+        assert_ne!(b64(&stream_keys(&secret, &page, &pc, "other").up), expected(&f, "streamUp"));
     }
 
     #[test]

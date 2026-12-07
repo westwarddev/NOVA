@@ -23,6 +23,12 @@
     "mode": "auto",
     "ts": 1762600000000
   },
+  "stream": {
+    "id": "s-dev-1",
+    "secret": "CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo",
+    "pageNonce": "CwsLCwsLCwsLCwsLCwsLCw",
+    "pcNonce": "DAwMDAwMDAwMDAwMDAwMDA"
+  },
   "remoteNonce": "CQkJCQkJCQkJCQkJ",
   "expected": {
     "devicePub": "pOCSkrZRwni5dyxWn1-puxPZBrRqtoyd-dwrRAn4ogk",
@@ -43,6 +49,8 @@
     "remoteBoxUp": "CQkJCQkJCQkJCQkJDGa7rU5QMIHzjWesmKOAsi2doSKKhrbSMqpLuVcAWtIOhePSDtanu2lbawWiL4HVTtZw4MpRRg",
     "remoteBoxDown": "CQkJCQkJCQkJCQkJxtk26Lcwhg2iQMBCdF-qArGzbPGIqLm2RE1585iGDmH6Uts2hEYCXLYke6YnmI4xOc7dB_JzSw",
     "powerProof": "P5dVk8vDsPzYn-n5Ydq7nPqeRTgaPoyQLjzpoSTJGjc",
-    "modeProof": "u5uGVFfPjHtw2TAlbRNuSUstjFclC4YD1l-ZpZ2UwE8"
+    "modeProof": "u5uGVFfPjHtw2TAlbRNuSUstjFclC4YD1l-ZpZ2UwE8",
+    "streamUp": "vNcODAiVSqX7F-q0URe8cXgFvG9v2ldbBfVQaMq2pQI",
+    "streamDown": "wJNo-PUxniSZMKMmwJfFqRgdxYn548ltV1DLos-fcYU"
   }
 }

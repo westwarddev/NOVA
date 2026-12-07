@@ -145,6 +145,12 @@ export function phoneSessionKeys(
   return { up: okm.slice(0, 32), down: okm.slice(32) };
 }
 
+/** NOVA Stream (1.14): keys for one browser session; `up` is browser → PC. Mirrors crypto.rs. */
+export function streamKeys(secret: Uint8Array, pageNonce: Uint8Array, pcNonce: Uint8Array, id: string): SessionKeys {
+  const okm = hkdf(sha256, secret, concat(pageNonce, pcNonce), utf8(`nova-stream v1 ${id}`), 64);
+  return { up: okm.slice(0, 32), down: okm.slice(32) };
+}
+
 /** SECURITY: the proof that the biometric-locked approval key approved this request. */
 export function approvalProof(approvalKey: Uint8Array, requestId: string, expiresAt: number): string {
   return b64(hmac(sha256, approvalKey, utf8(`${requestId}|approve|${expiresAt}`)));

@@ -248,6 +248,31 @@ pub fn tap(k: Key) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// NOVA Stream (1.14): the person on the phone drives mouse and keyboard directly. Their
+// events are NOVA-tagged like all of NOVA's, but NOVA's stop flag doesn't apply: that is
+// for NOVA's own actions, and the stream has its own stop.
+
+pub fn remote_move(x: i32, y: i32) -> Result<(), String> {
+    win::move_absolute(x, y)
+}
+
+pub fn remote_button(button: Button, down: bool) -> Result<(), String> {
+    win::button(button, down)
+}
+
+/// Positive notches go up (or right with `sideways`).
+pub fn remote_wheel(notches: i32, sideways: bool) -> Result<(), String> {
+    for _ in 0..notches.unsigned_abs().min(20) {
+        win::wheel(notches.signum() * 120, sideways)?;
+    }
+    Ok(())
+}
+
+pub fn remote_key(key: Key, down: bool) -> Result<(), String> {
+    win::key(key, down)
+}
+
+// ---------------------------------------------------------------------------
 // The watch on the user's own input
 
 /// While true, the user's own mouse movement, clicks and keys stop NOVA.

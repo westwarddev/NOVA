@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0 — 2026-12-07
+
+### Added
+- **NOVA Stream: your PC live on the phone**: „Starte den Stream“ in NOVA Companion (or at the PC) and NOVA answers with a one-time link. Open it in Chrome and you see your PC's screen live, switch between your displays, zoom in to read, and use mouse and keyboard: tap to click, hold for a right-click, drag, scroll with two fingers, type text and press keys. A Blender mode turns the view with one finger (middle mouse button), moves it with two and zooms by pinching, with buttons for the front, side, top and camera views. Add the page to your home screen once and it opens like an app, no new link needed. Works without a new phone app, in the home network, while the phone connection is on.
+- **Safe by design**: the link works once within 10 minutes and gives that browser its own access; every picture and every click is end-to-end encrypted like NOVA Companion, so nobody else on the Wi-Fi can watch or click. One viewer at a time, a notice and a banner on the PC while someone watches, „Beende den Stream“ ends it and „Lösch alle Stream-Zugänge“ takes every browser's access away.
+- Number pad keys (num0–num9, numdecimal, …) for NOVA's key combinations, e.g. Blender's views.
+
 ## 1.13.4 — 2026-12-03 (NOVA Companion 1.3.2)
 
 ### Added

@@ -772,6 +772,11 @@ pub(crate) fn drop_conn<R: Runtime>(app: &AppHandle<R>, id: u64) {
     remove_conn(app, id)
 }
 
+/// The port phones (and NOVA Stream's browser page) reach this PC on, while it listens.
+pub(crate) fn listening_port<R: Runtime>(app: &AppHandle<R>) -> Option<u16> {
+    lock(&state(app).server).as_ref().map(|server| server.port)
+}
+
 pub(crate) fn mdns_address() -> Option<std::net::Ipv4Addr> {
     lan_addresses().into_iter().next()
 }

@@ -1,6 +1,6 @@
 [package]
 name = "nova"
-version = "1.13.4"
+version = "1.14.0"
 description = "NOVA — Your Personal Command Center"
 authors = ["Luca Warmers"]
 edition = "2021"
@@ -31,6 +31,8 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 url = "2"
 quick-xml = "0.42"
 png = "0.18"
+# NOVA Stream (1.14): the live picture for the phone's browser.
+jpeg-encoder = "0.7"
 base64 = "0.23"
 tauri-plugin-global-shortcut = "2"
 tokio = { version = "1", features = ["sync", "macros", "time"] }
