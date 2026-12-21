@@ -1,0 +1,860 @@
+/* The widgets made for the desktop. Everything is in their own pixels at size M (the panel
+ * zooms them); colours come from --nd-ink, so the same type reads on dark and on bright. */
+
+.nd-widget[data-wall] .nd-content {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.nd-soft {
+  color: rgb(var(--nd-ink) / 0.62);
+}
+/* On the bare wallpaper quiet text is not faint: it must read there too. */
+.nd-widget[data-style="bare"] .nd-soft {
+  color: rgb(var(--nd-ink) / 0.86);
+}
+.nd-caps {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nd-pill {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--nd-ink) / 0.2);
+  border-radius: 99px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: rgb(var(--nd-ink) / 0.92);
+  background: rgb(var(--nd-ink) / 0.06);
+}
+button.nd-pill:enabled {
+  cursor: pointer;
+}
+.nd-weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.nd-weather svg {
+  color: var(--nd-accent);
+}
+
+/* The day's ruler. */
+.nd-ruler {
+  position: relative;
+  display: block;
+  height: 16px;
+  margin: 0 2px;
+}
+.nd-ruler > * {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 7px;
+  margin-left: -0.5px;
+  background: rgb(var(--nd-ink) / 0.42);
+}
+.nd-ruler > [data-long] {
+  height: 12px;
+  background: rgb(var(--nd-ink) / 0.8);
+}
+.nd-ruler > .nd-ruler-now {
+  width: 3px;
+  height: 16px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--nd-accent);
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--nd-accent) 70%, transparent);
+}
+.nd-ruler > .nd-ruler-task {
+  bottom: 15px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 99px;
+  background: rgb(var(--nd-ink) / 0.9);
+}
+
+/* ---------------------------------------------------------------------------
+ * The clock
+ * ------------------------------------------------------------------------- */
+
+.nd-clock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 28px;
+}
+.nd-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 20px;
+  margin-top: 18px;
+}
+.nd-widget[data-style="bare"] .nd-line {
+  justify-content: center;
+  gap: 18px;
+}
+
+.nd-thin {
+  display: flex;
+  align-items: baseline;
+  height: 92px;
+  margin-left: -6px;
+  font-size: 116px;
+  font-weight: 200;
+  line-height: 92px;
+  letter-spacing: -0.055em;
+}
+.nd-thin i,
+.nd-strip-time i {
+  font-style: normal;
+  opacity: 0.45;
+  translate: 0 -0.05em;
+}
+.nd-thin i {
+  margin: 0 0.02em 0 0.045em;
+}
+.nd-thin small {
+  margin-left: 14px;
+  font-size: 34px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: rgb(var(--nd-ink) / 0.6);
+}
+.nd-clock .nd-ruler {
+  margin-top: 24px;
+}
+.nd-widget[data-style="bare"] .nd-clock[data-face="fein"],
+.nd-widget[data-style="bare"] .nd-clock[data-face="punkte"] {
+  align-items: center;
+}
+.nd-widget[data-style="bare"] .nd-ruler {
+  width: 290px;
+}
+
+.nd-dots {
+  display: block;
+  flex: none;
+}
+.nd-dots-on {
+  fill: rgb(var(--nd-ink));
+}
+.nd-dots-off {
+  fill: rgb(var(--nd-ink) / 0.09);
+}
+
+/* The word clock. */
+.nd-clock[data-face="worte"] {
+  align-items: center;
+  padding: 26px 28px;
+}
+.nd-words {
+  display: grid;
+  grid-template-columns: repeat(11, 26px);
+  grid-auto-rows: 26px;
+  font-size: 17px;
+}
+.nd-words i {
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-weight: 500;
+  color: rgb(var(--nd-ink) / 0.17);
+  transition:
+    color 900ms ease,
+    text-shadow 900ms ease;
+}
+.nd-widget[data-style="bare"] .nd-words i:not([data-on]) {
+  color: rgb(var(--nd-ink) / 0.26);
+}
+.nd-words i[data-on] {
+  font-weight: 650;
+  color: rgb(var(--nd-ink));
+}
+.nd-widget[data-ink="light"] .nd-words i[data-on] {
+  text-shadow: 0 0 16px rgb(var(--nd-ink) / 0.5);
+}
+.nd-words-dots {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+.nd-words-dots b {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgb(var(--nd-ink) / 0.2);
+}
+.nd-words-dots b[data-on] {
+  background: rgb(var(--nd-ink));
+  box-shadow: 0 0 8px rgb(var(--nd-ink) / 0.6);
+}
+.nd-clock[data-face="worte"] .nd-line,
+.nd-clock[data-face="zeiger"] .nd-line,
+.nd-clock[data-face="klappen"] .nd-line {
+  justify-content: center;
+  gap: 18px;
+}
+.nd-clock[data-face="worte"] .nd-line {
+  margin-top: 16px;
+}
+
+/* Flaps. */
+.nd-clock[data-face="klappen"] {
+  align-items: center;
+}
+.nd-flaps {
+  display: flex;
+  gap: 12px;
+}
+.nd-flap {
+  position: relative;
+  width: 160px;
+  height: 112px;
+  font-size: 96px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  text-align: center;
+  text-shadow: none;
+  color: #f6f7f9;
+  perspective: 420px;
+}
+.nd-flap[data-small] {
+  align-self: flex-end;
+  width: 92px;
+  height: 64px;
+  font-size: 52px;
+}
+.nd-flap > span {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 50%;
+  overflow: hidden;
+  background: #17181c;
+  backface-visibility: hidden;
+}
+.nd-flap-top {
+  top: 0;
+  border-radius: 14px 14px 3px 3px;
+  line-height: 112px;
+  background: linear-gradient(180deg, #2a2c32, #1c1d22) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  transform-origin: 50% 100%;
+}
+.nd-flap-bottom {
+  bottom: 0;
+  border-radius: 3px 3px 14px 14px;
+  line-height: 0;
+  border-top: 1.5px solid rgb(0 0 0 / 0.75);
+  background: linear-gradient(180deg, #202126, #141519) !important;
+  transform-origin: 50% 0%;
+}
+.nd-flap[data-small] .nd-flap-top {
+  line-height: 64px;
+}
+.nd-flap-falls {
+  z-index: 2;
+  animation: nd-falls 300ms ease-in both;
+}
+.nd-flap-lands {
+  z-index: 2;
+  animation: nd-lands 300ms ease-out 300ms both;
+}
+@keyframes nd-falls {
+  to {
+    transform: rotateX(-90deg);
+  }
+}
+@keyframes nd-lands {
+  from {
+    transform: rotateX(90deg);
+  }
+}
+
+/* Hands, and the day's circle. */
+.nd-clock[data-face="zeiger"] {
+  align-items: center;
+}
+.nd-dial,
+.nd-ring {
+  display: block;
+  flex: none;
+  width: 244px;
+  height: 244px;
+  overflow: visible;
+}
+.nd-dial-hour {
+  stroke: rgb(var(--nd-ink) / 0.9);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.nd-dial-minute {
+  stroke: rgb(var(--nd-ink) / 0.34);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.nd-dial-number {
+  font-size: 24px;
+  font-weight: 300;
+  text-anchor: middle;
+  dominant-baseline: central;
+  fill: rgb(var(--nd-ink) / 0.86);
+}
+.nd-hand-hour,
+.nd-hand-minute,
+.nd-hand-second {
+  stroke: rgb(var(--nd-ink));
+  stroke-linecap: round;
+}
+.nd-hand-hour {
+  stroke-width: 6;
+}
+.nd-hand-minute {
+  stroke-width: 3.4;
+}
+.nd-hand-second {
+  stroke: var(--nd-accent);
+  stroke-width: 1.6;
+}
+.nd-dial-pin {
+  fill: var(--nd-accent);
+  stroke: rgb(var(--nd-ground));
+  stroke-width: 2;
+}
+.nd-widget[data-style="bare"] :is(.nd-dial, .nd-ring, .nd-dots) {
+  filter: drop-shadow(0 1px 8px rgb(var(--nd-ground) / 0.4));
+}
+.nd-ring {
+  width: 264px;
+  height: 264px;
+}
+.nd-ring path,
+.nd-ring-track {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.nd-ring-track {
+  stroke: rgb(var(--nd-ink) / 0.12);
+}
+.nd-ring .nd-ring-light {
+  stroke: rgb(var(--nd-ink) / 0.26);
+}
+.nd-ring .nd-ring-gone {
+  stroke: var(--nd-accent);
+  opacity: 0.55;
+}
+.nd-ring-now {
+  fill: var(--nd-accent);
+  stroke: rgb(var(--nd-ink));
+  stroke-width: 2;
+}
+.nd-ring-inside {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.nd-thin-small {
+  height: 50px;
+  margin-left: -3px;
+  font-size: 66px;
+  font-weight: 250;
+  line-height: 50px;
+}
+.nd-ring-inside .nd-caps {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+}
+
+/* Hours over minutes. */
+.nd-clock[data-face="hochkant"] {
+  align-items: center;
+  padding: 26px 24px;
+}
+.nd-tall {
+  display: flex;
+  flex-direction: column;
+  font-size: 158px;
+  font-weight: 200;
+  line-height: 127px;
+  letter-spacing: -0.065em;
+  margin-left: -9px;
+}
+.nd-tall span:last-child {
+  color: var(--nd-accent);
+}
+.nd-tall-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-top: 22px;
+}
+.nd-tall-date .nd-caps {
+  font-size: 11.5px;
+}
+.nd-clock[data-face="hochkant"] .nd-weather {
+  margin-top: 16px;
+}
+
+/* All in one line. */
+.nd-clock[data-face="zeile"] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding: 0 26px;
+}
+.nd-strip {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.nd-strip-time {
+  display: flex;
+  font-size: 42px;
+  font-weight: 250;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+.nd-strip-part {
+  display: flex;
+  align-items: center;
+  font-size: 17px;
+  font-weight: 500;
+}
+.nd-strip-part::before {
+  content: "";
+  width: 1px;
+  height: 24px;
+  margin: 0 20px;
+  background: rgb(var(--nd-ink) / 0.32);
+}
+.nd-strip-part .nd-weather {
+  font-size: 17px;
+}
+
+/* ---------------------------------------------------------------------------
+ * The greeting
+ * ------------------------------------------------------------------------- */
+
+.nd-greeting {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 28px;
+}
+.nd-widget[data-style="bare"] .nd-greeting {
+  align-items: center;
+}
+.nd-hello {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 46px;
+  font-weight: 250;
+  padding-bottom: 5px;
+  margin-bottom: -5px;
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nd-second {
+  font-size: 15.5px;
+  font-weight: 500;
+  color: rgb(var(--nd-ink) / 0.78);
+}
+.nd-widget[data-style="bare"] .nd-second {
+  color: rgb(var(--nd-ink) / 0.92);
+}
+
+/* ---------------------------------------------------------------------------
+ * The month
+ * ------------------------------------------------------------------------- */
+
+.nd-month {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 22px 24px 18px;
+}
+.nd-month header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+}
+.nd-month header .nd-caps {
+  flex: 1;
+  color: rgb(var(--nd-ink) / 0.8);
+}
+.nd-month-ways {
+  display: flex;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.nd-month:hover .nd-month-ways,
+.nd-month-ways:focus-within {
+  opacity: 1;
+}
+.nd-month-ways button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 99px;
+  color: rgb(var(--nd-ink) / 0.8);
+  background: none;
+  cursor: pointer;
+}
+.nd-month-ways button:hover {
+  background: rgb(var(--nd-ink) / 0.12);
+}
+.nd-month-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: 24px repeat(6, 1fr);
+  place-items: center;
+  margin-top: 12px;
+}
+.nd-month-grid[data-weeks] {
+  grid-template-columns: 30px repeat(7, 1fr);
+}
+.nd-month-head {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgb(var(--nd-ink) / 0.5);
+}
+.nd-month-week {
+  font-size: 10px;
+  color: rgb(var(--nd-ink) / 0.36);
+}
+.nd-month-day {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 27px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 560;
+}
+.nd-month-day[data-quiet] {
+  color: rgb(var(--nd-ink) / 0.6);
+}
+.nd-month-day[data-outside] {
+  color: rgb(var(--nd-ink) / 0.2);
+}
+.nd-widget[data-style="bare"] :is(.nd-month-head, .nd-month-day[data-quiet]) {
+  color: rgb(var(--nd-ink) / 0.82);
+}
+.nd-widget[data-style="bare"] .nd-month-day[data-outside] {
+  color: rgb(var(--nd-ink) / 0.36);
+}
+.nd-month-day[data-today] {
+  font-weight: 700;
+  text-shadow: none;
+  color: #0b0d14;
+  background: var(--nova-accent, var(--color-accent));
+  box-shadow: 0 0 22px -2px color-mix(in srgb, var(--nova-accent, var(--color-accent)) 65%, transparent);
+}
+.nd-month-day > i {
+  position: absolute;
+  bottom: 1.5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--nd-accent);
+}
+.nd-month-day[data-today] > i {
+  background: #0b0d14;
+}
+
+/* ---------------------------------------------------------------------------
+ * What plays
+ * ------------------------------------------------------------------------- */
+
+.nd-playing {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 18px 22px 18px 18px;
+}
+/* The cover's colours behind it, as if it shone. */
+.nd-playing-glow {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 26px;
+  background-position: center;
+  background-size: cover;
+  filter: blur(34px) saturate(1.5);
+  opacity: 0.34;
+  clip-path: inset(0 round 26px);
+}
+.nd-widget[data-style="bare"] .nd-playing-glow {
+  display: none;
+}
+.nd-cover {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 100px;
+  height: 100px;
+  overflow: hidden;
+  border-radius: 16px;
+  color: rgb(var(--nd-ink) / 0.6);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--nd-accent) 34%, transparent), rgb(var(--nd-ink) / 0.08));
+  box-shadow:
+    0 12px 30px -10px rgb(0 0 0 / 0.6),
+    inset 0 0 0 1px rgb(var(--nd-ink) / 0.1);
+}
+.nd-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.nd-playing-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.nd-playing-text > b {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.nd-playing-text > :is(b, .nd-soft) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nd-playing-time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 11.5px;
+}
+.nd-playing-line {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(var(--nd-ink) / 0.16);
+}
+.nd-playing-line > i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--nd-accent);
+  transform: scaleX(var(--p));
+  transform-origin: 0 50%;
+}
+.nd-playing-dots {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+}
+.nd-playing-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgb(var(--nd-ink) / 0.16);
+}
+.nd-playing-dots i[data-on] {
+  background: rgb(var(--nd-ink));
+}
+.nd-playing-ways {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.nd-playing-ways button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 99px;
+  color: rgb(var(--nd-ink) / 0.9);
+  background: none;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    scale 140ms ease;
+}
+.nd-playing-ways button:disabled {
+  opacity: 0.3;
+}
+.nd-playing-ways button:enabled:hover {
+  background: rgb(var(--nd-ink) / 0.14);
+}
+.nd-playing-ways button:enabled:active {
+  scale: 0.92;
+}
+.nd-playing-ways .nd-playing-main {
+  width: 42px;
+  height: 42px;
+  background: rgb(var(--nd-ink) / 0.12);
+}
+.nd-widget :is(button):focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+ * The day
+ * ------------------------------------------------------------------------- */
+
+.nd-day {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 22px 24px 18px;
+}
+.nd-day header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 64px;
+}
+.nd-day-number {
+  font-size: 74px;
+  font-weight: 200;
+  line-height: 64px;
+  letter-spacing: -0.06em;
+  margin-left: -4px;
+}
+.nd-day-name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13px;
+}
+.nd-day-name b {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.nd-day .nd-pill {
+  align-self: flex-start;
+  margin-top: 5px;
+}
+.nd-day .nd-ruler {
+  margin-top: 20px;
+}
+.nd-day-weather {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 20px;
+  margin-top: 22px;
+}
+.nd-day-weather .nd-weather {
+  min-width: 0;
+  font-size: 14.5px;
+}
+.nd-day-facts {
+  display: flex;
+  gap: 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.nd-day-facts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nd-day-tasks {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 18px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid rgb(var(--nd-ink) / 0.1);
+  list-style: none;
+}
+.nd-day-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.nd-day-tasks li > i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--nd-accent);
+}
+.nd-day-tasks li > span:nth-of-type(1) {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nd-day-tasks li > span:nth-of-type(2) {
+  font-size: 12px;
+}
+.nd-day-tasks [data-late] > span:nth-of-type(2) {
+  color: #ffab91;
+}
+.nd-widget[data-ink="dark"] .nd-day-tasks [data-late] > span:nth-of-type(2) {
+  color: #a5280c;
+}
+.nd-day footer {
+  overflow: hidden;
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nd-flap-falls,
+  :root:not([data-motion="full"]) .nd-flap-lands,
+  :root:not([data-motion="full"]) .nd-words i {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition: none !important;
+  }
+}

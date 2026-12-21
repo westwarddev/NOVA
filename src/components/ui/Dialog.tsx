@@ -93,7 +93,7 @@ function DialogPanel({ onClose, title, description, children, footer, size = "md
               </p>
             )}
           </div>
-          <IconButton label="Close" size="sm" onClick={onClose} className="-mt-0.5 -mr-2">
+          <IconButton label="Schließen" size="sm" onClick={onClose} className="-mt-0.5 -mr-2">
             <X size={16} />
           </IconButton>
         </header>

@@ -1,12 +1,27 @@
 import { Search } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { IconTile, type TileTone } from "@/components/icons";
 import { Kbd } from "@/components/ui/Badge";
 import { useApps } from "@/features/apps/api";
 import { cn } from "@/lib/cn";
 import { useUi } from "@/stores/ui";
-import { buildCommands, type Command } from "./commands";
+import { buildCommands, type Command, type CommandGroup } from "./commands";
 import { filterCommands } from "./search";
+
+/** One quiet colour per kind of command: places, what you design, everything else. */
+const TONES: Record<CommandGroup, TileTone> = {
+  Seiten: "accent",
+  Gestalten: "cool",
+  Startseite: "cool",
+  Profile: "cool",
+  Widgets: "cool",
+  Aufräumen: "graphite",
+  Aktionen: "graphite",
+  NOVA: "graphite",
+  Apps: "graphite",
+  Aufgaben: "graphite",
+};
 
 export function CommandPalette() {
   const open = useUi((s) => s.paletteOpen);
@@ -20,10 +35,7 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
   // Subscribes, so apps are loaded (and searchable) even if nothing else asked for them yet.
   const { data: apps } = useApps();
   const commands = useMemo(() => buildCommands(), [apps]); // eslint-disable-line react-hooks/exhaustive-deps
-  const results = useMemo(
-    () => filterCommands(query.trim() ? commands : commands.filter((c) => !c.searchOnly), query).slice(0, 60),
-    [commands, query],
-  );
+  const results = useMemo(() => (query.trim() ? filterCommands(commands, query).slice(0, 60) : commands.filter((c) => !c.searchOnly)), [commands, query]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const listboxId = useId();
@@ -33,7 +45,11 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
-    return () => previous?.focus();
+    return () => {
+      // A command that put the focus somewhere itself (a part of a page) keeps it there.
+      const now = document.activeElement;
+      if (!now || now === document.body || now === inputRef.current) previous?.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -85,7 +101,7 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
       <motion.div
         role="dialog"
         aria-modal="true"
-        aria-label="Command palette"
+        aria-label="Befehlspalette"
         className="glass-strong w-[min(660px,calc(100vw-48px))] overflow-hidden rounded-[26px]"
         initial={{ opacity: 0, y: -10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -102,7 +118,7 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
               setActive(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder="Type a command or search…"
+            placeholder="Was suchst du?"
             role="combobox"
             aria-expanded="true"
             aria-controls={listboxId}
@@ -114,15 +130,14 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
           <Kbd>Esc</Kbd>
         </div>
 
-        <ul ref={listRef} id={listboxId} role="listbox" aria-label="Commands" className="max-h-[min(420px,55vh)] overflow-y-auto p-2">
+        <ul ref={listRef} id={listboxId} role="listbox" aria-label="Befehle" className="max-h-[min(420px,55vh)] overflow-y-auto p-2">
           {results.length === 0 && (
             <li role="presentation" className="px-3 py-10 text-center text-sm text-fg-muted">
-              No commands match “{query.trim()}”
+              Nichts gefunden für „{query.trim()}“
             </li>
           )}
           {results.map((command, index) => {
             const showHeader = grouped && command.group !== results[index - 1]?.group;
-            const Icon = command.icon;
             const selected = index === active;
             return (
               <li key={command.id} role="presentation">
@@ -139,14 +154,7 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
                     selected ? "glass-pill" : "border border-transparent",
                   )}
                 >
-                  <span
-                    className={cn(
-                      "flex size-8 shrink-0 items-center justify-center rounded-[9px] border transition-colors",
-                      selected ? "accent-soft border-accent/30 text-accent-text" : "border-line bg-white/[0.04] text-fg-muted",
-                    )}
-                  >
-                    <Icon size={16} aria-hidden />
-                  </span>
+                  <IconTile icon={command.icon} tone={TONES[command.group]} size={28} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium text-fg">{command.title}</span>
                     {command.subtitle && <span className="block truncate text-[12px] text-fg-subtle">{command.subtitle}</span>}
@@ -170,14 +178,14 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
           <span className="flex items-center gap-1.5">
             <Kbd>↑</Kbd>
             <Kbd>↓</Kbd>
-            Navigate
+            Auswählen
           </span>
           <span className="flex items-center gap-1.5">
             <Kbd>↵</Kbd>
-            Run
+            Öffnen
           </span>
           <span className="ml-auto tabular-nums">
-            {results.length} {results.length === 1 ? "command" : "commands"}
+            {grouped ? `${results.length} Befehle` : `${results.length} Treffer`}
           </span>
         </footer>
       </motion.div>

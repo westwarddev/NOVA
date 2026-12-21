@@ -1,0 +1,297 @@
+/* Entscheidungshilfe and Team-Auslosung. In a tile 1em is a quarter of an icon; the cards
+ * only move once, when something appears. Every rule that styles a button starts with .nova-dock
+ * (the dock resets buttons with that weight). */
+
+.pk-decide-teams-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.9em;
+  height: 2.9em;
+  border-radius: 0.9em;
+  color: var(--dock-accent);
+  background: color-mix(in srgb, var(--dock-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 30%, transparent);
+  transition: transform 420ms var(--dock-spring);
+}
+.nova-dock-widget:hover .pk-decide-teams-glyph {
+  transform: rotate(-6deg) scale(1.06);
+}
+
+/* Cards */
+.pk-decide-teams-card {
+  gap: 10px;
+}
+.pk-decide-teams-card .nova-w-row {
+  gap: 8px;
+}
+.pk-decide-teams-foot {
+  justify-content: space-between;
+}
+.pk-decide-teams-card input,
+.pk-decide-teams-card textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+.pk-decide-teams-card input {
+  flex: 1;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 99px;
+}
+.pk-decide-teams-card textarea {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 12px;
+  line-height: 1.4;
+  resize: none;
+}
+.pk-decide-teams-card input:focus,
+.pk-decide-teams-card textarea:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+  background: rgb(255 255 255 / 0.09);
+}
+.pk-decide-teams-card input::placeholder,
+.pk-decide-teams-card textarea::placeholder {
+  color: var(--dock-faint);
+}
+.pk-decide-teams-card input:disabled {
+  opacity: 0.5;
+}
+
+/* Entscheidungshilfe */
+.pk-decide-teams-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 46px;
+  padding: 8px 12px;
+  overflow: hidden;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  transition:
+    background-color 240ms ease,
+    box-shadow 240ms ease,
+    color 240ms ease;
+}
+.pk-decide-teams-banner > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: pk-decide-teams-pop 260ms var(--dock-spring) both;
+}
+.pk-decide-teams-banner[data-win] {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--dock-text);
+  background: color-mix(in srgb, var(--dock-accent) 20%, transparent);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--dock-accent) 65%, transparent),
+    0 6px 18px color-mix(in srgb, var(--dock-accent) 18%, transparent);
+}
+.pk-decide-teams-banner[data-win] svg {
+  flex: none;
+  color: var(--dock-accent);
+}
+.pk-decide-teams-banner[data-run] {
+  color: var(--dock-text);
+}
+.pk-decide-teams-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  max-height: 188px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.pk-decide-teams-list .nova-w-empty {
+  grid-column: 1 / -1;
+}
+.pk-decide-teams-opt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px 0 4px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 32%, transparent);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease,
+    opacity 200ms ease,
+    transform 220ms var(--dock-spring);
+}
+.pk-decide-teams-opt > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-dock .pk-decide-teams-opt button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.nova-dock .pk-decide-teams-opt-toggle {
+  color: #fff !important;
+  background: var(--c);
+}
+.nova-dock .pk-decide-teams-opt-toggle[aria-pressed="false"] {
+  color: transparent !important;
+  background: rgb(255 255 255 / 0.1);
+}
+.nova-dock .pk-decide-teams-opt-x:hover:not(:disabled) {
+  color: #fff;
+  background: rgb(251 113 133 / 0.5);
+}
+.nova-dock .pk-decide-teams-opt button:disabled {
+  cursor: default;
+}
+.pk-decide-teams-opt[data-state="off"] {
+  opacity: 0.5;
+}
+.pk-decide-teams-opt[data-state="off"] > span {
+  text-decoration: line-through;
+}
+.pk-decide-teams-opt[data-state="gone"] {
+  opacity: 0.28;
+  transform: scale(0.94);
+}
+.pk-decide-teams-opt[data-state="gone"] > span {
+  text-decoration: line-through;
+}
+.pk-decide-teams-opt[data-state="flash"],
+.pk-decide-teams-opt[data-state="win"] {
+  background: color-mix(in srgb, var(--c) 38%, transparent);
+  box-shadow:
+    inset 0 0 0 1.5px var(--c),
+    0 0 14px color-mix(in srgb, var(--c) 45%, transparent);
+}
+.pk-decide-teams-opt[data-state="win"] {
+  transform: scale(1.04);
+}
+.pk-decide-teams-add {
+  display: flex;
+  gap: 8px;
+}
+
+/* Team-Auslosung */
+.pk-decide-teams-opts {
+  display: grid;
+  gap: 8px;
+}
+.pk-decide-teams-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+.pk-decide-teams-team {
+  min-width: 0;
+  padding: 8px 10px 9px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--c) 11%, rgb(255 255 255 / 0.04));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 34%, transparent);
+  animation: pk-decide-teams-pop 320ms var(--dock-spring) both;
+  animation-delay: calc(var(--i) * 70ms);
+}
+.pk-decide-teams-team h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--dock-text);
+}
+.pk-decide-teams-team h4 i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 6px var(--c);
+}
+.pk-decide-teams-team h4 small {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--dock-muted);
+}
+.pk-decide-teams-team ul {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-decide-teams-team li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.pk-decide-teams-team li svg {
+  flex: none;
+  color: #fbbf24;
+}
+.pk-decide-teams-team li span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-dock .pk-decide-teams-card .nova-w-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+@keyframes pk-decide-teams-pop {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-decide-teams-banner > span,
+  :root:not([data-motion="full"]) .pk-decide-teams-team {
+    animation: none;
+  }
+}

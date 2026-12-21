@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-outbox"
+description = "Enables the mail_outbox command without any pre-configured scope."
+commands.allow = ["mail_outbox"]
+
+[[permission]]
+identifier = "deny-mail-outbox"
+description = "Denies the mail_outbox command without any pre-configured scope."
+commands.deny = ["mail_outbox"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-nova-live-status"
+description = "Enables the nova_live_status command without any pre-configured scope."
+commands.allow = ["nova_live_status"]
+
+[[permission]]
+identifier = "deny-nova-live-status"
+description = "Denies the nova_live_status command without any pre-configured scope."
+commands.deny = ["nova_live_status"]

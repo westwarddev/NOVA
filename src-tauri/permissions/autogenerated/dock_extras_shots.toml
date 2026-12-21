@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-extras-shots"
+description = "Enables the dock_extras_shots command without any pre-configured scope."
+commands.allow = ["dock_extras_shots"]
+
+[[permission]]
+identifier = "deny-dock-extras-shots"
+description = "Denies the dock_extras_shots command without any pre-configured scope."
+commands.deny = ["dock_extras_shots"]

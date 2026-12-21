@@ -39,10 +39,10 @@ impl Group {
 
     pub fn label(self) -> &'static str {
         match self {
-            Group::Temp => "Temporary files",
-            Group::WindowsTemp => "Windows' temporary files",
-            Group::CrashDumps => "Crash reports",
-            Group::RecycleBin => "Recycle Bin",
+            Group::Temp => "Temporäre Dateien",
+            Group::WindowsTemp => "Temporäre Dateien von Windows",
+            Group::CrashDumps => "Absturzberichte",
+            Group::RecycleBin => "Papierkorb",
         }
     }
 
@@ -60,6 +60,12 @@ impl Group {
     }
 }
 
+/// Whether a file has lain here long enough. What an installer unpacks keeps the date it had in
+/// its package, so a file may look years old and be a minute here: the later of both dates counts.
+fn is_old(meta: &std::fs::Metadata, cutoff: SystemTime) -> bool {
+    [meta.modified().ok(), meta.created().ok()].into_iter().flatten().max().is_some_and(|at| at < cutoff)
+}
+
 /// Bytes and items that a sweep of `dir` would take. Links are never followed.
 fn sweepable(dir: &Path, cutoff: SystemTime) -> (u64, u64) {
     let mut total = (0, 0);
@@ -72,7 +78,7 @@ fn sweepable(dir: &Path, cutoff: SystemTime) -> (u64, u64) {
         if meta.is_dir() {
             let inner = sweepable(&entry.path(), cutoff);
             total = (total.0 + inner.0, total.1 + inner.1);
-        } else if meta.modified().is_ok_and(|at| at < cutoff) {
+        } else if is_old(&meta, cutoff) {
             total = (total.0 + meta.len(), total.1 + 1);
         }
     }
@@ -92,9 +98,13 @@ fn sweep(dir: &Path, cutoff: SystemTime) -> u64 {
         }
         if meta.is_dir() {
             freed += sweep(&path, cutoff);
-            // Fails, as wanted, while something is left inside.
-            let _ = std::fs::remove_dir(&path);
-        } else if meta.modified().is_ok_and(|at| at < cutoff) && std::fs::remove_file(&path).is_ok() {
+            // A folder made just now is waiting for what somebody is about to put in. Its changed
+            // date says nothing here: the sweep inside it has just moved that. Fails, as wanted,
+            // while something is left inside.
+            if meta.created().is_ok_and(|at| at < cutoff) {
+                let _ = std::fs::remove_dir(&path);
+            }
+        } else if is_old(&meta, cutoff) && std::fs::remove_file(&path).is_ok() {
             freed += meta.len();
         }
     }
@@ -122,7 +132,7 @@ fn empty_recycle_bin() -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND};
     // SAFETY: no window and a null path (all drives); the flags only silence its dialogs.
-    unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }.map_err(|e| format!("Couldn't empty the Recycle Bin: {e}"))
+    unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }.map_err(|e| format!("Der Papierkorb ließ sich nicht leeren: {e}"))
 }
 
 #[cfg(not(windows))]
@@ -132,7 +142,7 @@ fn recycle_bin_size() -> (u64, u64) {
 
 #[cfg(not(windows))]
 fn empty_recycle_bin() -> Result<(), String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 pub fn group_size(group: Group) -> (u64, u64) {
@@ -140,6 +150,15 @@ pub fn group_size(group: Group) -> (u64, u64) {
         Some(folder) => sweepable(&folder, cutoff()),
         None => recycle_bin_size(),
     }
+}
+
+/// Whether NOVA can look into a group at all. Windows keeps its own temporary folder closed
+/// to programs without administrator rights; a folder that isn't there is simply empty.
+pub fn group_readable(group: Group) -> bool {
+    group.folder().is_none_or(|folder| match std::fs::read_dir(folder) {
+        Ok(_) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    })
 }
 
 /// Empties a group; the bytes it freed.
@@ -206,11 +225,11 @@ pub fn setup_file(raw: &str) -> Result<DownloadFile, String> {
         .0
         .into_iter()
         .find(|file| file.path == wanted || file.name.eq_ignore_ascii_case(raw.trim()))
-        .ok_or_else(|| format!("“{raw}” isn't an installer in Downloads. Only what find_junk lists can be cleaned up this way."))
+        .ok_or_else(|| format!("„{raw}“ ist kein Installationsprogramm in Downloads. So lässt sich nur aufräumen, was find_junk nennt."))
 }
 
 pub fn delete_setup(file: &DownloadFile) -> Result<u64, String> {
-    std::fs::remove_file(&file.path).map(|()| file.size).map_err(|e| format!("Couldn't delete {}: {e}", file.name))
+    std::fs::remove_file(&file.path).map(|()| file.size).map_err(|e| format!("{} ließ sich nicht löschen: {e}", file.name))
 }
 
 /// Free space on all drives together.
@@ -229,9 +248,9 @@ pub fn free_space() -> u64 {
 pub fn refuses_uninstall(name: &str) -> Option<String> {
     let lower = name.to_lowercase();
     if lower == "nova" {
-        return Some("NOVA doesn't uninstall itself.".into());
+        return Some("NOVA deinstalliert sich nicht selbst.".into());
     }
-    ESSENTIAL.iter().any(|word| lower.contains(word)).then(|| format!("{name} is something other programs or Windows need, so NOVA doesn't uninstall it."))
+    ESSENTIAL.iter().any(|word| lower.contains(word)).then(|| format!("{name} brauchen andere Programme oder Windows, darum deinstalliert NOVA es nicht."))
 }
 
 /// A registered uninstall command as program and arguments. `msiexec /I{…}`
@@ -266,10 +285,10 @@ pub fn uninstall(name: &str, estimated: u64, command: &str, stop: &dyn Fn() -> b
     let started = std::time::Instant::now();
     while still_listed() {
         if stop() {
-            return Err(format!("Stopped waiting. {name}'s uninstaller may still be open."));
+            return Err(format!("Nicht länger gewartet. Das Deinstallationsprogramm von {name} ist vielleicht noch offen."));
         }
         if started.elapsed() >= UNINSTALL_LIMIT {
-            return Err(format!("{name} is still installed after 10 minutes. Its uninstaller may be waiting for you, or it was cancelled."));
+            return Err(format!("{name} ist nach 10 Minuten noch da. Vielleicht wartet das Deinstallationsprogramm auf dich, oder es wurde abgebrochen."));
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -305,6 +324,23 @@ mod tests {
         assert!(!dir.join("b.tmp").exists() && !dir.join("old").exists());
         // The folder asked for stays.
         assert!(dir.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An installer unpacks into the temp folder while the weekly round comes by.
+    #[test]
+    fn what_was_unpacked_just_now_stays_however_old_it_looks() {
+        let dir = scratch("unpacked");
+        let setup = dir.join("setup");
+        std::fs::create_dir_all(setup.join("empty")).unwrap();
+        let file = setup.join("data.cab");
+        std::fs::write(&file, vec![0u8; 100]).unwrap();
+        let years_ago = SystemTime::now() - Duration::from_secs(5 * 365 * 24 * 60 * 60);
+        std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_modified(years_ago).unwrap();
+        assert!(std::fs::metadata(&file).unwrap().modified().unwrap() < cutoff());
+        assert_eq!(sweepable(&dir, cutoff()), (0, 0));
+        assert_eq!(sweep(&dir, cutoff()), 0);
+        assert!(file.exists() && setup.join("empty").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

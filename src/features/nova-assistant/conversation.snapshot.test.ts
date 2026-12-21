@@ -21,7 +21,7 @@ const TALK: Item[] = [
 
 describe("a panel that ends to give its memory back", () => {
   beforeEach(() => {
-    useConversation.setState({ items: [], busy: false, attachments: [], lastPrompt: null, state: "idle", detail: null });
+    useConversation.setState({ items: [], busy: false, state: "idle", detail: null });
   });
 
   it("hands its conversation to the next panel exactly as it was", () => {
@@ -31,7 +31,6 @@ describe("a panel that ends to give its memory back", () => {
     useConversation.setState({ items: [] });
     expect(restoreConversation(snapshot ?? "")).toBe(true);
     expect(useConversation.getState().items).toEqual(TALK);
-    expect(useConversation.getState().lastPrompt).toBe("Wie spät ist es?");
   });
 
   it("gives new messages ids that aren't on screen yet", async () => {
@@ -47,9 +46,7 @@ describe("a panel that ends to give its memory back", () => {
   it("stays while something is under way that would be lost", () => {
     useConversation.setState({ items: TALK, busy: true });
     expect(snapshotConversation()).toBeNull();
-    useConversation.setState({ busy: false, attachments: [{ id: "a1" } as never] });
-    expect(snapshotConversation()).toBeNull();
-    useConversation.setState({ attachments: [], items: [{ ...TALK[1], streaming: true } as Item] });
+    useConversation.setState({ busy: false, items: [{ ...TALK[1], streaming: true } as Item] });
     expect(snapshotConversation()).toBeNull();
     // Nothing said yet is fine: there is simply nothing to bring back.
     useConversation.setState({ items: [] });

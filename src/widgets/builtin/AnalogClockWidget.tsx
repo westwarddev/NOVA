@@ -10,7 +10,7 @@ export function AnalogClockWidget() {
   const use24Hour = useSettings((s) => s.use24HourClock);
   const now = useNow(showSeconds ? 1000 : 60_000);
   const zone = timeZone === LOCAL_TIME_ZONE ? undefined : timeZone;
-  const label = CLOCK_TIME_ZONES.find((z) => z.value === timeZone)?.label ?? "Local time";
+  const label = CLOCK_TIME_ZONES.find((z) => z.value === timeZone)?.label ?? "Ortszeit";
 
   return (
     <section aria-label={label} className="glass flex h-full flex-col items-center justify-center gap-2 overflow-hidden rounded-widget p-4">

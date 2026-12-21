@@ -132,6 +132,8 @@ export function applyMessage(state: PhoneState, message: PcMessage): PhoneState 
     case "remote.config":
     // The approval mode (1.13.4): the store keeps it (mobile/src/store.ts).
     case "mode.config":
+    // How NOVA looks on the PC (2.0): the store keeps it too (mobile/src/design.ts).
+    case "design.config":
       return state;
   }
 }

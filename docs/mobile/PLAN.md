@@ -194,7 +194,7 @@ Alle Nachrichten haben ein Fixture in `packages/companion-protocol/fixtures/`. R
 - Ablauf: 120 s nach Anfrage. Spätere Antworten werden als `expired` verworfen. Wird der Auftrag abgebrochen oder das Gerät widerrufen, gehen offene Freigaben auf `cancelled`.
 - Der Modus des Desktops gilt für Handy-Aufträge nicht. Seit 1.13.4 hat jedes Handy einen eigenen Modus (Einstellungen → Freigaben: Manuell, Ausgewogen, Auto), den der PC je Gerät speichert (`companion::Config::modes`) und durchsetzt. Ändern geht nur mit `mode.set` und einem Beweis des Fingerabdruck-Schlüssels (`HMAC(approvalKey, "id|mode|mode|ts")`), nur über die lokale Verbindung; der PC antwortet mit `mode.config` und schickt den Modus nach jedem Verbinden.
 - Ausgewogen lässt durch, was `tools::fine_unasked` erlaubt (wie am PC); Auto alles der Stufe „Mit Freigabe“. Immer mit Fingerabdruck, auch in Auto (`policy::always_asked`): `powershell`, Herunterfahren und Neustart, und Tippen in ein Terminal, nachdem NOVA im selben Auftrag etwas von außen gelesen hat.
-- Löst das Handy eine Aktion mit Freigabe aus, zeigt der PC eine Windows-Benachrichtigung („Phone request: …“). Fragen und Status bleiben still.
+- Löst das Handy eine Aktion mit Freigabe aus, zeigt der PC eine Windows-Benachrichtigung („… fragt um Erlaubnis: …“). Fragen und Status bleiben still.
 
 ### 4.5 Stufen für Aufträge vom Handy
 
@@ -258,7 +258,7 @@ Nach jedem Meilenstein: `npm run typecheck`, `npm test`, `npm run check:rust` (e
 
 | Wo | Paket | Warum, und was ich nicht nehme |
 | --- | --- | --- |
-| Rust | `tungstenite` (ohne TLS-Feature) | WebSocket-Rahmen, Maskierung, Fragmentierung nach RFC 6455 sind fehleranfällig. Synchron, kein Tokio-Netz nötig, TLS unnötig wegen E2E. Später für den Relay auch als Client nutzbar. Kein `tokio-tungstenite`, kein `axum`. |
+| Rust | `tungstenite` (ohne TLS-Feature) | WebSocket-Rahmen, Maskierung, Fragmentierung nach RFC 6455 sind fehleranfällig. Synchron, kein Tokio-Netz nötig, TLS unnötig wegen E2E. Später für das Relay auch als Client nutzbar. Kein `tokio-tungstenite`, kein `axum`. |
 | Rust | `qrcodegen` | Kleine, abhängigkeitsfreie Referenz-Implementierung, erzeugt das QR als SVG in Rust. |
 | Rust | `x25519-dalek`, `aes-gcm`, `hkdf`, `hmac` (RustCrypto, passend zum vorhandenen `sha2`) | Geprüfte Implementierungen statt eigener CNG-FFI; dieselben Algorithmen wie `@noble` am Handy. |
 | Rust | nur neue `windows`-Features: `Win32_NetworkManagement_Dns` (mDNS-Anmeldung über `DnsServiceRegister`) | Keine mDNS-Crate. |
@@ -312,7 +312,7 @@ Bewusst weggelassen: Blur-Bibliothek (Glas auf Android über halbtransparente Fl
 
 NOVA Companion kommt als Plugin aus der Plugin-Liste (Plugins → Available). Plugins sind abgeschottete Webseiten ohne nativen Code, deshalb bleibt der Kern (Server, Verschlüsselung, Freigaben) in NOVA und läuft nur, solange ein von NOVA signiertes Plugin mit der Berechtigung `companion` installiert, eingeschaltet und erlaubt ist (`plugins::companion_unlocked`).
 
-- Plugin-Quelle: `plugins/companion/` (Seite „Phone“: App per QR-Code, Verbindung, Koppeln, Geräte, Allowlist, Protokoll). Gepackt nach `releases/plugins/`, gelistet in `releases/plugins/catalog.json`.
+- Plugin-Quelle: `plugins/companion/` (Seite „Handy“: App per QR-Code, Verbindung, Koppeln, Geräte, Allowlist, Protokoll). Gepackt nach `releases/plugins/`, gelistet in `releases/plugins/catalog.json`.
 - Die Plugin-Seite spricht über `plugin_call` mit `companion.*`-Methoden; die früheren Tauri-Befehle und Einstellungen → Phone sind weg.
 - SECURITY: „Handy koppeln?“ beantwortet NOVAs eigenes Fenster (`PairDialog.tsx`, Befehl `companion_pair_decide`), nie das Plugin.
 - Die Android-App liegt als `releases/NOVA-Companion.apk` (nur arm64, rund 40 MB) neben den PC-Installern; die Plugin-Seite zeigt dafür einen QR-Code.
@@ -324,7 +324,7 @@ NOVA Companion kommt als Plugin aus der Plugin-Liste (Plugins → Available). Pl
 - **Android-Modul `mobile/modules/nova-bridge`** (Kotlin): NotificationListenerService (Zugriff erteilt der Nutzer in Android), Anruferkennung über die Anruf-Benachrichtigung (`CATEGORY_CALL`), Annehmen/Ablehnen über deren CallStyle-Aktionen oder `TelecomManager` mit `ANSWER_PHONE_CALLS`, APK-Installation über Androids Installer.
 - **Ohne WLAN**: Ursache bei Kabel-PCs war die Windows-Firewall im Profil „Öffentlich“. `companion/network.rs` prüft das (INetFwPolicy2, nur lesend) und legt auf Klick per UAC eine Regel an: nur NOVA, nur TCP auf dem Companion-Port, nur `localsubnet`. USB-Tethering funktioniert als Weg ganz ohne WLAN; die App nimmt zusätzlich von Hand eingetragene PC-Adressen (nur private IPv4).
 - **App-Updates**: `releases/companion.json` (von `scripts/companion-release.mjs`), Prüfung in `packages/companion-protocol/src/app.ts` (gleiches Repository, HTTPS, SHA-256), Installation über Android.
-- Entscheidung 1 (nur LAN) bleibt; der Relay ist weiterhin offen.
+- Entscheidung 1 (nur LAN) bleibt; das Relay ist weiterhin offen.
 
 ## 11. App 1.2 (2026-11-11): Audit, Design-System, Berechtigungen, Signatur, Play Protect
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-widget-data"
+description = "Enables the dock_widget_data command without any pre-configured scope."
+commands.allow = ["dock_widget_data"]
+
+[[permission]]
+identifier = "deny-dock-widget-data"
+description = "Denies the dock_widget_data command without any pre-configured scope."
+commands.deny = ["dock_widget_data"]

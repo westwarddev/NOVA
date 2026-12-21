@@ -51,6 +51,25 @@ describe("screenshots of several displays", () => {
   });
 });
 
+describe("the PC's design (2.0)", () => {
+  const design = { type: "design.config", id: "d", ts: 1, accent: "#8fb6ff", material: "glass", corners: 112, motion: "springy", backdrop: ["#3d5661", "#0d0f12"], glassTint: "#46525a", glassOpacity: 54 };
+  const wrong = (change: object) => parsePcMessage({ ...design, ...change }).ok;
+
+  it("takes only plain colours and numbers in range", () => {
+    expect(parsePcMessage(design)).toEqual({ ok: true, value: design });
+    for (const accent of ["red", "#FFF", "#8FB6FF", "url(x)", "#8fb6ff;", 7]) expect(wrong({ accent })).toBe(false);
+    for (const backdrop of [["#000000"], ["#000000", "x"], Array(5).fill("#000000"), "#000000"]) expect(wrong({ backdrop })).toBe(false);
+    for (const corners of [59, 151, 100.5, "100"]) expect(wrong({ corners })).toBe(false);
+    for (const glassOpacity of [-1, 101, null]) expect(wrong({ glassOpacity })).toBe(false);
+    expect(wrong({ glassTint: "blue" })).toBe(false);
+  });
+
+  it("carries nothing it doesn't know on to the app", () => {
+    const parsed = parsePcMessage({ ...design, backdropImage: "C:\\Users\\me\\holiday.png" });
+    expect(parsed).toEqual({ ok: true, value: design });
+  });
+});
+
 describe("pairing", () => {
   const key = "A".repeat(43);
 

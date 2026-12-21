@@ -2,26 +2,29 @@
 // opened form. Text from the phone only ever goes in as text, never as markup.
 // Nothing here talks to Rust: what a control does comes in through IslandActions.
 
-import { ArrowDown, ArrowUp, Bell, Cpu, Gauge, MemoryStick, Mic, Pause, Phone, PhoneOff, Play, ScrollText, SkipBack, SkipForward, Sparkles, Thermometer } from "lucide-react";
+import { ArrowDown, ArrowUp, Bell, Cpu, Gauge, MemoryStick, Pause, Phone, PhoneOff, Play, ScrollText, SkipBack, SkipForward, Thermometer } from "lucide-react";
 import { createContext, type CSSProperties, type MouseEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { MediaIcon, NovaGlyph } from "@/components/icons";
 import { centeredScrollTop, currentLine, type LyricLine, type MediaState, sourceAppName } from "@/features/media/api";
-import { Sparkle } from "@/features/nova-assistant/components/Sparkle";
 import type { AssistantState } from "@/features/nova-assistant/types";
+import { decimalDe } from "@/lib/format";
 import { iconSrc, knownApp } from "./app-icons";
 import type { IslandActions, IslandData } from "./data";
 import type { Media, SystemLoad } from "./hooks";
 import { useNow } from "./hooks";
+import { compactText } from "./nova";
 import { aiBusy, clock, type ContentKind, effectiveSlot, rate, readableNumber } from "./priority";
 import type { IslandPrefs, PhoneCall, PhoneNotice, SlotItem } from "./types";
 
 const ActionsContext = createContext<IslandActions | null>(null);
 export const IslandActionsProvider = ActionsContext.Provider;
 
-function useActions(): IslandActions {
+export function useIslandActions(): IslandActions {
   const actions = useContext(ActionsContext);
   if (!actions) throw new Error("Nova Island: its modules need an IslandActionsProvider");
   return actions;
 }
+const useActions = useIslandActions;
 
 /** Keeps a click on a control from opening or closing the island. */
 function stop(handler: () => void) {
@@ -59,7 +62,7 @@ function Artwork({ url, size }: { url: string | null; size: number }) {
     <img className="island-art" src={url} alt="" style={{ width: size, height: size }} draggable={false} />
   ) : (
     <span className="island-art island-art--empty" style={{ width: size, height: size }} aria-hidden>
-      <Sparkle />
+      <MediaIcon />
     </span>
   );
 }
@@ -124,9 +127,23 @@ function LiveBadge({ size = 22 }: { size?: number }) {
   );
 }
 
-/** NOVA's orb: still while idle, it only moves while NOVA works. */
-export function Orb({ state, level = 0, size = 22 }: { state: AssistantState; level?: number; size?: number }) {
-  return <span className="island-orb" data-state={state} style={{ "--orb": `${size}px`, "--voice": level } as CSSProperties} aria-hidden />;
+/**
+ * NOVA's orb: still while idle, alive only while NOVA works. Its voice (`--voice`) comes
+ * from the pill, where the island's window writes the level without a render; `level`
+ * sets one of its own (Island Studio). "confirm" waits for an OK, "completed" is the tick.
+ */
+/** NOVA's orb: three veils of colored light that circle in a dark glass ball (orb.css). */
+export function Orb({ state, level, size = 22 }: { state: AssistantState | "confirm"; level?: number; size?: number }) {
+  return (
+    <span className="island-orb" data-state={state} style={{ "--orb": `${size}px`, ...(level === undefined ? {} : { "--voice": level }) } as CSSProperties} aria-hidden>
+      <span className="orb-ball">
+        <i className="orb-veil" data-veil="1" />
+        <i className="orb-veil" data-veil="2" />
+        <i className="orb-veil" data-veil="3" />
+        <i className="orb-core" />
+      </span>
+    </span>
+  );
 }
 
 function position(state: MediaState, now: number): number | null {
@@ -180,7 +197,7 @@ function SlotRemaining(props: SlotProps) {
 function SlotProgress(props: SlotProps) {
   const now = useSlotClock(props);
   const { kind, data } = props;
-  const busy = kind === "ai" && aiBusy(data.ai.state);
+  const busy = kind === "ai" && aiBusy(data.nova.state);
   const value = kind === "ai" ? (busy ? 0.28 : 1) : progressOf(props, now);
   if (value === null) return null;
   const radius = 8;
@@ -195,7 +212,7 @@ function SlotProgress(props: SlotProps) {
 
 function SlotClock() {
   const now = useNow(true, 15_000);
-  return <span className="island-slot-text">{new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>;
+  return <span className="island-slot-text">{new Date(now).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span>;
 }
 
 function slotContent(item: SlotItem, props: SlotProps): ReactNode {
@@ -214,7 +231,7 @@ function slotContent(item: SlotItem, props: SlotProps): ReactNode {
         const source = data.media.state?.sourceAppId ?? "";
         return <AppLogo icon={data.media.appIcon} id={source} name={sourceAppName(source)} size={24} />;
       }
-      return <Badge size={24}>{kind === "system" ? <Cpu size={13} /> : <Sparkles size={13} />}</Badge>;
+      return <Badge size={24}>{kind === "system" ? <Cpu size={13} /> : <NovaGlyph size={13} />}</Badge>;
     case "clock":
       return <SlotClock />;
     case "remaining":
@@ -222,7 +239,7 @@ function slotContent(item: SlotItem, props: SlotProps): ReactNode {
     case "progress":
       return <SlotProgress {...props} />;
     case "aiStatus":
-      return <Orb state={data.ai.state} level={data.ai.level} />;
+      return <Orb state={data.nova.confirm ? "confirm" : data.nova.state} />;
     case "none":
       return null;
   }
@@ -250,19 +267,6 @@ function gpuUsage(load: SystemLoad): number | null {
   const usages = (load.snapshot?.gpus ?? []).map((g) => g.usage).filter((u): u is number => u !== null);
   return usages.length ? Math.max(...usages) : null;
 }
-
-const AI_TEXT: Partial<Record<AssistantState, string>> = {
-  activating: "NOVA wacht auf …",
-  listening: "Hört zu …",
-  processing: "Versteht …",
-  thinking: "Denkt nach …",
-  searching: "Sucht …",
-  analyzingScreen: "Schaut auf deinen Bildschirm …",
-  executing: "Arbeitet daran …",
-  speaking: "Spricht …",
-  completed: "Fertig",
-  error: "Etwas ist schiefgelaufen",
-};
 
 /** The one line the closed pill says for what leads. */
 function CompactLine({ kind, data }: { kind: ContentKind; data: IslandData }) {
@@ -293,17 +297,11 @@ function CompactLine({ kind, data }: { kind: ContentKind; data: IslandData }) {
         </span>
       );
     case "ai": {
-      const quiet = !aiBusy(data.ai.state);
+      const { label, detail } = compactText(data.nova);
       return (
-        <span className="island-line">
-          {quiet && data.aiReplyShown && data.aiNote.reply ? (
-            <span>{data.aiNote.reply}</span>
-          ) : (
-            <>
-              <b>{AI_TEXT[data.ai.state] ?? "NOVA AI"}</b>
-              {data.aiNote.task && <span className="island-muted"> · {data.aiNote.task}</span>}
-            </>
-          )}
+        <span className="island-line" data-nova-line>
+          <b>{label}</b>
+          {detail && <span className="island-muted"> · {detail}</span>}
         </span>
       );
     }
@@ -546,7 +544,7 @@ export function SystemOpen({ load }: { load: SystemLoad }) {
   return (
     <div className="island-open island-meters">
       <Meter icon={<Cpu size={13} />} label="CPU" value={snap.cpuUsage} detail={percent(snap.cpuUsage)} />
-      <Meter icon={<MemoryStick size={13} />} label="RAM" value={ram} detail={`${(snap.memoryUsed / 1024 ** 3).toFixed(1)} GB`} />
+      <Meter icon={<MemoryStick size={13} />} label="RAM" value={ram} detail={`${decimalDe(snap.memoryUsed / 1024 ** 3)} GB`} />
       {gpu !== null && <Meter icon={<Gauge size={13} />} label="GPU" value={gpu} detail={percent(gpu)} />}
       <div className="island-meter-foot">
         {load.hottest && (
@@ -569,34 +567,6 @@ export function SystemOpen({ load }: { load: SystemLoad }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// NOVA AI, opened
-// ---------------------------------------------------------------------------
-
-export function AiOpen({ state, level, task, reply }: { state: AssistantState; level: number; task: string | null; reply: string }) {
-  const actions = useActions();
-  return (
-    <div className="island-open">
-      <div className="island-row island-row--top">
-        <Orb state={state} level={level} size={34} />
-        <div className="island-stack">
-          <b className="island-title">{AI_TEXT[state] ?? "NOVA AI"}</b>
-          {task && <span className="island-muted island-ellipsis">{task}</span>}
-          {reply && <span className="island-body island-clamp">{reply}</span>}
-        </div>
-      </div>
-      <div className="island-controls island-controls--start">
-        <button type="button" className="island-pill-button" data-tone="accent" onClick={stop(actions.talk)}>
-          <Mic size={14} /> Sprechen
-        </button>
-        <button type="button" className="island-pill-button" onClick={stop(actions.openAssistant)}>
-          <Sparkles size={14} /> NOVA AI öffnen
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** The smallest hint of each module, beside the leading one. */
 export function Indicator({ kind, data }: { kind: ContentKind; data: IslandData }) {
   switch (kind) {
@@ -605,7 +575,7 @@ export function Indicator({ kind, data }: { kind: ContentKind; data: IslandData 
     case "notification":
       return data.notice ? <AppIcon notice={data.notice} size={20} /> : null;
     case "ai":
-      return <Orb state={data.ai.state} size={18} />;
+      return <Orb state={data.nova.confirm ? "confirm" : data.nova.state} size={18} />;
     case "system":
       return <span className="island-indicator-text">{percent(data.load.snapshot?.cpuUsage)}</span>;
     case "call":

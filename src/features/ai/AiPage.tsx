@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Bot, Check, Copy, KeyRound, Lock, MessageSquare, Pencil, Plus, Sparkles, Square, Trash } from "lucide-react";
+import { ArrowUp, Check, Copy, Lock, MessageSquare, Pencil, Plus, Square, Trash } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { IconTile, KeyIcon, NovaGlyph, TalkIcon } from "@/components/icons";
 import { Page } from "@/components/layout/PageHeader";
 import { Button, IconButton } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -54,7 +55,7 @@ export default function AiPage() {
 
   const send = async (text: string) => {
     if (!model) {
-      setFailure(`Choose a ${providerInfo(provider).name} model first.`);
+      setFailure(`Wähl zuerst ein Modell von ${providerInfo(provider).name}.`);
       return;
     }
     const requestId = crypto.randomUUID();
@@ -102,16 +103,14 @@ export default function AiPage() {
           <ChatHeader hasKey={hasKey} />
           {!anyKey && keys ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-8 text-center">
-              <span className="accent-gradient flex size-14 items-center justify-center rounded-[18px] text-on-accent">
-                <KeyRound size={24} aria-hidden />
-              </span>
-              <p className="text-[16px] font-semibold text-fg">Connect an AI provider</p>
+              <IconTile icon={KeyIcon} size={56} />
+              <p className="text-[16px] font-semibold text-fg">Verbinde einen KI-Anbieter</p>
               <p className="max-w-md text-[13px] text-fg-muted">
-                Add an API key for Anthropic, OpenAI or Google Gemini. Keys are stored in Windows Credential Manager and never leave this PC except to
-                authenticate with the provider you chose.
+                Hinterleg einen API-Schlüssel für Anthropic, OpenAI oder Google Gemini. Er liegt im Windows-Tresor und geht nur an den Anbieter, den du
+                gewählt hast.
               </p>
               <Button variant="primary" size="sm" onClick={() => navigate("settings")}>
-                Open AI provider settings
+                KI-Anbieter einrichten
               </Button>
             </div>
           ) : (
@@ -148,9 +147,9 @@ function ChatHeader({ hasKey }: { hasKey: boolean }) {
   if (locked) {
     return (
       <header className="flex items-center gap-2 border-b border-line px-5 py-3">
-        <Sparkles size={16} className="text-accent-text" aria-hidden />
+        <NovaGlyph size={17} className="text-accent-text" aria-hidden />
         <h1 className="mr-auto text-[15px] font-semibold text-fg">NOVA AI</h1>
-        <span className="flex h-8 items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.06] px-3 text-[12.5px] text-fg" title="Other models need the developer key (Settings → Über NOVA).">
+        <span className="flex h-8 items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.06] px-3 text-[12.5px] text-fg" title="Andere Modelle brauchen den Entwicklerschlüssel (Einstellungen → Über NOVA).">
           <Lock size={12} className="text-fg-subtle" aria-hidden /> Claude Haiku
         </span>
       </header>
@@ -158,10 +157,10 @@ function ChatHeader({ hasKey }: { hasKey: boolean }) {
   }
   return (
     <header className="flex items-center gap-2 border-b border-line px-5 py-3">
-      <Sparkles size={16} className="text-accent-text" aria-hidden />
+      <NovaGlyph size={17} className="text-accent-text" aria-hidden />
       <h1 className="mr-auto text-[15px] font-semibold text-fg">NOVA AI</h1>
       <label className="sr-only" htmlFor="ai-provider">
-        Provider
+        Anbieter
       </label>
       <select id="ai-provider" value={prefs.provider} onChange={(e) => prefs.setProvider(e.target.value as ProviderId)} className={select}>
         {PROVIDERS.map((p) => (
@@ -171,7 +170,7 @@ function ChatHeader({ hasKey }: { hasKey: boolean }) {
         ))}
       </select>
       <label className="sr-only" htmlFor="ai-model">
-        Model
+        Modell
       </label>
       <select
         id="ai-model"
@@ -179,9 +178,9 @@ function ChatHeader({ hasKey }: { hasKey: boolean }) {
         onChange={(e) => prefs.setModel(prefs.provider, e.target.value)}
         disabled={options.length === 0}
         className={cn(select, "max-w-56")}
-        title={error ? `Couldn't load models: ${error instanceof Error ? error.message : String(error)}` : undefined}
+        title={error ? `Die Modelle ließen sich nicht laden: ${error instanceof Error ? error.message : String(error)}` : undefined}
       >
-        {options.length === 0 && <option value="">{isFetching ? "Loading models…" : hasKey ? "No models found" : "Add a key first"}</option>}
+        {options.length === 0 && <option value="">{isFetching ? "Modelle laden …" : hasKey ? "Keine Modelle gefunden" : "Erst Schlüssel hinterlegen"}</option>}
         {options.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name}
@@ -212,14 +211,14 @@ function ConversationList({
   const refresh = () => void client.invalidateQueries({ queryKey: aiKeys.conversations });
 
   return (
-    <aside aria-label="Conversations" className="glass flex min-h-0 flex-col rounded-[24px] p-3">
+    <aside aria-label="Gespräche" className="glass flex min-h-0 flex-col rounded-[24px] p-3">
       <Button variant="primary" size="md" icon={<Plus size={15} />} onClick={onNew} className="mb-3 w-full rounded-full">
-        New chat
+        Neues Gespräch
       </Button>
       {error ? (
-        <StatusMessage error={error} subject="conversations" compact />
+        <StatusMessage error={error} subject="deine Gespräche" compact />
       ) : conversations.length === 0 ? (
-        <p className="px-2 py-6 text-center text-[12.5px] text-fg-muted">Your conversations are saved here, on this PC.</p>
+        <p className="px-2 py-6 text-center text-[12.5px] text-fg-muted">Deine Gespräche bleiben hier auf diesem PC.</p>
       ) : (
         <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
           {conversations.map((c) => (
@@ -230,7 +229,7 @@ function ConversationList({
                     e.preventDefault();
                     void callNative("ai_conversation_rename", { id: c.id, title: renaming.title })
                       .then(refresh)
-                      .catch((err) => notifyError("Couldn't rename", err));
+                      .catch((err) => notifyError("Das Umbenennen hat nicht geklappt", err));
                     setRenaming(null);
                   }}
                 >
@@ -240,7 +239,7 @@ function ConversationList({
                     onChange={(e) => setRenaming({ id: c.id, title: e.target.value })}
                     onBlur={() => setRenaming(null)}
                     maxLength={80}
-                    aria-label="Conversation title"
+                    aria-label="Titel des Gesprächs"
                     className="h-9 w-full rounded-control border border-line-strong bg-black/30 px-3 text-[13px] text-fg outline-none select-text"
                   />
                 </form>
@@ -256,19 +255,19 @@ function ConversationList({
                 >
                   <MessageSquare size={13} className="shrink-0 text-fg-subtle" aria-hidden />
                   <span className="min-w-0">
-                    <span className="block truncate text-[13px] text-fg">{c.title || "Untitled chat"}</span>
+                    <span className="block truncate text-[13px] text-fg">{c.title || "Ohne Titel"}</span>
                     <span className="block truncate text-[11px] text-fg-subtle">
-                      {providerInfo(c.provider)?.name ?? c.provider} · {new Date(c.updatedAt).toLocaleDateString()}
+                      {providerInfo(c.provider)?.name ?? c.provider} · {new Date(c.updatedAt).toLocaleDateString("de-DE")}
                     </span>
                   </span>
                 </button>
               )}
               {renaming?.id !== c.id && (
                 <span className="absolute top-2 right-1.5 flex opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                  <IconButton size="sm" label={`Rename ${c.title}`} onClick={() => setRenaming({ id: c.id, title: c.title })}>
+                  <IconButton size="sm" label={`${c.title} umbenennen`} onClick={() => setRenaming({ id: c.id, title: c.title })}>
                     <Pencil size={12} />
                   </IconButton>
-                  <IconButton size="sm" label={`Delete ${c.title}`} onClick={() => setDeleting(c)} className="hover:text-danger">
+                  <IconButton size="sm" label={`${c.title} löschen`} onClick={() => setDeleting(c)} className="hover:text-danger">
                     <Trash size={12} />
                   </IconButton>
                 </span>
@@ -279,9 +278,9 @@ function ConversationList({
       )}
       <ConfirmDialog
         open={deleting !== null}
-        title="Delete this conversation?"
-        description={`“${deleting?.title ?? ""}” and all of its messages will be removed from this PC.`}
-        confirmLabel="Delete"
+        title="Dieses Gespräch löschen?"
+        description={`„${deleting?.title ?? ""}“ und alle Nachrichten darin werden von diesem PC gelöscht.`}
+        confirmLabel="Löschen"
         danger
         onConfirm={() => {
           if (!deleting) return;
@@ -290,7 +289,7 @@ function ConversationList({
               if (deleting.id === activeId) onNew();
               refresh();
             })
-            .catch((err) => notifyError("Couldn't delete", err));
+            .catch((err) => notifyError("Das Löschen hat nicht geklappt", err));
         }}
         onClose={() => setDeleting(null)}
       />
@@ -312,10 +311,10 @@ function MessageList({ messages, streaming, failure }: { messages: ChatMessage[]
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
         <span className="flex size-12 items-center justify-center rounded-[16px] border border-line bg-white/[0.04] text-accent-text">
-          <Bot size={22} aria-hidden />
+          <TalkIcon size={24} aria-hidden />
         </span>
-        <p className="text-[15px] font-medium text-fg">How can I help?</p>
-        <p className="max-w-sm text-[13px] text-fg-muted">Only what you type here is sent to the provider. NOVA never attaches files or system data.</p>
+        <p className="text-[15px] font-medium text-fg">Was kann ich für dich tun?</p>
+        <p className="max-w-sm text-[13px] text-fg-muted">An den Anbieter geht nur, was du hier schreibst. NOVA hängt nie Dateien oder Daten vom PC an.</p>
         {failure && <p className="mt-2 max-w-md text-[13px] text-danger">{failure}</p>}
       </div>
     );
@@ -362,14 +361,12 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
   }
   return (
     <div className="group flex gap-3">
-      <span className="accent-gradient mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-on-accent">
-        <Sparkles size={14} aria-hidden />
-      </span>
+      <IconTile icon={NovaGlyph} size={28} className="mt-0.5" />
       <div className="min-w-0 flex-1">
         <div className="text-[14px] text-fg-muted select-text">
           {message.content ? <Markdown source={message.content} /> : <span className="inline-block h-4 w-2 animate-[nova-pulse_1s_ease-in-out_infinite] bg-fg-muted" />}
         </div>
-        {message.error && <p className="mt-2 text-[12px] text-warning">Stopped early: {message.error}</p>}
+        {message.error && <p className="mt-2 text-[12px] text-warning">Vorzeitig beendet: {message.error}</p>}
         {!streaming && message.content && (
           <button
             type="button"
@@ -382,7 +379,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
             className="mt-1.5 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/[0.06] hover:text-fg focus-visible:opacity-100"
           >
             {copied ? <Check size={12} /> : <Copy size={12} />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? "Kopiert" : "Kopieren"}
           </button>
         )}
       </div>
@@ -418,7 +415,7 @@ function Composer({ disabled, busy, onSend, onStop }: { disabled: boolean; busy:
     <div className="border-t border-line p-4">
       <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-[22px] border border-line bg-black/25 py-2 pr-2 pl-4 focus-within:border-line-strong">
         <label className="sr-only" htmlFor="ai-composer">
-          Message
+          Nachricht
         </label>
         <textarea
           id="ai-composer"
@@ -428,11 +425,11 @@ function Composer({ disabled, busy, onSend, onStop }: { disabled: boolean; busy:
           disabled={disabled}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={disabled ? "Add an API key for this provider in Settings" : "Message NOVA AI — Enter to send, Shift+Enter for a new line"}
+          placeholder={disabled ? "Hinterleg in den Einstellungen einen Schlüssel für diesen Anbieter" : "Schreib NOVA AI. Enter sendet, Umschalt+Enter macht eine neue Zeile"}
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-fg outline-none select-text placeholder:text-fg-subtle disabled:opacity-50"
         />
         {busy ? (
-          <button type="button" onClick={onStop} aria-label="Stop generating" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fg text-canvas">
+          <button type="button" onClick={onStop} aria-label="Antwort anhalten" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fg text-canvas">
             <Square size={13} fill="currentColor" />
           </button>
         ) : (
@@ -440,7 +437,7 @@ function Composer({ disabled, busy, onSend, onStop }: { disabled: boolean; busy:
             type="button"
             onClick={submit}
             disabled={!text.trim() || disabled}
-            aria-label="Send message"
+            aria-label="Nachricht senden"
             className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity disabled:opacity-30"
           >
             <ArrowUp size={17} strokeWidth={2.4} />

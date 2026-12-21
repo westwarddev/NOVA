@@ -124,7 +124,7 @@
   filter: drop-shadow(0 0.5px 1px rgb(0 0 0 / 0.35));
 }
 
-/* Pearl: matte and soft; the sparkle carries the color. */
+/* Pearl: matte and soft; NOVA's mark carries the color. */
 .nova-dot[data-style="pearl"] .nova-dot__body {
   background: radial-gradient(circle at 34% 26%, #ffffff 0%, #f2f3f7 34%, #dcdee6 72%, #c6c9d4 100%);
   color: color-mix(in srgb, var(--dot-color) 82%, black);
@@ -134,7 +134,7 @@
     0 3px 10px -3px rgb(0 0 0 / 0.45);
 }
 
-/* Halo: a fine glowing ring around a small point of light; no sparkle. */
+/* Halo: a fine glowing ring around a small point of light; no mark. */
 .nova-dot[data-style="halo"] .nova-dot__body {
   border: max(1.5px, calc(var(--dot) * 0.055)) solid color-mix(in srgb, var(--dot-color) 82%, white);
   background: radial-gradient(circle, color-mix(in srgb, var(--dot-color) 16%, transparent), rgb(10 12 22 / 0.2) 70%);
@@ -156,7 +156,7 @@
   display: none;
 }
 
-/* Graphite: dark and quiet, with a fine edge and a colored sparkle. */
+/* Graphite: dark and quiet, with a fine edge and a colored mark. */
 .nova-dot[data-style="mono"] .nova-dot__body {
   background: linear-gradient(160deg, #3b3e4a 0%, #1b1d25 55%, #111218 100%);
   color: color-mix(in srgb, var(--dot-color) 70%, white);
@@ -182,7 +182,7 @@
     0 3px 12px -3px color-mix(in srgb, var(--dot-color) 70%, transparent);
 }
 
-/* Light colors get a dark sparkle. */
+/* Light colors get a dark mark. */
 .nova-dot[data-light="true"]:not([data-style="ring"], [data-style="pearl"], [data-style="mono"], [data-style="liquid"]) .nova-dot__body {
   color: #262a38;
 }

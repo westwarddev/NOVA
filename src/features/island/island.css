@@ -7,6 +7,9 @@
  * Performance: nothing animates while the island rests. Transitions run on size
  * changes; the orb moves only while NOVA works and the bars only while music plays. */
 
+@import "./orb.css";
+
+
 /* The window's 10 px of shadow room (island.rs PAD) around the pill. */
 .island-stage {
   --island-scale: 1;
@@ -207,13 +210,13 @@
   place-items: center;
   color: var(--subtle);
 }
-.island-sparkle {
+.island-mark {
   width: 15px;
   height: 15px;
   color: var(--nova-accent-text);
   opacity: 0.85;
 }
-.island[data-tone="light"] .island-sparkle { color: var(--nova-accent); }
+.island[data-tone="light"] .island-mark { color: var(--nova-accent); }
 
 .island-secondary {
   display: grid;
@@ -418,44 +421,103 @@
 .island-indicator-text { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
 
 /* ---------------------------------------------------------------------------
- * NOVA AI: the orb and the integrated dot
+ * NOVA (2.0): the orb, the light of waking up, and NOVA's views in the island
+ * Nothing here moves while NOVA rests: every loop below belongs to a state in which
+ * NOVA is at work, and the voice reaches the orb as `--voice` (written on the pill).
  * ------------------------------------------------------------------------- */
 
-.island-orb {
-  --orb: 22px;
+/* The pill's own wrapper: the light of waking up spreads around it, outside the pill. */
+.island-anchor {
   position: relative;
-  display: block;
   flex-shrink: 0;
-  width: var(--orb);
-  height: var(--orb);
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 34% 30%, rgb(255 255 255 / 0.85), transparent 28%),
-    radial-gradient(circle at 50% 55%, color-mix(in srgb, var(--nova-accent) 70%, #22d3ee), var(--nova-accent) 62%, color-mix(in srgb, var(--nova-accent) 55%, #000));
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 0 12px -2px var(--nova-accent);
-  transform: scale(calc(1 + var(--voice, 0) * 0.18));
-  transition: transform 120ms linear;
+  display: flex;
 }
-.island-orb::after {
-  content: "";
+
+/* Switched off, the island is only there for NOVA: it comes down from above and goes up again. */
+.island-anchor { transition: opacity 260ms ease, translate 420ms var(--island-spring); }
+.island-anchor[data-away] { opacity: 0; translate: 0 -18px; transition: opacity 220ms ease, translate 300ms cubic-bezier(0.5, 0, 0.75, 0); }
+.island-stage[data-edge] .island-anchor[data-away] { translate: 0 calc(-100% - 18px); }
+
+.island-wake,
+.island-wake::after {
   position: absolute;
-  inset: -3px;
-  border-radius: 50%;
-  border: 2px solid transparent;
+  inset: 0;
+  border-radius: var(--island-radius-open);
+  pointer-events: none;
+  transform-origin: 50% 0;
 }
-.island-orb[data-state="thinking"]::after,
-.island-orb[data-state="processing"]::after,
-.island-orb[data-state="searching"]::after,
-.island-orb[data-state="analyzingScreen"]::after,
-.island-orb[data-state="executing"]::after,
-.island-orb[data-state="activating"]::after {
-  border-top-color: var(--nova-accent-text);
-  border-right-color: color-mix(in srgb, var(--nova-accent-text) 40%, transparent);
-  animation: island-spin 0.9s linear infinite;
+.island-wake {
+  box-shadow:
+    0 0 0 1.5px var(--nova-accent-text),
+    0 0 36px 6px color-mix(in srgb, var(--nova-accent-text) 55%, transparent),
+    inset 0 0 24px color-mix(in srgb, var(--nova-accent-text) 30%, transparent);
+  animation: island-wake 950ms cubic-bezier(0.16, 0.8, 0.24, 1) both;
 }
-.island-orb[data-state="listening"]::after { border-color: #22d3ee; opacity: calc(0.4 + var(--voice, 0)); }
-.island-orb[data-state="error"] { filter: grayscale(0.6) sepia(0.6) hue-rotate(-30deg); }
-@keyframes island-spin { to { transform: rotate(1turn); } }
+.island-wake::after {
+  content: "";
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, #5eead4 75%, transparent),
+    0 0 20px 2px color-mix(in srgb, #5eead4 40%, transparent);
+  animation: island-wake-soft 1150ms 120ms cubic-bezier(0.16, 0.8, 0.24, 1) both;
+}
+/* Close around the pill, a little wider than tall: a glow that lets go, not a frame that grows. */
+@keyframes island-wake {
+  0% { opacity: 0; transform: scale(0.985); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.06, 1.24); }
+}
+@keyframes island-wake-soft {
+  0% { opacity: 0; transform: scale(1); }
+  22% { opacity: 0.8; }
+  100% { opacity: 0; transform: scale(1.03, 1.12); }
+}
+
+/* A sweep of light through the pill as NOVA wakes. */
+.island-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 28%, rgb(255 255 255 / 0.14) 44%, color-mix(in srgb, var(--nova-accent-text) 26%, transparent) 52%, transparent 70%);
+  transform: translateX(-110%);
+  mix-blend-mode: screen;
+  animation: island-sheen 1100ms 60ms var(--island-ease) both;
+}
+@keyframes island-sheen {
+  to { transform: translateX(110%); }
+}
+
+/* While NOVA has the island: a fine accent rim and a soft glow below. */
+.island[data-nova] {
+  box-shadow:
+    var(--shadow),
+    inset 0 0 0 1px color-mix(in srgb, var(--nova-accent-text) 22%, var(--rim)),
+    0 20px 48px -24px color-mix(in srgb, var(--nova-accent) 75%, transparent);
+}
+/* A step waits for the user's OK: the island asks quietly, again and again, without blinking. */
+.island[data-attention] {
+  animation: island-attention 2.8s ease-in-out infinite;
+}
+/* On the edge the ring comes out of the bezel: sides and bottom only, no line along the top. */
+.island-stage[data-edge] .island[data-attention] {
+  animation-name: island-attention-edge;
+}
+@keyframes island-attention-edge {
+  0%, 100% {
+    box-shadow: var(--shadow), inset 1px -1px 0 color-mix(in srgb, #ffb547 30%, transparent), inset -1px 0 0 color-mix(in srgb, #ffb547 30%, transparent), 0 20px 48px -24px color-mix(in srgb, #ffb547 45%, transparent);
+  }
+  50% {
+    box-shadow: var(--shadow), inset 1px -1px 0 color-mix(in srgb, #ffb547 70%, transparent), inset -1px 0 0 color-mix(in srgb, #ffb547 70%, transparent), 0 14px 34px -10px color-mix(in srgb, #ffb547 55%, transparent);
+  }
+}
+@keyframes island-attention {
+  0%, 100% {
+    box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, #ffb547 30%, var(--rim)), 0 20px 48px -24px color-mix(in srgb, #ffb547 45%, transparent);
+  }
+  50% {
+    box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, #ffb547 70%, var(--rim)), 0 0 34px -6px color-mix(in srgb, #ffb547 55%, transparent);
+  }
+}
 
 .island-dot {
   display: grid;
@@ -474,17 +536,892 @@
 .island-dot:hover { transform: scale(1.12); }
 .island-dot:active { transform: scale(0.92); }
 
+/* -- NOVA's views ------------------------------------------------------------- */
+
+.island-layer[data-nova] { padding: 16px 18px 16px 20px; }
+
+.nova {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+/* Room on the left for the halo the orb grows when it listens. */
+.nova--side { align-items: center; gap: 18px; padding-left: 8px; }
+.nova-stack { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; flex: 1; }
+
+.nova-label {
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nova-heard {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 450;
+  line-height: 1.34;
+  letter-spacing: -0.005em;
+  color: var(--fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.nova-placeholder { color: var(--subtle); font-weight: 400; }
+.nova-asked {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nova--side .nova-asked + .nova-label { font-size: 14.5px; font-weight: 560; }
+.nova-title { font-size: 15.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nova-detail { font-size: 12.5px; color: var(--muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Measured by nova.ts (PROBLEM_STYLE), so the sentence always fits. */
+.nova-problem { margin: 0; font-size: 13.5px; font-weight: 450; line-height: 19px; color: var(--fg); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; text-wrap: balance; }
+/* The microphone opens in a moment; only if that takes longer, a word about it. */
+.nova-late { animation: island-fade 320ms ease 900ms both; }
+.nova-ready { animation: island-fade 260ms ease both; }
+
+/* A word comes out of a soft blur as it arrives. */
+.nova-word { animation: nova-word-in 460ms var(--island-ease) backwards; }
+@keyframes nova-word-in {
+  from { opacity: 0; filter: blur(6px); }
+}
+
+/* "Denkt nach …": light runs over the words. */
+.nova-shimmer {
+  background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 38%, var(--fg) 50%, var(--muted) 62%, var(--muted) 100%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nova-shimmer 2s linear infinite, island-fade 320ms ease both;
+}
+@keyframes nova-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -160% 0; }
+}
+
+/* Small round tools beside a view: type instead, stop, close. */
+.nova-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.nova-tool {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--control);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--island-ease);
+}
+.nova-tool:hover { color: var(--fg); background: var(--control-hover); }
+.nova-tool:active { transform: scale(0.9); }
+.nova-tool[data-tone="accent"] { color: var(--nova-accent-text); background: color-mix(in srgb, var(--nova-accent) 18%, transparent); }
+.nova-tool[data-tone="accent"]:hover { background: color-mix(in srgb, var(--nova-accent) 30%, transparent); }
+.nova-tool:focus-visible,
+.nova-button:focus-visible,
+.nova-chip:focus-visible,
+.nova-file:focus-visible,
+.nova-send:focus-visible { outline: 2px solid var(--nova-accent-text); outline-offset: 2px; }
+
+/* Reply: a head line, the text, what came of it, and how much is still to be said. */
+/* Positioned: the line of how much is said hangs below the text, in the pill's bottom padding. */
+.nova--reply { position: relative; flex-direction: column; gap: 8px; }
+.nova-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 26px; }
+.nova-name { font-size: 10.5px; font-weight: 700; letter-spacing: 0.22em; color: var(--muted); }
+.nova-task { min-width: 0; font-size: 12px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The microphone stayed open after a reply. */
+.nova-address { min-width: 0; flex: 1; font-size: 12px; color: var(--nova-accent-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nova--reply[data-address] :is(.nova-task, .nova-ear, .nova-left) { display: none; }
+.nova-ear { font-size: 12px; font-weight: 550; color: var(--nova-accent-text); white-space: nowrap; animation: island-fade 320ms ease both; }
+.nova-left { margin-left: auto; font-size: 11.5px; font-weight: 550; color: var(--subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nova-left:empty { display: none; }
+.nova-tools--head { margin-left: auto; gap: 4px; }
+.nova-left:not(:empty) + .nova-tools--head { margin-left: 6px; }
+.nova-tools--head .nova-tool { width: 26px; height: 26px; }
+.nova-reply {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 20px;
+  color: var(--fg);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  cursor: auto;
+  user-select: text;
+}
+/* Longer than the island can grow: in a box like the whole text of a question (.nova-whole),
+ * and the words stay where they were, so nothing jumps while the reply comes in. */
+.nova-reply[data-scroll] {
+  flex-shrink: 0;
+  box-sizing: content-box;
+  margin: -4px -12px -8px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.island[data-tone="light"] .nova-reply[data-scroll] { background: rgb(0 0 0 / 0.04); }
+.nova-reply:focus-visible { outline: 2px solid var(--nova-accent-text); outline-offset: -2px; }
+.nova-link {
+  border-radius: 4px;
+  color: var(--nova-accent-text);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--nova-accent-text) 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: text-decoration-color 160ms ease;
+}
+.nova-link:hover { text-decoration-color: currentColor; }
+.nova-link:focus-visible { outline: 2px solid var(--nova-accent-text); outline-offset: 2px; }
+/* While NOVA speaks, what is still to come waits a little dimmed. */
+.nova[data-speaking] .nova-reply .nova-word {
+  opacity: clamp(0.32, calc(1 - (var(--at) - var(--spoken, 1)) * 26), 1);
+  transition: opacity 180ms linear;
+}
+.nova[data-unknown-end] .nova-reply .nova-word { opacity: 1; }
+/* Still coming in: a caret that breathes at the end, on the last word's line. */
+.nova-caret {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--nova-accent-text);
+  vertical-align: 1px;
+  animation: nova-caret 1s ease-in-out infinite;
+}
+@keyframes nova-caret {
+  0%, 100% { opacity: 0.25; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+/* How far NOVA has spoken: a fine line with a bright head. */
+.nova-progress {
+  position: absolute;
+  left: 0;
+  right: 2px;
+  bottom: -7px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.08);
+  animation: island-fade 300ms ease both;
+}
+.island[data-tone="light"] .nova-progress { background: rgb(0 0 0 / 0.08); }
+.nova-progress i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--spoken, 0) * 100%);
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--nova-accent) 25%, transparent), var(--nova-accent-text));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--nova-accent) 55%, transparent);
+}
+.nova-progress i::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px 2px var(--nova-accent-text);
+}
+/* The end isn't known yet: light travels along the line instead, inside it. */
+.nova[data-unknown-end] .nova-progress { overflow: hidden; }
+.nova[data-unknown-end] .nova-progress i {
+  width: 28%;
+  animation: nova-scan 1.7s var(--island-ease) infinite;
+}
+.nova[data-unknown-end] .nova-progress i::after { display: none; }
+@keyframes nova-scan {
+  from { left: -28%; }
+  to { left: 100%; }
+}
+
+/* What came of it: a timer, the PC shutting down, files, the weather, space freed. */
+.nova-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 42px;
+  padding: 0 6px 0 6px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.055);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.island[data-tone="light"] .nova-result { background: rgb(0 0 0 / 0.05); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.nova-result-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  color: var(--nova-accent-text);
+  background: color-mix(in srgb, var(--nova-accent) 18%, transparent);
+}
+.nova-result[data-tone="warn"] .nova-result-icon { color: #ffb547; background: rgb(255 181 71 / 0.16); }
+.nova-result[data-tone="good"] .nova-result-icon { color: #34d399; background: rgb(52 211 153 / 0.16); }
+.nova-result-label { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A name, and below it where it is. */
+.nova-result-label b, .nova-result-label small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.nova-result-label b { font-size: 12.5px; font-weight: 600; line-height: 16px; color: var(--fg); }
+.nova-result-label small { font-size: 11px; line-height: 14px; color: var(--subtle); }
+.nova-result > .nova-chip { flex-shrink: 0; }
+.nova-seen { width: 54px; height: 30px; flex-shrink: 0; border-radius: 8px; object-fit: cover; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14); }
+.nova-countdown { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--fg); padding-right: 6px; }
+.nova-chip {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--control);
+  cursor: pointer;
+  transition: background-color 160ms ease, transform 160ms var(--island-ease);
+}
+.nova-chip:hover { background: var(--control-hover); }
+.nova-chip:active { transform: scale(0.95); }
+.nova-files { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.nova-file {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--fg);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.nova-file svg { flex-shrink: 0; color: var(--nova-accent-text); }
+.nova-file span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nova-file small { flex-shrink: 0; max-width: 40%; margin-left: auto; font-size: 11px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nova-file[data-playing] small { color: var(--nova-accent-text); }
+.nova-file:hover { background: var(--control); }
+
+/* Confirm: what NOVA wants to do, and the two answers. */
+.nova--confirm { flex-direction: column; gap: 12px; }
+.nova-confirm-top { display: flex; align-items: flex-start; gap: 15px; min-width: 0; }
+.nova-confirm-top .island-orb { margin-top: 2px; }
+.nova-confirm-top .nova-stack { gap: 2px; }
+/* Measured by nova.ts (TITLE_STYLE). */
+.nova--confirm .nova-title { line-height: 20px; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nova--confirm .nova-detail { overflow-wrap: anywhere; }
+.nova-detail[data-scroll] { display: block; max-height: 35px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(128 128 128 / 0.5) transparent; }
+.nova-risk { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; font-weight: 600; color: #ff8a80; }
+/* The picture NOVA would send (nova.ts, PICTURE_HEIGHT): whole, whatever its shape. */
+.nova-picture { display: flex; flex: 0 1 150px; min-height: 0; align-items: center; justify-content: center; }
+.nova-picture img { max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 8px 24px -12px rgb(0 0 0 / 0.8); }
+/* The whole text of what NOVA asks about, as tall as a picture would be. */
+.nova-whole { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(128 128 128 / 0.5) transparent; padding: 10px 12px; border-radius: 12px; background: rgb(255 255 255 / 0.05); font-size: 12.5px; line-height: 1.5; color: var(--fg); white-space: pre-line; overflow-wrap: anywhere; scrollbar-width: thin; }
+/* As long as there is more below, its end fades: a letter cut at a line looks like a whole one. */
+@property --nova-more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.nova-whole, .nova-reply[data-scroll] { mask-image: linear-gradient(to bottom, #000 calc(100% - var(--nova-more)), transparent); animation: nova-more linear both; animation-timeline: scroll(self block); }
+@keyframes nova-more { 0%, 80% { --nova-more: 48px; } 100% { --nova-more: 0px; } }
+.nova-whole:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nova-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
+.nova-button {
+  height: 34px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--control);
+  cursor: pointer;
+  transition: background-color 160ms ease, transform 160ms var(--island-ease), box-shadow 200ms ease;
+}
+.nova-button:hover { background: var(--control-hover); }
+.nova-button:active { transform: scale(0.96); }
+.nova-button[data-tone="accent"] {
+  color: #fff;
+  background: var(--nova-accent);
+  box-shadow: 0 8px 22px -10px var(--nova-accent);
+}
+.nova-button[data-tone="accent"]:hover { background: color-mix(in srgb, var(--nova-accent) 86%, #fff); }
+.nova-button[data-tone="danger"] { color: #fff; background: #e5484d; box-shadow: 0 8px 22px -10px #e5484d; }
+.nova-button[data-tone="danger"]:hover { background: color-mix(in srgb, #e5484d 86%, #fff); }
+
+/* A problem: like a question with the sentence beside the orb, and below it what helps. */
+.nova--problem { flex-direction: column; justify-content: center; gap: 14px; }
+.nova-problem-top { display: flex; align-items: center; gap: 15px; min-width: 0; padding-left: 8px; }
+.nova--problem[data-fixes] .nova-problem-top { align-items: flex-start; padding-left: 0; }
+.nova--problem[data-fixes] .island-orb { margin-top: 2px; }
+.nova--problem[data-fixes] .nova-stack { justify-content: flex-start; }
+/* Both buttons fit beside each other. */
+.nova--problem .nova-button { padding: 0 13px; font-size: 12.5px; white-space: nowrap; }
+
+/* How much of NOVA's hearing has arrived. */
+.nova-load { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.nova-load-track { position: relative; flex: 1; height: 4px; border-radius: 4px; overflow: hidden; background: rgb(255 255 255 / 0.1); }
+.island[data-tone="light"] .nova-load-track { background: rgb(0 0 0 / 0.1); }
+.nova-load-track i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--nova-accent) 70%, transparent), var(--nova-accent-text));
+  transition: width 420ms var(--island-ease);
+}
+.nova-load b { min-width: 34px; text-align: right; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* Typing to NOVA. */
+.nova--typing { flex-direction: column; justify-content: center; gap: 7px; }
+.nova-field { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.island-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 14px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg);
+  background: rgb(255 255 255 / 0.06);
+  caret-color: var(--nova-accent-text);
+  outline: none;
+  user-select: text;
+  cursor: text;
+  transition: border-color 180ms ease, box-shadow 220ms ease, background-color 180ms ease;
+}
+.island-input::placeholder { color: var(--subtle); }
+.island-input:focus {
+  border-color: color-mix(in srgb, var(--nova-accent-text) 55%, transparent);
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--nova-accent) 22%, transparent);
+}
+.island[data-tone="light"] .island-input { border-color: rgb(0 0 0 / 0.12); background: rgb(0 0 0 / 0.04); }
+.nova-send {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--nova-accent);
+  cursor: pointer;
+  transition: opacity 160ms ease, transform 160ms var(--island-ease), background-color 160ms ease;
+}
+.nova-send:hover { background: color-mix(in srgb, var(--nova-accent) 86%, #fff); }
+.nova-send:active { transform: scale(0.92); }
+.nova-send:disabled { opacity: 0.3; cursor: default; }
+.nova-hint { padding-left: 38px; font-size: 11px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nova-hint[data-tone="warn"] { color: #ffb547; }
+.island[data-tone="light"] .nova-hint[data-tone="warn"] { color: #9a5b00; }
+.nova-attach { width: 36px; height: 36px; flex-shrink: 0; margin-left: -4px; }
+.nova-attach:disabled { opacity: 0.45; cursor: default; }
+/* The file that goes along, where the keys were explained. */
+.nova-attached { display: flex; align-items: center; gap: 5px; height: 14px; margin-left: 38px; min-width: 0; font-size: 11px; color: var(--muted); animation: island-fade 220ms ease both; }
+.nova-attached-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.nova-attached-name span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nova-attached-name svg { flex-shrink: 0; color: var(--nova-accent-text); }
+.nova-attached-name img { width: 20px; height: 14px; flex-shrink: 0; border-radius: 3px; object-fit: cover; }
+.nova-detach { display: grid; place-items: center; width: 18px; height: 18px; flex-shrink: 0; padding: 0; border: 0; border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer; }
+.nova-detach:hover { color: var(--fg); background: var(--control); }
+.nova-detach:focus-visible { outline: 2px solid var(--nova-accent-text); outline-offset: 1px; }
+
+/* ---------------------------------------------------------------------------
+ * On the edge (NOVA 2.0): the island hangs from the top of the screen
+ *
+ * Black and square on top, it runs on into the bezel; two concave corners let the
+ * edge flow into the pill. With a window under it, it slides up into the edge and
+ * only a lip peeks out; the pointer on that lip brings it back with a spring.
+ * ------------------------------------------------------------------------- */
+
+.island-stage[data-edge] {
+  --island-ear: calc(12px * var(--island-scale));
+  /* What peeks out while tucked in: the same as TUCKED_LIP in IslandApp. */
+  --island-lip: calc(6px * var(--island-scale));
+}
+.island-stage[data-edge] .island {
+  --rim: transparent;
+  --shadow: 0 14px 30px -12px rgb(0 0 0 / 0.75), 0 4px 10px -6px rgb(0 0 0 / 0.5);
+  border-radius: 0 0 var(--island-radius) var(--island-radius);
+}
+.island-stage[data-edge] .island[data-open="true"],
+.island-stage[data-edge] .island[data-ringing] {
+  border-radius: 0 0 var(--island-radius-open) var(--island-radius-open);
+}
+/* The lift belongs to the pill with its corners, so they stay joined: see data-lifted. */
+.island-stage[data-edge] .island[data-hovered]:not([data-open="true"]) {
+  transform: none;
+}
+
+.island-stage[data-edge] .island-anchor {
+  --tuck: 0px;
+  --lift: 1;
+  transform: translateY(var(--tuck)) scale(var(--lift));
+  transform-origin: 50% 0;
+  /* Out of the edge: with the spring, a little past and back. */
+  transition: transform calc(var(--island-morph) * 1.1) var(--island-spring), opacity 260ms ease, translate 420ms var(--island-spring);
+}
+.island-stage[data-edge] .island-anchor[data-lifted] {
+  --lift: 1.03;
+  transition: transform 260ms var(--island-ease);
+}
+/* Into the edge: it gathers speed and is gone, no bounce against the bezel. */
+.island-stage[data-edge] .island-anchor[data-tucked] {
+  --tuck: calc(var(--island-lip) - 100%);
+  transition: transform calc(var(--island-morph) * 0.9) cubic-bezier(0.5, 0, 0.25, 1);
+}
+/* Black above the pill, out of sight: it fills the gap while the spring overshoots. */
+.island-stage[data-edge] .island-anchor::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 14px;
+  background: #000;
+  pointer-events: none;
+}
+
+.island-ear {
+  position: absolute;
+  top: -14px;
+  width: var(--island-ear);
+  height: calc(var(--island-ear) + 14px);
+  pointer-events: none;
+}
+.island-ear[data-side="left"] {
+  right: calc(100% - 0.5px);
+  background: radial-gradient(circle at 0 100%, transparent calc(var(--island-ear) - 0.6px), #000 var(--island-ear));
+}
+.island-ear[data-side="right"] {
+  left: calc(100% - 0.5px);
+  background: radial-gradient(circle at 100% 100%, transparent calc(var(--island-ear) - 0.6px), #000 var(--island-ear));
+}
+
+/* The light of waking up hugs the pill as it hangs: square on top as well. */
+.island-stage[data-edge] .island-wake,
+.island-stage[data-edge] .island-wake::after {
+  border-radius: 0 0 var(--island-radius-open) var(--island-radius-open);
+}
+
+/* Tucked in, the content fades to plain black and a small grip says "pull me out". */
+.island-stage[data-edge] .island::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease 120ms;
+}
+.island-stage[data-edge] .island-anchor[data-tucked] .island::after {
+  opacity: 1;
+  transition: opacity 160ms ease;
+}
+/* Inside the pill, so it is scaled with it and reads the music's --level from it. */
+.island-grip {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 2px;
+  width: 26px;
+  height: 2px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / calc(0.34 + var(--level, 0) * 0.56));
+  opacity: 0;
+  translate: -50% 0;
+  transform: scaleX(0.4);
+  /* With music on: wider, brighter and glowing on every beat, live from the level. */
+  scale: calc(1 + var(--level, 0) * 0.8) 1;
+  box-shadow: 0 0 calc(var(--level, 0) * 12px) calc(var(--level, 0) * 1px) color-mix(in srgb, var(--nova-accent-text) 85%, transparent);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease,
+    scale 90ms linear,
+    box-shadow 90ms linear;
+  pointer-events: none;
+}
+.island-anchor[data-tucked] .island-grip {
+  opacity: 1;
+  transform: scaleX(1);
+  transition:
+    opacity 240ms ease 260ms,
+    transform 420ms var(--island-spring) 260ms,
+    scale 90ms linear,
+    box-shadow 90ms linear;
+}
+
+/* The first time it slides in: a small bubble under the pill says how to get it back. It
+ * hangs from the pill, so it rides up with it and ends up pointing at the lip. */
+.island-tip {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  z-index: 2;
+  padding: 7px 13px;
+  border-radius: 99px;
+  background: rgb(18 19 24 / 0.95);
+  color: #f5f5f7;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 12px 28px -10px rgb(0 0 0 / 0.65), inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  opacity: 0;
+  translate: -50% 0;
+  transform: translateY(-6px) scale(0.96);
+  transform-origin: 50% 0;
+  transition: opacity 220ms ease, transform 300ms var(--island-ease);
+  pointer-events: none;
+}
+.island-tip::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  translate: -50% 0;
+  rotate: 45deg;
+  border-radius: 2px;
+  background: inherit;
+  box-shadow: inset 1px 1px 0 rgb(255 255 255 / 0.1);
+}
+.island-tip[data-shown] {
+  opacity: 1;
+  transform: none;
+  transition: opacity 260ms ease 120ms, transform 460ms var(--island-spring) 120ms;
+}
+
+/* A call or a notification while it is in: the lip lights up twice, then out it comes. */
+.island-anchor[data-flash="call"] { --flash: var(--accept); }
+.island-anchor[data-flash="notice"] { --flash: #f5f5f7; }
+.island-stage[data-edge] .island-anchor[data-flash] .island {
+  animation: island-flash 520ms ease-out both;
+}
+@keyframes island-flash {
+  0% { box-shadow: var(--shadow), 0 0 0 0 transparent; }
+  25% { box-shadow: var(--shadow), 0 3px 20px 3px color-mix(in srgb, var(--flash) 75%, transparent); }
+  50% { box-shadow: var(--shadow), 0 2px 10px 0 color-mix(in srgb, var(--flash) 25%, transparent); }
+  75% { box-shadow: var(--shadow), 0 4px 24px 4px color-mix(in srgb, var(--flash) 80%, transparent); }
+  100% { box-shadow: var(--shadow), 0 6px 26px 2px color-mix(in srgb, var(--flash) 30%, transparent); }
+}
+.island-anchor[data-flash] .island-grip {
+  opacity: 1;
+  transform: scaleX(1.7);
+  background: var(--flash);
+  box-shadow: 0 0 12px 2px color-mix(in srgb, var(--flash) 85%, transparent);
+  transition: transform 220ms var(--island-spring), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* ---------------------------------------------------------------------------
+ * NOVA Live (LiveBubble.tsx): the island lets go of the edge and becomes a bubble, a glass
+ * flower. It grows out of whatever the island was (`d`, "live-bloom": the pane, a drop, the
+ * flower; the shapes come from bubble.ts) and folds back into it. In the quiet nothing
+ * moves and nothing is drawn: with a game in the background every frame waits for the
+ * graphics card, and Live is on for minutes. The voice (`--live`, written on the pill in
+ * tenths) lets it swell in a few steps; the petals turn only while NOVA works.
+ * ------------------------------------------------------------------------- */
+
+.island-stage .island[data-live] {
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transform: none;
+  /* The bubble's own shape starts as the pane that goes: no fading twice. */
+  transition:
+    width var(--island-morph) var(--island-ease),
+    height var(--island-morph) var(--island-ease);
+}
+.island[data-live]:focus-visible .live-glow { box-shadow: 0 0 0 2px var(--nova-accent-text); }
+.island[data-live] > .island-sheen,
+.island[data-live] > .island-grip,
+.island-anchor[data-live] > .island-wake { display: none; }
+.island-stage[data-edge] .island[data-live]::after { display: none; }
+/* The corners that join the pill to the edge go at once: the drop has let go. */
+.island-stage[data-edge] .island-anchor[data-live] > .island-ear { visibility: hidden; }
+.island-stage[data-edge] .island-anchor[data-live]::before { display: none; }
+
+.island-layer[data-live] { align-items: flex-start; padding: 0; }
+.island-layer[data-live] .island-main { animation: none; }
+.live { display: flex; flex-direction: column; align-items: center; height: 100%; }
+.live[data-side="left"] { align-items: flex-start; }
+.live[data-side="right"] { align-items: flex-end; }
+
+.live-bubble {
+  position: relative;
+  z-index: 1;
+  display: block;
+  flex-shrink: 0;
+  /* From below: it swells into the room above it, not over the words. */
+  transform: scale(calc(1 + var(--live, 0) * 0.09));
+  transform-origin: 50% 100%;
+  /* Three steps from one tenth to the next: smooth to the eye, thirty frames a second at most. */
+  transition: transform 100ms steps(3);
+}
+.live-bubble > * { position: absolute; }
+.live-petals { inset: 0; width: 100%; height: 100%; overflow: visible; }
+.live-glow {
+  inset: -9px -9px -13px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(24 96 220 / 0.42) 62%, rgb(48 140 255 / 0.16) 82%, transparent);
+  opacity: calc(0.62 + var(--live, 0) * 0.38);
+  animation: live-in calc(var(--island-morph) * 0.8) ease calc(var(--island-morph) * 0.6) backwards;
+}
+.live-shape {
+  animation:
+    live-bloom calc(var(--island-morph) * 1.35) linear backwards,
+    live-rim var(--island-morph) ease backwards;
+}
+/* The pane it starts as has no white rim yet. */
+@keyframes live-rim {
+  0%, 40% { stroke-opacity: 0; }
+}
+/* A thin dark line around the white one: it keeps its shape on a bright page. */
+.live-edge { fill: none; stroke: rgb(16 62 128 / 0.34); stroke-width: 3px; }
+.live-glass { stroke: rgb(255 255 255 / 0.95); stroke-width: 1.5px; }
+/* The light in the rim, soft on both sides. */
+.live-halo { fill: none; stroke: rgb(255 255 255 / 0.42); stroke-width: 3.8px; stroke-linejoin: round; }
+.live-ink {
+  fill: #000;
+  opacity: 0;
+  animation:
+    live-bloom calc(var(--island-morph) * 1.35) linear backwards,
+    live-ink calc(var(--island-morph) * 1.2) linear backwards;
+}
+@keyframes live-bloom {
+  0% { d: var(--live-from); animation-timing-function: cubic-bezier(0.5, 0, 0.75, 0.6); }
+  38% { d: var(--live-drop); animation-timing-function: cubic-bezier(0.22, 1.55, 0.42, 1); }
+}
+@keyframes live-ink {
+  0%, 30% { opacity: 1; fill: #000; }
+  54% { opacity: 0.8; fill: #0b4fb4; }
+  86% { opacity: 0; fill: #2f9df0; }
+}
+@keyframes live-in {
+  from { opacity: 0; }
+}
+
+/* The colour inside: deep blue below, light from above. It stays upright while the petals turn. */
+.live-tint {
+  inset: 4%;
+  background:
+    radial-gradient(46% 40% at 54% 76%, rgb(58 78 255 / 0.78), rgb(58 78 255 / 0) 100%),
+    radial-gradient(48% 34% at 40% 20%, rgb(255 255 255 / 0.7), rgb(255 255 255 / 0) 100%);
+  mask-image: radial-gradient(closest-side, #000 62%, transparent);
+  animation: live-in calc(var(--island-morph) * 0.7) ease calc(var(--island-morph) * 0.62) backwards;
+}
+.live-mark {
+  left: 28.5%;
+  top: 28.5%;
+  width: 46%;
+  height: 46%;
+  overflow: visible;
+  transition: opacity 240ms ease;
+  animation: live-mark calc(var(--island-morph) * 0.95) var(--island-spring) calc(var(--island-morph) * 0.55) backwards;
+}
+@keyframes live-mark {
+  from { opacity: 0; transform: translate(-9px, -9px) scale(0.3); }
+}
+/* At work the mark sinks into the glass; starting or stuck, the light is out. */
+.live[data-working] .live-mark { opacity: 0.62; }
+.live:is([data-phase="starting"], [data-problem]) :is(.live-petals, .live-tint) { filter: saturate(0.25); }
+
+/* Live is over: ink runs into the bubble, it goes back up as a drop and is the pane again. The
+ * island itself has its new size at once and shows when the bubble has become just that. */
+.island-stage { --live-land: calc(var(--island-leave) * 1.7); }
+.island-stage .island-anchor[data-landing] .island {
+  overflow: visible;
+  transition: none;
+  animation: live-landing 1s linear both;
+}
+@keyframes live-landing {
+  from, to { background-color: transparent; background-image: none; box-shadow: none; }
+}
+.island-layer:not([data-live]) { transition: opacity 220ms ease; }
+.island-anchor[data-landing] .island-layer:not([data-live]) { opacity: 0; transition: none; }
+.island-stage[data-edge] .island-anchor[data-landing] > .island-ear { visibility: hidden; }
+.island-stage[data-edge] .island-anchor[data-landing]::before { display: none; }
+.island-layer[data-live][data-leaving] { animation: none; }
+.island-layer[data-leaving] .live-bubble { transform: none; }
+.island-layer[data-leaving] .live-shape { animation: live-fold var(--live-land) linear both; }
+.island-layer[data-leaving] .live-ink { opacity: 1; animation: live-fold var(--live-land) linear both, live-sink calc(var(--live-land) * 0.5) linear both; }
+.island-layer[data-leaving] :is(.live-tint, .live-mark, .live-glow, .live-halo, .live-edge) { opacity: 0; transition: opacity calc(var(--live-land) * 0.34) ease; }
+.island-layer[data-leaving] :is(.live-tint, .live-mark, .live-glow) { animation: none; }
+.island-layer[data-leaving] .live-glass { stroke-opacity: 0; transition: stroke-opacity calc(var(--live-land) * 0.34) ease; }
+@keyframes live-sink {
+  0% { opacity: 0; fill: #2f9df0; }
+  40% { opacity: 0.85; fill: #0b4fb4; }
+  100% { opacity: 1; fill: #000; }
+}
+@keyframes live-fold {
+  0% { animation-timing-function: cubic-bezier(0.5, 0, 0.7, 0.6); }
+  46% { d: var(--live-drop); animation-timing-function: cubic-bezier(0.25, 0.6, 0.3, 1); }
+  100% { d: var(--live-to); }
+}
+
+/* Under it, light as the glass: what it hears, does or did, and the way out. */
+.live-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  height: 34px;
+  margin-top: -8px;
+  padding: 0 5px 0 15px;
+  border-radius: 999px;
+  color: #0c1a26;
+  background: linear-gradient(100deg, #d3faf4, #b3ebff);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.6), 0 0 0 0.5px rgb(16 62 128 / 0.28), 0 8px 20px -8px rgb(8 40 90 / 0.5);
+  opacity: 0;
+  transform: translateY(-20px) scale(0.45, 0.7);
+  transform-origin: 50% 0;
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 220ms var(--island-ease), width 180ms steps(6);
+}
+.live[data-side="left"] .live-label { transform-origin: 0 0; }
+.live[data-side="right"] .live-label { transform-origin: 100% 0; }
+.live-label[data-shown],
+.live-label:focus-within {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: opacity 160ms ease, transform 420ms var(--island-spring), width 180ms steps(6);
+}
+/* The bubble comes first, its label grows out of it. */
+.live-label[data-shown] { animation: live-label calc(var(--island-morph) * 0.8) var(--island-spring) calc(var(--island-morph) * 0.75) backwards; }
+@keyframes live-label {
+  from { opacity: 0; transform: translateY(-20px) scale(0.45, 0.7); }
+}
+.island-layer[data-leaving] .live-label { opacity: 0; transform: translateY(-20px) scale(0.45, 0.7); transition: opacity 110ms ease, transform 200ms ease; }
+.live-label[data-kind="did"] { padding-left: 11px; gap: 6px; }
+/* What NOVA is at changes from step to step: the new words come in softly. */
+.live-label[data-kind="work"] .live-text { animation: live-in 220ms ease backwards; }
+.live-label[data-kind="warn"] { background: linear-gradient(100deg, #fff1d6, #ffdf9e); }
+/* One line; words run out on the left, so the newest are the ones in view. */
+.live-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-align: center;
+}
+.live-text { display: inline-block; }
+.live-label[data-kind="words"] .live-words { display: flex; justify-content: flex-end; }
+.live-label[data-kind="words"] .live-text { flex-shrink: 0; }
+.live-words[data-cut] { mask-image: linear-gradient(90deg, transparent, #000 18px); }
+/* Still being spoken: lighter, until the phrase is complete. */
+.live-words[data-final="false"] { color: rgb(12 26 38 / 0.66); }
+.live-done { flex-shrink: 0; color: #0b7a63; }
+.live-stop {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #0b0d10;
+  cursor: pointer;
+  transition: transform 160ms var(--island-ease), background-color 160ms ease;
+}
+.live-stop i { width: 9px; height: 9px; border-radius: 2.5px; background: #fff; }
+.live-stop:hover { background: #2a2e35; transform: scale(1.07); }
+.live-stop:active { transform: scale(0.92); }
+.live-stop:focus-visible { outline: 2px solid #0c5fd8; outline-offset: 2px; }
+/* With a card under the bubble, the way out of Live hangs beside it. */
+.live { position: relative; }
+.live-stop--aside { position: absolute; z-index: 1; bottom: calc(100% - var(--live-foot)); left: calc(50% + 46px); width: 26px; height: 26px; box-shadow: 0 0 0 2px rgb(211 250 244 / 0.9), 0 6px 14px -6px rgb(8 40 90 / 0.6); animation: live-in 240ms ease backwards; }
+.live[data-side="left"] .live-stop--aside { left: 84px; }
+.live[data-side="right"] .live-stop--aside { left: auto; right: 84px; }
+
+/* What needs more room than a line: one of NOVA's views, on the label's glass. The bubble
+ * stays where it is, and the card grows out of it like the label does. */
+.live-card {
+  --fg: #0c1a26;
+  --muted: rgb(12 26 38 / 0.68);
+  --subtle: rgb(12 26 38 / 0.54);
+  --control: rgb(12 26 38 / 0.08);
+  --control-hover: rgb(12 26 38 / 0.15);
+  --nova-accent: #0c5fd8;
+  --nova-accent-text: #0a50b8;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 16px 18px 16px 20px;
+  border-radius: 26px;
+  color: var(--fg);
+  background: linear-gradient(120deg, #d9fbf6, #bdeaff);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.65), 0 0 0 0.5px rgb(16 62 128 / 0.28), 0 18px 36px -18px rgb(8 40 90 / 0.6);
+  transform-origin: 50% 0;
+  animation: live-card calc(var(--island-morph) * 0.85) var(--island-spring) backwards;
+}
+@keyframes live-card {
+  from { opacity: 0; transform: translateY(-26px) scale(0.5, 0.4); }
+}
+.live[data-side="left"] .live-card { transform-origin: 0 0; }
+.live[data-side="right"] .live-card { transform-origin: 100% 0; }
+.live-card[data-view="confirm"] { box-shadow: inset 0 0 0 1.5px rgb(214 137 16 / 0.75), 0 0 0 0.5px rgb(16 62 128 / 0.2), 0 18px 36px -18px rgb(8 40 90 / 0.6); }
+.live-card .nova-risk { color: #a3231c; }
+.live-card .nova-whole { background: rgb(12 26 38 / 0.06); }
+.live-card .nova-seen { box-shadow: 0 0 0 1px rgb(12 26 38 / 0.16); }
+.island-layer[data-leaving] .live-card { opacity: 0; transform: translateY(-16px) scale(0.8); transition: opacity 110ms ease, transform 200ms ease; }
+
 /* ---------------------------------------------------------------------------
  * Less motion when asked for (Windows or Settings → Appearance → Motion)
  * ------------------------------------------------------------------------- */
 
+:root[data-motion="reduced"] .island-anchor,
+:root[data-motion="reduced"] .island-grip,
+:root[data-motion="reduced"] .island-tip,
 :root[data-motion="reduced"] .island,
 :root[data-motion="reduced"] .island * {
   transition-duration: 1ms !important;
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
 }
+/* NOVA Live's bubble is there at once, stays one size and doesn't turn (LiveBubble.tsx). */
+:root[data-motion="reduced"] .island .live-bubble { transform: none; }
+:root[data-motion="reduced"] .island .live * { animation-delay: 0ms !important; }
 @media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .island .live-bubble { transform: none; }
+  :root:not([data-motion="full"]) .island .live * { animation-delay: 0ms !important; }
+  :root:not([data-motion="full"]) .island-anchor,
+  :root:not([data-motion="full"]) .island-grip,
+  :root:not([data-motion="full"]) .island-tip,
   :root:not([data-motion="full"]) .island,
   :root:not([data-motion="full"]) .island * {
     transition-duration: 1ms !important;

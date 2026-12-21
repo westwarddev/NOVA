@@ -92,15 +92,17 @@ export function useRecordChanges(page: RefObject<HTMLElement | null>, section: s
       if (control && !control.matches(":disabled")) record(rowAt(control));
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.key.startsWith("Arrow") || !(event.target instanceof Element)) return;
+      const arrow = event.key.startsWith("Arrow");
+      if (!(arrow || event.key === "Home" || event.key === "End") || !(event.target instanceof Element)) return;
       // A card that was picked up in a sortable list and is moved with the arrow keys.
-      if (event.target.matches('[aria-pressed="true"]')) return record(rowAt(event.target));
-      // Choice cards move the choice (and the focus) with the arrow keys.
+      if (arrow && event.target.matches('[aria-pressed="true"]')) return record(rowAt(event.target));
+      // Groups of options move the choice (and the focus) with the arrow keys – except to options
+      // that only get the focus (they ask first, or have consequences: lib/arrowKeys.ts).
       const radio = event.target.closest('[role="radio"]');
       if (!radio) return;
       requestAnimationFrame(() => {
         const now = document.activeElement;
-        if (now !== radio && now?.matches('[role="radio"]')) record(rowAt(now));
+        if (now !== radio && now?.matches('[role="radio"]:not([aria-haspopup])') && !now.closest('[data-arrows="focus"]')) record(rowAt(now));
       });
     };
     // Dragging a card to another place, or a chip into a slot.

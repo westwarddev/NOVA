@@ -1,0 +1,331 @@
+/* What stands on the desktop: each widget's surface (glass, nothing, Kiln) and the canvas they
+ * stand on. The desktop's own widgets are drawn in wall/wall.css. Used in the desktop's window
+ * (desktop.html), on the studio's stage and in its gallery. */
+
+.nd-canvas {
+  position: relative;
+  color: rgb(var(--nd-ink));
+  font-family: var(--font-sans, "Inter Variable", "Segoe UI Variable Text", "Segoe UI", sans-serif);
+}
+
+.nd-widget {
+  /* The ink (and the ground it needs) in rgb parts; a bright wallpaper turns them around. */
+  --nd-ink: 255 255 255;
+  --nd-ground: 6 8 12;
+  --nd-accent: var(--nova-accent, var(--color-accent, #8fb6ff));
+  --nd-fog: 0.46;
+  --nd-shade: 0;
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: var(--nd-radius, 26px);
+  color: rgb(var(--nd-ink));
+  text-align: left;
+  user-select: none;
+}
+.nd-widget[data-ink="dark"] {
+  --nd-ink: 13 13 16;
+  --nd-ground: 250 251 253;
+  /* A pale accent would vanish on a bright picture. */
+  --nd-accent: color-mix(in srgb, var(--nova-accent, var(--color-accent, #8fb6ff)) 45%, #10131b);
+}
+
+/* In NOVA's window Tailwind makes every icon a block; the dock's cards want them in their lines. */
+:where(.nd-canvas) svg {
+  display: inline;
+  vertical-align: baseline;
+}
+
+/* ---------------------------------------------------------------------------
+ * The surface
+ * ------------------------------------------------------------------------- */
+
+.nd-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  box-shadow:
+    0 22px 54px -20px rgb(0 0 0 / 0.6),
+    0 2px 8px rgb(0 0 0 / 0.16);
+}
+/* The wallpaper behind the panel, blurred once (wallpaper.ts) and laid exactly where it is. */
+.nd-cut {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  background-color: rgb(30 34 42);
+}
+.nd-surface::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background:
+    radial-gradient(110% 120% at 0% 0%, rgb(255 255 255 / 0.09), transparent 55%),
+    linear-gradient(160deg, rgb(22 26 34 / calc(var(--nd-fog) - 0.04)), rgb(9 11 16 / calc(var(--nd-fog) + 0.14)));
+}
+/* A rim of light along the top. */
+.nd-surface::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgb(255 255 255 / 0.13);
+  border-bottom-color: rgb(255 255 255 / 0.05);
+  mask-image: linear-gradient(180deg, #000, rgb(0 0 0 / 0.45));
+}
+.nd-widget[data-material="frost"] .nd-surface::before {
+  background:
+    radial-gradient(120% 130% at 0% 0%, rgb(255 255 255 / 0.15), transparent 60%),
+    linear-gradient(170deg, rgb(58 66 78 / calc(var(--nd-fog) + 0.1)), rgb(34 40 49 / calc(var(--nd-fog) + 0.22)));
+}
+.nd-widget[data-material="black"] .nd-surface::before {
+  background: linear-gradient(180deg, rgb(19 20 23 / 0.97), rgb(9 10 12 / 0.97));
+}
+
+/* Kiln: near-black, an ember glowing in one corner. */
+.nd-widget[data-style="kiln"] .nd-surface::before {
+  background:
+    radial-gradient(75% 95% at 0% 100%, rgb(255 118 58 / 0.3), transparent 68%),
+    linear-gradient(180deg, rgb(27 27 29 / 0.985), rgb(11 11 12 / 0.985));
+}
+.nd-widget[data-style="kiln"] {
+  --nd-accent: var(--nova-accent, var(--color-accent, #8fb6ff));
+}
+
+/* Nothing: the text stands on the wallpaper. Where that is too busy or too bright to read on, the
+ * picture goes out of focus behind it and takes as much shade as it needs, without an edge. */
+.nd-shade {
+  --nd-out: 26px;
+  position: absolute;
+  inset: calc(var(--nd-out) * -1);
+  opacity: min(1, calc(var(--nd-shade) * 5));
+  mask-image:
+    linear-gradient(90deg, transparent, rgb(0 0 0 / 0.12) 14px, rgb(0 0 0 / 0.5) 32px, rgb(0 0 0 / 0.88) 50px, #000 66px, #000 calc(100% - 66px), rgb(0 0 0 / 0.88) calc(100% - 50px), rgb(0 0 0 / 0.5) calc(100% - 32px), rgb(0 0 0 / 0.12) calc(100% - 14px), transparent),
+    linear-gradient(180deg, transparent, rgb(0 0 0 / 0.12) 14px, rgb(0 0 0 / 0.5) 32px, rgb(0 0 0 / 0.88) 50px, #000 66px, #000 calc(100% - 66px), rgb(0 0 0 / 0.88) calc(100% - 50px), rgb(0 0 0 / 0.5) calc(100% - 32px), rgb(0 0 0 / 0.12) calc(100% - 14px), transparent);
+  mask-composite: intersect;
+}
+/* The round clock takes a round one. */
+.nd-widget:has([data-face="ring"]) .nd-shade {
+  mask-image: radial-gradient(closest-side, #000 62%, rgb(0 0 0 / 0.5) 82%, transparent);
+}
+.nd-shade::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(var(--nd-ground) / var(--nd-shade));
+}
+.nd-widget[data-style="bare"] .nd-content {
+  text-shadow: 0 1px 14px rgb(var(--nd-ground) / 0.34), 0 0 2px rgb(var(--nd-ground) / 0.3);
+}
+
+.nd-content {
+  position: relative;
+  z-index: 3;
+  box-sizing: border-box;
+}
+.nd-widget[data-card] .nd-content {
+  max-height: inherit;
+  overflow: hidden auto;
+  border-radius: inherit;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+}
+
+/* The dock's cards lie open here: their own box goes, the panel is their surface. */
+.nd-widget .nova-dock.nova-dock-bare {
+  --dock-accent: var(--nd-accent);
+}
+.nd-widget .nova-dock-card.nova-dock-card-static {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.nd-widget .nova-dock-card.nova-dock-card-static:not([data-kind="note"]) {
+  background: none;
+}
+.nd-widget .nova-dock-card-static > .nova-w-card {
+  padding: 18px;
+}
+
+/* Coming and going. */
+.nd-widget {
+  animation: nd-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes nd-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Arranging
+ * ------------------------------------------------------------------------- */
+
+.nd-canvas[data-editing] .nd-widget {
+  cursor: grab;
+  animation: none;
+  transition:
+    left 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nd-canvas[data-editing] .nd-widget[data-dragging] {
+  z-index: 20;
+  cursor: grabbing;
+  transition: none;
+}
+.nd-canvas[data-editing] .nd-widget[data-dragging] .nd-surface {
+  box-shadow: 0 40px 90px -24px rgb(0 0 0 / 0.75);
+}
+/* While they are arranged the widgets can't be used. */
+.nd-canvas[data-editing] .nd-content {
+  pointer-events: none;
+}
+.nd-frame {
+  position: absolute;
+  z-index: 5;
+  inset: -5px;
+  border-radius: calc(var(--nd-radius, 26px) + 5px);
+  border: calc(1.5px * var(--nd-hair, 1)) dashed rgb(255 255 255 / 0.5);
+  box-shadow: 0 0 0 calc(1px * var(--nd-hair, 1)) rgb(0 0 0 / 0.28);
+  opacity: 0;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+.nd-widget:hover > .nd-frame,
+.nd-widget:focus-visible > .nd-frame {
+  opacity: 1;
+}
+.nd-widget[data-picked] > .nd-frame {
+  opacity: 1;
+  border: calc(2px * var(--nd-hair, 1)) solid var(--nova-accent, var(--color-accent));
+  box-shadow: 0 0 0 calc(5px * var(--nd-hair, 1)) color-mix(in srgb, var(--nova-accent, var(--color-accent)) 24%, transparent);
+}
+.nd-widget:focus-visible {
+  outline: none;
+}
+.nd-tools {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  right: 0;
+  display: flex;
+  translate: 40% -46%;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.nd-widget:hover > .nd-tools,
+.nd-widget[data-picked] > .nd-tools,
+.nd-widget:focus-visible > .nd-tools,
+.nd-tools:focus-within {
+  opacity: 1;
+}
+.nd-tool {
+  display: grid;
+  place-items: center;
+  width: calc(28px * var(--nd-hair, 1));
+  height: calc(28px * var(--nd-hair, 1));
+  border: 0;
+  border-radius: 99px;
+  color: #fff;
+  background: rgb(20 22 28 / 0.96);
+  box-shadow:
+    0 6px 18px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1px rgb(255 255 255 / 0.2);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    scale 140ms ease;
+}
+.nd-tool svg {
+  width: 54%;
+  height: 54%;
+}
+.nd-tool:hover {
+  scale: 1.08;
+  background: #e5484d;
+}
+.nd-tool:focus-visible {
+  outline: 2px solid var(--nova-accent, var(--color-accent));
+  outline-offset: 2px;
+}
+/* The corner that steps through the sizes. */
+.nd-grip {
+  position: absolute;
+  z-index: 6;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: calc(34px * var(--nd-hair, 1));
+  height: calc(34px * var(--nd-hair, 1));
+  translate: 40% 40%;
+  border: calc(2px * var(--nd-hair, 1)) solid rgb(8 10 14 / 0.9);
+  border-radius: 99px;
+  color: #0b0d14;
+  background: var(--nova-accent, var(--color-accent));
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.nd-grip svg {
+  width: 52%;
+  height: 52%;
+}
+.nd-widget[data-picked] > .nd-grip {
+  opacity: 1;
+}
+.nd-grip-size {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  padding: 4px 12px;
+  border-radius: 99px;
+  font-size: calc(12.5px * var(--nd-hair, 1));
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff;
+  background: rgb(10 12 17 / 0.92);
+  translate: -50% 0;
+}
+
+.nd-guide {
+  position: absolute;
+  z-index: 30;
+  background: var(--nova-accent, var(--color-accent));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--nova-accent, var(--color-accent)) 60%, transparent);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nd-widget {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+:root[data-motion="reduced"] .nd-widget {
+  animation: none !important;
+  transition: none !important;
+}
+.nd-frame.nd-ghost {
+  z-index: 4;
+  opacity: 1;
+  border: calc(2px * var(--nd-hair, 1)) dashed var(--nova-accent, var(--color-accent));
+  background: color-mix(in srgb, var(--nova-accent, var(--color-accent)) 12%, transparent);
+}
+
+/* The dock's links are little grids: their arrow belongs beside the word. No gear waits at the end of the head here. */
+.nd-widget .nova-dock .nova-w-link {
+  grid-auto-flow: column;
+  gap: 4px;
+}
+.nd-widget .nova-dock-card .nova-w-head-end {
+  margin-right: 0;
+}

@@ -1,5 +1,6 @@
-import { ArrowLeft, Download, Lock, Palette, Puzzle, ShieldCheck, TriangleAlert, Upload } from "lucide-react";
+import { ArrowLeft, Download, Lock, Palette, ShieldCheck, TriangleAlert, Upload } from "lucide-react";
 import { useState } from "react";
+import { IconTile, PluginIcon } from "@/components/icons";
 import { Page, PageHeader } from "@/components/layout/PageHeader";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -62,8 +63,8 @@ function PluginList({ plugins }: { plugins: PluginInfo[] }) {
     const { name } = pending;
     setPending(null);
     confirm.mutate(undefined, {
-      onSuccess: () => notify(`${name} is installed`, { kind: "success" }),
-      onError: (error) => notifyError(`Couldn't install ${name}`, error),
+      onSuccess: () => notify(`${name} ist installiert`, { kind: "success" }),
+      onError: (error) => notifyError(`${name} ließ sich nicht installieren`, error),
     });
   };
 
@@ -71,21 +72,21 @@ function PluginList({ plugins }: { plugins: PluginInfo[] }) {
     <Page>
       <PageHeader
         title="Plugins"
-        description="Add features to NOVA. Plugins run isolated from the rest of the app and only get what you allow."
+        description="Erweiterungen für NOVA. Plugins laufen abgetrennt vom Rest der App und bekommen nur, was du erlaubst."
         actions={
-          <Button variant="primary" size="sm" icon={<Upload size={14} />} disabled={!isDesktop() || pick.isPending} onClick={() => pick.mutate(undefined, { onError: (error) => notifyError("That plugin can't be installed", error) })}>
-            Install from file
+          <Button variant="primary" size="sm" icon={<Upload size={14} />} disabled={!isDesktop() || pick.isPending} onClick={() => pick.mutate(undefined, { onError: (error) => notifyError("Dieses Plugin lässt sich nicht installieren", error) })}>
+            Aus Datei installieren
           </Button>
         }
       />
-      {isDesktop() && <Catalog source={source} busy={download.isPending ? download.variables : null} onInstall={(item) => download.mutate(item.id, { onError: (error) => notifyError(`Couldn't download ${item.name}`, error) })} />}
+      {isDesktop() && <Catalog source={source} busy={download.isPending ? download.variables : null} onInstall={(item) => download.mutate(item.id, { onError: (error) => notifyError(`${item.name} ließ sich nicht laden`, error) })} />}
       {!isDesktop() ? (
-        <StatusMessage error={new NativeUnavailableError("plugins_list")} subject="plugins" />
+        <StatusMessage error={new NativeUnavailableError("plugins_list")} subject="deine Plugins" />
       ) : plugins.length === 0 ? (
         <section className="glass flex flex-col items-center gap-2 rounded-widget p-10 text-center">
-          <Puzzle size={26} className="text-accent-text" aria-hidden />
-          <p className="text-[14px] font-semibold text-fg">No plugins yet</p>
-          <p className="max-w-md text-[13px] text-fg-muted">Install one from the list above, or choose a .novaplugin file. NOVA checks its signature and shows what it asks for before anything is installed.</p>
+          <PluginIcon size={28} className="text-accent-text" aria-hidden />
+          <p className="text-[14px] font-semibold text-fg">Noch keine Plugins</p>
+          <p className="max-w-md text-[13px] text-fg-muted">Installier eins aus der Liste oben oder wähl eine .novaplugin-Datei. NOVA prüft die Signatur und zeigt dir, was das Plugin darf, bevor etwas installiert wird.</p>
         </section>
       ) : (
         <ul className="space-y-3">
@@ -100,8 +101,8 @@ function PluginList({ plugins }: { plugins: PluginInfo[] }) {
           setPending(null);
           void callNative("plugins_install_cancel");
         }}
-        title={pending ? `Install ${pending.name}?` : ""}
-        description={pending ? (pending.replaces ? `Updates version ${pending.replaces} to ${pending.version}.` : `Version ${pending.version}${pending.author ? ` by ${pending.author}` : ""}.`) : undefined}
+        title={pending ? `${pending.name} installieren?` : ""}
+        description={pending ? (pending.replaces ? `Aktualisiert Version ${pending.replaces} auf ${pending.version}.` : `Version ${pending.version}${pending.author ? ` von ${pending.author}` : ""}.`) : undefined}
         footer={
           <>
             <Button
@@ -112,10 +113,10 @@ function PluginList({ plugins }: { plugins: PluginInfo[] }) {
                 void callNative("plugins_install_cancel");
               }}
             >
-              Cancel
+              Abbrechen
             </Button>
             <Button size="sm" variant="primary" onClick={install}>
-              {pending?.replaces ? "Update" : "Install"}
+              {pending?.replaces ? "Aktualisieren" : "Installieren"}
             </Button>
           </>
         }
@@ -125,13 +126,13 @@ function PluginList({ plugins }: { plugins: PluginInfo[] }) {
             <p className="text-fg-muted">{pending.description}</p>
             {!pending.signed && (
               <p className="flex items-start gap-2 rounded-[12px] border border-warning/30 bg-warning/10 p-3 text-fg">
-                <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warning" aria-hidden /> Not signed. Only development builds of NOVA accept this.
+                <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warning" aria-hidden /> Nicht signiert. Das nehmen nur Entwicklerversionen von NOVA an.
               </p>
             )}
             <div>
-              <p className="mb-1.5 font-medium text-fg">{pending.replaces ? "New permissions" : "It may"}</p>
+              <p className="mb-1.5 font-medium text-fg">{pending.replaces ? "Neue Rechte" : "Das darf es"}</p>
               {(pending.replaces ? pending.addedPermissions : pending.permissions).length === 0 ? (
-                <p className="text-fg-muted">{pending.replaces ? "Nothing new." : "Nothing beyond showing its own page."}</p>
+                <p className="text-fg-muted">{pending.replaces ? "Nichts Neues." : "Nichts außer seine eigene Seite zeigen."}</p>
               ) : (
                 <ul className="space-y-1 text-fg-muted">
                   {(pending.replaces ? pending.addedPermissions : pending.permissions).map((permission) => (
@@ -157,10 +158,10 @@ function Catalog({ source, busy, onInstall }: { source: string; busy: string | n
   return (
     <section aria-labelledby="plugins-available" className="mb-5">
       <h2 id="plugins-available" className="mb-2 px-1 text-[12px] font-semibold tracking-wide text-fg-subtle uppercase">
-        Available
+        Verfügbar
       </h2>
       {error ? (
-        <p className="px-1 text-[12.5px] text-fg-muted">NOVA's plugin list couldn't be loaded: {error instanceof Error ? error.message : String(error)}</p>
+        <p className="px-1 text-[12.5px] text-fg-muted">Die Liste mit Plugins ließ sich nicht laden: {error instanceof Error ? error.message : String(error)}</p>
       ) : (
         <ul className="space-y-3">
           {offered.map((item) => (
@@ -172,7 +173,7 @@ function Catalog({ source, busy, onInstall }: { source: string; busy: string | n
                 <p className="mt-0.5 text-[13px] text-fg-muted">{item.description}</p>
               </div>
               <Button size="sm" variant="primary" icon={<Download size={14} />} disabled={busy !== null} onClick={() => onInstall(item)}>
-                {busy === item.id ? "Downloading…" : item.update ? "Update" : "Install"}
+                {busy === item.id ? "Lädt …" : item.update ? "Aktualisieren" : "Installieren"}
               </Button>
             </li>
           ))}
@@ -183,45 +184,42 @@ function Catalog({ source, busy, onInstall }: { source: string; busy: string | n
 }
 
 function PluginCard({ plugin }: { plugin: PluginInfo }) {
-  const Icon = pluginIcon(plugin);
   const openPage = useUi((s) => s.openPluginPage);
   const setAccent = useSettings((s) => s.setAccent);
   const [removing, setRemoving] = useState(false);
   const setEnabled = usePluginAction<boolean>((enabled) => callNative("plugins_set_enabled", { id: plugin.id, enabled }));
   const setPermission = usePluginAction<{ permission: string; granted: boolean }>(({ permission, granted }) => callNative("plugins_set_permission", { id: plugin.id, permission, granted }));
   const remove = usePluginAction<void>(() => callNative("plugins_uninstall", { id: plugin.id }));
-  const onError = (error: unknown) => notifyError(`Couldn't change ${plugin.name}`, error);
+  const onError = (error: unknown) => notifyError(`${plugin.name} ließ sich nicht ändern`, error);
 
   return (
     <li className="glass rounded-widget p-5">
       <div className="flex items-start gap-3.5">
-        <span className="accent-gradient flex size-11 shrink-0 items-center justify-center rounded-[13px] text-on-accent">
-          <Icon size={20} aria-hidden />
-        </span>
+        <IconTile icon={pluginIcon(plugin)} size={42} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[14.5px] font-semibold text-fg">{plugin.name}</h2>
             <span className="text-[12px] text-fg-subtle tabular-nums">{plugin.version}</span>
             {plugin.channel === "private" && (
               <Badge tone="accent">
-                <Lock size={11} aria-hidden /> Private
+                <Lock size={11} aria-hidden /> Privat
               </Badge>
             )}
-            {!plugin.signed && <Badge tone="warning">Not signed</Badge>}
+            {!plugin.signed && <Badge tone="warning">Nicht signiert</Badge>}
           </div>
           <p className="mt-0.5 text-[12.5px] text-fg-muted">{plugin.description}</p>
-          {plugin.author && <p className="mt-0.5 text-[11.5px] text-fg-subtle">by {plugin.author}</p>}
+          {plugin.author && <p className="mt-0.5 text-[11.5px] text-fg-subtle">von {plugin.author}</p>}
           {plugin.problem && <p className="mt-1.5 text-[12px] text-warning">{plugin.problem}</p>}
           {plugin.lastError && <p className="mt-1.5 text-[12px] text-warning">{plugin.lastError}</p>}
         </div>
-        <Switch label={`Enable ${plugin.name}`} checked={plugin.enabled} disabled={setEnabled.isPending} onChange={(enabled) => setEnabled.mutate(enabled, { onError })} />
+        <Switch label={`${plugin.name} einschalten`} checked={plugin.enabled} disabled={setEnabled.isPending} onChange={(enabled) => setEnabled.mutate(enabled, { onError })} />
       </div>
 
       {runnable(plugin) && plugin.pages.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2 pl-[58px]">
           {plugin.pages.map((page) => (
             <Button key={page.id} size="sm" variant="secondary" onClick={() => openPage({ pluginId: plugin.id, pageId: page.id })}>
-              Open {page.title}
+              {page.title} öffnen
             </Button>
           ))}
         </div>
@@ -235,7 +233,7 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
             </Button>
           ))}
           <span className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
-            <Palette size={12} aria-hidden /> Sets the accent color
+            <Palette size={12} aria-hidden /> Setzt die Akzentfarbe
           </span>
         </div>
       )}
@@ -253,14 +251,14 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
 
       <div className="mt-3 flex justify-end">
         <Button size="sm" variant="ghost" onClick={() => setRemoving(true)}>
-          Uninstall
+          Deinstallieren
         </Button>
       </div>
       <ConfirmDialog
         open={removing}
-        title={`Uninstall ${plugin.name}?`}
-        description="Its files and the data it kept on this PC are deleted. Widgets it added stay in your layouts as empty placeholders until you remove them."
-        confirmLabel="Uninstall"
+        title={`${plugin.name} deinstallieren?`}
+        description="Seine Dateien und alles, was es auf diesem PC gespeichert hat, werden gelöscht. Seine Widgets bleiben als leere Platzhalter in deinen Layouts, bis du sie entfernst."
+        confirmLabel="Deinstallieren"
         danger
         onClose={() => setRemoving(false)}
         onConfirm={() => remove.mutate(undefined, { onError })}

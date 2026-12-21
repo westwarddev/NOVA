@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { CUSTOMIZABLE_ROUTES, HIDDEN_BY_DEFAULT, migrateNavigation, type RouteId, WORKSPACE_ORDERABLE_ROUTES } from "@/app/navigation";
+import { CUSTOMIZABLE_ROUTES, HIDDEN_BY_DEFAULT, migrateNavigation, type RouteId, ORDERABLE_ROUTES } from "@/app/navigation";
 import { type AccentSetting, DEFAULT_ACCENT, isAccentSetting } from "@/design/accent";
 import { type BackdropGradient, DEFAULT_BACKDROP_DIM, DEFAULT_CORNER_SCALE, DEFAULT_GLASS_OPACITY, isUiFont, MAX_BACKDROP_BLUR, MAX_BACKDROP_DIM, MAX_CORNER_SCALE, MAX_GLASS_OPACITY, MIN_GLASS_OPACITY, sanitizeGradient, type UiFont } from "@/design/backdrop";
 import { isHexColor, normalizeHex } from "@/design/color";
+import type { LookSettings } from "@/design/looks";
 import { nativeStorage } from "@/lib/persistence";
 import { systemPrefers24Hour } from "@/lib/time";
 
@@ -26,6 +27,10 @@ export interface NewsFeed {
   url: string;
   title: string;
 }
+
+/** What someone uses the PC for; the setup's suggestions follow it. */
+export const PC_USES = ["games", "study", "work", "code", "create", "beauty"] as const;
+export type PcUse = (typeof PC_USES)[number];
 
 export interface Settings {
   accent: AccentSetting;
@@ -78,8 +83,37 @@ export interface Settings {
   autoUpdate: boolean;
   /** Version that last ran; used to announce completed updates. */
   lastSeenVersion: string;
-  /** The introduction appeared and was finished or skipped; it doesn't appear by itself again. */
+  /** The setup appeared and was finished or skipped; it doesn't appear by itself again. */
   tourSeen: boolean;
+  /** Came from 1.x and hasn't been shown yet what 2.0 looks like: the setup's short variant is due. */
+  updateTour: boolean;
+  /** The setup's step NOVA was closed on, so it goes on there; empty when none is under way. */
+  setupStep: string;
+  /** How the window looked before a look was tried in the setup; null while none is only tried.
+   * It survives NOVA being closed then, so the way back doesn't get lost. */
+  setupLook: LookSettings | null;
+  /** The answer to "Wofür ist dein PC da?". */
+  pcUses: PcUse[];
+}
+
+/** Everything of the window's appearance a design sets. */
+export const LOOK_KEYS = [
+  "accent",
+  "transparency",
+  "wallpaperBackdrop",
+  "backdropGradient",
+  "backdropDim",
+  "glassOpacity",
+  "backdropImage",
+  "backdropBlur",
+  "backdropAnimated",
+  "glassTint",
+  "cornerScale",
+  "uiFont",
+] as const satisfies readonly (keyof LookSettings)[];
+
+export function pickLook(settings: LookSettings): LookSettings {
+  return Object.fromEntries(LOOK_KEYS.map((key) => [key, settings[key]])) as unknown as LookSettings;
 }
 
 interface SettingsActions {
@@ -117,6 +151,8 @@ interface SettingsActions {
   setAutoUpdate: (enabled: boolean) => void;
   setLastSeenVersion: (version: string) => void;
   setTourSeen: (seen: boolean) => void;
+  setSetupStep: (step: string) => void;
+  setPcUses: (uses: readonly PcUse[]) => void;
   resetSettings: () => void;
 }
 
@@ -125,12 +161,13 @@ export function defaultSettings(): Settings {
     accent: DEFAULT_ACCENT,
     transparency: true,
     motion: "system",
-    sidebarCollapsed: false,
+    // NOVA 2.0: the rail shows icons; Ctrl+B adds their names.
+    sidebarCollapsed: true,
     displayName: "",
     use24HourClock: systemPrefers24Hour(),
     titleBarClock: "off",
     refreshIntervalMs: 2000,
-    navOrder: [...WORKSPACE_ORDERABLE_ROUTES],
+    navOrder: [...ORDERABLE_ROUTES],
     navHidden: [...HIDDEN_BY_DEFAULT],
     systemNotifications: true,
     closeToTray: false,
@@ -151,6 +188,10 @@ export function defaultSettings(): Settings {
     autoUpdate: true,
     lastSeenVersion: "",
     tourSeen: false,
+    updateTour: false,
+    setupStep: "",
+    setupLook: null,
+    pcUses: [],
   };
 }
 
@@ -207,10 +248,10 @@ export function sanitizeSettings(input: unknown): Partial<Settings> {
   if (REFRESH_INTERVALS_MS.includes(raw.refreshIntervalMs as RefreshIntervalMs)) {
     out.refreshIntervalMs = raw.refreshIntervalMs as RefreshIntervalMs;
   }
-  const navOrder = routeList(raw.navOrder, WORKSPACE_ORDERABLE_ROUTES);
+  const navOrder = routeList(raw.navOrder, ORDERABLE_ROUTES);
   if (navOrder) {
     // Sections added in newer versions are appended in their default position.
-    out.navOrder = [...navOrder, ...WORKSPACE_ORDERABLE_ROUTES.filter((id) => !navOrder.includes(id))];
+    out.navOrder = [...navOrder, ...ORDERABLE_ROUTES.filter((id) => !navOrder.includes(id))];
   }
   const navHidden = routeList(raw.navHidden, CUSTOMIZABLE_ROUTES);
   if (navHidden) out.navHidden = navHidden;
@@ -237,11 +278,16 @@ export function sanitizeSettings(input: unknown): Partial<Settings> {
   if (typeof raw.autoUpdate === "boolean") out.autoUpdate = raw.autoUpdate;
   if (typeof raw.lastSeenVersion === "string" && /^[0-9A-Za-z.+-]{0,32}$/.test(raw.lastSeenVersion)) out.lastSeenVersion = raw.lastSeenVersion;
   if (typeof raw.tourSeen === "boolean") out.tourSeen = raw.tourSeen;
+  if (typeof raw.updateTour === "boolean") out.updateTour = raw.updateTour;
+  if (typeof raw.setupStep === "string" && /^[a-z]{0,16}$/.test(raw.setupStep)) out.setupStep = raw.setupStep;
+  if (typeof raw.setupLook === "object" && raw.setupLook !== null) out.setupLook = pickLook({ ...defaultSettings(), ...sanitizeSettings({ ...raw.setupLook, setupLook: null }) });
+  const uses = raw.pcUses;
+  if (Array.isArray(uses)) out.pcUses = PC_USES.filter((use) => uses.includes(use));
   return out;
 }
 
 /**
- * The tour is for new installations: whoever arrives from an older version knows NOVA.
+ * The full setup is for new installations: whoever arrives from an older version knows NOVA.
  * The same version again is someone who closed NOVA during their first start.
  */
 export function skipTourAfterUpdate<T extends Settings>(settings: T, version: string): T {
@@ -275,12 +321,12 @@ export const useSettings = create<Settings & SettingsActions>()(
       setNavOrder: (order) =>
         set(() => {
           // Only sections that can be ordered, each once; one that is missing keeps its usual place at the end.
-          const known = [...new Set(order.filter((id) => WORKSPACE_ORDERABLE_ROUTES.includes(id)))];
-          return { navOrder: [...known, ...WORKSPACE_ORDERABLE_ROUTES.filter((id) => !known.includes(id))] };
+          const known = [...new Set(order.filter((id) => ORDERABLE_ROUTES.includes(id)))];
+          return { navOrder: [...known, ...ORDERABLE_ROUTES.filter((id) => !known.includes(id))] };
         }),
       setNavHidden: (id, hidden) =>
         set((s) => ({ navHidden: hidden ? [...new Set([...s.navHidden, id])] : s.navHidden.filter((h) => h !== id) })),
-      resetNavigation: () => set({ navOrder: [...WORKSPACE_ORDERABLE_ROUTES], navHidden: [...HIDDEN_BY_DEFAULT] }),
+      resetNavigation: () => set({ navOrder: [...ORDERABLE_ROUTES], navHidden: [...HIDDEN_BY_DEFAULT] }),
       setSystemNotifications: (systemNotifications) => set({ systemNotifications }),
       setCloseToTray: (closeToTray) => set({ closeToTray }),
       setWeatherPlace: (weatherPlace) => set({ weatherPlace }),
@@ -302,6 +348,8 @@ export const useSettings = create<Settings & SettingsActions>()(
       setAutoUpdate: (autoUpdate) => set({ autoUpdate }),
       setLastSeenVersion: (lastSeenVersion) => set({ lastSeenVersion }),
       setTourSeen: (tourSeen) => set({ tourSeen }),
+      setSetupStep: (setupStep) => set({ setupStep }),
+      setPcUses: (uses) => set({ pcUses: PC_USES.filter((use) => uses.includes(use)) }),
       // Reset keeps lastSeenVersion so it doesn't trigger a false "updated" notice.
       // Only how NOVA looks and behaves: who you are and what you set up yourself stays.
       resetSettings: () =>
@@ -309,6 +357,10 @@ export const useSettings = create<Settings & SettingsActions>()(
           ...defaultSettings(),
           lastSeenVersion: s.lastSeenVersion,
           tourSeen: s.tourSeen,
+          updateTour: s.updateTour,
+          setupStep: s.setupStep,
+          setupLook: s.setupLook,
+          pcUses: s.pcUses,
           displayName: s.displayName,
           weatherPlace: s.weatherPlace,
           weatherFahrenheit: s.weatherFahrenheit,
@@ -322,15 +374,24 @@ export const useSettings = create<Settings & SettingsActions>()(
     {
       name: SETTINGS_STORAGE_KEY,
       // 2 (1.13): NOVA Island and Discord took the places of Media and Files, which are hidden.
-      version: 2,
+      // 3 (2.0): the sidebar became a slim rail of icons, and everyone starts with it slim.
+      //   Whoever used NOVA before is shown once what is new (the setup's short variant).
+      version: 3,
       migrate: (persisted, version) => {
-        if (version >= 2 || typeof persisted !== "object" || persisted === null) return persisted as Settings;
-        const raw = persisted as Record<string, unknown>;
-        if (!Array.isArray(raw.navOrder)) return { ...raw, navHidden: [...HIDDEN_BY_DEFAULT] } as unknown as Settings;
-        const order = routeList(raw.navOrder, [...WORKSPACE_ORDERABLE_ROUTES]) ?? [];
-        const hidden = routeList(raw.navHidden, CUSTOMIZABLE_ROUTES) ?? [];
-        const next = migrateNavigation(order, hidden);
-        return { ...raw, navOrder: next.order, navHidden: next.hidden } as unknown as Settings;
+        if (typeof persisted !== "object" || persisted === null) return persisted as Settings;
+        let raw = persisted as Record<string, unknown>;
+        if (version < 2) {
+          if (!Array.isArray(raw.navOrder)) {
+            raw = { ...raw, navHidden: [...HIDDEN_BY_DEFAULT] };
+          } else {
+            const order = routeList(raw.navOrder, [...ORDERABLE_ROUTES]) ?? [];
+            const hidden = routeList(raw.navHidden, CUSTOMIZABLE_ROUTES) ?? [];
+            const next = migrateNavigation(order, hidden);
+            raw = { ...raw, navOrder: next.order, navHidden: next.hidden };
+          }
+        }
+        if (version < 3) raw = { ...raw, sidebarCollapsed: true, updateTour: raw.tourSeen === true || Boolean(raw.lastSeenVersion) };
+        return raw as unknown as Settings;
       },
       // SQLite in the desktop app (see lib/persistence.ts). Hydration is
       // asynchronous, so main.tsx awaits `rehydrate()` before the first render.
@@ -366,6 +427,10 @@ export const useSettings = create<Settings & SettingsActions>()(
         autoUpdate: s.autoUpdate,
         lastSeenVersion: s.lastSeenVersion,
         tourSeen: s.tourSeen,
+        updateTour: s.updateTour,
+        setupStep: s.setupStep,
+        setupLook: s.setupLook,
+        pcUses: s.pcUses,
       }),
       // Here, because lastSeenVersion moves on right after the start.
       merge: (persisted, current) => skipTourAfterUpdate({ ...current, ...sanitizeSettings(persisted) }, __NOVA_VERSION__),

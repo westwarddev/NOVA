@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-desktop-pictures"
+description = "Enables the windows_desktop_pictures command without any pre-configured scope."
+commands.allow = ["windows_desktop_pictures"]
+
+[[permission]]
+identifier = "deny-windows-desktop-pictures"
+description = "Denies the windows_desktop_pictures command without any pre-configured scope."
+commands.deny = ["windows_desktop_pictures"]

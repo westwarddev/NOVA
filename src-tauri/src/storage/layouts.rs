@@ -39,10 +39,10 @@ pub fn validate(layout: &DashboardLayout) -> Result<(), StorageError> {
     }
     let name_chars = layout.name.trim().chars().count();
     if name_chars == 0 || name_chars > MAX_NAME_CHARS {
-        return invalid(format!("layout name must be 1–{MAX_NAME_CHARS} characters"));
+        return invalid(format!("Der Name braucht 1 bis {MAX_NAME_CHARS} Zeichen"));
     }
     if layout.widgets.len() > MAX_WIDGETS_PER_LAYOUT {
-        return invalid(format!("a layout can hold at most {MAX_WIDGETS_PER_LAYOUT} widgets"));
+        return invalid(format!("Mehr als {MAX_WIDGETS_PER_LAYOUT} Widgets passen nicht auf eine Seite"));
     }
 
     let mut seen = HashSet::new();
@@ -58,7 +58,7 @@ pub fn validate(layout: &DashboardLayout) -> Result<(), StorageError> {
         }
         let config_len = serde_json::to_string(&widget.config).map(|s| s.len()).unwrap_or(usize::MAX);
         if config_len > MAX_CONFIG_BYTES {
-            return invalid(format!("configuration for \"{}\" is too large", widget.instance_id));
+            return invalid(format!("Die Einstellungen von „{}“ sind zu groß", widget.instance_id));
         }
     }
     Ok(())

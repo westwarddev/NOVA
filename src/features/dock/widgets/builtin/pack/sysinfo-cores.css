@@ -1,0 +1,304 @@
+/* PC-Steckbrief and CPU-Kerne. In a tile 1em is a quarter of an icon; tiles only move through
+ * short transitions, nothing runs on its own. Rules for buttons start with .nova-dock (the dock
+ * resets buttons with that weight). */
+
+/* ---------------------------------------------------------------------------
+ * PC-Steckbrief
+ * ------------------------------------------------------------------------- */
+
+.pk-sysinfo-cores-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 0.85em;
+  color: var(--dock-accent);
+  background: radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--dock-accent) 32%, transparent), color-mix(in srgb, var(--dock-accent) 8%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 28%, transparent);
+}
+.pk-sysinfo-cores-tile-col {
+  flex-direction: column;
+  gap: 0.12em;
+}
+.pk-sysinfo-cores-tile-ram {
+  font-size: 0.86em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-sysinfo-cores-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  min-width: 0;
+  flex: 1;
+}
+.pk-sysinfo-cores-lines > b {
+  overflow: hidden;
+  font-size: 1.02em;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-sysinfo-cores-lines > span {
+  overflow: hidden;
+  font-size: 0.8em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+
+.pk-sysinfo-cores-card {
+  gap: 10px;
+}
+.pk-sysinfo-cores-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nova-dock .pk-sysinfo-cores-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 12px;
+  text-align: left;
+  color: var(--dock-text);
+  transition: background-color 140ms ease;
+}
+.nova-dock .pk-sysinfo-cores-row:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+.nova-dock .pk-sysinfo-cores-row:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: -2px;
+}
+.pk-sysinfo-cores-row-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--dock-accent);
+  background: rgb(255 255 255 / 0.07);
+}
+.pk-sysinfo-cores-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pk-sysinfo-cores-row-text small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-sysinfo-cores-row-text b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-sysinfo-cores-row-text span {
+  overflow: hidden;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-sysinfo-cores-row-copy {
+  display: grid;
+  place-items: center;
+  color: var(--dock-muted);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.pk-sysinfo-cores-row:hover .pk-sysinfo-cores-row-copy,
+.pk-sysinfo-cores-row:focus-visible .pk-sysinfo-cores-row-copy,
+.pk-sysinfo-cores-row[data-done] .pk-sysinfo-cores-row-copy {
+  opacity: 1;
+}
+.pk-sysinfo-cores-row[data-done] .pk-sysinfo-cores-row-copy {
+  color: #4ade80;
+}
+.pk-sysinfo-cores-empty {
+  margin: 0;
+  padding: 10px 2px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+
+/* ---------------------------------------------------------------------------
+ * CPU-Kerne: tile
+ * ------------------------------------------------------------------------- */
+
+.pk-sysinfo-cores-bars {
+  --n: 8;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  align-items: stretch;
+  gap: 0.14em;
+  height: 2.9em;
+  min-width: 0;
+}
+.nova-dock-widget[data-size="s"] .pk-sysinfo-cores-bars,
+.nova-dock[data-vertical] .pk-sysinfo-cores-bars {
+  flex: none;
+  width: 3.1em;
+  height: 2.7em;
+}
+.pk-sysinfo-cores-bars > span {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.14em;
+  background: rgb(255 255 255 / 0.1);
+}
+.pk-sysinfo-cores-bars > span > i {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: 0.14em;
+  transition:
+    height 500ms var(--dock-ease),
+    background-color 300ms ease;
+}
+.pk-sysinfo-cores-tile-text {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12em;
+}
+
+/* ---------------------------------------------------------------------------
+ * CPU-Kerne: card
+ * ------------------------------------------------------------------------- */
+
+.pk-sysinfo-cores-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.pk-sysinfo-cores-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 11px;
+  background: rgb(255 255 255 / 0.06);
+}
+.pk-sysinfo-cores-stat small {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-sysinfo-cores-stat b {
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  transition: color 300ms ease;
+}
+.pk-sysinfo-cores-stat span {
+  overflow: hidden;
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-sysinfo-cores-columns {
+  --n: 8;
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 4px;
+}
+.pk-sysinfo-cores-col {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+  font-size: 10px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-sysinfo-cores-col > span {
+  position: relative;
+  height: 84px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.07);
+}
+.pk-sysinfo-cores-col > span > i {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: 5px;
+  transition:
+    height 500ms var(--dock-ease),
+    background-color 300ms ease;
+}
+.pk-sysinfo-cores-col[data-hot] > em {
+  color: var(--dock-text);
+}
+.pk-sysinfo-cores-col > em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.pk-sysinfo-cores-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 14px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.pk-sysinfo-cores-line {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-sysinfo-cores-line > em {
+  font-style: normal;
+}
+.pk-sysinfo-cores-line > b {
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-sysinfo-cores-line > span {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.1);
+}
+.pk-sysinfo-cores-line > span > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  transition:
+    width 500ms var(--dock-ease),
+    background-color 300ms ease;
+}
+.pk-sysinfo-cores-viewhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

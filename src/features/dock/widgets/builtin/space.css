@@ -1,0 +1,127 @@
+/* Sonnensystem. */
+
+.nova-w-orrery {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.nova-w-orbit {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.1);
+  stroke-width: 0.8;
+}
+.nova-w-orbit[data-on] {
+  stroke: color-mix(in srgb, var(--dock-accent) 60%, transparent);
+  stroke-width: 1.2;
+}
+.nova-w-sun-glow {
+  animation: nova-w-sun 4s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@keyframes nova-w-sun {
+  50% {
+    opacity: 0.75;
+    transform: scale(1.08);
+  }
+}
+.nova-w-planet circle {
+  transition: r 300ms ease;
+}
+.nova-w-planet[data-on] circle {
+  filter: drop-shadow(0 0 4px currentColor);
+  stroke: #fff;
+  stroke-width: 1;
+}
+.nova-w-saturn-ring {
+  fill: none;
+  stroke: #e6d08a;
+  stroke-width: 0.9;
+  opacity: 0.8;
+}
+.nova-w-planet-label {
+  font-size: 8.5px;
+  font-weight: 600;
+  fill: rgb(255 255 255 / 0.6);
+  pointer-events: none;
+}
+.nova-w-planet[data-on] .nova-w-planet-label {
+  fill: #fff;
+}
+.nova-w-space {
+  --tile-bg: radial-gradient(circle at 50% 50%, rgb(30 34 60 / 0.9), rgb(8 10 20 / 0.95));
+}
+.nova-w-space-mini {
+  flex: none;
+  width: 3.3em;
+  height: 3.3em;
+}
+.nova-w-space-mini .nova-w-orbit {
+  stroke-width: 1.6;
+}
+.nova-w-space-stage {
+  display: grid;
+  place-items: center;
+  height: 236px;
+  border-radius: 16px;
+  background:
+    radial-gradient(1px 1px at 12% 18%, #fff, transparent),
+    radial-gradient(1px 1px at 78% 30%, rgb(255 255 255 / 0.8), transparent),
+    radial-gradient(1px 1px at 40% 82%, rgb(255 255 255 / 0.7), transparent),
+    radial-gradient(1px 1px at 88% 76%, #fff, transparent),
+    radial-gradient(1px 1px at 24% 60%, rgb(255 255 255 / 0.6), transparent),
+    radial-gradient(1.4px 1.4px at 62% 12%, #fff, transparent),
+    radial-gradient(circle at 50% 50%, #141832, #06070e 75%);
+}
+.nova-w-space-stage .nova-w-orrery {
+  width: 232px;
+  height: 232px;
+}
+.nova-w-space-time {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-space-time input {
+  accent-color: var(--dock-accent);
+}
+.nova-w-space-planets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.nova-dock .nova-w-space-planets button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 99px;
+  font-size: 11.5px !important;
+  font-weight: 600;
+  color: var(--dock-muted) !important;
+  background: rgb(255 255 255 / 0.05) !important;
+}
+.nova-dock .nova-w-space-planets button[aria-checked="true"] {
+  color: var(--dock-text) !important;
+  background: rgb(255 255 255 / 0.14) !important;
+}
+.nova-w-space-planets i {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--planet);
+}
+.nova-w-space-card .nova-w-foot b {
+  color: var(--dock-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-w-sun-glow {
+    animation: none;
+  }
+}

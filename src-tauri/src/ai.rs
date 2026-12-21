@@ -56,7 +56,7 @@ impl Provider {
 
     pub(crate) fn api_key(self) -> CommandResult<String> {
         credentials::get(&self.credential_target())?
-            .ok_or_else(|| format!("Add your {} API key in Settings → AI providers first.", self.label()))
+            .ok_or_else(|| format!("Trag erst deinen API-Schlüssel für {} ein, unter Einstellungen → KI-Anbieter.", self.label()))
     }
 }
 
@@ -148,7 +148,7 @@ pub fn extract_delta(provider: Provider, event: &SseEvent) -> Result<Option<Stri
         },
         Provider::Gemini => {
             if let Some(reason) = value["promptFeedback"]["blockReason"].as_str() {
-                return Err(format!("Gemini blocked this request ({reason})"));
+                return Err(format!("Gemini hat diese Bitte blockiert ({reason})"));
             }
             let parts = value["candidates"][0]["content"]["parts"].as_array();
             let text: String = parts.into_iter().flatten().filter_map(|p| p["text"].as_str()).collect();
@@ -304,7 +304,7 @@ pub async fn ai_key_status() -> CommandResult<KeyStatus> {
 pub async fn ai_key_set(provider: Provider, key: String) -> CommandResult<()> {
     let key = key.trim();
     if key.len() < 10 || key.len() > MAX_KEY_LEN || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("That doesn't look like a valid API key".into());
+        return Err("Das sieht nicht nach einem gültigen API-Schlüssel aus".into());
     }
     credentials::set(&provider.credential_target(), key)
 }
@@ -337,7 +337,7 @@ pub async fn ai_models(provider: Provider) -> CommandResult<Vec<ModelInfo>> {
     if !status.is_success() {
         return Err(http::api_error_message(status, &body));
     }
-    let value: Value = serde_json::from_str(&body).map_err(|_| "Unexpected response from the provider".to_string())?;
+    let value: Value = serde_json::from_str(&body).map_err(|_| "Der Anbieter hat etwas Unerwartetes geantwortet".to_string())?;
     let models = parse_models(provider, &value);
     // Without the developer key only Claude Haiku can be chosen.
     Ok(if locked { models.into_iter().filter(|m| crate::devkey::allows(provider, &m.id)).collect() } else { models })
@@ -373,14 +373,14 @@ pub async fn ai_chat(
     on_event: Channel<ChatEvent>,
 ) -> CommandResult<()> {
     if !is_valid_model_id(&request.model) {
-        return Err("Choose a valid model".into());
+        return Err("Wähle ein gültiges Modell".into());
     }
     if !crate::devkey::allows(request.provider, &request.model) {
         return Err(crate::devkey::LOCKED_MESSAGE.into());
     }
     let text = request.message.trim();
     if text.is_empty() || text.chars().count() > MAX_MESSAGE_CHARS {
-        return Err(format!("Messages must be 1–{MAX_MESSAGE_CHARS} characters"));
+        return Err(format!("Eine Nachricht braucht 1 bis {MAX_MESSAGE_CHARS} Zeichen"));
     }
     let key = request.provider.api_key()?;
     let provider = request.provider;
@@ -392,7 +392,7 @@ pub async fn ai_chat(
             existing
         }
         None => {
-            let title: String = text.lines().next().unwrap_or("New chat").chars().take(60).collect();
+            let title: String = text.lines().next().unwrap_or("Neues Gespräch").chars().take(60).collect();
             db.with(|c| conversations::create(c, &title, provider.id(), &request.model))?
         }
     };
@@ -488,7 +488,7 @@ async fn stream_reply(
         }
     }
     if reply.is_empty() {
-        return Err((reply, "The model returned an empty response".into()));
+        return Err((reply, "Das Modell hat nichts geantwortet".into()));
     }
     Ok(reply)
 }

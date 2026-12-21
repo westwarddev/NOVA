@@ -1,19 +1,22 @@
-import type { ReactNode } from "react";
+import { Children, isValidElement, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { radius, space, themed, type TintName, useTheme } from "../theme";
+import { space, themed, type TintName, useTheme } from "../theme";
 import { Icon, type IconName, IconTile } from "./Icon";
 import { Press } from "./Press";
 import { Switch } from "./Switch";
 import { Text } from "./Text";
-import { GlassSheen } from "./graphics";
 
-/** A group of rows on one glass card. */
+/** A group of rows on one pane of glass, a hairline between them. */
 export function ListGroup({ children }: { children: ReactNode }) {
   const styles = useStyles();
+  const rows = Children.toArray(children).filter(isValidElement);
   return (
     <View style={styles.group}>
-      <GlassSheen />
-      {children}
+      {rows.map((row, i) => (
+        <View key={row.key ?? i} style={i > 0 && styles.line}>
+          {row}
+        </View>
+      ))}
     </View>
   );
 }
@@ -30,21 +33,21 @@ export interface ListRowProps {
   toggle?: { value: boolean; onChange: (on: boolean) => void; disabled?: boolean };
   /** Anything else on the right (a badge, a button). */
   right?: ReactNode;
-  /** The last row in its group has no line under it. */
-  last?: boolean;
   danger?: boolean;
   disabled?: boolean;
 }
 
-/** One line in a grouped list: icon tile, text, and a switch, a value or a chevron. */
-export function ListRow({ icon, tint = "violet", title, subtitle, value, onPress, toggle, right, last, danger, disabled }: ListRowProps) {
+/** One line in a grouped list: icon, text, and a switch, a value or a chevron. */
+export function ListRow({ icon, tint = "neutral", title, subtitle, value, onPress, toggle, right, danger, disabled }: ListRowProps) {
   const styles = useStyles();
   const { colors } = useTheme();
   const body = (
-    <View style={[styles.row, !last && styles.line]}>
-      {icon && <IconTile name={icon} tint={danger ? "red" : tint} size={34} />}
+    <View style={styles.row}>
+      {icon && <IconTile name={icon} tint={danger ? "red" : tint} size={36} />}
       <View style={styles.text}>
-        <Text tone={danger ? "danger" : "text"}>{title}</Text>
+        <Text variant="body" tone={danger ? "danger" : "text"}>
+          {title}
+        </Text>
         {subtitle ? <Text variant="footnote">{subtitle}</Text> : null}
       </View>
       {value ? (
@@ -52,9 +55,9 @@ export function ListRow({ icon, tint = "violet", title, subtitle, value, onPress
           {value}
         </Text>
       ) : null}
-      {right}
+      {right ? <View>{right}</View> : null}
       {toggle && <Switch label={title} value={toggle.value} disabled={toggle.disabled} onChange={toggle.onChange} />}
-      {onPress && !toggle && <Icon name="chevron" size={18} color={colors.subtle} />}
+      {onPress && !toggle && <Icon name="chevron" size={17} color={colors.subtle} />}
     </View>
   );
   if (!onPress || toggle) return body;
@@ -65,10 +68,10 @@ export function ListRow({ icon, tint = "violet", title, subtitle, value, onPress
   );
 }
 
-const useStyles = themed(({ colors }) => ({
-  group: { backgroundColor: colors.surface, borderColor: colors.border, borderTopColor: colors.borderTop, borderWidth: 1, borderRadius: radius.xl, paddingHorizontal: space.md + 2, paddingVertical: space.xs, overflow: "hidden" },
-  row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md, minHeight: 58 },
-  line: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+const useStyles = themed(({ colors, radius }) => ({
+  group: { backgroundColor: colors.surface, backgroundImage: colors.sheen, borderColor: colors.border, borderTopColor: colors.borderTop, borderWidth: 1, borderRadius: radius.xl, paddingHorizontal: space.lg, paddingVertical: space.xs },
+  row: { flexDirection: "row", alignItems: "center", gap: space.md + 1, paddingVertical: space.md, minHeight: 60 },
+  line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   text: { flex: 1, gap: 2 },
-  value: { maxWidth: "40%" },
+  value: { maxWidth: "45%" },
 }));

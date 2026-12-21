@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { applyTheme } from "./design/theme";
 import { useDashboard } from "./features/dashboard/store";
+import { installArrowKeys } from "./lib/arrowKeys";
 import { useSettings } from "./stores/settings";
 
 if (import.meta.env.PROD) {
@@ -14,6 +15,8 @@ if (import.meta.env.PROD) {
     if (!target?.closest("input, textarea, [contenteditable='true'], .select-text")) event.preventDefault();
   });
 }
+
+installArrowKeys();
 
 async function bootstrap() {
   const container = document.getElementById("root");

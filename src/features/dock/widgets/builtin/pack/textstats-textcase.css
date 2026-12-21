@@ -1,0 +1,123 @@
+/* Text-Zähler und Groß/Klein-Umwandler (textstats-textcase.tsx). Tiles only use static CSS;
+ * every rule that styles a button starts with .nova-dock (the dock resets buttons with that weight). */
+
+.pk-textstats-textcase-glyph {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+  border-radius: 0.6em;
+  color: var(--dock-accent);
+  background: color-mix(in srgb, var(--dock-accent) 16%, transparent);
+}
+.pk-textstats-textcase-num {
+  font-size: 1.12em;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-textstats-textcase-aa {
+  font-size: 1.05em;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--dock-accent);
+}
+
+.pk-textstats-textcase-field {
+  width: 100%;
+  height: 112px;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 12px;
+  resize: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  user-select: text;
+  transition: border-color 140ms ease;
+}
+.pk-textstats-textcase-field:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-textstats-textcase-field::placeholder {
+  color: var(--dock-muted);
+}
+
+.pk-textstats-textcase-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pk-textstats-textcase-hero b {
+  font-size: 40px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-textstats-textcase-hero span {
+  padding-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-textstats-textcase-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+.pk-textstats-textcase-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-textstats-textcase-grid b {
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-textstats-textcase-grid small {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--dock-muted);
+}
+.pk-textstats-textcase-actions {
+  display: flex;
+  gap: 6px;
+}
+.pk-textstats-textcase-actions .nova-w-btn {
+  flex: 1;
+}
+
+.pk-textstats-textcase-result {
+  min-height: 56px;
+  max-height: 96px;
+  margin: 0;
+  padding: 9px 11px;
+  overflow: auto;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dock-text);
+  background: color-mix(in srgb, var(--dock-accent) 11%, transparent);
+  user-select: text;
+}
+.pk-textstats-textcase-result[data-empty] {
+  color: var(--dock-muted);
+}

@@ -1,41 +1,33 @@
 import { type ApprovalMode, PROTOCOL_VERSION } from "@nova/companion-protocol";
-import { router } from "expo-router";
-import { useState } from "react";
+import { router, useLocalSearchParams } from "expo-router";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import { KeyboardAvoidingView, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { Appearance } from "../src/appearance";
+import { useAppearance } from "../src/appearance";
 import { haptic } from "../src/haptics";
 import { ConnectionHelp, PlayProtectSteps, RestrictedSettingsHint } from "../src/hints";
 import { updateOffered } from "../src/logic";
 import { remoteNotice } from "../src/remote-logic";
 import { usePermissions } from "../src/permissions";
 import { useCompanion } from "../src/store";
-import { radius, space, themed, type TintName, useTheme } from "../src/theme";
+import { space, themed, useTheme } from "../src/theme";
 import { toast } from "../src/toast";
 import { installedVersion, REPOSITORY, useUpdates } from "../src/updates";
-import { Avatar, Badge, Button, Card, goBack, IconButton, type IconName, IconTile, linkText, ListGroup, ListRow, Screen, ScreenHeader, SectionHeader, type Segment, SegmentedControl, Sheet, Switch, Text, TextField, useLinkColor } from "../src/ui";
+import { Avatar, Badge, Button, Card, DesignPreview, Dot, goBack, Icon, IconButton, type IconName, IconTile, linkText, ListGroup, ListRow, Screen, ScreenHeader, SectionHeader, Sheet, Switch, Text, TextField, useLinkColor } from "../src/ui";
 
-const APPEARANCE: readonly Segment<Appearance>[] = [
-  { value: "system", label: "System" },
-  { value: "dark", label: "Dunkel" },
-  { value: "light", label: "Hell" },
-];
-
-const MODES: readonly { value: ApprovalMode; title: string; subtitle: string; icon: IconName; tint: TintName }[] = [
-  { value: "manual", title: "Manuell", subtitle: "Jede Änderung am PC bestätigst du hier mit dem Fingerabdruck.", icon: "shield", tint: "green" },
+const MODES: readonly { value: ApprovalMode; title: string; subtitle: string; icon: IconName }[] = [
+  { value: "manual", title: "Manuell", subtitle: "Jede Änderung am PC bestätigst du hier mit dem Fingerabdruck.", icon: "shield" },
   {
     value: "balanced",
     title: "Ausgewogen",
     subtitle: "Ansehen, Lesen und Anlegen laufen von selbst. Bevor NOVA tippt, etwas abschickt, löscht, beendet oder herunterfährt, fragt sie.",
     icon: "fingerprint",
-    tint: "amber",
   },
   {
     value: "auto",
     title: "Auto",
-    subtitle: "NOVA schreibt und schickt ab, in Apps und Terminals, und ändert ohne Nachfrage. Nur PowerShell-Befehle, Herunterfahren und Neustarten fragt sie weiter.",
+    subtitle: "NOVA schreibt und schickt ab, in Apps und Terminals, und ändert ohne Nachfrage. Nur bei PowerShell-Befehlen, Mails, Herunterfahren und Neustarten fragt sie weiter.",
     icon: "bolt",
-    tint: "red",
   },
 ];
 
@@ -73,25 +65,24 @@ function ApprovalModes() {
   return (
     <>
       <ListGroup>
-        {MODES.map((option, i) => {
+        {MODES.map((option) => {
           const active = mode === option.value || (mode === null && option.value === "manual");
           return (
             <ListRow
               key={option.value}
               icon={option.icon}
-              tint={option.tint}
+              tint={active ? "accent" : "neutral"}
               title={option.title}
-              subtitle={option.subtitle}
+              subtitle={active ? `Aktiv. ${option.subtitle}` : option.subtitle}
               right={
                 changing === option.value ? (
                   <Badge label="Bestätigen …" tint="amber" />
                 ) : active ? (
-                  <Badge label="Aktiv" tint="green" />
+                  <Icon name="check" size={20} color={colors.accentText} strokeWidth={2.1} />
                 ) : undefined
               }
               onPress={active || !online || mode === null ? undefined : () => void choose(option.value)}
               disabled={changing !== null}
-              last={i === MODES.length - 1}
             />
           );
         })}
@@ -150,7 +141,7 @@ function Updates() {
   return (
     <Card style={styles.block}>
       <View style={styles.row}>
-        <IconTile name="download" tint="cyan" />
+        <IconTile name="download" />
         <View style={styles.fill}>
           <Text variant="headline">NOVA Companion {installed.version}</Text>
           <Text variant="footnote" accessibilityLiveRegion="polite">
@@ -203,6 +194,31 @@ function Updates() {
   );
 }
 
+/** How the app looks, and the way to change it: the design in use, in small. */
+function DesignCard() {
+  const styles = useStyles();
+  const theme = useTheme();
+  const base = useAppearance((look) => look.wanted.choice.base);
+  return (
+    <Card label={`Design ändern. Gerade ${theme.name}`} onPress={() => router.push("/design")} style={styles.design}>
+      <DesignPreview theme={theme} width={78} height={138} />
+      <View style={styles.designText}>
+        <Text variant="title">{theme.name}</Text>
+        <Text variant="footnote">{base === "pc" ? "Wie an deinem PC" : "Nur auf diesem Handy"}</Text>
+        <View style={styles.designMore}>
+          <Text variant="callout" tone="accent">
+            Design ändern
+          </Text>
+          <Icon name="chevron" size={16} color={theme.colors.accentText} />
+        </View>
+      </View>
+    </Card>
+  );
+}
+
+/** Where another screen can send the user to: `/settings?section=approvals`. */
+type Section = "approvals" | "island";
+
 export default function SettingsScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -218,6 +234,11 @@ export default function SettingsScreen() {
   const forget = useCompanion((s) => s.forget);
   const remote = useCompanion((s) => s.remote);
   const linkColor = useLinkColor(link);
+  const { section } = useLocalSearchParams<{ section?: Section }>();
+  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  const arrived = useRef(false);
+  // A PC that can't be found is why people come here: then the addresses are open already.
+  const [setup, setSetup] = useState(link === "offline");
   const { states, ask, openNotificationAccess, bridgeAvailable } = usePermissions();
   const [host, setHost] = useState("");
   const [hostError, setHostError] = useState<string | null>(null);
@@ -237,6 +258,20 @@ export default function SettingsScreen() {
     }
   };
 
+  /** A part another screen can open directly: the page starts there, once. */
+  const target = (name: Section, children: ReactNode) => (
+    <View
+      style={styles.section}
+      onLayout={(event) => {
+        if (section !== name || arrived.current) return;
+        arrived.current = true;
+        page.current?.scrollTo({ y: event.nativeEvent.layout.y - 12, animated: false });
+      }}
+    >
+      {children}
+    </View>
+  );
+
   const toggleApp = (app: string, on: boolean) => {
     const mutedApps = on ? settings.mutedApps.filter((each) => each !== app) : [...settings.mutedApps, app];
     void setSettings({ mutedApps });
@@ -245,64 +280,40 @@ export default function SettingsScreen() {
   return (
     <Screen>
       <KeyboardAvoidingView style={styles.fill} behavior="padding">
-        <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xxl }]} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={page} contentContainerStyle={[styles.page, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xxl }]} keyboardShouldPersistTaps="handled">
           <ScreenHeader title="Einstellungen" left={<IconButton icon="back" label="Zurück" onPress={goBack} />} />
 
-          <SectionHeader title="Verbindung" />
           {pc ? (
-            <>
-              <Card style={styles.row}>
-                <Avatar name={pcName} tint="cyan" size={44} />
-                <View style={styles.fill}>
-                  <Text variant="headline" numberOfLines={2}>
-                    {pcName}
-                  </Text>
-                  <Text variant="footnote">Gekoppelter PC · Ende-zu-Ende verschlüsselt</Text>
+            <Card style={styles.row}>
+              <Avatar name={pcName} tint="accent" size={48} />
+              <View style={styles.fill}>
+                <Text variant="headline" numberOfLines={2}>
+                  {pcName}
+                </Text>
+                <View style={styles.link}>
+                  <Dot color={linkColor} size={7} />
+                  <Text variant="footnote">{link === "online" && latency !== null ? `${linkText(link)} · ${latency} ms` : linkText(link)}</Text>
                 </View>
-                <Badge label={link === "online" && latency !== null ? `${linkText(link)} · ${latency} ms` : linkText(link)} dot={linkColor} />
-              </Card>
-              <ListGroup>
-                {pc.hosts.map((address, i) => (
-                  <ListRow
-                    key={address}
-                    icon="link"
-                    tint="slate"
-                    title={address}
-                    subtitle={i === 0 ? "Zuletzt erreicht" : "Weitere Adresse"}
-                    onPress={pc.hosts.length > 1 ? () => setRemoving(address) : undefined}
-                    last={i === pc.hosts.length - 1}
-                  />
-                ))}
-              </ListGroup>
-              <Card style={styles.block}>
-                <TextField
-                  label="PC-Adresse hinzufügen"
-                  value={host}
-                  onChangeText={(value) => {
-                    setHost(value);
-                    setHostError(null);
-                  }}
-                  placeholder="192.168.178.98"
-                  keyboardType="numbers-and-punctuation"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  maxLength={21}
-                  error={hostError}
-                  helper="Steht am PC auf der Seite „Phone“. Nötig nur, wenn dein Handy den PC nicht von selbst findet."
-                  onSubmitEditing={() => void add()}
-                />
-                <Button label="Hinzufügen" kind="secondary" size="sm" stretch={false} disabled={!host.trim()} onPress={() => void add()} />
-              </Card>
-            </>
+                <Text variant="footnote">Gekoppelter PC · Ende-zu-Ende verschlüsselt</Text>
+              </View>
+            </Card>
           ) : (
             <Card>
               <Text variant="callout">Noch kein PC gekoppelt.</Text>
             </Card>
           )}
-          <Card style={styles.block}>
-            <Text variant="headline">Ohne WLAN verbinden</Text>
-            <ConnectionHelp />
-          </Card>
+
+          <SectionHeader title="Aussehen" />
+          <DesignCard />
+
+          {pc &&
+            target(
+              "approvals",
+              <>
+                <SectionHeader title="Freigaben" />
+                <ApprovalModes />
+              </>,
+            )}
 
           {pc && (
             <>
@@ -310,8 +321,7 @@ export default function SettingsScreen() {
               <ListGroup>
                 <ListRow
                   icon="power"
-                  tint="green"
-                  title="PC-Fernsteuerung"
+                  title="PC starten und ausschalten"
                   subtitle={remoteNotice(remote) ?? (remote?.relay ? "Starten, herunterfahren, neu starten: im Heimnetz und über NOVA-Relay." : "Starten, herunterfahren, neu starten: im Heimnetz.")}
                   onPress={() => router.push("/remote")}
                 />
@@ -321,84 +331,80 @@ export default function SettingsScreen() {
                   title="Vor dem Herunterfahren nachfragen"
                   subtitle="Fragt noch einmal, bevor dein PC herunterfährt oder neu startet. Aus dem Chat fragt die App immer."
                   toggle={{ value: settings.confirmPower, onChange: (confirmPower) => void setSettings({ confirmPower }) }}
-                  last
                 />
               </ListGroup>
-
-              <SectionHeader title="Freigaben" />
-              <ApprovalModes />
             </>
           )}
 
-          <SectionHeader title="Weiterleitung" />
-          <ListGroup>
-            <ListRow
-              icon="bell"
-              tint="violet"
-              title="Benachrichtigungen an den PC"
-              subtitle="Erscheinen auf Nova Island, solange die Verbindung steht. Nichts wird gespeichert, weder hier noch am PC."
-              toggle={{ value: settings.notifications, disabled: !bridgeAvailable, onChange: (notifications) => void setSettings({ notifications }) }}
-              last={!forwarding}
-            />
-            {forwarding && (
-              <ListRow
-                icon="shield"
-                tint={states.notificationAccess ? "green" : "amber"}
-                title="Benachrichtigungszugriff"
-                subtitle={states.notificationAccess ? "Erlaubt. Du kannst ihn in Android jederzeit entziehen." : "Fehlt. Öffnet Androids Einstellungen; wähle dort NOVA Companion."}
-                right={<Badge label={states.notificationAccess ? "Erteilt" : "Fehlt"} tint={states.notificationAccess ? "green" : "amber"} />}
-                onPress={openNotificationAccess}
-                last
-              />
-            )}
-          </ListGroup>
-          {forwarding && !states.notificationAccess && (
-            <Card>
-              <RestrictedSettingsHint />
-            </Card>
-          )}
-          {!bridgeAvailable && <Text variant="footnote">Nova Island braucht die installierte App ab Version 1.1 (nicht Expo Go).</Text>}
-          {settings.notifications && (
-            <Card style={styles.block}>
-              <Text variant="headline">Je App</Text>
-              {settings.seenApps.length === 0 ? (
-                <Text variant="footnote">Apps erscheinen hier, sobald sie eine Benachrichtigung geschickt haben. Dann kannst du jede einzeln ausnehmen.</Text>
-              ) : (
-                settings.seenApps.map((app) => (
-                  <View key={app.app} style={styles.app}>
-                    <Avatar name={app.name} size={32} tint="slate" />
-                    <Text style={styles.fill} numberOfLines={2}>
-                      {app.name}
-                    </Text>
-                    <Switch label={`${app.name} an den PC weiterleiten`} value={!settings.mutedApps.includes(app.app)} onChange={(on) => toggleApp(app.app, on)} />
-                  </View>
-                ))
+          {target(
+            "island",
+            <>
+              <SectionHeader title="NOVA Island am PC" />
+              <ListGroup>
+                <ListRow
+                  icon="bell"
+                  title="Benachrichtigungen an den PC"
+                  subtitle="Erscheinen auf NOVA Island, solange die Verbindung steht. Nichts wird gespeichert, weder hier noch am PC."
+                  toggle={{ value: settings.notifications, disabled: !bridgeAvailable, onChange: (notifications) => void setSettings({ notifications }) }}
+                />
+                {forwarding && (
+                  <ListRow
+                    icon="shield"
+                    tint={states.notificationAccess ? "green" : "amber"}
+                    title="Benachrichtigungszugriff"
+                    subtitle={states.notificationAccess ? "Erlaubt. Du kannst ihn in Android jederzeit entziehen." : "Fehlt. Öffnet Androids Einstellungen; wähle dort NOVA Companion."}
+                    right={<Badge label={states.notificationAccess ? "Erteilt" : "Fehlt"} tint={states.notificationAccess ? "green" : "amber"} />}
+                    onPress={openNotificationAccess}
+                  />
+                )}
+              </ListGroup>
+              {forwarding && !states.notificationAccess && (
+                <Card>
+                  <RestrictedSettingsHint />
+                </Card>
               )}
-            </Card>
+              {!bridgeAvailable && <Text variant="footnote">NOVA Island braucht die installierte App ab Version 1.1 (nicht Expo Go).</Text>}
+              {settings.notifications && (
+                <Card style={styles.block}>
+                  <Text variant="headline">Je App</Text>
+                  {settings.seenApps.length === 0 ? (
+                    <Text variant="footnote">Apps erscheinen hier, sobald sie eine Benachrichtigung geschickt haben. Dann kannst du jede einzeln ausnehmen.</Text>
+                  ) : (
+                    settings.seenApps.map((app) => (
+                      <View key={app.app} style={styles.app}>
+                        <Avatar name={app.name} size={36} />
+                        <Text style={styles.fill} numberOfLines={2}>
+                          {app.name}
+                        </Text>
+                        <Switch label={`${app.name} an den PC weiterleiten`} value={!settings.mutedApps.includes(app.app)} onChange={(on) => toggleApp(app.app, on)} />
+                      </View>
+                    ))
+                  )}
+                </Card>
+              )}
+            </>,
           )}
 
           <SectionHeader title="Anrufe" />
           <ListGroup>
             <ListRow
               icon="phone"
-              tint="green"
               title="Anrufe an den PC"
-              subtitle="Nova Island zeigt, wer anruft, mit Name und Bild aus der Anruf-Benachrichtigung."
+              subtitle="NOVA Island zeigt, wer anruft, mit Name und Bild aus der Anruf-Benachrichtigung."
               toggle={{ value: settings.calls, disabled: !bridgeAvailable, onChange: (calls) => void setSettings({ calls }) }}
             />
             <ListRow
               icon="check"
-              tint={states.answerCalls ? "green" : "slate"}
+              tint={states.answerCalls ? "green" : "neutral"}
               title="Am PC annehmen und auflegen"
               subtitle={
                 states.answerCalls
                   ? "Erlaubt: NOVA Companion darf Anrufe selbst annehmen und beenden."
                   : "Geht ohne weitere Erlaubnis nur, wenn deine Telefon-App die Tasten selbst anbietet (Android 12 oder neuer, z. B. Google Telefon). Sonst zeigt der PC den Anruf nur an. Mit der Berechtigung „Anrufe verwalten“ geht es auf jedem Handy."
               }
-              right={states.answerCalls ? <Badge label="Erteilt" tint="green" /> : undefined}
+              right={states.answerCalls ? <Badge label="Erteilt" /> : undefined}
               onPress={states.answerCalls || !settings.calls ? undefined : () => void ask("answerCalls")}
               disabled={!settings.calls}
-              last
             />
           </ListGroup>
 
@@ -406,21 +412,18 @@ export default function SettingsScreen() {
           <ListGroup>
             <ListRow
               icon="eyeOff"
-              tint="slate"
               title="Nur App-Namen senden"
               subtitle="Der PC erfährt, dass WhatsApp etwas hat, aber nicht was."
               toggle={{ value: settings.onlyAppNames, disabled: !bridgeAvailable, onChange: (onlyAppNames) => void setSettings({ onlyAppNames }) }}
             />
             <ListRow
               icon="volumeOff"
-              tint="slate"
               title="Stille Benachrichtigungen auslassen"
               subtitle="Was Android ohne Ton und Einblendung zeigt, bleibt auf dem Handy. Als geheim markierte Benachrichtigungen gehen nie an den PC."
               toggle={{ value: settings.skipSilent, disabled: !bridgeAvailable, onChange: (skipSilent) => void setSettings({ skipSilent }) }}
             />
             <ListRow
               icon="bell"
-              tint="violet"
               title="Benachrichtigungen der App"
               subtitle="„Neue Freigabe“ und „Auftrag fertig“, immer ohne Inhalt."
               right={<Badge label={states.notifications ? "Erteilt" : "Fehlt"} tint={states.notifications ? "green" : "amber"} />}
@@ -429,45 +432,80 @@ export default function SettingsScreen() {
             {remote?.relay ? (
               <ListRow
                 icon="lock"
-                tint="green"
                 title="Heimnetz und dein eigener Relay"
                 subtitle="Jede Nachricht ist Ende-zu-Ende verschlüsselt. Von unterwegs gehen Befehle an den PC über deinen NOVA-Relay, der nur verschlüsselte Nachrichten sieht. Die App hat kein Konto und sammelt keine Nutzungsdaten."
-                last
               />
             ) : (
-              <ListRow icon="lock" tint="green" title="Bleibt in deinem Heimnetz" subtitle="Jede Nachricht ist Ende-zu-Ende verschlüsselt. Die App hat kein Konto, keinen Server und sammelt keine Nutzungsdaten." last />
+              <ListRow icon="lock" title="Bleibt in deinem Heimnetz" subtitle="Jede Nachricht ist Ende-zu-Ende verschlüsselt. Die App hat kein Konto, keinen Server und sammelt keine Nutzungsdaten." />
             )}
           </ListGroup>
 
-          <SectionHeader title="Darstellung" />
-          <Card style={styles.block}>
-            <SegmentedControl label="Darstellung" options={APPEARANCE} value={settings.appearance} onChange={(appearance) => void setSettings({ appearance })} />
-            <Text variant="footnote">„System“ folgt der Einstellung deines Handys.</Text>
-          </Card>
-          <ListGroup>
-            <ListRow icon="vibrate" tint="slate" title="Haptik" subtitle="Kurzes Tippen unter dem Finger bei wichtigen Aktionen." toggle={{ value: settings.haptics, onChange: (haptics) => void setSettings({ haptics }) }} last />
-          </ListGroup>
-
-          <SectionHeader title="Updates" />
+          <SectionHeader title="Diese App" />
           <Updates />
           <ListGroup>
+            <ListRow icon="vibrate" title="Haptik" subtitle="Kurzes Tippen unter dem Finger bei wichtigen Aktionen." toggle={{ value: settings.haptics, onChange: (haptics) => void setSettings({ haptics }) }} />
             <ListRow
               icon="refresh"
-              tint="slate"
               title="Beim Start nach Updates suchen"
               subtitle="Fragt GitHub, ob es eine neue Version gibt. Sonst geht nichts dorthin."
               toggle={{ value: settings.checkUpdates, onChange: (checkUpdates) => void setSettings({ checkUpdates }) }}
-              last
             />
           </ListGroup>
 
+          <SectionHeader title="Verbindung einrichten" />
+          <ListGroup>
+            <ListRow icon="wifi" title="Adressen und Hilfe" subtitle={setup ? "Antippen zum Schließen" : "Falls dein Handy den PC nicht von selbst findet."} onPress={() => setSetup((open) => !open)} />
+          </ListGroup>
+          {setup && (
+            <>
+              {pc && (
+                <>
+                  <ListGroup>
+                    {pc.hosts.map((address, i) => (
+                      <ListRow
+                        key={address}
+                        icon="link"
+                        title={address}
+                        subtitle={i === 0 ? "Zuletzt erreicht" : "Weitere Adresse"}
+                        onPress={pc.hosts.length > 1 ? () => setRemoving(address) : undefined}
+                      />
+                    ))}
+                  </ListGroup>
+                  <Card style={styles.block}>
+                    <TextField
+                      label="PC-Adresse hinzufügen"
+                      value={host}
+                      onChangeText={(value) => {
+                        setHost(value);
+                        setHostError(null);
+                      }}
+                      placeholder="192.168.178.98"
+                      keyboardType="numbers-and-punctuation"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={21}
+                      error={hostError}
+                      helper="Steht am PC auf der Seite „Handy“ unter „So klappt die Verbindung“. Nötig nur, wenn dein Handy den PC nicht von selbst findet."
+                      onSubmitEditing={() => void add()}
+                    />
+                    <Button label="Hinzufügen" kind="secondary" size="sm" stretch={false} disabled={!host.trim()} onPress={() => void add()} />
+                  </Card>
+                </>
+              )}
+              <Card style={styles.block}>
+                <Text variant="headline">Ohne WLAN verbinden</Text>
+                <ConnectionHelp />
+              </Card>
+            </>
+          )}
+
           <SectionHeader title="Über" />
           <ListGroup>
-            <ListRow icon="sparkles" tint="violet" title="NOVA Companion" value={`${installed.version} (${installed.code})`} />
-            <ListRow icon="link" tint="slate" title="Protokoll" value={`Version ${PROTOCOL_VERSION}`} />
-            <ListRow icon="download" tint="slate" title="Quelle" subtitle={`github.com/${REPOSITORY}`} />
-            <ListRow icon="shield" tint="cyan" title="Berechtigungen ansehen" subtitle="Was die App darf und wofür." onPress={() => router.push("/pair")} last={!pc} />
-            {pc && <ListRow icon="trash" danger title="Kopplung aufheben" subtitle="Dein Handy vergisst diesen PC." onPress={() => setUnpairing(true)} last />}
+            <ListRow icon="sparkles" title="NOVA Companion" value={`${installed.version} (${installed.code})`} />
+            <ListRow icon="link" title="Protokoll" value={`Version ${PROTOCOL_VERSION}`} />
+            <ListRow icon="download" title="Quelle" subtitle={`github.com/${REPOSITORY}`} />
+            <ListRow icon="shield" title="Berechtigungen ansehen" subtitle="Was die App darf und wofür." onPress={() => router.push("/pair")} />
+            {pc && <ListRow icon="trash" danger title="Kopplung aufheben" subtitle="Dein Handy vergisst diesen PC." onPress={() => setUnpairing(true)} />}
           </ListGroup>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -511,7 +549,7 @@ export default function SettingsScreen() {
           </>
         }
       >
-        <Text variant="callout">Dein Handy vergisst diesen PC, den Chat und alle wartenden Aufträge. Entferne das Handy auch am PC auf der Seite „Phone“, damit es dort nicht gekoppelt bleibt.</Text>
+        <Text variant="callout">Dein Handy vergisst diesen PC, den Chat und alle wartenden Aufträge. Entferne das Handy auch am PC auf der Seite „Handy“, damit es dort nicht gekoppelt bleibt.</Text>
         <View style={[styles.warn, { backgroundColor: colors.tints.amber.bg }]}>
           <Text variant="footnote">Zum Wiederverbinden brauchst du einen neuen Code vom PC.</Text>
         </View>
@@ -520,7 +558,7 @@ export default function SettingsScreen() {
   );
 }
 
-const useStyles = themed(({ colors }) => ({
+const useStyles = themed(({ colors, radius }) => ({
   fill: { flex: 1 },
   page: { paddingHorizontal: space.page, gap: space.md },
   row: { flexDirection: "row", gap: space.md + 2, alignItems: "center" },
@@ -528,6 +566,11 @@ const useStyles = themed(({ colors }) => ({
   notes: { gap: space.xs },
   track: { height: 6, borderRadius: radius.pill, backgroundColor: colors.surfaceStrong, overflow: "hidden" },
   trackFill: { height: 6, borderRadius: radius.pill },
-  app: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 44 },
+  section: { gap: space.md },
+  link: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 2 },
+  design: { flexDirection: "row", alignItems: "center", gap: space.lg, padding: space.md + 2 },
+  designText: { flex: 1, gap: 2 },
+  designMore: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: space.md },
+  app: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 48 },
   warn: { borderRadius: radius.md, padding: space.md },
 }));

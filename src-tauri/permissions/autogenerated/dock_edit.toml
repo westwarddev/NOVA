@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-edit"
+description = "Enables the dock_edit command without any pre-configured scope."
+commands.allow = ["dock_edit"]
+
+[[permission]]
+identifier = "deny-dock-edit"
+description = "Denies the dock_edit command without any pre-configured scope."
+commands.deny = ["dock_edit"]

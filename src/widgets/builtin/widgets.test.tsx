@@ -38,9 +38,9 @@ describe("system widgets", () => {
     vi.spyOn(native, "callNative").mockRejectedValue(new NativeUnavailableError("system_snapshot"));
     renderWidget("memory");
 
-    expect(await screen.findByText("Desktop runtime required")).toBeInTheDocument();
+    expect(await screen.findByText("Braucht die Desktop-App")).toBeInTheDocument();
     // Retrying cannot help here, so no retry button is offered.
-    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /nochmal versuchen/i })).not.toBeInTheDocument();
   });
 
   it("offer a retry for genuine failures", async () => {
@@ -48,24 +48,24 @@ describe("system widgets", () => {
     renderWidget("memory");
 
     expect(await screen.findByText("sensor read failed")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /nochmal versuchen/i })).toBeInTheDocument();
   });
 
   it("render real memory figures from the native snapshot", async () => {
     mockNative({ system_snapshot: SNAPSHOT });
     renderWidget("memory");
 
-    expect(await screen.findByText("75%")).toBeInTheDocument();
-    expect(screen.getByRole("meter", { name: "Memory in use" })).toHaveAttribute("aria-valuenow", "75");
-    expect(screen.getByText("Page file 1.0 GB of 4.0 GB")).toBeInTheDocument();
+    expect(await screen.findByText("75 %")).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Arbeitsspeicher belegt" })).toHaveAttribute("aria-valuenow", "75");
+    expect(screen.getByText("Auslagerungsdatei 1,0 GB von 4,0 GB")).toBeInTheDocument();
   });
 
   it("honor the memory widget's page-file setting", async () => {
     mockNative({ system_snapshot: SNAPSHOT });
     renderWidget("memory", { showPageFile: false });
 
-    expect(await screen.findByText("75%")).toBeInTheDocument();
-    expect(screen.queryByText(/Page file/)).not.toBeInTheDocument();
+    expect(await screen.findByText("75 %")).toBeInTheDocument();
+    expect(screen.queryByText(/Auslagerungsdatei/)).not.toBeInTheDocument();
   });
 
   it("render CPU usage and record session history", async () => {
@@ -77,8 +77,8 @@ describe("system widgets", () => {
 
     expect(await screen.findByText("37")).toBeInTheDocument();
     expect(await screen.findByText("Intel Core i3-6006U")).toBeInTheDocument();
-    expect(screen.getByText("2.00 GHz")).toBeInTheDocument();
-    expect(screen.getByLabelText("CPU usage over this session")).toBeInTheDocument();
+    expect(screen.getByText("2,00 GHz")).toBeInTheDocument();
+    expect(screen.getByLabelText("Auslastung des Prozessors in dieser Sitzung")).toBeInTheDocument();
     expect(useMetricHistory.getState().samples).toHaveLength(1);
   });
 
@@ -87,21 +87,21 @@ describe("system widgets", () => {
     renderWidget("cpu", { showChart: false });
 
     expect(await screen.findByText("37")).toBeInTheDocument();
-    expect(screen.queryByLabelText("CPU usage over this session")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Auslastung des Prozessors in dieser Sitzung")).not.toBeInTheDocument();
   });
 
   it("list storage volumes with free space, optionally hiding removable drives", async () => {
     mockNative({ storage_volumes: VOLUMES });
     const { unmount } = renderWidget("storage");
 
-    expect(await screen.findByText("Local Disk (C:)")).toBeInTheDocument();
-    expect(screen.getByText("50.0 GB free of 200.0 GB")).toBeInTheDocument();
-    expect(screen.getByText("75% used")).toBeInTheDocument();
+    expect(await screen.findByText("Lokaler Datenträger (C:)")).toBeInTheDocument();
+    expect(screen.getByText("50,0 GB frei von 200,0 GB")).toBeInTheDocument();
+    expect(screen.getByText("75 % belegt")).toBeInTheDocument();
     expect(screen.getByText("USB (E:)")).toBeInTheDocument();
     unmount();
 
     renderWidget("storage", { showRemovable: false });
-    expect(await screen.findByText("Local Disk (C:)")).toBeInTheDocument();
+    expect(await screen.findByText("Lokaler Datenträger (C:)")).toBeInTheDocument();
     expect(screen.queryByText("USB (E:)")).not.toBeInTheDocument();
   });
 
@@ -127,26 +127,26 @@ describe("world clock", () => {
   });
 
   it("formats offsets", () => {
-    expect(formatOffset(0)).toBe("Same as local time");
-    expect(formatOffset(360)).toBe("+6 h from local");
-    expect(formatOffset(-330)).toBe("−5:30 h from local");
+    expect(formatOffset(0)).toBe("Wie hier");
+    expect(formatOffset(360)).toBe("+6 Std.");
+    expect(formatOffset(-330)).toBe("−5:30 Std.");
   });
 
   it("renders the configured city", () => {
     renderWidget("clock", { timeZone: "Asia/Tokyo" });
-    expect(screen.getByRole("heading", { name: "Tokyo" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tokio" })).toBeInTheDocument();
   });
 
   it("falls back to local time for an unknown zone", () => {
     renderWidget("clock", { timeZone: "Mars/Olympus_Mons" });
-    expect(screen.getByRole("heading", { name: "Local time" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ortszeit" })).toBeInTheDocument();
   });
 });
 
 describe("clock styles", () => {
   it("keep the digital look by default", () => {
     renderWidget("clock");
-    expect(screen.getByRole("heading", { name: "Local time" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ortszeit" })).toBeInTheDocument();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
@@ -161,18 +161,18 @@ describe("clock styles", () => {
       for (const style of ["digital", "minimal", "analog", "flip"]) {
         const { unmount } = renderWidget(widget, { style });
         // The world clock's digital style is the one face without a time label.
-        if (widget !== "clock" || style !== "digital") expect(screen.getByLabelText(/^Current time /), `${widget} ${style}`).toBeInTheDocument();
+        if (widget !== "clock" || style !== "digital") expect(screen.getByLabelText(/^Es ist .+ Uhr$/), `${widget} ${style}`).toBeInTheDocument();
         unmount();
       }
       const { unmount } = renderWidget(widget, { style: "words" });
-      expect(screen.getByText(/^It's /), `${widget} words`).toBeInTheDocument();
+      expect(screen.getByText(/^Es ist /), `${widget} words`).toBeInTheDocument();
       unmount();
     }
   });
 
   it("show only the time in the minimal world clock", () => {
     renderWidget("clock", { style: "minimal", timeZone: "Asia/Tokyo" });
-    expect(screen.getByRole("region", { name: "Tokyo" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Tokio" })).toBeInTheDocument();
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
 });
@@ -180,7 +180,7 @@ describe("clock styles", () => {
 describe("analog clock widget", () => {
   it("draws numbers and a second hand only when configured", () => {
     const { container, unmount } = renderWidget("analog-clock");
-    expect(screen.getByRole("img", { name: /^Current time / })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Es ist .+ Uhr$/ })).toBeInTheDocument();
     expect(container.querySelector("[data-hand='second']")).toBeNull();
     expect(container.querySelectorAll("text")).toHaveLength(0);
     unmount();
@@ -192,6 +192,6 @@ describe("analog clock widget", () => {
 
   it("names a configured zone", () => {
     renderWidget("analog-clock", { timeZone: "Asia/Tokyo" });
-    expect(screen.getByText("Tokyo")).toBeInTheDocument();
+    expect(screen.getByText("Tokio")).toBeInTheDocument();
   });
 });

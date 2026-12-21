@@ -73,7 +73,7 @@ fn sortable(path: &Path, now: SystemTime) -> bool {
 pub fn plan(folder: &Path, german: bool) -> Result<Plan, String> {
     let now = SystemTime::now();
     let mut groups: Vec<(String, Vec<PathBuf>)> = Vec::new();
-    let entries = std::fs::read_dir(folder).map_err(|e| format!("Couldn't read that folder: {e}"))?;
+    let entries = std::fs::read_dir(folder).map_err(|e| format!("Der Ordner ließ sich nicht lesen: {e}"))?;
     for path in entries.flatten().map(|entry| entry.path()).filter(|path| sortable(path, now)).take(MOST_FILES) {
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = subfolder(crate::finder::kind_of(&ext), german);

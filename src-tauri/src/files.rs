@@ -59,10 +59,10 @@ pub fn known_folders() -> Vec<KnownFolder> {
     };
     let folders: [(&'static str, &'static str, GUID); 6] = [
         ("desktop", "Desktop", FOLDERID_Desktop),
-        ("documents", "Documents", FOLDERID_Documents),
+        ("documents", "Dokumente", FOLDERID_Documents),
         ("downloads", "Downloads", FOLDERID_Downloads),
-        ("pictures", "Pictures", FOLDERID_Pictures),
-        ("music", "Music", FOLDERID_Music),
+        ("pictures", "Bilder", FOLDERID_Pictures),
+        ("music", "Musik", FOLDERID_Music),
         ("videos", "Videos", FOLDERID_Videos),
     ];
     folders
@@ -115,7 +115,7 @@ fn ensure_allowed(db: &Database, path: &Path) -> CommandResult<()> {
     if is_within(path, &allowed_roots(db)) || recent.is_some_and(|r| is_within(path, &[r])) {
         Ok(())
     } else {
-        Err("NOVA can only open items in your standard folders, favorites or recent files".into())
+        Err("NOVA öffnet nur, was in deinen Standardordnern, Favoriten oder zuletzt benutzten Dateien liegt".into())
     }
 }
 
@@ -154,7 +154,7 @@ fn entry(path: PathBuf, meta: &std::fs::Metadata) -> FileEntry {
 }
 
 pub fn list_dir(dir: &Path) -> CommandResult<Vec<FileEntry>> {
-    let read = std::fs::read_dir(dir).map_err(|e| format!("Can't open this folder: {e}"))?;
+    let read = std::fs::read_dir(dir).map_err(|e| format!("Der Ordner ließ sich nicht öffnen: {e}"))?;
     let mut entries: Vec<FileEntry> = read
         .map_while(Result::ok)
         .filter_map(|e| {

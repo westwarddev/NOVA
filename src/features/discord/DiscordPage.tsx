@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { revealWhenThere, useSpot } from "@/app/spot";
 import { Page, PageHeader } from "@/components/layout/PageHeader";
 import { isDesktop } from "@/lib/native";
 import { useRelayStatus } from "./api";
 import { Advanced, Dashboard } from "./Dashboard";
+import { ScreenshotCard } from "./ScreenshotCard";
 import { Setup } from "./Setup";
 
 const DESCRIPTION = "NOVA schreibt für dich in Kanäle und sagt Dinge im Call an, über euren eigenen Bot.";
@@ -15,6 +17,9 @@ export default function DiscordPage() {
   useEffect(() => {
     if (status && setup === null) setSetup(!status.configured || status.aliases.length === 0);
   }, [status, setup]);
+  useSpot("discord", (part) => {
+    if (part === "screenshot") revealWhenThere("discord-screenshot");
+  });
 
   if (!isDesktop()) {
     return (
@@ -33,6 +38,7 @@ export default function DiscordPage() {
           {setup || !status.configured ? (
             <>
               <Setup status={status} onDone={() => setSetup(false)} />
+              <ScreenshotCard className="mx-auto max-w-3xl" hint="Richte oben NOVA-Relay ein, oder füg unten unter „Erweitert“ einen Webhook ein. Dann taucht der Kanal hier auf." />
               <Advanced className="mx-auto max-w-3xl" />
             </>
           ) : (

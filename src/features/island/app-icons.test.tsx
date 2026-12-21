@@ -85,7 +85,7 @@ describe("AppLogo", () => {
 });
 
 describe("the app-icon slot", () => {
-  const actions: IslandActions = { mediaControl: vi.fn(), lyrics: vi.fn(async () => []), callAction: vi.fn(), talk: vi.fn(), openAssistant: vi.fn(), menu: vi.fn() };
+  const actions: IslandActions = { mediaControl: vi.fn(), lyrics: vi.fn(async () => []), callAction: vi.fn(), talk: vi.fn(), send: vi.fn(), command: vi.fn(), menu: vi.fn() };
   const prefs: IslandPrefs = {
     ...DEFAULT_ISLAND_PREFS,
     slots: { ...DEFAULT_ISLAND_PREFS.slots, music: { left: "appIcon", right: "none" }, notification: { left: "appIcon", right: "none" } },

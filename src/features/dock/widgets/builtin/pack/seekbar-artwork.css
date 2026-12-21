@@ -1,0 +1,304 @@
+/* Song-Fortschritt and Cover. In a tile 1em is a quarter of an icon. Nothing here runs by itself:
+ * the tile's line eases between two reports, the card moves only when it is touched. */
+
+.pk-seekbar-artwork-blank {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--dock-muted);
+  background: linear-gradient(140deg, #3b4255, #1c2030);
+}
+.pk-seekbar-artwork-blank[data-sample] {
+  color: rgb(255 255 255 / 0.85);
+  background: linear-gradient(140deg, color-mix(in srgb, var(--dock-accent) 75%, #1c2030), #1c2030 85%);
+}
+
+/* ---------------------------------------------------------------------------
+ * Song-Fortschritt: the tile
+ * ------------------------------------------------------------------------- */
+
+.pk-seekbar-artwork-ring-time {
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-seekbar-artwork-seek-l {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.3em;
+  padding: 0 0.9em;
+}
+.pk-seekbar-artwork-seek-top {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  min-width: 0;
+}
+.pk-seekbar-artwork-seek-top .nova-w-mid {
+  flex: 0 1 auto;
+}
+.pk-seekbar-artwork-seek-top .nova-w-small {
+  flex: 1 1 0;
+}
+.pk-seekbar-artwork-line {
+  position: relative;
+  height: 0.3em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+}
+.pk-seekbar-artwork-line i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--dock-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.pk-seekbar-artwork-line[data-playing] i {
+  transition: transform 1s linear;
+}
+.pk-seekbar-artwork-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.82em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+
+/* ---------------------------------------------------------------------------
+ * Song-Fortschritt: the card
+ * ------------------------------------------------------------------------- */
+
+.pk-seekbar-artwork-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.pk-seekbar-artwork-now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pk-seekbar-artwork-thumb {
+  flex: none;
+  display: block;
+  width: 46px;
+  height: 46px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(140deg, #3b4255, #1c2030);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
+}
+.pk-seekbar-artwork-thumb img,
+.pk-seekbar-artwork-fill img,
+.pk-seekbar-artwork-big img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pk-seekbar-artwork-clock {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.pk-seekbar-artwork-clock b {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.pk-seekbar-artwork-clock > span {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-seekbar-artwork-left {
+  text-align: right;
+}
+.pk-seekbar-artwork-track {
+  grid-column: 1 / -1;
+}
+.pk-seekbar-artwork-hit {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 20px;
+  outline: none;
+  touch-action: none;
+}
+.pk-seekbar-artwork-track[data-can] .pk-seekbar-artwork-hit {
+  cursor: pointer;
+}
+.pk-seekbar-artwork-rail {
+  position: relative;
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+  transition: height 160ms var(--dock-ease);
+}
+.pk-seekbar-artwork-rail i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--dock-accent);
+}
+.pk-seekbar-artwork-hit b {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  transform: translate(-50%, -50%) scale(0.8);
+  transition: transform 180ms var(--dock-spring);
+  pointer-events: none;
+}
+.pk-seekbar-artwork-track[data-can] .pk-seekbar-artwork-hit:hover .pk-seekbar-artwork-rail,
+.pk-seekbar-artwork-track[data-dragging] .pk-seekbar-artwork-rail {
+  height: 8px;
+}
+.pk-seekbar-artwork-track[data-can] .pk-seekbar-artwork-hit:hover b,
+.pk-seekbar-artwork-hit:focus-visible b {
+  transform: translate(-50%, -50%) scale(1);
+}
+.pk-seekbar-artwork-track[data-dragging] .pk-seekbar-artwork-hit b {
+  transform: translate(-50%, -50%) scale(1.2);
+}
+.pk-seekbar-artwork-hit:focus-visible .pk-seekbar-artwork-rail {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dock-accent) 60%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+ * Cover: the tile
+ * ------------------------------------------------------------------------- */
+
+.pk-seekbar-artwork-tile {
+  padding: 0;
+}
+.pk-seekbar-artwork-fill {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.pk-seekbar-artwork-tile[data-tone="idle"] .pk-seekbar-artwork-fill {
+  opacity: 0.7;
+}
+.pk-seekbar-artwork-caption {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+  padding: 1.4em 0.8em 0.55em;
+  min-width: 0;
+  color: #fff;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.7), rgb(0 0 0 / 0));
+  pointer-events: none;
+}
+.pk-seekbar-artwork-caption b,
+.pk-seekbar-artwork-caption span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+}
+.pk-seekbar-artwork-caption b {
+  font-size: 0.95em;
+  font-weight: 650;
+}
+.pk-seekbar-artwork-caption span {
+  font-size: 0.78em;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+/* ---------------------------------------------------------------------------
+ * Cover: the card
+ * ------------------------------------------------------------------------- */
+
+.pk-seekbar-artwork-backdrop {
+  position: absolute;
+  inset: -30px;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
+  filter: blur(34px) saturate(1.5) brightness(0.5);
+  opacity: 0.9;
+}
+.pk-seekbar-artwork-big {
+  position: relative;
+  align-self: center;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 16px;
+  background: linear-gradient(140deg, #3b4255, #1c2030);
+  box-shadow: 0 18px 38px rgb(0 0 0 / 0.5);
+  transform: scale(0.95);
+  transition: transform 500ms var(--dock-spring);
+}
+.pk-seekbar-artwork-big[data-playing] {
+  transform: scale(1);
+}
+.pk-seekbar-artwork-big:disabled {
+  cursor: default;
+}
+.pk-seekbar-artwork-big-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgb(0 0 0 / 0.35);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.pk-seekbar-artwork-big:hover:not(:disabled) .pk-seekbar-artwork-big-state,
+.pk-seekbar-artwork-big:focus-visible .pk-seekbar-artwork-big-state {
+  opacity: 1;
+}
+.pk-seekbar-artwork-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
+.pk-seekbar-artwork-meta b,
+.pk-seekbar-artwork-meta span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-seekbar-artwork-meta b {
+  font-size: 15px;
+}
+.pk-seekbar-artwork-meta span {
+  font-size: 12.5px;
+  color: var(--dock-muted);
+}
+.pk-seekbar-artwork-album {
+  font-size: 11.5px;
+  opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-seekbar-artwork-big,
+  .pk-seekbar-artwork-rail,
+  .pk-seekbar-artwork-hit b,
+  .pk-seekbar-artwork-line[data-playing] i {
+    transition: none;
+  }
+}

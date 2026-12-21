@@ -1,0 +1,333 @@
+/* Farbverlauf and Kontrast-Prüfer. In a tile 1em is a quarter of an icon; nothing animates
+ * there. Rules that style a button start with .nova-dock (the dock resets buttons). */
+
+.pk-gradient-contrast-swatch {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.1em;
+  height: 3.1em;
+  border-radius: 0.9em;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+.pk-gradient-contrast-swatch svg {
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.45));
+  color: #fff;
+}
+.pk-gradient-contrast-aa {
+  font-size: 1.35em;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.pk-gradient-contrast-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  min-width: 0;
+}
+.pk-gradient-contrast-tile-text b {
+  overflow: hidden;
+  font-size: 1.1em;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.pk-gradient-contrast-tile-text span {
+  overflow: hidden;
+  font-size: 0.82em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-gradient-contrast-tile-text span[data-tone="good"] {
+  color: #4ade80;
+}
+.pk-gradient-contrast-tile-text span[data-tone="mid"] {
+  color: #fbbf24;
+}
+.pk-gradient-contrast-tile-text span[data-tone="bad"] {
+  color: #f87171;
+}
+.pk-gradient-contrast-dot {
+  position: absolute;
+  right: -0.25em;
+  bottom: -0.25em;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.16em rgb(20 22 30 / 0.9);
+  background: #f87171;
+}
+.pk-gradient-contrast-dot[data-tone="good"] {
+  background: #4ade80;
+}
+.pk-gradient-contrast-dot[data-tone="mid"] {
+  background: #fbbf24;
+}
+
+/* Cards */
+.pk-gradient-contrast-card {
+  gap: 11px;
+}
+.pk-gradient-contrast-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 96px;
+  overflow: hidden;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+}
+.pk-gradient-contrast-stage-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px;
+  text-align: center;
+}
+.pk-gradient-contrast-stage-text b {
+  font-size: 26px;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.pk-gradient-contrast-stage-text span {
+  font-size: 13px;
+}
+.pk-gradient-contrast-stage-text small {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+.pk-gradient-contrast-fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.pk-gradient-contrast-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pk-gradient-contrast-caption {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-gradient-contrast-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px 0 5px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 11px;
+  background: rgb(255 255 255 / 0.06);
+}
+.pk-gradient-contrast-input:focus-within {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-gradient-contrast-input[data-bad] {
+  border-color: #f87171;
+}
+.pk-gradient-contrast-pick {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+  cursor: pointer;
+}
+.pk-gradient-contrast-pick input {
+  position: absolute;
+  inset: -6px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.pk-gradient-contrast-input > input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  font: inherit;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--dock-text);
+  background: transparent;
+  outline: none;
+  user-select: text;
+  text-transform: lowercase;
+}
+.nova-dock .pk-gradient-contrast-swap {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.07);
+  transition:
+    background-color 160ms ease,
+    transform 200ms var(--dock-spring);
+}
+.nova-dock .pk-gradient-contrast-swap:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+.nova-dock .pk-gradient-contrast-swap:active {
+  transform: scale(0.92);
+}
+.pk-gradient-contrast-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-gradient-contrast-range input {
+  --fill: 50%;
+  appearance: none;
+  flex: 1;
+  height: 6px;
+  margin: 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--dock-accent) var(--fill), rgb(255 255 255 / 0.14) var(--fill));
+  outline: none;
+  cursor: pointer;
+}
+.pk-gradient-contrast-range input::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 7px rgb(0 0 0 / 0.45);
+}
+.pk-gradient-contrast-range b {
+  min-width: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-gradient-contrast-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nova-dock .pk-gradient-contrast-presets button {
+  width: 34px;
+  height: 22px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  transition: transform 180ms var(--dock-spring);
+}
+.nova-dock .pk-gradient-contrast-presets button:hover {
+  transform: translateY(-2px);
+}
+.pk-gradient-contrast-code {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.pk-gradient-contrast-code code {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 10px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-all;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  user-select: text;
+}
+.pk-gradient-contrast-actions {
+  display: flex;
+  gap: 6px;
+}
+.pk-gradient-contrast-actions > * {
+  flex: 1;
+}
+
+/* Contrast checks */
+.pk-gradient-contrast-ratio {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pk-gradient-contrast-ratio b {
+  font-size: 24px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-gradient-contrast-ratio span {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dock-muted);
+}
+.pk-gradient-contrast-ratio span[data-tone="good"] {
+  color: #4ade80;
+}
+.pk-gradient-contrast-ratio span[data-tone="mid"] {
+  color: #fbbf24;
+}
+.pk-gradient-contrast-ratio span[data-tone="bad"] {
+  color: #f87171;
+}
+.pk-gradient-contrast-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-gradient-contrast-checks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-gradient-contrast-checks li > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-gradient-contrast-checks li svg {
+  flex: none;
+  margin-left: auto;
+  color: #f87171;
+}
+.pk-gradient-contrast-checks li[data-pass] {
+  color: var(--dock-text);
+}
+.pk-gradient-contrast-checks li[data-pass] svg {
+  color: #4ade80;
+}
+.pk-gradient-contrast-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}

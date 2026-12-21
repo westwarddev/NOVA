@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-extras-screens"
+description = "Enables the dock_extras_screens command without any pre-configured scope."
+commands.allow = ["dock_extras_screens"]
+
+[[permission]]
+identifier = "deny-dock-extras-screens"
+description = "Denies the dock_extras_screens command without any pre-configured scope."
+commands.deny = ["dock_extras_screens"]

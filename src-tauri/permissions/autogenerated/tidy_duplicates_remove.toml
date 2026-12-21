@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-duplicates-remove"
+description = "Enables the tidy_duplicates_remove command without any pre-configured scope."
+commands.allow = ["tidy_duplicates_remove"]
+
+[[permission]]
+identifier = "deny-tidy-duplicates-remove"
+description = "Denies the tidy_duplicates_remove command without any pre-configured scope."
+commands.deny = ["tidy_duplicates_remove"]

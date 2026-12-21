@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-layer-wall-image"
+description = "Enables the desktop_layer_wall_image command without any pre-configured scope."
+commands.allow = ["desktop_layer_wall_image"]
+
+[[permission]]
+identifier = "deny-desktop-layer-wall-image"
+description = "Denies the desktop_layer_wall_image command without any pre-configured scope."
+commands.deny = ["desktop_layer_wall_image"]

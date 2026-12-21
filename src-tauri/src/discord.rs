@@ -42,7 +42,7 @@ pub fn clean_content(message: &str) -> String {
 
 /// The name a webhook message shows: "Luca · via Nova", or "NOVA" without a name.
 /// Discord refuses webhook names containing "discord" or "clyde", so those words go.
-fn sender_name(user: Option<&str>) -> String {
+pub(crate) fn sender_name(user: Option<&str>) -> String {
     let user = user.map(allowed_name).filter(|u| !u.is_empty());
     user.map_or_else(|| "NOVA".to_string(), |u| format!("{u} · via Nova").chars().take(MAX_USERNAME).collect())
 }
@@ -72,12 +72,12 @@ fn message_body(content: &str, username: Option<&str>) -> String {
 /// What the user should fix, in plain words. Discord's own error text is never shown.
 fn explain(status: reqwest::StatusCode, webhook: bool) -> String {
     match (status.as_u16(), webhook) {
-        (401 | 404, true) => "Discord doesn't know this webhook any more. Copy a new address from the channel's settings.".into(),
-        (401, false) => "Discord rejected the bot token. Check it in the Developer Portal.".into(),
-        (403, _) => "NOVA can't write in that channel. Give the bot's role “Send Messages” there.".into(),
-        (404, false) => "Discord can't find that channel. Is the bot on the server, and is the channel ID right?".into(),
-        (429, _) => "Discord is limiting messages right now. Try again in a minute.".into(),
-        (code, _) => format!("Discord answered {code}."),
+        (401 | 404, true) => "Discord kennt diesen Webhook nicht mehr. Kopier eine neue Adresse aus den Einstellungen des Kanals.".into(),
+        (401, false) => "Discord lehnt den Bot-Token ab. Prüf ihn im Developer Portal.".into(),
+        (403, _) => "NOVA darf in diesem Kanal nicht schreiben. Gib der Rolle des Bots dort „Nachrichten senden“.".into(),
+        (404, false) => "Discord findet den Kanal nicht. Ist der Bot auf dem Server, und stimmt die Kanal-ID?".into(),
+        (429, _) => "Discord bremst gerade die Nachrichten. Versuch es in einer Minute noch mal.".into(),
+        (code, _) => format!("Discord antwortet mit {code}."),
     }
 }
 
@@ -86,7 +86,7 @@ fn saved(target: &str) -> Option<String> {
 }
 
 fn stored(target: &str, what: &str) -> Result<String, String> {
-    saved(target).ok_or_else(|| format!("No Discord bot is set up yet ({what} missing). The user adds it under Settings."))
+    saved(target).ok_or_else(|| format!("Es ist noch kein Discord-Bot eingerichtet ({what} fehlt). Das geht im Discord-Tab."))
 }
 
 fn bot_set() -> bool {
@@ -96,6 +96,16 @@ fn bot_set() -> bool {
 /// Whether NOVA can write in Discord at all.
 pub fn configured() -> bool {
     saved(CHAT_TARGET).is_some() || bot_set()
+}
+
+/// The channel's webhook, for a picture (discord_shot.rs). It is a key: never shown, never logged.
+pub(crate) fn saved_webhook() -> Option<String> {
+    saved(CHAT_TARGET).filter(|address| crate::replay::valid_webhook(address))
+}
+
+/// The own bot's token and channel, for a picture.
+pub(crate) fn saved_bot() -> Option<(String, String)> {
+    Some((saved(TOKEN_TARGET)?, saved(CHANNEL_TARGET).filter(|id| valid_id(id))?))
 }
 
 /// The name the user gave the channel, e.g. "die Jungs".
@@ -113,12 +123,12 @@ pub fn as_user() -> bool {
 pub async fn send(content: &str, user: Option<&str>) -> Result<String, String> {
     let content = clean_content(content);
     if content.is_empty() {
-        return Err("The message is empty.".into());
+        return Err("Die Nachricht ist leer.".into());
     }
-    let channel_label = label().unwrap_or_else(|| "the channel".into());
+    let channel_label = label().unwrap_or_else(|| "deinem Kanal".into());
     if let Some(webhook) = saved(CHAT_TARGET) {
         if !crate::replay::valid_webhook(&webhook) {
-            return Err("The saved Discord address isn't a Discord webhook.".into());
+            return Err("Die gespeicherte Discord-Adresse ist kein Discord-Webhook.".into());
         }
         let response = crate::http::client()
             .post(webhook.trim())
@@ -133,8 +143,8 @@ pub async fn send(content: &str, user: Option<&str>) -> Result<String, String> {
         }
         return Ok(channel_label);
     }
-    let token = stored(TOKEN_TARGET, "token")?;
-    let channel = stored(CHANNEL_TARGET, "channel")?;
+    let token = stored(TOKEN_TARGET, "der Token")?;
+    let channel = stored(CHANNEL_TARGET, "der Kanal")?;
     let response = crate::http::client()
         .post(format!("{API}/channels/{channel}/messages"))
         .header(reqwest::header::AUTHORIZATION, format!("Bot {token}"))
@@ -154,12 +164,12 @@ pub async fn send(content: &str, user: Option<&str>) -> Result<String, String> {
 pub async fn check() -> Result<String, String> {
     let request = if let Some(webhook) = saved(CHAT_TARGET) {
         if !crate::replay::valid_webhook(&webhook) {
-            return Err("The saved Discord address isn't a Discord webhook.".into());
+            return Err("Die gespeicherte Discord-Adresse ist kein Discord-Webhook.".into());
         }
         // GET on a webhook's address describes it without posting anything.
         crate::http::client().get(webhook.trim())
     } else {
-        let token = stored(TOKEN_TARGET, "token")?;
+        let token = stored(TOKEN_TARGET, "der Token")?;
         crate::http::client().get(format!("{API}/users/@me")).header(reqwest::header::AUTHORIZATION, format!("Bot {token}"))
     };
     let webhook = as_user();
@@ -168,7 +178,7 @@ pub async fn check() -> Result<String, String> {
         return Err(explain(response.status(), webhook));
     }
     let text = response.text().await.map_err(crate::http::describe)?;
-    let me: Value = serde_json::from_str(&text).map_err(|_| "Discord sent an answer NOVA doesn't understand.".to_string())?;
+    let me: Value = serde_json::from_str(&text).map_err(|_| "Discord hat etwas geantwortet, das NOVA nicht versteht.".to_string())?;
     let key = if webhook { "name" } else { "username" };
     Ok(me[key].as_str().unwrap_or("NOVA").to_string())
 }
@@ -215,7 +225,7 @@ pub async fn discord_chat_set(webhook: String, label: String) -> CommandResult<D
     } else if crate::replay::valid_webhook(webhook) {
         credentials::set(CHAT_TARGET, webhook)?;
     } else {
-        return Err("That isn't a Discord webhook address. In Discord: channel settings → Integrations → Webhooks → Copy Webhook URL.".into());
+        return Err("Das ist keine Adresse eines Discord-Webhooks. In Discord: Kanal bearbeiten → Integrationen → Webhooks → Webhook-URL kopieren.".into());
     }
     save_label(&label)?;
     Ok(status())
@@ -231,10 +241,10 @@ pub async fn discord_bot_set(token: String, channel_id: String, label: String) -
         credentials::delete(CHANNEL_TARGET)?;
     } else {
         if !plausible_token(token) {
-            return Err("That doesn't look like a bot token. In the Developer Portal: Bot → Reset Token, then copy it here.".into());
+            return Err("Das sieht nicht nach einem Bot-Token aus. Im Developer Portal: Bot → Reset Token, dann hierher kopieren.".into());
         }
         if !valid_id(channel_id) {
-            return Err("The channel ID is 17 to 20 digits. In Discord: Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID.".into());
+            return Err("Die Kanal-ID hat 17 bis 20 Ziffern. In Discord: Einstellungen → Erweitert → Entwicklermodus, dann Rechtsklick auf den Kanal → Kanal-ID kopieren.".into());
         }
         credentials::set(TOKEN_TARGET, token)?;
         credentials::set(CHANNEL_TARGET, channel_id)?;
@@ -304,10 +314,10 @@ mod tests {
 
     #[test]
     fn errors_say_what_to_fix() {
-        assert!(explain(reqwest::StatusCode::UNAUTHORIZED, false).contains("token"));
-        assert!(explain(reqwest::StatusCode::NOT_FOUND, true).contains("webhook"));
-        assert!(explain(reqwest::StatusCode::FORBIDDEN, false).contains("Send Messages"));
-        assert!(explain(reqwest::StatusCode::NOT_FOUND, false).contains("channel"));
-        assert_eq!(explain(reqwest::StatusCode::BAD_GATEWAY, true), "Discord answered 502.");
+        assert!(explain(reqwest::StatusCode::UNAUTHORIZED, false).contains("Bot-Token"));
+        assert!(explain(reqwest::StatusCode::NOT_FOUND, true).contains("Webhook"));
+        assert!(explain(reqwest::StatusCode::FORBIDDEN, false).contains("Nachrichten senden"));
+        assert!(explain(reqwest::StatusCode::NOT_FOUND, false).contains("Kanal"));
+        assert_eq!(explain(reqwest::StatusCode::BAD_GATEWAY, true), "Discord antwortet mit 502.");
     }
 }

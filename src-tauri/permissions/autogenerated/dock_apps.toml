@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-apps"
+description = "Enables the dock_apps command without any pre-configured scope."
+commands.allow = ["dock_apps"]
+
+[[permission]]
+identifier = "deny-dock-apps"
+description = "Denies the dock_apps command without any pre-configured scope."
+commands.deny = ["dock_apps"]

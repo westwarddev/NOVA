@@ -1,0 +1,260 @@
+/* Tagesziel and Schnellnotiz (dailygoal-quicknote.tsx). In a tile 1em is a quarter of an icon;
+ * tiles only move in short CSS transitions. Every rule that styles a button starts with .nova-dock
+ * (the dock resets buttons with that weight). */
+
+/* ---------------------------------------------------------------------------
+ * Tagesziel
+ * ------------------------------------------------------------------------- */
+
+.pk-dailygoal-quicknote-goal[data-tone="done"] {
+  --tile-bg: linear-gradient(180deg, rgb(74 222 128 / 0.22), rgb(74 222 128 / 0.07));
+}
+.pk-dailygoal-quicknote-goaltext[data-done] {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  opacity: 0.7;
+}
+.nova-dock .pk-dailygoal-quicknote-ring {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: transparent !important;
+  transition: transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-dailygoal-quicknote-ring:hover {
+  transform: scale(1.07);
+}
+.nova-dock .pk-dailygoal-quicknote-ring:active {
+  transform: scale(0.92);
+}
+
+.pk-dailygoal-quicknote-card {
+  --pk-note: var(--dock-accent);
+}
+.nova-dock .pk-dailygoal-quicknote-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 16px;
+  text-align: left;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  transition:
+    background-color 200ms ease,
+    box-shadow 200ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-dailygoal-quicknote-hero:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .pk-dailygoal-quicknote-hero:active {
+  transform: scale(0.985);
+}
+.nova-dock .pk-dailygoal-quicknote-hero[aria-pressed="true"] {
+  background: rgb(74 222 128 / 0.14) !important;
+  box-shadow: inset 0 0 0 1px rgb(74 222 128 / 0.4);
+}
+.pk-dailygoal-quicknote-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: transparent;
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.28);
+  transition:
+    background-color 200ms ease,
+    box-shadow 200ms ease,
+    color 160ms ease,
+    transform 260ms var(--dock-spring);
+}
+.nova-dock .pk-dailygoal-quicknote-hero[aria-pressed="true"] .pk-dailygoal-quicknote-box {
+  color: #0b0d12;
+  background: #4ade80;
+  box-shadow: none;
+  transform: scale(1.06);
+}
+.pk-dailygoal-quicknote-title {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.nova-dock .pk-dailygoal-quicknote-hero[aria-pressed="true"] .pk-dailygoal-quicknote-title {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  opacity: 0.75;
+}
+.pk-dailygoal-quicknote-hero small {
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-dailygoal-quicknote-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+.pk-dailygoal-quicknote-week > span {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+.pk-dailygoal-quicknote-week i {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: rgb(255 255 255 / 0.08);
+}
+.pk-dailygoal-quicknote-week [data-on] i {
+  background: #4ade80;
+}
+.pk-dailygoal-quicknote-week [data-today] i {
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.55);
+}
+.pk-dailygoal-quicknote-week small {
+  font-size: 10px;
+  color: var(--dock-muted);
+}
+.pk-dailygoal-quicknote-week [data-today] small {
+  color: var(--dock-text);
+  font-weight: 700;
+}
+.nova-dock .pk-dailygoal-quicknote-suggest {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 7px 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06) !important;
+  transition: background-color 140ms ease;
+}
+.nova-dock .pk-dailygoal-quicknote-suggest:hover {
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.pk-dailygoal-quicknote-suggest b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-text);
+}
+
+/* ---------------------------------------------------------------------------
+ * Schnellnotiz
+ * ------------------------------------------------------------------------- */
+
+.pk-dailygoal-quicknote-quick {
+  --pk-note: var(--dock-accent);
+  justify-content: flex-start;
+  gap: 0.55em;
+}
+.nova-dock-widget[data-size="s"] .pk-dailygoal-quicknote-quick,
+.nova-dock[data-vertical] .pk-dailygoal-quicknote-quick {
+  justify-content: center;
+}
+.pk-dailygoal-quicknote-quick::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0.28em;
+  background: var(--pk-note);
+}
+.nova-dock-widget[data-size="s"] .pk-dailygoal-quicknote-quick::before,
+.nova-dock[data-vertical] .pk-dailygoal-quicknote-quick::before {
+  display: none;
+}
+.pk-dailygoal-quicknote-pen {
+  flex: none;
+  margin-left: 0.2em;
+  color: var(--pk-note);
+}
+.nova-dock-widget[data-size="s"] .pk-dailygoal-quicknote-pen,
+.nova-dock[data-vertical] .pk-dailygoal-quicknote-pen {
+  margin-left: 0;
+}
+.pk-dailygoal-quicknote-dot {
+  position: absolute;
+  top: 0.55em;
+  right: 0.55em;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: var(--pk-note);
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.35);
+}
+.pk-dailygoal-quicknote-line {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.98em;
+  font-weight: 560;
+  line-height: 1.15;
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pk-dailygoal-quicknote-line[data-size="l"] {
+  font-size: 1.05em;
+  -webkit-line-clamp: 3;
+}
+.pk-dailygoal-quicknote-line[data-empty] {
+  font-weight: 500;
+  color: var(--dock-muted);
+}
+
+.pk-dailygoal-quicknote-swatches {
+  display: inline-flex;
+  gap: 5px;
+}
+.nova-dock .pk-dailygoal-quicknote-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--c) !important;
+  opacity: 0.7;
+  transition:
+    transform 160ms var(--dock-spring),
+    opacity 140ms ease,
+    box-shadow 140ms ease;
+}
+.nova-dock .pk-dailygoal-quicknote-swatch:hover {
+  opacity: 1;
+  transform: scale(1.12);
+}
+.nova-dock .pk-dailygoal-quicknote-swatch[aria-checked="true"] {
+  opacity: 1;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
+}
+.pk-dailygoal-quicknote-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-left: 3px solid var(--pk-note);
+  border-radius: 11px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  user-select: text;
+}
+.pk-dailygoal-quicknote-input:focus {
+  border-color: color-mix(in srgb, var(--pk-note) 75%, transparent);
+  border-left-color: var(--pk-note);
+}

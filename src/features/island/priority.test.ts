@@ -136,7 +136,7 @@ describe("Nova Island priority", () => {
     expect(readableNumber("+49 170 1234567")).toBe("+49 170 1234567");
     expect(readableNumber("<b>x</b>")).toBeNull();
     expect(rate(999)).toBe("999 B/s");
-    expect(rate(12_400_000)).toBe("12.4 MB/s");
+    expect(rate(12_400_000)).toBe("12,4 MB/s");
     expect(clock(187_000)).toBe("3:07");
   });
 });

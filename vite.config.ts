@@ -26,13 +26,15 @@ export default defineConfig({
   define: { __NOVA_VERSION__: JSON.stringify(version) },
   build: {
     rolldownOptions: {
-      // One page per window: the dashboard, the floating NOVA AI dot, its panel, Nova Island and the guide overlay.
+      // One page per window: the dashboard, NOVA's engine page (never shown), Nova Island, the dock, the desktop's widgets, the guide overlay and the pulse overlay.
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        dot: fileURLToPath(new URL("./dot.html", import.meta.url)),
         assistant: fileURLToPath(new URL("./assistant.html", import.meta.url)),
         island: fileURLToPath(new URL("./island.html", import.meta.url)),
+        dock: fileURLToPath(new URL("./dock.html", import.meta.url)),
+        desktop: fileURLToPath(new URL("./desktop.html", import.meta.url)),
         guide: fileURLToPath(new URL("./guide.html", import.meta.url)),
+        pulse: fileURLToPath(new URL("./pulse.html", import.meta.url)),
       },
     },
   },

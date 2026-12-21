@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-pins-reset"
+description = "Enables the dock_pins_reset command without any pre-configured scope."
+commands.allow = ["dock_pins_reset"]
+
+[[permission]]
+identifier = "deny-dock-pins-reset"
+description = "Denies the dock_pins_reset command without any pre-configured scope."
+commands.deny = ["dock_pins_reset"]

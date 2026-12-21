@@ -6,14 +6,14 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel: string;
-  /** What the way out says; the German pages pass "Abbrechen". */
+  /** What the way out says. */
   cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel = "Cancel", danger, onConfirm, onClose }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel = "Abbrechen", danger, onConfirm, onClose }: ConfirmDialogProps) {
   return (
     <Dialog
       open={open}

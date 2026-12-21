@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-app-lookup"
+description = "Enables the dock_app_lookup command without any pre-configured scope."
+commands.allow = ["dock_app_lookup"]
+
+[[permission]]
+identifier = "deny-dock-app-lookup"
+description = "Denies the dock_app_lookup command without any pre-configured scope."
+commands.deny = ["dock_app_lookup"]

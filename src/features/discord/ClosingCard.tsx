@@ -55,7 +55,7 @@ export function roundState(round: Pick<ClosingRound, "state" | "detail">): { tex
   }
 }
 
-const time = (ms: number) => new Date(ms).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const time = (ms: number) => new Date(ms).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 /** Discord tab: what people said after „Bevor ich gehe …“, and how that round works. */
 export function ClosingCard({ className }: { className?: string }) {
@@ -190,7 +190,7 @@ export function ClosingCard({ className }: { className?: string }) {
                         </span>
                         <span className="min-w-0">
                           <span className="text-[12px] font-medium text-fg">{message.speaker}</span>{" "}
-                          <span className="text-[11px] text-fg-subtle tabular-nums">{new Date(message.saidAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+                          <span className="text-[11px] text-fg-subtle tabular-nums">{new Date(message.saidAt).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
                           <span className="block text-[13px] leading-relaxed text-fg">„{message.text}“</span>
                         </span>
                       </li>

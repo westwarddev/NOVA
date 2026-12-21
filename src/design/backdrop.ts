@@ -58,16 +58,16 @@ export interface GradientPreset {
 
 export const GRADIENT_PRESETS: readonly GradientPreset[] = [
   { id: "aurora", name: "Aurora", accent: "#00d9f5", colors: ["#00f5a0", "#00d9f5", "#7c3aed"], style: "mesh", angle: 135 },
-  { id: "sunset", name: "Sunset", accent: "#ff7a45", colors: ["#ff512f", "#f09819", "#dd2476"], style: "linear", angle: 135 },
-  { id: "neon", name: "Neon Night", accent: "#ff3dcf", colors: ["#ff00cc", "#3333ff", "#00e5ff"], style: "linear", angle: 120 },
+  { id: "sunset", name: "Abendrot", accent: "#ff7a45", colors: ["#ff512f", "#f09819", "#dd2476"], style: "linear", angle: 135 },
+  { id: "neon", name: "Neonnacht", accent: "#ff3dcf", colors: ["#ff00cc", "#3333ff", "#00e5ff"], style: "linear", angle: 120 },
   { id: "vaporwave", name: "Vaporwave", accent: "#b967ff", colors: ["#ff71ce", "#01cdfe", "#b967ff", "#05ffa1"], style: "mesh", angle: 135 },
   { id: "inferno", name: "Inferno", accent: "#f5831f", colors: ["#f12711", "#f5af19", "#2b0a00"], style: "linear", angle: 160 },
-  { id: "ocean", name: "Deep Ocean", accent: "#4f8cff", colors: ["#0052d4", "#4364f7", "#6fb1fc"], style: "linear", angle: 160 },
-  { id: "galaxy", name: "Galaxy", accent: "#a855f7", colors: ["#302b63", "#ff00e0", "#0f0c29", "#00c6ff"], style: "mesh", angle: 135 },
-  { id: "toxic", name: "Toxic", accent: "#39ff14", colors: ["#39ff14", "#00ffa3", "#0b3d0b"], style: "swirl", angle: 40 },
-  { id: "bloodmoon", name: "Blood Moon", accent: "#ff4466", colors: ["#7f0000", "#ff0844", "#ffb199"], style: "swirl", angle: 200 },
-  { id: "candy", name: "Candy", accent: "#ff8fa3", colors: ["#ff9a9e", "#fad0c4", "#a18cd1"], style: "mesh", angle: 135 },
-  { id: "midnight", name: "Midnight", accent: "#38bdf8", colors: ["#141e30", "#243b55", "#00c6ff"], style: "linear", angle: 150 },
+  { id: "ocean", name: "Tiefsee", accent: "#4f8cff", colors: ["#0052d4", "#4364f7", "#6fb1fc"], style: "linear", angle: 160 },
+  { id: "galaxy", name: "Galaxie", accent: "#a855f7", colors: ["#302b63", "#ff00e0", "#0f0c29", "#00c6ff"], style: "mesh", angle: 135 },
+  { id: "toxic", name: "Giftgrün", accent: "#39ff14", colors: ["#39ff14", "#00ffa3", "#0b3d0b"], style: "swirl", angle: 40 },
+  { id: "bloodmoon", name: "Blutmond", accent: "#ff4466", colors: ["#7f0000", "#ff0844", "#ffb199"], style: "swirl", angle: 200 },
+  { id: "candy", name: "Zuckerwatte", accent: "#ff8fa3", colors: ["#ff9a9e", "#fad0c4", "#a18cd1"], style: "mesh", angle: 135 },
+  { id: "midnight", name: "Mitternacht", accent: "#38bdf8", colors: ["#141e30", "#243b55", "#00c6ff"], style: "linear", angle: 150 },
   { id: "synthwave", name: "Synthwave", accent: "#ff5ea8", colors: ["#2b1055", "#ff2e93", "#ffb347"], style: "linear", angle: 180 },
 ];
 

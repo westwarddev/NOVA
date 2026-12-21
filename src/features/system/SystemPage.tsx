@@ -17,7 +17,7 @@ import { primaryGpuUsage, useMetricHistory } from "./history";
 import { MetricChart } from "./MetricChart";
 import { ProcessTable } from "./ProcessTable";
 
-const REFRESH_OPTIONS = REFRESH_INTERVALS_MS.map((ms) => ({ value: ms, label: `${ms / 1000}s` }));
+const REFRESH_OPTIONS = REFRESH_INTERVALS_MS.map((ms) => ({ value: ms, label: `${String(ms / 1000).replace(".", ",")} s` }));
 
 export default function SystemPage() {
   const snapshot = useSystemSnapshot();
@@ -28,7 +28,7 @@ export default function SystemPage() {
     <Page>
       <PageHeader
         title="System"
-        description="Live readings from this PC. Values your hardware doesn't expose are shown as not reported — never estimated."
+        description="Live-Werte von diesem PC. Was deine Hardware nicht verrät, steht hier als „nicht gemeldet“. NOVA schätzt nichts."
         actions={
           <>
             {snapshot.isSuccess && (
@@ -36,13 +36,13 @@ export default function SystemPage() {
                 <LiveDot /> Live
               </span>
             )}
-            <SegmentedControl label="Refresh interval" value={refreshIntervalMs} options={REFRESH_OPTIONS} onChange={setRefreshInterval} />
+            <SegmentedControl label="Wie oft aktualisieren" value={refreshIntervalMs} options={REFRESH_OPTIONS} onChange={setRefreshInterval} />
           </>
         }
       />
       {snapshot.error ? (
         <div className="glass rounded-widget p-10">
-          <StatusMessage error={snapshot.error} subject="system data" onRetry={() => void snapshot.refetch()} />
+          <StatusMessage error={snapshot.error} subject="die Systemdaten" onRetry={() => void snapshot.refetch()} />
         </div>
       ) : snapshot.isPending ? (
         <div className="grid grid-cols-4 gap-4">
@@ -65,46 +65,46 @@ function SystemDashboard({ snapshot }: { snapshot: SystemSnapshot }) {
 
   return (
     <div className="grid grid-cols-12 gap-4">
-      <StatTile className="col-span-3" icon={Cpu} label="Processor" value={formatPercent(snapshot.cpuUsage)} detail={info?.cpuBrand ? prettifyCpuBrand(info.cpuBrand) : undefined} percent={snapshot.cpuUsage} />
+      <StatTile className="col-span-3" icon={Cpu} label="Prozessor" value={formatPercent(snapshot.cpuUsage)} detail={info?.cpuBrand ? prettifyCpuBrand(info.cpuBrand) : undefined} percent={snapshot.cpuUsage} />
       <StatTile
         className="col-span-3"
         icon={MemoryStick}
-        label="Memory"
+        label="Arbeitsspeicher"
         value={formatPercent(memoryPercent)}
-        detail={`${formatBytes(snapshot.memoryUsed)} of ${formatBytes(snapshot.memoryTotal)}`}
+        detail={`${formatBytes(snapshot.memoryUsed)} von ${formatBytes(snapshot.memoryTotal)}`}
         percent={memoryPercent}
       />
       <StatTile
         className="col-span-3"
         icon={Zap}
-        label="Graphics"
+        label="Grafik"
         value={gpuUsage === null ? "—" : formatPercent(gpuUsage)}
-        detail={snapshot.gpus[0]?.name ?? "No graphics adapter detected"}
+        detail={snapshot.gpus[0]?.name ?? "Keine Grafikkarte gefunden"}
         percent={gpuUsage ?? undefined}
       />
       <StatTile
         className="col-span-3"
         icon={Network}
-        label="Network"
+        label="Netzwerk"
         value={snapshot.network ? formatBitRate(snapshot.network.rxPerSec) : "—"}
-        detail={snapshot.network ? `↑ ${formatBitRate(snapshot.network.txPerSec)}` : "Not reported"}
+        detail={snapshot.network ? `↑ ${formatBitRate(snapshot.network.txPerSec)}` : "Nicht gemeldet"}
       />
 
-      <Panel className="col-span-8 h-80" title="Processor history" icon={Activity}>
+      <Panel className="col-span-8 h-80" title="Prozessor, Verlauf" icon={Activity}>
         <MetricChart samples={samples} series={[{ key: "cpu", label: "CPU" }]} axes />
       </Panel>
-      <Panel className="col-span-4 h-80" title="Per core" icon={Gauge}>
+      <Panel className="col-span-4 h-80" title="Pro Kern" icon={Gauge}>
         <CoreGrid cores={snapshot.cpuPerCore} frequency={snapshot.cpuFrequencyMhz} />
       </Panel>
 
-      <Panel className="col-span-6 h-72" title="Memory history" icon={MemoryStick}>
-        <MetricChart samples={samples} series={[{ key: "memory", label: "Memory" }]} axes />
+      <Panel className="col-span-6 h-72" title="Arbeitsspeicher, Verlauf" icon={MemoryStick}>
+        <MetricChart samples={samples} series={[{ key: "memory", label: "Arbeitsspeicher" }]} axes />
       </Panel>
-      <Panel className="col-span-6 h-72" title="Graphics" icon={Zap}>
+      <Panel className="col-span-6 h-72" title="Grafik" icon={Zap}>
         <GpuPanel snapshot={snapshot} />
       </Panel>
 
-      <Panel className="col-span-8 h-72" title="Network throughput" icon={Network}>
+      <Panel className="col-span-8 h-72" title="Netzwerk, Verlauf" icon={Network}>
         <MetricChart
           samples={samples}
           series={[
@@ -116,18 +116,18 @@ function SystemDashboard({ snapshot }: { snapshot: SystemSnapshot }) {
           axes
         />
       </Panel>
-      <Panel className="col-span-4 h-72" title="Adapters" icon={Network}>
+      <Panel className="col-span-4 h-72" title="Netzwerkadapter" icon={Network}>
         <InterfaceList />
       </Panel>
 
       <div className="col-span-6 h-64">
         <RegisteredWidget id="storage" />
       </div>
-      <Panel className="col-span-6 h-64" title="Temperatures" icon={Thermometer}>
+      <Panel className="col-span-6 h-64" title="Temperaturen" icon={Thermometer}>
         <SensorList />
       </Panel>
 
-      <Panel className="col-span-12 h-[520px]" title="Processes" icon={ListTree}>
+      <Panel className="col-span-12 h-[520px]" title="Prozesse" icon={ListTree}>
         <ProcessTable />
       </Panel>
     </div>
@@ -160,18 +160,18 @@ function StatTile({
   className?: string;
 }) {
   return (
-    <section aria-label={label} className={cn("glass flex flex-col rounded-widget p-5", className)}>
+    <section aria-label={label} className={cn("glass @container flex flex-col rounded-widget p-5", className)}>
       <p className="flex items-center gap-2 text-[12px] font-semibold text-fg-muted">
         <Icon size={14} className="text-accent-text" aria-hidden />
         {label}
       </p>
-      <p className="mt-2 text-[28px] leading-none font-semibold tracking-tight text-fg tabular-nums">{value}</p>
+      <p className="mt-2 text-[21px] leading-[28px] whitespace-nowrap @min-[170px]:text-[28px] font-semibold tracking-tight text-fg tabular-nums">{value}</p>
       <p className="mt-1.5 truncate text-[12px] text-fg-subtle" title={detail}>
         {detail ?? " "}
       </p>
       {percent !== undefined && (
         <div className="mt-3">
-          <MeterBar percent={percent} label={`${label} usage`} />
+          <MeterBar percent={percent} label={`${label}: Auslastung`} />
         </div>
       )}
     </section>
@@ -179,22 +179,24 @@ function StatTile({
 }
 
 function CoreGrid({ cores, frequency }: { cores: number[]; frequency: number | null }) {
+  const many = cores.length > 8;
   return (
-    <div className="flex h-full flex-col">
-      <div className={cn("grid flex-1 content-start gap-2", cores.length > 8 ? "grid-cols-4" : "grid-cols-2")}>
+    <div className="@container flex h-full flex-col">
+      <div className={cn("grid flex-1 content-start", many ? "grid-cols-4 gap-1.5" : "grid-cols-2 gap-2")}>
         {cores.map((usage, index) => (
-          <div key={index} className="rounded-[10px] bg-white/[0.035] px-3 py-2">
-            <div className="flex items-baseline justify-between text-[11px] text-fg-subtle">
-              <span>Core {index + 1}</span>
-              <span className="text-[13px] font-semibold text-fg tabular-nums">{Math.round(usage)}%</span>
+          <div key={index} title={`Kern ${index + 1}`} className={cn("rounded-[10px] bg-white/[0.035] py-2", many ? "px-1.5 @min-[300px]:px-2.5" : "px-3")}>
+            <div className="flex items-baseline justify-between gap-1 whitespace-nowrap text-[11px] text-fg-subtle">
+              {/* Four tiles in a row leave no room for the word, in a small window not even for the number; the tile's title and the bar's label say it. */}
+              <span className={cn(many && "hidden @min-[300px]:inline")}>{many ? index + 1 : `Kern ${index + 1}`}</span>
+              <span className="text-[12px] font-semibold text-fg tabular-nums @min-[300px]:text-[13px]">{Math.round(usage)} %</span>
             </div>
             <div className="mt-1.5">
-              <MeterBar percent={usage} label={`Core ${index + 1} usage`} />
+              <MeterBar percent={usage} label={`Kern ${index + 1}: Auslastung`} />
             </div>
           </div>
         ))}
       </div>
-      {frequency !== null && <p className="mt-2 text-[12px] text-fg-subtle tabular-nums">Reported clock {formatFrequency(frequency)}</p>}
+      {frequency !== null && <p className="mt-2 text-[12px] text-fg-subtle tabular-nums">Gemeldeter Takt: {formatFrequency(frequency)}</p>}
     </div>
   );
 }
@@ -202,7 +204,7 @@ function CoreGrid({ cores, frequency }: { cores: number[]; frequency: number | n
 function GpuPanel({ snapshot }: { snapshot: SystemSnapshot }) {
   const samples = useMetricHistory((s) => s.samples);
   if (snapshot.gpus.length === 0) {
-    return <p className="flex h-full items-center justify-center text-[13px] text-fg-muted">No graphics adapter was reported by Windows.</p>;
+    return <p className="flex h-full items-center justify-center text-[13px] text-fg-muted">Windows hat keine Grafikkarte gemeldet.</p>;
   }
   const hasUsage = samples.some((s) => s.gpu !== null);
   return (
@@ -214,12 +216,12 @@ function GpuPanel({ snapshot }: { snapshot: SystemSnapshot }) {
               <span className="block truncate font-medium text-fg">{gpu.name}</span>
               <span className="block text-[12px] text-fg-subtle">
                 {gpu.memoryTotal !== null
-                  ? `${gpu.memoryUsed !== null ? `${formatBytes(gpu.memoryUsed)} of ` : ""}${formatBytes(gpu.memoryTotal)} dedicated memory`
-                  : "Shares system memory"}
+                  ? `${gpu.memoryUsed !== null ? `${formatBytes(gpu.memoryUsed)} von ` : ""}${formatBytes(gpu.memoryTotal)} eigener Grafikspeicher`
+                  : "Nutzt den Arbeitsspeicher mit"}
               </span>
             </span>
             <span className="shrink-0 text-[15px] font-semibold text-fg tabular-nums">
-              {gpu.usage === null ? <span className="text-[12px] font-normal text-fg-subtle">Measuring…</span> : formatPercent(gpu.usage)}
+              {gpu.usage === null ? <span className="text-[12px] font-normal text-fg-subtle">Misst …</span> : formatPercent(gpu.usage)}
             </span>
           </li>
         ))}
@@ -228,7 +230,7 @@ function GpuPanel({ snapshot }: { snapshot: SystemSnapshot }) {
         {hasUsage ? (
           <MetricChart samples={samples} series={[{ key: "gpu", label: "GPU" }]} />
         ) : (
-          <p className="flex h-full items-center justify-center text-[12px] text-fg-subtle">Waiting for a second sample to compute utilization…</p>
+          <p className="flex h-full items-center justify-center text-[12px] text-fg-subtle">Wartet auf den zweiten Messwert …</p>
         )}
       </div>
     </div>
@@ -237,9 +239,9 @@ function GpuPanel({ snapshot }: { snapshot: SystemSnapshot }) {
 
 function InterfaceList() {
   const { data, error, isPending } = useNetworkInterfaces();
-  if (error) return <StatusMessage error={error} subject="network adapters" compact />;
+  if (error) return <StatusMessage error={error} subject="die Netzwerkadapter" compact />;
   if (isPending) return <Skeleton className="h-16" />;
-  if (data.length === 0) return <p className="text-[13px] text-fg-muted">No network adapters found.</p>;
+  if (data.length === 0) return <p className="text-[13px] text-fg-muted">Keine Netzwerkadapter gefunden.</p>;
   return (
     <ul className="h-full space-y-3 overflow-y-auto">
       {data.map((nic) => (
@@ -248,7 +250,7 @@ function InterfaceList() {
             <span className="truncate font-medium text-fg" title={nic.name}>
               {nic.name}
             </span>
-            <span className={cn("shrink-0 text-[11px] font-medium", nic.up ? "text-success" : "text-fg-subtle")}>{nic.up ? "Connected" : "Down"}</span>
+            <span className={cn("shrink-0 text-[11px] font-medium", nic.up ? "text-success" : "text-fg-subtle")}>{nic.up ? "Verbunden" : "Getrennt"}</span>
           </div>
           <p className="mt-0.5 flex gap-3 text-[11px] text-fg-subtle tabular-nums">
             <span className="flex items-center gap-1">
@@ -257,7 +259,7 @@ function InterfaceList() {
             <span className="flex items-center gap-1">
               <ArrowUp size={11} aria-hidden /> {formatBytes(nic.totalTx)}
             </span>
-            {nic.linkSpeedBps !== null && <span>{formatBitRate(nic.linkSpeedBps / 8)} link</span>}
+            {nic.linkSpeedBps !== null && <span>Verbindung: {formatBitRate(nic.linkSpeedBps / 8)}</span>}
           </p>
         </li>
       ))}
@@ -267,15 +269,15 @@ function InterfaceList() {
 
 function SensorList() {
   const { data, error, isPending } = useTemperatures();
-  if (error) return <StatusMessage error={error} subject="temperature sensors" compact />;
+  if (error) return <StatusMessage error={error} subject="die Temperatursensoren" compact />;
   if (isPending) return <Skeleton className="h-16" />;
   if (data.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center">
         <Thermometer size={20} className="text-fg-subtle" aria-hidden />
-        <p className="text-[13px] font-medium text-fg">No temperature sensors exposed</p>
+        <p className="text-[13px] font-medium text-fg">Keine Temperatursensoren lesbar</p>
         <p className="max-w-80 text-[12px] leading-relaxed text-fg-muted">
-          This PC's firmware doesn't publish CPU or GPU temperatures to regular apps. NOVA shows nothing rather than a guess.
+          Dieser PC gibt die Temperaturen von Prozessor und Grafikkarte nicht an normale Apps weiter. NOVA zeigt lieber nichts als etwas Geratenes.
         </p>
       </div>
     );

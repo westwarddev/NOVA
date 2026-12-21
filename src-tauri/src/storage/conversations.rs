@@ -50,7 +50,7 @@ pub fn get(conn: &mut Connection, id: &str) -> Result<Conversation, StorageError
         [id],
         conversation_from_row,
     )
-    .map_err(|_| StorageError::Invalid("Conversation not found".into()))
+    .map_err(|_| StorageError::Invalid("Dieses Gespräch gibt es nicht mehr".into()))
 }
 
 pub fn create(conn: &mut Connection, title: &str, provider: &str, model: &str) -> Result<Conversation, StorageError> {
@@ -81,7 +81,7 @@ pub fn update_model(conn: &mut Connection, id: &str, provider: &str, model: &str
 pub fn rename(conn: &mut Connection, id: &str, title: &str) -> Result<(), StorageError> {
     let title = title.trim();
     if title.is_empty() || title.chars().count() > 80 {
-        return Err(StorageError::Invalid("Title must be 1–80 characters".into()));
+        return Err(StorageError::Invalid("Der Titel braucht 1 bis 80 Zeichen".into()));
     }
     conn.execute("UPDATE ai_conversations SET title = ?2 WHERE id = ?1", params![id, title])?;
     Ok(())

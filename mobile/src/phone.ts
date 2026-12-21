@@ -9,6 +9,7 @@ import * as SecureStore from "expo-secure-store";
 import { PermissionsAndroid, Platform } from "react-native";
 import { type BridgeCall, type BridgeNotification, NovaBridge } from "../modules/nova-bridge";
 import type { Appearance } from "./appearance";
+import { DEFAULT_CHOICE, type DesignChoice, restoreLook } from "./design/design";
 import { safeSlice, type SeenApp } from "./logic";
 
 const SETTINGS_KEY = "nova.phoneSettings";
@@ -29,6 +30,8 @@ export interface PhoneSettings {
   /** Look for a new version of the app on GitHub when it starts. */
   checkUpdates: boolean;
   appearance: Appearance;
+  /** Which design the app wears, and the user's own accent and corners. */
+  design: DesignChoice;
   haptics: boolean;
   /** Ask once more before the PC is shut down or restarted from here. */
   confirmPower: boolean;
@@ -42,7 +45,9 @@ export const DEFAULT_PHONE_SETTINGS: PhoneSettings = {
   mutedApps: [],
   seenApps: [],
   checkUpdates: true,
-  appearance: "system",
+  // NOVA is dark; "System" and "Hell" are a choice (src/design/design.ts, restoreLook).
+  appearance: "dark",
+  design: DEFAULT_CHOICE,
   haptics: true,
   confirmPower: true,
 };
@@ -50,7 +55,9 @@ export const DEFAULT_PHONE_SETTINGS: PhoneSettings = {
 export async function loadPhoneSettings(): Promise<PhoneSettings> {
   try {
     const raw = await SecureStore.getItemAsync(SETTINGS_KEY);
-    return raw ? { ...DEFAULT_PHONE_SETTINGS, ...(JSON.parse(raw) as Partial<PhoneSettings>) } : DEFAULT_PHONE_SETTINGS;
+    if (!raw) return DEFAULT_PHONE_SETTINGS;
+    const saved = JSON.parse(raw) as Partial<PhoneSettings>;
+    return { ...DEFAULT_PHONE_SETTINGS, ...saved, ...restoreLook(saved) };
   } catch {
     return DEFAULT_PHONE_SETTINGS;
   }

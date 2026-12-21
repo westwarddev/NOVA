@@ -1,114 +1,26 @@
-import { listen } from "@tauri-apps/api/event";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, CalendarClock, Eye, Play, Trash2, Workflow } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { CalendarClock, Eye, Pencil, Play, Plus, Power, Trash2, Zap } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useSpot } from "@/app/spot";
+import { MemoryIcon, RoutineIcon } from "@/components/icons";
 import { Page, PageHeader } from "@/components/layout/PageHeader";
 import { Button, IconButton } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { StatusMessage } from "@/components/ui/StatusMessage";
+import { Switch } from "@/components/ui/Switch";
 import { MemoryManager } from "@/features/memory/MemoryManager";
 import { notifyError } from "@/features/notifications/store";
-import { callNative, isDesktop } from "@/lib/native";
+import { cn } from "@/lib/cn";
 import { useSettings } from "@/stores/settings";
-import { clockTime } from "@/features/productivity/model";
-import { uiLocale } from "@/lib/time";
-
-/** Mirrors `Automation` in src-tauri/src/agent/auto.rs. */
-interface Step {
-  tool: string;
-  input: Record<string, unknown> | null;
-}
-interface Routine {
-  id: string;
-  name: string;
-  steps: Step[];
-  prompt: string | null;
-  time: string | null;
-  days: number[];
-}
-type Condition =
-  | { type: "gameReady" | "gameUpdate"; game: string }
-  | { type: "cpuAbove" | "memoryAbove"; percent: number }
-  | { type: "temperatureAbove"; celsius: number }
-  | { type: "diskBelow"; gigabytes: number }
-  | { type: "programStarts" | "programEnds"; program: string }
-  | { type: "downloadsDone" }
-  | { type: "newVideo"; channel: string }
-  | { type: "aiCheck"; question: string; callsLeft: number };
-interface Watcher {
-  id: string;
-  say: string;
-  condition: Condition;
-  repeat: boolean;
-  routine: string | null;
-}
-interface Automation {
-  routines: Routine[];
-  watchers: Watcher[];
-}
-const AUTOMATION_KEY = ["automation"] as const;
-const CHANGED_EVENT = "automation://changed";
-
-const STEP_LABELS: Record<string, string> = {
-  open_app: "Open",
-  open_website: "Open",
-  start_game: "Start",
-  media_control: "Sound",
-  spotify_play: "Spotify",
-  youtube: "YouTube",
-  app_volume: "Volume",
-  audio_output: "Output",
-  timer: "Timer",
-  window_action: "Window",
-  end_process: "Close",
-  power: "PC",
-  wait: "Wait",
-};
-
-/** One step in a few words: "Open Discord", "Volume discord 30". */
-export function stepText(step: Step): string {
-  const values = Object.values(step.input ?? {}).map((value) => (typeof value === "string" || typeof value === "number" ? String(value) : ""));
-  return [STEP_LABELS[step.tool] ?? step.tool, ...values.filter(Boolean)].join(" ");
-}
-
-/** What a watcher is waiting for. */
-export function conditionText(condition: Condition): string {
-  switch (condition.type) {
-    case "gameReady":
-      return `${condition.game} has finished downloading`;
-    case "gameUpdate":
-      return `${condition.game} needs an update`;
-    case "cpuAbove":
-      return `CPU load stays over ${Math.round(condition.percent)} %`;
-    case "memoryAbove":
-      return `Memory stays over ${Math.round(condition.percent)} %`;
-    case "temperatureAbove":
-      return `It gets hotter than ${Math.round(condition.celsius)} °C`;
-    case "diskBelow":
-      return `Less than ${Math.round(condition.gigabytes)} GB free`;
-    case "programStarts":
-      return `${condition.program} starts`;
-    case "programEnds":
-      return `${condition.program} ends`;
-    case "downloadsDone":
-      return "Your browser's downloads are finished";
-    case "newVideo":
-      return `${condition.channel} has a new video`;
-    case "aiCheck":
-      return `NOVA checks for your phone: ${condition.question} (${condition.callsLeft} checks left)`;
-  }
-}
-
-/** "Mon, Wed at 08:00", "every day at 2:30 PM". */
-export function scheduleText(routine: Pick<Routine, "time" | "days">, use24Hour: boolean, locale: string): string | null {
-  if (!routine.time) return null;
-  const names = [0, 1, 2, 3, 4, 5, 6].map((day) => new Date(2023, 0, 1 + day).toLocaleDateString(locale, { weekday: "short" }));
-  const days = routine.days.length === 0 || routine.days.length === 7 ? "Every day" : routine.days.map((day) => names[day]).join(", ");
-  return `${days} at ${clockTime(routine.time, use24Hour, locale)}`;
-}
+import { type Automation, AUTOMATION_KEY, deleteWatcher, nextRun, relativeRun, type Routine, routineWhen, runRoutine, setRoutineEnabled, useAutomation, type Watcher } from "./api";
+import { AutostartHint, RoutineEditor } from "./RoutineEditor";
+import { careText, conditionText, stepText } from "./words";
 
 function Section({ icon, title, hint, action, children }: { icon: ReactNode; title: string; hint: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="glass rounded-widget p-5">
-      <header className="mb-3 flex items-start gap-3">
+      <header className="mb-4 flex items-start gap-3">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] accent-soft text-accent-text">{icon}</span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[15px] font-semibold text-fg">{title}</h2>
@@ -121,105 +33,219 @@ function Section({ icon, title, hint, action, children }: { icon: ReactNode; tit
   );
 }
 
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-[12px] border border-dashed border-line px-3.5 py-3 text-[12.5px] leading-relaxed text-fg-muted">{children}</p>;
-}
-
+/**
+ * Routinen: what NOVA does on one word, by the clock, after the PC starts or when something
+ * happens. The list can be switched, started and edited here; NOVA sets them up in a
+ * conversation as well. Below: what NOVA keeps an eye on, and its memory.
+ */
 export default function RoutinesPage() {
-  const client = useQueryClient();
-  const use24Hour = useSettings((s) => s.use24HourClock);
-  const automation = useQuery({ queryKey: AUTOMATION_KEY, queryFn: () => callNative<Automation>("automation_list") });
-
-  // NOVA saves these from a conversation in another window.
-  useEffect(() => {
-    if (!isDesktop()) return;
-    const stop = listen(CHANGED_EVENT, () => {
-      void client.invalidateQueries({ queryKey: AUTOMATION_KEY });
-    });
-    return () => void stop.then((unlisten) => unlisten());
-  }, [client]);
-
-  const run = useMutation({ mutationFn: (id: string) => callNative<void>("automation_run", { id }), onError: (error) => notifyError("The routine didn't run", error) });
-  const deleteRoutine = useMutation({ mutationFn: (id: string) => callNative<void>("automation_delete_routine", { id }), onError: (error) => notifyError("Couldn't delete it", error) });
-  const stopWatcher = useMutation({ mutationFn: (id: string) => callNative<void>("automation_delete_watcher", { id }), onError: (error) => notifyError("Couldn't stop it", error) });
+  const automation = useAutomation();
+  // The routine being edited, null for a new one; undefined: the list.
+  const [editing, setEditing] = useState<Routine | null | undefined>(undefined);
+  const from = useRef<string | null>(null);
   const routines = automation.data?.routines ?? [];
   const watchers = automation.data?.watchers ?? [];
+  // The ones that only start a routine are shown with it.
+  const speaking = watchers.filter((watcher) => watcher.say || !routines.some((routine) => routine.name === watcher.routine));
+
+  const edit = (routine: Routine | null) => {
+    from.current = routine?.id ?? "new";
+    setEditing(routine);
+  };
+  // "Neue Routine" from elsewhere; one already open keeps what was typed.
+  useSpot("routines", (part) => {
+    if (part === "new" && editing === undefined) edit(null);
+  });
+
+  if (editing !== undefined) {
+    return (
+      <Page>
+        <RoutineEditor routine={editing} watchers={watchers} onClose={() => setEditing(undefined)} />
+      </Page>
+    );
+  }
 
   return (
     <Page>
-      <PageHeader title="Routines" description="What NOVA does by itself. Just tell NOVA what you want, and everything it sets up shows here." />
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div className="space-y-4 xl:col-span-2">
-          <Section icon={<Workflow size={17} aria-hidden />} title="Routines" hint="Several steps on one word, or at a set time.">
-            {routines.length === 0 ? (
-              <Empty>Nothing here yet. Try telling NOVA: “Mach mir einen Gaming-Modus: schließ Chrome, stell Discord auf 30 Prozent und starte Fortnite”, or “Sag mir jeden Morgen um 8 das Wetter und meine Aufgaben”.</Empty>
-            ) : (
-              <ul className="space-y-2">
-                {routines.map((routine) => {
-                  const when = scheduleText(routine, use24Hour, uiLocale());
-                  return (
-                    <li key={routine.id} className="flex items-start gap-3 rounded-[12px] border border-line bg-white/[0.025] p-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13.5px] font-medium text-fg">{routine.name}</p>
-                        {when && (
-                          <p className="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent-text">
-                            <CalendarClock size={12} aria-hidden /> {when}
-                          </p>
-                        )}
-                        <ul className="mt-1.5 flex flex-wrap gap-1">
-                          {routine.steps.map((step, index) => (
-                            <li key={index} className="rounded-full bg-white/[0.055] px-2 py-0.5 text-[11.5px] text-fg-muted">
-                              {stepText(step)}
-                            </li>
-                          ))}
-                        </ul>
-                        {routine.prompt && <p className="mt-1.5 text-[12px] leading-snug text-fg-muted italic">“{routine.prompt}”</p>}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button size="sm" variant="secondary" icon={<Play size={13} aria-hidden />} disabled={run.isPending} onClick={() => run.mutate(routine.id)}>
-                          Run
-                        </Button>
-                        <IconButton label={`Delete ${routine.name}`} size="sm" onClick={() => deleteRoutine.mutate(routine.id)}>
-                          <Trash2 size={14} aria-hidden />
-                        </IconButton>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Section>
-        </div>
+      <PageHeader
+        title="Routinen"
+        description="Was NOVA auf ein Wort oder ganz von allein für dich erledigt."
+        actions={
+          automation.data && (
+            <Button variant="primary" icon={<Plus size={15} aria-hidden />} data-routine="new" onClick={() => edit(null)}>
+              Neue Routine
+            </Button>
+          )
+        }
+      />
+      <div className="space-y-4">
+        {automation.isError ? (
+          <div className="glass rounded-widget py-6">
+            <StatusMessage error={automation.error} subject="deine Routinen" onRetry={() => void automation.refetch()} />
+          </div>
+        ) : automation.isPending ? (
+          <div role="status" aria-label="Routinen werden geladen" className="grid grid-cols-1 gap-3 min-[1100px]:grid-cols-2">
+            {[0, 1, 2, 3].map((index) => (
+              <Skeleton key={index} className="h-[136px] rounded-widget" />
+            ))}
+          </div>
+        ) : routines.length === 0 ? (
+          <Empty onNew={() => edit(null)} />
+        ) : (
+          <List routines={routines} watchers={watchers} from={from.current} onEdit={edit} />
+        )}
 
-        <Section icon={<Eye size={17} aria-hidden />} title="Keeping an eye on" hint="NOVA speaks up when it happens, also during a game, as long as it's running.">
-          {watchers.length === 0 ? (
-            <Empty>Nothing right now. Try: “Sag mir, wenn der Download von Fortnite fertig ist”, “wenn MrBeast ein neues Video hat” or “wenn der Speicher voll wird”.</Empty>
-          ) : (
-            <ul className="space-y-2">
-              {watchers.map((watcher) => (
-                <li key={watcher.id} className="flex items-center gap-3 rounded-[12px] border border-line bg-white/[0.025] p-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-medium text-fg">{conditionText(watcher.condition)}</p>
-                    <p className="truncate text-[12px] text-fg-muted" title={watcher.say}>
-                      “{watcher.say}”{watcher.repeat ? " · every time" : ""}
-                      {watcher.routine ? ` · runs ${watcher.routine}` : ""}
-                    </p>
-                  </div>
-                  <IconButton label="Stop watching this" size="sm" onClick={() => stopWatcher.mutate(watcher.id)}>
-                    <Trash2 size={14} aria-hidden />
-                  </IconButton>
-                </li>
-              ))}
-            </ul>
-          )}
+        <Section icon={<Eye size={17} aria-hidden />} title="NOVA passt auf" hint="NOVA sagt Bescheid, sobald es passiert, auch im Spiel. Solange NOVA läuft.">
+          <Watching watchers={speaking} />
         </Section>
 
-        <div className="xl:col-span-2">
-          <Section icon={<Brain size={17} aria-hidden />} title="Gedächtnis" hint="Was NOVA sich aus euren Gesprächen merkt, nach Projekten getrennt. Bleibt auf diesem PC; an deinen KI-Anbieter geht nur, was gerade passt.">
-            <MemoryManager />
-          </Section>
-        </div>
+        <Section icon={<MemoryIcon size={17} aria-hidden />} title="Gedächtnis" hint="Was NOVA sich aus euren Gesprächen merkt, nach Projekten getrennt. Bleibt auf diesem PC; an deinen KI-Anbieter geht nur, was gerade passt.">
+          <MemoryManager />
+        </Section>
       </div>
     </Page>
+  );
+}
+
+function Empty({ onNew }: { onNew: () => void }) {
+  return (
+    <div className="glass flex flex-col items-center gap-3 rounded-widget px-6 py-12 text-center">
+      <span className="flex size-12 items-center justify-center rounded-full accent-soft text-accent-text">
+        <RoutineIcon size={22} aria-hidden />
+      </span>
+      <div className="max-w-[460px]">
+        <p className="text-[15px] font-semibold text-fg">Noch keine Routine</p>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-fg-muted">Mehrere Schritte auf einmal: Programme öffnen, Lautstärken stellen, ein Spiel starten. Bau dir eine, oder sag NOVA einfach: „Mach mir einen Gaming-Modus: schließ Chrome, stell Discord auf 30 Prozent und starte Minecraft.“</p>
+      </div>
+      <Button variant="primary" icon={<Plus size={15} aria-hidden />} onClick={onNew}>
+        Erste Routine bauen
+      </Button>
+    </div>
+  );
+}
+
+function List({ routines, watchers, from, onEdit }: { routines: Routine[]; watchers: Watcher[]; from: string | null; onEdit: (routine: Routine) => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  // Back from the editor: the keyboard goes on where it left.
+  useEffect(() => {
+    if (from) (list.current?.querySelector<HTMLElement>(`[data-routine="${from}"]`) ?? document.querySelector<HTMLElement>('[data-routine="new"]'))?.focus();
+  }, [from]);
+
+  return (
+    <>
+      {routines.some((routine) => routine.onStart && routine.enabled !== false) && <AutostartHint />}
+      <ul ref={list} aria-label="Deine Routinen" className="grid grid-cols-1 gap-3 min-[1100px]:grid-cols-2">
+        {routines.map((routine) => (
+          <RoutineCard key={routine.id} routine={routine} events={watchers.filter((watcher) => watcher.routine === routine.name)} onEdit={() => onEdit(routine)} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function RoutineCard({ routine, events, onEdit }: { routine: Routine; events: Watcher[]; onEdit: () => void }) {
+  const client = useQueryClient();
+  const use24Hour = useSettings((s) => s.use24HourClock);
+  const [asking, setAsking] = useState(false);
+  const on = routine.enabled !== false;
+  const now = new Date();
+  const next = nextRun(routine, now);
+  const care = careText(routine.steps);
+
+  const run = useMutation({
+    mutationFn: () => runRoutine(routine.id),
+    // Done or what went wrong: the Rust side says so itself, as for a routine that starts alone.
+    onError: (error) => notifyError(`„${routine.name}“ lief nicht`, error),
+  });
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => setRoutineEnabled(routine.id, enabled),
+    onMutate: (enabled) => client.setQueryData<Automation>(AUTOMATION_KEY, (all) => all && { ...all, routines: all.routines.map((known) => (known.id === routine.id ? { ...known, enabled } : known)) }),
+    onError: (error) => notifyError("Das ließ sich nicht umschalten", error),
+    onSettled: () => client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
+  });
+  // By itself it runs on these; switched off none of them counts.
+  const alone = on && (routine.time !== null || routine.onStart || events.length > 0);
+
+  return (
+    <li className="glass flex flex-col rounded-widget p-4 pl-5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className={cn("truncate text-[15px] font-semibold", on ? "text-fg" : "text-fg-muted")} title={routine.name}>
+            {routine.name}
+          </p>
+          <ul className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]", alone ? "text-accent-text" : "text-fg-subtle")}>
+            {(!on || routine.time || routine.onStart || events.length === 0) && (
+              <li className="flex items-center gap-1.5">
+                {on && routine.time ? <CalendarClock size={13} aria-hidden /> : on && routine.onStart ? <Power size={13} aria-hidden /> : null}
+                {routineWhen(routine, use24Hour)}
+                {next && <span className="text-fg-subtle">· {relativeRun(next, now, use24Hour)}</span>}
+              </li>
+            )}
+            {on &&
+              events.map((event) => (
+                <li key={event.id} className="flex items-center gap-1.5">
+                  <Zap size={13} aria-hidden /> {conditionText(event.condition)}
+                </li>
+              ))}
+          </ul>
+        </div>
+        <Switch checked={on} label={`„${routine.name}“ von allein laufen lassen`} disabled={toggle.isPending} onChange={(enabled) => toggle.mutate(enabled)} />
+      </div>
+      <ul aria-label="Schritte" className={cn("mt-3 flex flex-1 flex-wrap content-start gap-1.5", !on && "opacity-60")}>
+        {routine.steps.map((step, index) => (
+          <li key={index} className="max-w-full truncate rounded-full bg-white/[0.055] px-2.5 py-1 text-[11.5px] text-fg-muted">
+            {stepText(step)}
+          </li>
+        ))}
+        {routine.prompt && (
+          <li className="max-w-full truncate rounded-full px-1 py-1 text-[12px] text-fg-muted italic" title={routine.prompt}>
+            „{routine.prompt}“
+          </li>
+        )}
+      </ul>
+      <div className="mt-3 flex justify-end gap-1.5">
+        <Button size="sm" variant="ghost" data-routine={routine.id} icon={<Pencil size={13} aria-hidden />} aria-label={`„${routine.name}“ bearbeiten`} onClick={onEdit}>
+          Bearbeiten
+        </Button>
+        <Button size="sm" icon={<Play size={13} aria-hidden />} aria-label={`„${routine.name}“ starten`} disabled={run.isPending} onClick={() => (care ? setAsking(true) : run.mutate())}>
+          {run.isPending ? "Läuft …" : "Starten"}
+        </Button>
+      </div>
+      <ConfirmDialog open={asking} danger title={`„${routine.name}“ starten?`} description={care ?? ""} confirmLabel="Starten" cancelLabel="Abbrechen" onConfirm={() => run.mutate()} onClose={() => setAsking(false)} />
+    </li>
+  );
+}
+
+/** What NOVA waits for to say something; set up by talking to it. */
+function Watching({ watchers }: { watchers: Watcher[] }) {
+  const client = useQueryClient();
+  const stop = useMutation({
+    mutationFn: deleteWatcher,
+    onSuccess: () => client.invalidateQueries({ queryKey: AUTOMATION_KEY }),
+    onError: (error) => notifyError("Das ließ sich nicht beenden", error),
+  });
+  if (watchers.length === 0) {
+    return (
+      <p className="rounded-[12px] border border-dashed border-line px-3.5 py-3 text-[12.5px] leading-relaxed text-fg-muted">Gerade nichts. Sag NOVA zum Beispiel: „Sag mir, wenn der Download von Minecraft fertig ist“ oder „wenn der Speicher voll wird“.</p>
+    );
+  }
+  return (
+    <ul className="grid grid-cols-1 gap-2 min-[1100px]:grid-cols-2">
+      {watchers.map((watcher) => (
+        <li key={watcher.id} className="flex items-center gap-3 rounded-[12px] border border-line bg-white/[0.025] py-2.5 pr-2 pl-3.5">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-medium text-fg" title={conditionText(watcher.condition)}>
+              {conditionText(watcher.condition)}
+            </p>
+            <p className="truncate text-[12px] text-fg-muted" title={watcher.say}>
+              {[watcher.say && `„${watcher.say}“`, watcher.repeat ? "jedes Mal" : "einmal", watcher.routine && `startet „${watcher.routine}“`].filter(Boolean).join(" · ")}
+            </p>
+          </div>
+          <IconButton label={`Nicht mehr aufpassen: ${conditionText(watcher.condition)}`} size="sm" disabled={stop.isPending} onClick={() => stop.mutate(watcher.id)}>
+            <Trash2 size={14} aria-hidden />
+          </IconButton>
+        </li>
+      ))}
+    </ul>
   );
 }

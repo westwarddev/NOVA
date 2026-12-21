@@ -1,10 +1,9 @@
-/** Screen corner the dot sits in; also the panel corner it grows out of. */
+/** The panel corner its page grows out of (the page is never shown in NOVA 2.0); mirrors `Corner`. */
 export type DotCorner = "bottomRight" | "bottomLeft" | "topRight" | "topLeft";
-/** Where the dot lives until it is dragged: in the taskbar or a desktop corner. */
-export type DotPlacement = "taskbar" | "corner";
 export type DotStyle = "glass" | "orb" | "solid" | "ring" | "liquid" | "pearl" | "halo" | "mono" | "aura";
 
-/** Mirrors `DotLook` in src-tauri/src/assistant.rs. */
+/** How NOVA's mark looks in the Settings previews (NovaDot). Before NOVA 2.0 it was also the
+ * floating dot's look; that dot is gone. */
 export interface DotLook {
   style: DotStyle;
   /** Logical px, 16–56. */
@@ -25,50 +24,36 @@ export const DEFAULT_DOT_LOOK: DotLook = { style: "glass", diameter: 24, idleOpa
 
 /** Mirrors `AssistantStatus` in src-tauri/src/assistant.rs. */
 export interface AssistantStatus {
-  enabled: boolean;
-  placement: DotPlacement;
-  corner: DotCorner;
-  look: DotLook;
-  /** The taskbar can host the dot (it doesn't hide itself). */
-  taskbarAvailable: boolean;
   /** Global shortcut such as "Ctrl+Alt+Space"; empty means none. */
   shortcut: string;
   /** Keep NOVA running for the assistant when the main window is closed. */
   background: boolean;
-  /** Hide the dot while a fullscreen app, game or presentation is in front. */
-  hideInFullscreen: boolean;
-  /** The dot sits where the user dragged it instead of in `corner`. */
-  customPosition: boolean;
-  /** The dot sits in the taskbar right now (at its own spot there if `customPosition`). */
-  docked: boolean;
   /** The panel stays where it is, and stays open when NOVA's main window comes up. */
   panelPinned: boolean;
   /** Why the saved shortcut couldn't be registered (e.g. taken by another app). */
   shortcutError: string | null;
   defaultShortcut: string;
   panelOpen: boolean;
-  /** Nova Island carries the dot ("Island only"), so the dot has no window of its own. */
-  inIsland?: boolean;
 }
 
-export type AssistantPrefsUpdate = Pick<AssistantStatus, "enabled" | "placement" | "corner" | "look" | "shortcut" | "background" | "hideInFullscreen">;
-
-export interface DotView {
-  look: DotLook;
-  panelOpen: boolean;
-}
+export type AssistantPrefsUpdate = Pick<AssistantStatus, "shortcut" | "background">;
 
 /** "Hey NOVA" or a double clap opened the panel; mirrors `WakeCall` in assistant.rs. */
 export interface WakeCall {
-  source: "phrase" | "clap" | "schedule";
+  /** "click": called by hand (the island, Ctrl+Alt+N, the tray menu). */
+  source: "phrase" | "clap" | "click" | "schedule" | "typed";
   /** Start listening for a spoken request. */
   listen: boolean;
+  /** Something can listen on this PC right now; false: NOVA says at once what is missing. */
+  hears?: boolean;
   /** Play the wake sound. */
   chime: boolean;
   /** A game fills the screen: answer by voice, without the panel. */
   headless?: boolean;
   /** What was said right after the call: goes straight to NOVA AI, without a greeting. */
   request?: string | null;
+  /** The shortcut: while NOVA listens, thinks or speaks, it ends that. */
+  toggle?: boolean;
 }
 
 export interface PanelView {
@@ -79,7 +64,7 @@ export interface PanelView {
   snapshot: string | null;
 }
 
-/** Everything NOVA AI can be doing; drives the dot, the header and the screen reader. */
+/** Everything NOVA AI can be doing; drives the island, the header and the screen reader. */
 export type AssistantState =
   | "idle"
   | "activating"
@@ -156,7 +141,8 @@ export type AgentEvent =
   | { type: "status"; state: "thinking" | "searching" | "analyzingScreen" | "executing" | "completed" | "error"; detail: string | null }
   | { type: "text"; text: string }
   | { type: "toolStarted"; id: string; name: string; title: string; risk: Risk }
-  | { type: "confirmRequired"; id: string; title: string; detail: string | null; risk: Risk }
+  /** `picture`: what would be sent, as a small data URL (a screenshot for Discord). */
+  | { type: "confirmRequired"; id: string; title: string; detail: string | null; risk: Risk; picture?: string }
   | { type: "toolFinished"; id: string; ok: boolean; summary: string; card: ToolCard | null }
   | { type: "usage"; provider: string; model: string; inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd: number | null }
   | { type: "done" }
@@ -167,13 +153,6 @@ export interface AttachmentView {
   kind: "image" | "text";
   preview: string | null;
 }
-
-export interface CaptureTargets {
-  screens: { index: number; label: string; primary: boolean; width: number; height: number; current: boolean }[];
-  window: string | null;
-}
-
-export type CaptureTarget = { kind: "screen"; index: number } | { kind: "window" };
 
 export type ProviderId = "anthropic" | "openai" | "gemini";
 
@@ -195,7 +174,19 @@ export interface AgentPrefs {
   balanced?: boolean;
   /** NOVA keeps notes about the user between conversations. */
   memory: boolean;
+  /** Talking over a spoken reply makes NOVA fall silent and listen (missing before 2.0). */
+  bargeIn?: BargeIn;
+  /** Outputs the user wears though Windows calls them speakers, by name. */
+  wornOutputs?: string[];
+  /** How ElevenLabs makes NOVA's voice (2.0). */
+  voiceQuality?: VoiceQuality;
 }
+
+/** ElevenLabs: Eleven v4 Turbo or Eleven v4; mirrors `VoiceQuality` in online_voice.rs. */
+export type VoiceQuality = "expressive" | "best";
+
+/** When the user may talk over NOVA; mirrors `BargeIn` in barge.rs. */
+export type BargeIn = "headphones" | "always" | "off";
 
 export interface UsageTotals {
   requests: number;
@@ -236,17 +227,13 @@ export const ASSISTANT_EVENTS = {
   expand: "assistant://expand",
   /** → panel: play the exit animation, then report `generation` back. */
   collapse: "assistant://collapse",
-  /** → dot: the panel opened or closed. */
-  panel: "assistant://panel",
-  /** → dot: its size changed. */
-  dot: "assistant://dot",
   /** → everyone: assistant preferences changed. */
   prefs: "assistant://prefs",
   /** main → assistant windows: accent, glass or motion changed. */
   appearance: "nova://appearance",
   /** → main: show a page (and settings section). */
   navigate: "nova://navigate",
-  /** panel → dot: what NOVA AI is doing right now. */
+  /** panel → island: what NOVA AI is doing right now. */
   activity: "assistant://activity",
   /** → everyone: NOVA AI provider, voice or limit settings changed. */
   agent: "assistant://agent",
@@ -256,6 +243,8 @@ export const ASSISTANT_EVENTS = {
   timer: "assistant://timer",
   /** → panel: NOVA speaks up by itself, something it was keeping an eye on happened. */
   notice: "assistant://notice",
+  /** → panel: the user talks over NOVA's spoken reply; fall silent and listen. */
+  barge: "assistant://barge",
   /** → panel (already open): "Hey NOVA" or a double clap. */
   wake: "assistant://wake",
   /** → panel (closed for a while): end yourself if nothing is under way, to give your memory back. */

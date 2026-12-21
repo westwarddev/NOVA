@@ -1,201 +1,253 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
   <head>
     <meta charset="utf-8" />
-    <title>NOVA Companion</title>
+    <title>Handy</title>
     <link rel="stylesheet" href="companion.css" />
   </head>
   <body>
-    <main>
-      <header class="hero">
-        <div class="hero-mark" aria-hidden="true">
-          <img src="icon.svg" alt="" width="40" height="40" />
+    <!-- NOVA's symbols (lucide, ISC). One copy of each; every <use> draws it in its own colour. -->
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2" /><path d="M12 18h.01" /></symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01" /><path d="M2 8.82a15 15 0 0 1 20 0" /><path d="M5 12.859a10 10 0 0 1 14 0" /><path d="M8.5 16.429a5 5 0 0 1 7 0" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></symbol>
+      <symbol id="i-qr" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1" /><rect width="5" height="5" x="16" y="3" rx="1" /><rect width="5" height="5" x="3" y="16" rx="1" /><path d="M21 16h-3a2 2 0 0 0-2 2v3" /><path d="M21 21v.01" /><path d="M12 7v3a2 2 0 0 1-2 2H7" /><path d="M3 12h.01" /><path d="M12 3h.01" /><path d="M12 16v.01" /><path d="M16 12h1" /><path d="M21 12v.01" /><path d="M12 21v-1" /></symbol>
+      <symbol id="i-cable" viewBox="0 0 24 24"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" /><path d="M17 21v-2" /><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10" /><path d="M21 21v-2" /><path d="M3 5V3" /><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" /><path d="M7 5V3" /></symbol>
+      <symbol id="i-usb" viewBox="0 0 24 24"><circle cx="10" cy="7" r="1" /><circle cx="4" cy="20" r="1" /><path d="M4.7 19.3 19 5" /><path d="m21 3-3 1 2 2Z" /><path d="M9.26 7.68 5 12l2 5" /><path d="m10 14 5 2 3.5-3.5" /><path d="m18 12 1-1 1 1-1 1Z" /></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
+      <symbol id="i-finger" viewBox="0 0 24 24"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" /><path d="M14 13.12c0 2.38 0 6.38-1 8.88" /><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" /><path d="M2 12a10 10 0 0 1 18-6" /><path d="M2 16h.01" /><path d="M21.8 16c.2-2 .131-5.354 0-6" /><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" /><path d="M8.65 22c.21-.66.45-1.32.57-2" /><path d="M9 6.8a6 6 0 0 1 9 5.2v2" /></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
+    </svg>
+
+    <main id="page" data-state="loading" aria-busy="true">
+      <header class="page-head">
+        <div class="grow">
+          <h1>Handy</h1>
+          <p class="muted">Frag NOVA vom Sofa aus, starte Apps und gib Änderungen mit dem Fingerabdruck frei. Alles geht verschlüsselt vom Handy direkt an diesen PC.</p>
         </div>
-        <div class="hero-text">
-          <p class="eyebrow">NOVA Companion</p>
-          <h1>Your phone, connected to NOVA</h1>
-          <p class="muted">Ask NOVA AI from your phone, start apps, approve changes with your fingerprint, and see your phone's notifications and calls on Nova Island. Everything stays end-to-end encrypted between your phone and this PC.</p>
-          <div class="chips" id="hero-chips"></div>
-        </div>
-        <label class="switch switch--large" title="Phone connection">
-          <input type="checkbox" id="enabled" aria-label="Phone connection" />
-          <span></span>
+        <label class="power">
+          <span>Verbindung</span>
+          <span class="switch"><input type="checkbox" role="switch" id="enabled" aria-label="Verbindung zum Handy" disabled /><i></i></span>
         </label>
       </header>
 
-      <p class="banner banner--warning" id="error" role="alert" hidden></p>
+      <p class="notice notice--bad" id="error" role="alert" hidden></p>
+      <p class="notice notice--good" id="paired" role="status" hidden></p>
 
-      <div class="grid">
-        <section class="card card--accent" aria-labelledby="pair-title">
-          <div class="card-head">
-            <span class="tile tile--violet" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2v2h-2zM18 14h2v2h-2z" /></svg>
-            </span>
-            <div>
-              <h2 id="pair-title">Pair a phone</h2>
-              <p class="muted small" id="link-text">Loading…</p>
-            </div>
+      <section class="card card--strong hero" id="hero" aria-labelledby="hero-heading">
+        <div class="hero-main">
+          <h2 class="heading" id="hero-heading">Verbindung</h2>
+          <div role="status">
+            <p class="word" id="hero-word"><span class="skeleton skeleton--word"></span></p>
+            <p class="muted" id="hero-text"><span class="skeleton skeleton--line"></span></p>
           </div>
-          <div class="pairing" id="pairing" hidden>
-            <div class="qr-frame">
-              <img id="pair-qr" class="qr" alt="Pairing code for NOVA Companion" />
-              <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><rect x="1.5" y="1.5" width="97" height="97" rx="13" pathLength="100" id="ring" /></svg>
-            </div>
-            <div class="pairing-text">
-              <p id="countdown"></p>
-              <p class="muted small">Open NOVA Companion on your phone and scan it. NOVA asks you in its own window before the phone is paired. Only scan it with your own phone.</p>
-              <button type="button" class="ghost" id="pair-cancel">Cancel</button>
-            </div>
-          </div>
-          <div class="pair-idle" id="pair-idle">
-            <p class="muted">The code works once, for two minutes.</p>
-            <button type="button" id="pair">Show code</button>
-          </div>
-        </section>
-
-        <section class="card" aria-labelledby="app-title">
-          <div class="card-head">
-            <span class="tile tile--cyan" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" /><path d="M11 18h2" /></svg>
-            </span>
-            <div>
-              <h2 id="app-title">Get the app</h2>
-              <p class="muted small" id="app-version">Android</p>
-            </div>
-          </div>
-          <div class="split">
-            <img id="app-qr" class="qr qr--small" alt="QR code to download NOVA Companion for Android" hidden />
-            <div class="stack">
-              <p>Scan it with your phone's camera and open the download. Android asks once whether your browser may install apps.</p>
-              <p class="muted small">From version 1.1 the app updates itself from the same place as NOVA. </p>
-              <p class="subtle small break" id="app-url"></p>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <section class="card" aria-labelledby="net-title">
-        <div class="card-head card-head--row">
-          <span class="tile" id="net-tile" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0" /><path d="M8.5 16a5 5 0 0 1 7 0" /><path d="M2 9a15 15 0 0 1 20 0" /><path d="M12 19.5h.01" /></svg>
-          </span>
-          <div class="grow">
-            <h2 id="net-title">Network</h2>
-            <p class="small" id="net-verdict">Not checked yet.</p>
-            <p class="small verdict-ok" id="net-result" role="status" hidden></p>
-          </div>
-          <button type="button" class="ghost" id="net-check">Check network</button>
+          <button type="button" class="primary" id="hero-action" hidden>Einschalten</button>
         </div>
-        <div class="net-actions" id="net-actions" hidden>
-          <button type="button" id="net-allow">Allow NOVA in the firewall</button>
-          <button type="button" class="ghost" id="net-settings">Network settings</button>
-          <p class="muted small">Windows asks for administrator rights. The rule lets in only NOVA, only on its port, and only from your local network.</p>
-        </div>
-        <div class="ways">
-          <div class="way">
-            <span class="way-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0" /><path d="M8.5 16a5 5 0 0 1 7 0" /><path d="M12 19.5h.01" /></svg></span>
-            <div>
-              <h3>Same WLAN</h3>
-              <p class="muted small">PC and phone in the same home network.</p>
-            </div>
-          </div>
-          <div class="way">
-            <span class="way-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9h3v6H4z" /><path d="M7 12h4a3 3 0 0 1 3 3v2a3 3 0 0 0 3 3h3" /><path d="M16 6h5v4a2.5 2.5 0 0 1-5 0z" /></svg></span>
-            <div>
-              <h3>PC on a LAN cable</h3>
-              <p class="muted small">Works when the cable goes to the router your phone's WLAN comes from. If the network is “Public”, allow NOVA above.</p>
-            </div>
-          </div>
-          <div class="way">
-            <span class="way-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v15" /><path d="m9 6 3-3 3 3" /><path d="M7 11v2l5 3 5-3V9" /><circle cx="12" cy="19" r="2" /></svg></span>
-            <div>
-              <h3>USB cable, no WLAN</h3>
-              <p class="muted small">Plug the phone in, turn on “USB tethering” on the phone, then show a new code here.</p>
-            </div>
-          </div>
-        </div>
-        <div class="addresses" id="addresses" hidden>
-          <p class="eyebrow">This PC is reachable at</p>
-          <ul class="chips" id="address-list"></ul>
-        </div>
+        <dl class="facts" id="facts">
+          <div><dt>Gekoppelt</dt><dd id="fact-phones"><span class="skeleton"></span></dd></div>
+          <div><dt>Zuletzt da</dt><dd id="fact-seen"><span class="skeleton"></span></dd></div>
+          <div><dt>Heimnetz</dt><dd id="fact-network"><span class="skeleton"></span></dd></div>
+          <div><dt>Starten ohne Nachfrage</dt><dd id="fact-allowed"><span class="skeleton"></span></dd></div>
+        </dl>
       </section>
 
-      <section class="card" aria-labelledby="devices-title">
-        <div class="card-head card-head--row">
-          <span class="tile tile--green" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" /><path d="m9 12 2 2 4-4" /></svg>
-          </span>
-          <div class="grow">
-            <h2 id="devices-title">Paired phones</h2>
-            <p class="muted small" id="devices-summary"></p>
-          </div>
+      <section id="phones" aria-labelledby="devices-title" hidden>
+        <div class="section-head">
+          <h2 class="heading" id="devices-title">Deine Handys</h2>
+          <button type="button" class="quiet" id="pair-open" aria-expanded="false" aria-controls="pair-card"><svg class="icon"><use href="#i-plus" /></svg><span>Noch ein Handy koppeln</span></button>
         </div>
         <ul id="devices" class="devices"></ul>
-        <p class="empty" id="no-devices">No phone is paired yet. Show a code above and scan it with NOVA Companion.</p>
       </section>
 
-      <div class="grid">
-        <section class="card" aria-labelledby="island-title">
-          <div class="card-head">
-            <span class="tile tile--violet" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M7 4h10a4 4 0 0 1 0 8H7a4 4 0 0 1 0-8z" /><path d="M4 17h16" /><path d="M7 20h10" /></svg>
-            </span>
-            <div>
-              <h2 id="island-title">Notifications and calls on Nova Island</h2>
-            </div>
-          </div>
-          <p class="muted">In the app, open Settings and turn on “Benachrichtigungen an den PC” and “Anrufe an den PC”. WhatsApp and every other app then show at the top of your screen. Answer and decline appear only when your phone can really do them. Choose what the island shows in NOVA under Settings → Nova Island.</p>
-        </section>
-
-        <section class="card" aria-labelledby="shots-title">
-          <div class="card-head card-head--row">
-            <span class="tile tile--slate" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" /><path d="m4 16 5-5 4 4 3-3 4 4" /></svg>
-            </span>
-            <div class="grow">
-              <h2 id="shots-title">Keep phone screenshots</h2>
-              <p class="muted small">Off: they go to the phone and aren't stored here. On: also kept on this PC for 7 days.</p>
-            </div>
-            <label class="switch"><input type="checkbox" id="keep" aria-label="Keep phone screenshots" /><span></span></label>
-          </div>
-        </section>
-      </div>
-
-      <section class="card" aria-labelledby="allow-title">
+      <section class="card" id="pair-card" aria-labelledby="pair-title" hidden>
         <div class="card-head">
-          <span class="tile tile--amber" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
-          </span>
-          <div>
-            <h2 id="allow-title">Start without fingerprint</h2>
-            <p class="muted small">Apps and games a phone may start right away. Everything else that changes this PC needs your fingerprint on the phone; settings, keys, saved routines, accounts and purchases never work from the phone.</p>
+          <span class="tile" aria-hidden="true"><svg class="icon"><use href="#i-qr" /></svg></span>
+          <div class="grow">
+            <h2 id="pair-title">Handy koppeln</h2>
+            <p class="muted small" id="link-text"></p>
+          </div>
+          <button type="button" class="round" id="pair-close" aria-label="Koppeln schließen" title="Schließen" hidden><svg class="icon"><use href="#i-x" /></svg></button>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <span class="step-number" aria-hidden="true">1</span>
+            <h3>App aufs Handy holen</h3>
+            <div class="stage">
+              <img id="app-qr" class="qr" alt="QR-Code zum Herunterladen der App NOVA Companion für Android" hidden />
+              <p class="stage-note" id="app-missing" hidden>Der Code zum Herunterladen fehlt gerade.</p>
+            </div>
+            <p class="small">Scanne den Code mit der Kamera deines Handys und öffne den Download. Android fragt einmal, ob dein Browser Apps installieren darf.</p>
+            <p class="subtle small" id="app-version">Für Android</p>
+            <details class="more">
+              <summary><svg class="icon"><use href="#i-down" /></svg>Adresse zum Abtippen</summary>
+              <p class="subtle small break" id="app-url"></p>
+            </details>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">2</span>
+            <h3>Code in der App scannen</h3>
+            <div class="stage">
+              <div class="pair-idle" id="pair-idle">
+                <svg class="ghost-code" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-qr" /></svg>
+                <button type="button" class="primary" id="pair">Code zeigen</button>
+              </div>
+              <div class="pairing" id="pairing" hidden>
+                <img id="pair-qr" class="qr" alt="Kopplungscode für NOVA Companion" />
+                <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><rect x="1" y="1" width="98" height="98" rx="10" pathLength="100" /><rect x="1" y="1" width="98" height="98" rx="10" pathLength="100" id="ring" /></svg>
+              </div>
+              <div class="pair-wait" id="pair-wait" role="status" hidden>
+                <span class="spinner" aria-hidden="true"></span>
+                <p id="pair-wait-text"></p>
+              </div>
+            </div>
+            <div class="countdown-row">
+              <p class="small" id="countdown">Der Code gilt zwei Minuten und nur einmal.</p>
+              <button type="button" class="quiet" id="pair-cancel" hidden>Abbrechen</button>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number" aria-hidden="true">3</span>
+            <h3>Hier am PC bestätigen</h3>
+            <div class="stage">
+              <div class="mock" aria-hidden="true">
+                <b>„Dein Handy“ koppeln?</b>
+                <span></span><span></span>
+                <div><i>Nicht koppeln</i><i class="yes">Koppeln</i></div>
+              </div>
+            </div>
+            <p class="small">NOVA fragt dich in einem eigenen Fenster. Erst nach deinem Ja ist das Handy gekoppelt. Sag nur bei deinem eigenen Handy Ja.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="card" id="network" aria-labelledby="net-title">
+        <div class="card-head card-head--center">
+          <span class="tile" id="net-tile" aria-hidden="true"><svg class="icon"><use href="#i-wifi" /></svg></span>
+          <div class="grow">
+            <h2 id="net-title">Heimnetz</h2>
+            <p class="small muted" id="net-verdict">Einen Moment …</p>
+          </div>
+          <button type="button" id="net-check" disabled>Netzwerk prüfen</button>
+        </div>
+        <div class="net-actions" id="net-actions" hidden>
+          <button type="button" class="primary" id="net-allow">NOVA in der Firewall erlauben</button>
+          <button type="button" id="net-settings">Windows-Netzwerkeinstellungen</button>
+          <p class="muted small">Windows fragt nach Administratorrechten. Die Regel lässt nur NOVA durch, nur auf seinem Anschluss und nur aus deinem Heimnetz.</p>
+        </div>
+        <p class="small net-result" id="net-result" role="status" hidden></p>
+        <details class="more">
+          <summary><svg class="icon"><use href="#i-down" /></svg>So klappt die Verbindung</summary>
+          <ul class="ways">
+            <li>
+              <svg class="icon" aria-hidden="true"><use href="#i-wifi" /></svg>
+              <div>
+                <h3>Im selben WLAN</h3>
+                <p class="muted small">PC und Handy hängen im selben Heimnetz. Mehr braucht es nicht.</p>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" aria-hidden="true"><use href="#i-cable" /></svg>
+              <div>
+                <h3>PC am LAN-Kabel</h3>
+                <p class="muted small">Geht, wenn das Kabel im selben Router steckt, aus dem auch dein WLAN kommt. Nennt Windows das Netz „Öffentlich“, erlaube NOVA in der Firewall.</p>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" aria-hidden="true"><use href="#i-usb" /></svg>
+              <div>
+                <h3>USB-Kabel, ganz ohne WLAN</h3>
+                <p class="muted small">Handy anstecken, dort „USB-Tethering“ einschalten und hier einen neuen Code zeigen lassen.</p>
+              </div>
+            </li>
+          </ul>
+          <div class="addresses" id="addresses" hidden>
+            <p class="muted small">Findet dein Handy den PC nicht von selbst, gib eine dieser Adressen in der App ein:</p>
+            <ul class="chips" id="address-list" aria-label="Adressen dieses PCs"></ul>
+          </div>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="rights-title">
+        <div class="card-head">
+          <span class="tile" aria-hidden="true"><svg class="icon"><use href="#i-shield" /></svg></span>
+          <div class="grow">
+            <h2 id="rights-title">Was dein Handy darf</h2>
+            <p class="muted small">Fragen und nachsehen geht immer. Bevor sich am PC etwas ändert, fragt NOVA dich am Handy.</p>
           </div>
         </div>
-        <form id="allow-form" class="inline">
-          <input id="allow-input" list="candidates" placeholder="Add an app or game" aria-label="App or game" autocomplete="off" />
-          <datalist id="candidates"></datalist>
-          <button type="submit">Add</button>
-        </form>
-        <ul id="allowlist" class="chips chips--removable" aria-label="Apps phones may start"></ul>
+        <div class="lines">
+          <div class="line line--stacked">
+            <div>
+              <h3 id="allow-title">Starten ohne Nachfrage</h3>
+              <p class="muted small">Diese Apps und Spiele darf dein Handy sofort starten, ohne Fingerabdruck.</p>
+            </div>
+            <ul id="allowlist" class="chips" aria-label="Apps und Spiele, die dein Handy sofort starten darf" hidden></ul>
+            <div class="picker">
+              <input id="allow-input" type="text" role="combobox" aria-label="App oder Spiel hinzufügen" aria-expanded="false" aria-controls="allow-list" aria-autocomplete="list" aria-describedby="allow-hint" placeholder="App oder Spiel hinzufügen" autocomplete="off" spellcheck="false" maxlength="80" disabled />
+              <ul id="allow-list" role="listbox" aria-label="Deine Apps und Spiele" hidden></ul>
+            </div>
+            <p class="small muted" id="allow-hint" role="status" hidden></p>
+          </div>
+          <div class="line">
+            <div>
+              <h3>Bildschirmfotos behalten</h3>
+              <p class="muted small">Aus: Sie gehen nur an dein Handy. An: Sie bleiben zusätzlich 7 Tage auf diesem PC. Beim Ausschalten löscht NOVA sie wieder.</p>
+            </div>
+            <span class="switch"><input type="checkbox" role="switch" id="keep" aria-label="Bildschirmfotos behalten" disabled /><i></i></span>
+          </div>
+        </div>
       </section>
 
       <section class="card" aria-labelledby="log-title">
-        <div class="card-head card-head--row">
-          <span class="tile tile--slate" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M9 6h11" /><path d="M9 12h11" /><path d="M9 18h11" /><path d="M4 6h.01" /><path d="M4 12h.01" /><path d="M4 18h.01" /></svg>
-          </span>
+        <div class="card-head card-head--center">
+          <span class="tile" aria-hidden="true"><svg class="icon"><use href="#i-phone" /></svg></span>
           <div class="grow">
-            <h2 id="log-title">Tasks from phones</h2>
-            <p class="muted small">Stays on this PC. Each step NOVA took is also in NOVA AI's action history, marked “Phone”.</p>
+            <h2 id="log-title">Zuletzt vom Handy</h2>
+            <p class="muted small">Welche Aufträge kamen und was daraus wurde. Bleibt auf diesem PC.</p>
           </div>
-          <button type="button" class="ghost" id="log-toggle">Show</button>
+          <button type="button" id="log-toggle" aria-expanded="false" aria-controls="log">Anzeigen</button>
         </div>
         <div id="log" hidden>
           <ul id="log-list" class="log"></ul>
-          <button type="button" class="ghost" id="log-clear">Clear finished tasks</button>
+          <button type="button" class="quiet" id="log-clear" hidden>Abgeschlossene löschen</button>
         </div>
       </section>
+
+      <section aria-labelledby="know-title">
+        <div class="section-head"><h2 class="heading" id="know-title">Gut zu wissen</h2></div>
+        <ul class="tips">
+          <li class="card">
+            <svg class="icon" aria-hidden="true"><use href="#i-finger" /></svg>
+            <h3>Wie oft NOVA nachfragt</h3>
+            <p class="muted small">Wählst du in der App unter Einstellungen → Freigaben. PowerShell-Befehle, Mails, Herunterfahren und Neustarten bestätigst du immer. Einstellungen, Schlüssel, Routinen anlegen, Konten und Käufe gehen nie vom Handy aus.</p>
+          </li>
+          <li class="card">
+            <svg class="icon" aria-hidden="true"><use href="#i-power" /></svg>
+            <h3>Fernsteuerung</h3>
+            <p class="muted small">Den PC vom Handy aus herunterfahren, neu starten oder aufwecken: Das schaltest du in NOVA unter Einstellungen → Fernsteuerung ein.</p>
+          </li>
+          <li class="card">
+            <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
+            <h3>Nachrichten und Anrufe auf der Island</h3>
+            <p class="muted small">Schalte in der App unter Einstellungen „Benachrichtigungen an den PC“ und „Anrufe an den PC“ ein. Was die Island davon zeigt, wählst du in NOVA unter Gestalten → NOVA Island.</p>
+          </li>
+        </ul>
+      </section>
     </main>
+
+    <!-- Only when NOVA gave no answer at all: then there is nothing true to show. -->
+    <div class="dead" id="dead" role="alert" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-warn" /></svg>
+      <h2>NOVA antwortet hier gerade nicht</h2>
+      <p class="muted" id="dead-text"></p>
+      <button type="button" class="primary" id="dead-retry"><svg class="icon"><use href="#i-refresh" /></svg><span>Nochmal versuchen</span></button>
+    </div>
+
     <script src="companion.js"></script>
   </body>
 </html>

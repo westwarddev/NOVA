@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-elevenlabs-add-voice"
+description = "Enables the elevenlabs_add_voice command without any pre-configured scope."
+commands.allow = ["elevenlabs_add_voice"]
+
+[[permission]]
+identifier = "deny-elevenlabs-add-voice"
+description = "Denies the elevenlabs_add_voice command without any pre-configured scope."
+commands.deny = ["elevenlabs_add_voice"]

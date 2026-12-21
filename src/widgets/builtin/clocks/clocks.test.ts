@@ -70,7 +70,8 @@ describe("English word clock", () => {
     expect(en(1, 2)).toBe("It's just after one");
   });
 
-  it("picks the language from the system locale", () => {
+  it("speaks German like the rest of NOVA, whatever Windows is set to", () => {
+    expect(wordClockLanguage()).toBe("de");
     expect(wordClockLanguage("de-DE")).toBe("de");
     expect(wordClockLanguage("de")).toBe("de");
     expect(wordClockLanguage("en-GB")).toBe("en");

@@ -1,0 +1,537 @@
+/* App-Favoriten and Spiele-Schnellstart (applaunch-gamelaunch.tsx). In a tile 1em is a quarter of
+ * an icon. Nothing here loops: motion is a short transition on hover, press and start. Every rule
+ * that styles a button starts with .nova-dock (the dock resets buttons with that weight). */
+
+/* ---------------------------------------------------------------------------
+ * App icons
+ * ------------------------------------------------------------------------- */
+
+.pk-applaunch-gamelaunch-ico {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+}
+.pk-applaunch-gamelaunch-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+.pk-applaunch-gamelaunch-node {
+  display: grid;
+  width: 100%;
+  height: 100%;
+}
+.pk-applaunch-gamelaunch-mono {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 26%;
+  font-size: 1.05em;
+  font-weight: 750;
+  color: #fff;
+  background: linear-gradient(160deg, hsl(var(--h) 70% 58%), hsl(calc(var(--h) + 40) 65% 38%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+/* A running app has a small light under its icon. */
+.pk-applaunch-gamelaunch-ico[data-running]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -0.32em;
+  width: 0.34em;
+  height: 0.34em;
+  margin-left: -0.17em;
+  border-radius: 50%;
+  background: var(--dock-accent);
+  box-shadow: 0 0 5px var(--dock-accent);
+}
+
+/* ---------------------------------------------------------------------------
+ * App-Favoriten: the tile
+ * ------------------------------------------------------------------------- */
+
+.pk-applaunch-gamelaunch-quad {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  place-items: center;
+  gap: 0.28em;
+}
+.pk-applaunch-gamelaunch-quad .pk-applaunch-gamelaunch-ico {
+  width: 1.55em;
+  height: 1.55em;
+}
+.pk-applaunch-gamelaunch-quad[data-count="1"] {
+  grid-template-columns: 1fr;
+}
+.pk-applaunch-gamelaunch-quad[data-count="1"] .pk-applaunch-gamelaunch-ico {
+  width: 2.3em;
+  height: 2.3em;
+}
+.pk-applaunch-gamelaunch-quad[data-count="2"] .pk-applaunch-gamelaunch-ico {
+  width: 1.7em;
+  height: 1.7em;
+}
+.pk-applaunch-gamelaunch-row {
+  gap: 0.2em;
+  padding: 0 0.3em;
+}
+.nova-dock .pk-applaunch-gamelaunch-open {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42em;
+  min-width: 0;
+  height: 100%;
+  padding: 0.25em 0.1em 0;
+  border-radius: 0.8em;
+  color: inherit;
+  transition:
+    background-color 160ms ease,
+    transform 180ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-open:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+.nova-dock .pk-applaunch-gamelaunch-open:active {
+  transform: scale(0.92);
+}
+.nova-dock .pk-applaunch-gamelaunch-open small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.72em;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-applaunch-gamelaunch-empty {
+  color: var(--dock-muted);
+}
+
+/* ---------------------------------------------------------------------------
+ * App-Favoriten: the card
+ * ------------------------------------------------------------------------- */
+
+.pk-applaunch-gamelaunch-card .pk-applaunch-gamelaunch-label {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-applaunch-gamelaunch-error {
+  color: #fca5a5;
+}
+.nova-dock .pk-applaunch-gamelaunch-edit {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.nova-dock .pk-applaunch-gamelaunch-edit[data-on] {
+  color: #0b0d12;
+  background: #fff;
+}
+.pk-applaunch-gamelaunch-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-applaunch-gamelaunch-grid > li {
+  position: relative;
+  min-width: 0;
+}
+.nova-dock .pk-applaunch-gamelaunch-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 3px 7px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  transition:
+    background-color 160ms ease,
+    transform 170ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-app:hover {
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .pk-applaunch-gamelaunch-app:active {
+  transform: scale(0.94);
+}
+.nova-dock .pk-applaunch-gamelaunch-app[data-starting] {
+  background: color-mix(in srgb, var(--dock-accent) 28%, transparent) !important;
+}
+.pk-applaunch-gamelaunch-app .pk-applaunch-gamelaunch-big {
+  width: 38px;
+  height: 38px;
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+.pk-applaunch-gamelaunch-app .pk-applaunch-gamelaunch-ico[data-running]::after {
+  bottom: -5px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+}
+.pk-applaunch-gamelaunch-app b {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-applaunch-gamelaunch-app small {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--dock-muted);
+}
+.nova-dock .pk-applaunch-gamelaunch-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: #fff;
+  background: #dc2626 !important;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  transition: transform 150ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-remove:hover {
+  transform: scale(1.15);
+}
+.pk-applaunch-gamelaunch-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pk-applaunch-gamelaunch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 188px;
+  margin: 0;
+  padding: 0 2px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.nova-dock .pk-applaunch-gamelaunch-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 5px 9px 5px 6px;
+  border-radius: 12px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.05) !important;
+  transition: background-color 150ms ease;
+}
+.nova-dock .pk-applaunch-gamelaunch-list button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.11) !important;
+}
+.nova-dock .pk-applaunch-gamelaunch-list button:disabled {
+  opacity: 0.4;
+}
+.pk-applaunch-gamelaunch-list svg {
+  flex: none;
+  color: var(--dock-accent);
+}
+.pk-applaunch-gamelaunch-list .pk-applaunch-gamelaunch-small {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+.pk-applaunch-gamelaunch-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------------------
+ * Covers (both widgets)
+ * ------------------------------------------------------------------------- */
+
+.pk-applaunch-gamelaunch-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1b2838;
+}
+.pk-applaunch-gamelaunch-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pk-applaunch-gamelaunch-cover[data-wide] img:not(.pk-applaunch-gamelaunch-blur) {
+  object-fit: contain;
+}
+.pk-applaunch-gamelaunch-cover .pk-applaunch-gamelaunch-blur {
+  opacity: 0.75;
+  filter: blur(8px) saturate(1.4);
+  transform: scale(1.5);
+}
+/* No picture (a gallery picture, or none in Steam's cache): a poster in the name's colour. */
+.pk-applaunch-gamelaunch-drawn {
+  display: flex;
+  align-items: flex-end;
+  padding: 8%;
+  background:
+    radial-gradient(circle at 68% 30%, hsl(calc(var(--h) + 25) 95% 78%) 0 14%, hsl(calc(var(--h) + 25) 95% 70% / 0.3) 15%, transparent 32%),
+    radial-gradient(ellipse 110% 45% at 90% 96%, hsl(calc(var(--h) + 50) 50% 22%) 0 60%, transparent 61%),
+    linear-gradient(175deg, hsl(var(--h) 65% 30%), hsl(calc(var(--h) + 40) 70% 42%) 62%, hsl(calc(var(--h) + 60) 60% 18%));
+}
+.pk-applaunch-gamelaunch-drawn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 45%, rgb(0 0 0 / 0.55));
+}
+.pk-applaunch-gamelaunch-drawn b {
+  position: relative;
+  z-index: 1;
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.8em;
+  font-weight: 750;
+  line-height: 1.1;
+  color: #fff;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+/* ---------------------------------------------------------------------------
+ * Spiele-Schnellstart: the tile
+ * ------------------------------------------------------------------------- */
+
+.pk-applaunch-gamelaunch-games {
+  gap: 0.55em;
+}
+.pk-applaunch-gamelaunch-hero {
+  position: relative;
+  flex: none;
+  width: 3.1em;
+  height: 3.1em;
+  overflow: hidden;
+  border-radius: 0.75em;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+}
+.pk-applaunch-gamelaunch-hero[data-size="s"] {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+.pk-applaunch-gamelaunch-hero .pk-applaunch-gamelaunch-drawn b {
+  font-size: 0.78em;
+}
+.pk-applaunch-gamelaunch-text {
+  flex: 1;
+  align-items: flex-start;
+}
+.pk-applaunch-gamelaunch-text .nova-w-mid {
+  max-width: 100%;
+}
+.pk-applaunch-gamelaunch-mini-game {
+  position: relative;
+  flex: none;
+  width: 2.1em;
+  height: 2.9em;
+  overflow: hidden;
+  border-radius: 0.55em;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  transition: transform 170ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-mini-game:hover {
+  transform: translateY(-2px) scale(1.05);
+}
+.pk-applaunch-gamelaunch-mini-game .pk-applaunch-gamelaunch-drawn b {
+  display: none;
+}
+/* The round start button: in the corner (small) or at the end (bigger tiles). */
+.nova-dock .pk-applaunch-gamelaunch-play {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.75em;
+  height: 1.75em;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: #fff !important;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+  transition: transform 170ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-play:hover {
+  transform: scale(1.12);
+}
+.nova-dock .pk-applaunch-gamelaunch-play:active {
+  transform: scale(0.92);
+}
+.nova-dock-widget[data-size="s"] .pk-applaunch-gamelaunch-play,
+.nova-dock[data-vertical] .pk-applaunch-gamelaunch-play {
+  position: absolute;
+  right: 0.35em;
+  bottom: 0.35em;
+  width: 1.5em;
+  height: 1.5em;
+}
+span.pk-applaunch-gamelaunch-play {
+  display: grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: #fff;
+}
+
+/* ---------------------------------------------------------------------------
+ * Spiele-Schnellstart: the card
+ * ------------------------------------------------------------------------- */
+
+.pk-applaunch-gamelaunch-card .nova-w-chips {
+  margin-left: 4px;
+}
+.pk-applaunch-gamelaunch-feature {
+  display: flex;
+  gap: 13px;
+  align-items: stretch;
+}
+.nova-dock .pk-applaunch-gamelaunch-feature-cover {
+  position: relative;
+  flex: none;
+  width: 108px;
+  height: 150px;
+  overflow: hidden;
+  border-radius: 14px;
+  font-size: 15px;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.45);
+  transition: transform 200ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-feature-cover:hover {
+  transform: scale(1.03);
+}
+.nova-dock .pk-applaunch-gamelaunch-feature-cover:active {
+  transform: scale(0.97);
+}
+.pk-applaunch-gamelaunch-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding-left: 2px;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: #fff;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.5);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 160ms ease,
+    transform 200ms var(--dock-spring);
+}
+.pk-applaunch-gamelaunch-badge-small {
+  right: 5px;
+  bottom: 5px;
+  width: 24px;
+  height: 24px;
+}
+button:hover > .pk-applaunch-gamelaunch-badge,
+button:focus-visible > .pk-applaunch-gamelaunch-badge,
+button[data-starting] > .pk-applaunch-gamelaunch-badge {
+  opacity: 1;
+  transform: none;
+}
+.pk-applaunch-gamelaunch-facts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.pk-applaunch-gamelaunch-facts .nova-w-btn {
+  margin-top: auto;
+}
+.pk-applaunch-gamelaunch-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.pk-applaunch-gamelaunch-line {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-applaunch-gamelaunch-shelf {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nova-dock .pk-applaunch-gamelaunch-shelf-item {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: 11px;
+  font-size: 11px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.35);
+  transition: transform 190ms var(--dock-spring);
+}
+.nova-dock .pk-applaunch-gamelaunch-shelf-item:hover {
+  transform: translateY(-2px) scale(1.04);
+}
+.nova-dock .pk-applaunch-gamelaunch-shelf-item:active {
+  transform: scale(0.95);
+}
+.nova-dock .pk-applaunch-gamelaunch-feature-cover[data-starting],
+.nova-dock .pk-applaunch-gamelaunch-shelf-item[data-starting] {
+  box-shadow:
+    0 0 0 2px var(--dock-accent),
+    0 6px 18px color-mix(in srgb, var(--dock-accent) 40%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-applaunch-gamelaunch-badge,
+  :root:not([data-motion="full"]) .nova-dock [class*="pk-applaunch-gamelaunch-"] {
+    transition: none;
+  }
+}

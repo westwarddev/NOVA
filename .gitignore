@@ -23,6 +23,8 @@ Thumbs.db
 
 # Test coverage
 coverage/
+# What the last picture test saw (scripts/visual.mjs); the baseline beside it is kept.
+tests/visual/current/
 
 # Plugin packages never belong here: private ones live in nova-private, keys outside any repository.
 *.novaplugin
@@ -43,3 +45,6 @@ docs/prompts/
 
 # A copy of ../packages/companion-protocol, only during a cloud build (scripts/eas-build.mjs).
 mobile/vendor/
+
+# Prototypes, only for trying things out.
+lab/

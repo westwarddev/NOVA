@@ -82,6 +82,15 @@ describe("the plugin frame", () => {
     await waitFor(() => expect(native).toHaveBeenCalledWith("plugin_call", { pluginId: "dev.example.hello", method: "storage.get", params: { key: "k" } }));
   });
 
+  it("sends the design once the plugin is there", () => {
+    const frame = mount();
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { nova: 1, ready: true } }));
+    });
+    expect(post).toHaveBeenCalledWith({ nova: 1, event: "theme", data: expect.objectContaining({ accent: expect.any(String), surface: expect.any(String), radiusWidget: expect.any(Number) }) }, "*");
+  });
+
   it("ignores messages from anywhere else", () => {
     mount();
     act(() => {

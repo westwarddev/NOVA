@@ -68,7 +68,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-const ENDED: &str = "NOVA's speech process ended unexpectedly";
+const ENDED: &str = "NOVAs Sprachprozess ist unerwartet beendet worden";
 
 impl Waiting {
     fn open() -> Self {
@@ -182,7 +182,7 @@ impl Helper {
     }
 
     fn start(&self) -> Result<Process, CallError> {
-        let gone = |what: String| CallError::Gone(format!("NOVA's speech process couldn't start: {what}"));
+        let gone = |what: String| CallError::Gone(format!("NOVAs Sprachprozess ist nicht gestartet: {what}"));
         let program = match &self.program {
             Some(program) => program.clone(),
             None => std::env::current_exe().map_err(|e| gone(e.to_string()))?,
@@ -198,7 +198,7 @@ impl Helper {
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(gone("it has no pipes".into()));
+            return Err(gone("Er nimmt nichts an".into()));
         };
         let waiting = Arc::new(Waiting::open());
         let answers = waiting.clone();
@@ -249,7 +249,7 @@ impl Helper {
             self.reap(&mut slot);
             if let Some(generation) = within {
                 if slot.as_ref().is_none_or(|process| process.generation != generation) {
-                    return Err(CallError::Gone("The offline recognizer was unloaded".into()));
+                    return Err(CallError::Gone("Die Offline-Erkennung wurde entladen".into()));
                 }
             } else if slot.is_none() {
                 *slot = Some(self.start()?);
@@ -280,14 +280,14 @@ impl Helper {
             Err(RecvTimeoutError::Timeout) => {
                 waiting.take(id);
                 self.discard(generation);
-                Err(CallError::Gone("NOVA's speech process didn't answer and was stopped".into()))
+                Err(CallError::Gone("NOVAs Sprachprozess hat nicht geantwortet und wurde beendet".into()))
             }
             Err(RecvTimeoutError::Disconnected) => Err(CallError::Gone(ENDED.into())),
         }
     }
 
     fn unexpected(reply: Reply) -> CallError {
-        CallError::Failed { message: format!("NOVA's speech process gave an answer that doesn't fit ({reply:?})"), runtime: false }
+        CallError::Failed { message: format!("NOVAs Sprachprozess hat etwas Unpassendes geantwortet ({reply:?})"), runtime: false }
     }
 
     fn note_opened(&self, reply: Reply) -> Result<(), CallError> {

@@ -28,8 +28,8 @@ export function TransportControls({ state, size = "md" }: { state: MediaState; s
       type="button"
       onClick={() => control.mutate(action)}
       disabled={!enabled || control.isPending}
-      aria-label={enabled ? label : `${label} (not supported by ${app})`}
-      title={enabled ? label : `${app} doesn't support this control`}
+      aria-label={enabled ? label : `${label} (geht bei ${app} nicht)`}
+      title={enabled ? label : `Das geht bei ${app} nicht`}
       className={cn(
         "flex items-center justify-center rounded-full transition-[transform,background-color,opacity] duration-150 active:scale-90 disabled:opacity-30",
         primary
@@ -43,15 +43,15 @@ export function TransportControls({ state, size = "md" }: { state: MediaState; s
   const iconSize = small ? 16 : 20;
   return (
     <div className="flex items-center gap-2">
-      {button("previous", state.canPrevious, "Previous track", <SkipBack size={iconSize} fill="currentColor" />)}
+      {button("previous", state.canPrevious, "Voriger Titel", <SkipBack size={iconSize} fill="currentColor" />)}
       {button(
         "toggle",
         state.canPlayPause,
-        playing ? "Pause" : "Play",
+        playing ? "Pause" : "Abspielen",
         playing ? <Pause size={iconSize + 2} fill="currentColor" /> : <Play size={iconSize + 2} fill="currentColor" className="ml-0.5" />,
         true,
       )}
-      {button("next", state.canNext, "Next track", <SkipForward size={iconSize} fill="currentColor" />)}
+      {button("next", state.canNext, "Nächster Titel", <SkipForward size={iconSize} fill="currentColor" />)}
     </div>
   );
 }
@@ -62,7 +62,7 @@ export function ProgressBar({ state }: { state: MediaState }) {
   // While dragging, the handle follows the mouse rather than the song.
   const [dragging, setDragging] = useState<number | null>(null);
   if (position === null || state.durationMs === null) {
-    return <p className="text-[11px] text-fg-subtle">{sourceAppName(state.sourceAppId)} doesn't report playback position.</p>;
+    return <p className="text-[11px] text-fg-subtle">{sourceAppName(state.sourceAppId)} verrät nicht, an welcher Stelle es ist.</p>;
   }
   const shown = dragging ?? position;
   const percent = state.durationMs > 0 ? (shown / state.durationMs) * 100 : 0;
@@ -75,7 +75,7 @@ export function ProgressBar({ state }: { state: MediaState }) {
           max={state.durationMs}
           step={1000}
           value={shown}
-          aria-label="Playback position"
+          aria-label="Stelle im Titel"
           onChange={(e) => setDragging(Number(e.target.value))}
           onPointerUp={() => {
             if (dragging !== null) seek.mutate(dragging);
@@ -89,7 +89,7 @@ export function ProgressBar({ state }: { state: MediaState }) {
           style={{ "--range-fill": `${percent}%` } as React.CSSProperties}
         />
       ) : (
-        <div role="progressbar" aria-label="Playback position" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="h-1.5 overflow-hidden rounded-full bg-white/[0.1]">
+        <div role="progressbar" aria-label="Stelle im Titel" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="h-1.5 overflow-hidden rounded-full bg-white/[0.1]">
           <div className="h-full rounded-full bg-fg/90 transition-[width] duration-500 ease-linear" style={{ width: `${percent}%` }} />
         </div>
       )}
@@ -111,7 +111,7 @@ export function VolumeControl() {
       <button
         type="button"
         onClick={() => setVolume.mutate({ muted: !volume.muted })}
-        aria-label={volume.muted ? "Unmute" : "Mute"}
+        aria-label={volume.muted ? "Ton wieder einschalten" : "Stumm schalten"}
         aria-pressed={volume.muted}
         className="flex size-9 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-white/[0.08] hover:text-fg"
       >
@@ -124,11 +124,11 @@ export function VolumeControl() {
         step={1}
         value={Math.round(volume.level * 100)}
         onChange={(e) => setVolume.mutate({ level: Number(e.target.value) / 100 })}
-        aria-label="System volume"
+        aria-label="Lautstärke des PCs"
         className="nova-range w-full"
         style={{ "--range-fill": `${Math.round(volume.level * 100)}%` } as React.CSSProperties}
       />
-      <span className="w-9 text-right text-[12px] text-fg-muted tabular-nums">{Math.round(volume.level * 100)}%</span>
+      <span className="w-10 shrink-0 text-right text-[12px] text-fg-muted tabular-nums">{Math.round(volume.level * 100)} %</span>
     </div>
   );
 }

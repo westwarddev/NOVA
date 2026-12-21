@@ -5,7 +5,7 @@ import { useRecentSettings } from "@/features/settings/recent";
 import * as native from "@/lib/native";
 import { renderWithQuery } from "@/test/render";
 import { AgentSettings, FinderSettings } from "./AgentSettings";
-import { type AgentStatus, type AssistantStatus, DEFAULT_DOT_LOOK, type FinderStatus } from "./types";
+import type { AgentStatus, AssistantStatus, FinderStatus } from "./types";
 import * as voice from "./voice";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn(async () => {}), emitTo: vi.fn(async () => {}) }));
@@ -20,16 +20,8 @@ const AGENT: AgentStatus = {
 };
 
 const DOT: AssistantStatus = {
-  enabled: true,
-  placement: "taskbar",
-  corner: "bottomRight",
-  look: { ...DEFAULT_DOT_LOOK, style: "ring" },
-  taskbarAvailable: true,
   shortcut: "Ctrl+Alt+Space",
-  background: false,
-  hideInFullscreen: false,
-  customPosition: false,
-  docked: true,
+  background: true,
   shortcutError: null,
   defaultShortcut: "Ctrl+Alt+Space",
   panelOpen: false,
@@ -68,11 +60,11 @@ describe("Modell & Stimme", () => {
   /** What the stage says about the voice (the sliders below have status lines of their own). */
   const said = () => within(stage()).getByRole("status");
 
-  it("lets the chosen voice say a sentence, with the dot thinking and then speaking along", async () => {
+  it("lets the chosen voice say a sentence, with NOVA's mark thinking and then speaking along", async () => {
     const user = userEvent.setup();
     renderWithQuery(<AgentSettings />);
-    // The stage shows the dot as it looks on the desktop, and names the voice.
-    await waitFor(() => expect(dot()).toHaveAttribute("data-style", "ring"));
+    // The stage shows NOVA's mark, and names the voice.
+    await waitFor(() => expect(dot()).toHaveAttribute("data-style", "glass"));
     expect(said()).toHaveTextContent("Kore, bestimmt");
     expect(dot()).toHaveAttribute("data-state", "idle");
 
@@ -104,7 +96,7 @@ describe("Modell & Stimme", () => {
     await waitFor(() => expect(said()).toHaveTextContent("Thorsten"));
     fireEvent.change(screen.getByRole("slider", { name: "Tempo" }), { target: { value: "1.4" } });
     await waitFor(() => expect(agent.prefs.speechRate).toBe(1.4));
-    expect(await screen.findByText("1.4×")).toBeInTheDocument();
+    expect(await screen.findByText("1,4×")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("slider", { name: "Lautstärke" }), { target: { value: "0.5" } });
     await waitFor(() => expect(agent.prefs.speechVolume).toBe(0.5));
     expect(await screen.findByText("50 %")).toBeInTheDocument();
@@ -141,7 +133,7 @@ describe("Modell & Stimme", () => {
     const fold = await screen.findByRole("button", { name: /Modelle, Kostenlimit und Sprache/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     await user.click(fold);
-    expect(screen.getByText(/Diesen Monat: 3 Anfragen · 1.2k rein · 0.8k raus/)).toBeInTheDocument();
+    expect(screen.getByText(/Diesen Monat: 3 Anfragen · 1,2 Tsd\. Tokens rein · 0,8 Tsd\. raus/)).toBeInTheDocument();
     await user.type(screen.getByLabelText("Monatslimit"), "7,5");
     await user.tab();
     await waitFor(() => expect(agent.prefs.monthlyLimitUsd).toBe(7.5));

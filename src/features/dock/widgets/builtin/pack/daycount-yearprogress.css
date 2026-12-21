@@ -1,0 +1,396 @@
+/* Tage-Zähler and Jahresfortschritt (daycount-yearprogress.tsx). In a tile 1em is a quarter of an
+ * icon; tiles don't animate. Rules that style a button start with .nova-dock (the dock resets
+ * buttons with that weight). --pk-c is the colour of what is shown. */
+
+.pk-daycount-yearprogress-tile {
+  --pk-c: var(--dock-accent);
+  background: var(--tile-bg, linear-gradient(180deg, color-mix(in srgb, var(--pk-c) 20%, rgb(255 255 255 / 0.07)), rgb(255 255 255 / 0.04)));
+}
+.pk-daycount-yearprogress-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2em;
+  color: var(--dock-muted);
+}
+
+/* Tage-Zähler: tile */
+.pk-daycount-yearprogress-s {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.05em;
+  line-height: 1;
+}
+.pk-daycount-yearprogress-s em {
+  font-size: 0.74em;
+  font-style: normal;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pk-c);
+}
+.pk-daycount-yearprogress-s small,
+.pk-daycount-yearprogress-m small {
+  font-size: 0.78em;
+  font-weight: 550;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-num {
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--dock-text);
+}
+.pk-daycount-yearprogress-m {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.05em;
+  min-width: 2.4em;
+  line-height: 1;
+}
+.pk-daycount-yearprogress-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Cards */
+.pk-daycount-yearprogress-card {
+  --pk-c: var(--dock-accent);
+}
+.pk-daycount-yearprogress-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pk-c) 24%, transparent), color-mix(in srgb, var(--pk-c) 6%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pk-c) 32%, transparent);
+}
+.pk-daycount-yearprogress-hero > b {
+  font-size: 40px;
+  font-weight: 760;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-daycount-yearprogress-hero > b small {
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--pk-c);
+}
+.pk-daycount-yearprogress-hero-line {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dock-text);
+}
+.pk-daycount-yearprogress-hero-sub {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+
+/* Tage-Zähler: list */
+.pk-daycount-yearprogress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-daycount-yearprogress-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.nova-dock .pk-daycount-yearprogress-pick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 13px;
+  text-align: left;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.05) !important;
+  transition:
+    background-color 150ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-daycount-yearprogress-pick:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .pk-daycount-yearprogress-pick:active {
+  transform: scale(0.98);
+}
+.pk-daycount-yearprogress-row[data-on] .pk-daycount-yearprogress-pick {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--pk-c) 65%, transparent);
+}
+.pk-daycount-yearprogress-dot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+.pk-daycount-yearprogress-row[data-on] .pk-daycount-yearprogress-dot {
+  background: var(--pk-c);
+  box-shadow: none;
+}
+.pk-daycount-yearprogress-row-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pk-daycount-yearprogress-row-text b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-daycount-yearprogress-row-text b svg {
+  flex: none;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-row-text small {
+  font-size: 10.5px;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-row em {
+  flex: none;
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--pk-c);
+}
+.nova-dock .pk-daycount-yearprogress-bin {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  border-radius: 13px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05) !important;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-daycount-yearprogress-bin:hover {
+  color: #fca5a5;
+  background: rgb(248 113 113 / 0.14) !important;
+}
+.nova-dock .pk-daycount-yearprogress-bin:active {
+  transform: scale(0.92);
+}
+.nova-dock .pk-daycount-yearprogress-bin[data-armed] {
+  color: #fff;
+  background: #dc2626 !important;
+}
+.pk-daycount-yearprogress-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+.pk-daycount-yearprogress-add-end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Jahresfortschritt: ring in the small tile, strip and line in the wide ones */
+.pk-daycount-yearprogress-ring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+}
+.pk-daycount-yearprogress-ring b {
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.pk-daycount-yearprogress-ring small {
+  margin-top: 0.1em;
+  font-size: 0.6em;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-wide {
+  flex: 1;
+  gap: 0.3em;
+}
+.pk-daycount-yearprogress-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.15em;
+  min-width: 0;
+  line-height: 1;
+}
+.pk-daycount-yearprogress-line b {
+  font-size: 1.45em;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-daycount-yearprogress-line small {
+  font-size: 0.9em;
+  font-weight: 650;
+  color: var(--pk-c);
+}
+.pk-daycount-yearprogress-line em {
+  margin-left: auto;
+  overflow: hidden;
+  font-size: 0.82em;
+  font-style: normal;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-strip {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+}
+.pk-daycount-yearprogress-cell {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+.pk-daycount-yearprogress-cell i {
+  display: block;
+  height: 0.38em;
+  min-height: 4px;
+  border-radius: 99px;
+  background: var(--pk-c);
+  opacity: 0.95;
+}
+/* The track sits behind the fill: a cell is a rounded bar and its fill grows inside. */
+.pk-daycount-yearprogress-cell::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0.38em;
+  min-height: 4px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.13);
+}
+.pk-daycount-yearprogress-cell i {
+  position: relative;
+  z-index: 1;
+}
+.pk-daycount-yearprogress-cell[data-now]::before {
+  background: rgb(255 255 255 / 0.22);
+}
+.pk-daycount-yearprogress-strip[data-letters] {
+  gap: 4px;
+}
+.pk-daycount-yearprogress-strip[data-letters] .pk-daycount-yearprogress-cell i,
+.pk-daycount-yearprogress-strip[data-letters] .pk-daycount-yearprogress-cell::before {
+  height: 7px;
+}
+.pk-daycount-yearprogress-cell em {
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 650;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-cell[data-now] em {
+  color: var(--dock-text);
+}
+
+/* Jahresfortschritt: card */
+.pk-daycount-yearprogress-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.pk-daycount-yearprogress-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pk-daycount-yearprogress-bar-top {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+}
+.pk-daycount-yearprogress-bar-top b {
+  font-weight: 700;
+  color: var(--pk-c);
+}
+.pk-daycount-yearprogress-bar-top span {
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-bar-top em {
+  margin-left: auto;
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pk-daycount-yearprogress-bar-row strong {
+  flex: none;
+  min-width: 62px;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pk-daycount-yearprogress-track {
+  flex: 1;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+}
+.pk-daycount-yearprogress-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pk-c);
+  transition: width 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pk-daycount-yearprogress-set {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-daycount-yearprogress-set > span {
+  flex: none;
+  width: 52px;
+}

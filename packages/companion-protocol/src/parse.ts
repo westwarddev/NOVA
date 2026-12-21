@@ -5,6 +5,8 @@ import type {
   AgentState,
   ApprovalMode,
   CallState,
+  DesignMaterial,
+  DesignMotion,
   Handshake,
   Media,
   Notice,
@@ -270,6 +272,21 @@ function taskSummary(o: Obj): TaskSummary {
   return { taskId: id(o, "taskId"), text: str(o, "text", MAX_TASK_CHARS), state: oneOf(o, "state", TASK_STATES), runAt: nullableStr(o, "runAt", 16), createdAt: int(o, "createdAt") };
 }
 
+const DESIGN_MATERIALS: readonly DesignMaterial[] = ["glass", "frost", "black"];
+const DESIGN_MOTIONS: readonly DesignMotion[] = ["springy", "soft", "minimal"];
+const COLOR = /^#[0-9a-f]{6}$/;
+
+function color(value: unknown, what: string): string {
+  if (typeof value !== "string" || !COLOR.test(value)) throw new Invalid(`${what} is not a colour`);
+  return value;
+}
+
+/** A background's colours: none (the PC shows a picture) or two to four. */
+function colors(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 1 || value.length > 4) throw new Invalid("backdrop is not a list");
+  return value.map((each) => color(each, "backdrop"));
+}
+
 export function parsePcMessage(value: unknown): Parsed<PcMessage> {
   return attempt(() => {
     const o = obj(value);
@@ -342,6 +359,18 @@ export function parsePcMessage(value: unknown): Parsed<PcMessage> {
       }
       case "mode.config":
         return { type, ...base(o), mode: oneOf(o, "mode", APPROVAL_MODES), replyTo: o.replyTo == null ? null : id(o, "replyTo") };
+      case "design.config":
+        return {
+          type,
+          ...base(o),
+          accent: color(o.accent, "accent"),
+          material: oneOf(o, "material", DESIGN_MATERIALS),
+          corners: int(o, "corners", 60, 150),
+          motion: oneOf(o, "motion", DESIGN_MOTIONS),
+          backdrop: colors(o.backdrop),
+          glassTint: o.glassTint == null ? null : color(o.glassTint, "glassTint"),
+          glassOpacity: int(o, "glassOpacity", 0, 100),
+        };
       default:
         throw new Invalid("unknown message type");
     }

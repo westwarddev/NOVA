@@ -36,7 +36,7 @@ export interface Note {
   updatedAt: number;
 }
 
-export const PRIORITY_LABELS: Record<Priority, string> = { 0: "None", 1: "Low", 2: "Medium", 3: "High" };
+export const PRIORITY_LABELS: Record<Priority, string> = { 0: "Keine", 1: "Niedrig", 2: "Mittel", 3: "Hoch" };
 export const PROJECT_COLORS = ["#8b5cf6", "#3d7bff", "#22d3ee", "#10b981", "#f59e0b", "#f43f5e", "#a3a3a3"] as const;
 
 /** Local calendar date as YYYY-MM-DD. */
@@ -127,9 +127,9 @@ export function relativeDueLabel(task: Pick<Task, "dueDate" | "dueTime">, now: D
   if (!task.dueDate) return null;
   const today = toISODate(now);
   const time = task.dueTime ? ` ${clockTime(task.dueTime, use24Hour, locale)}` : "";
-  if (task.dueDate === today) return `Today${time}`;
-  if (task.dueDate === addDays(today, 1)) return `Tomorrow${time}`;
-  if (task.dueDate === addDays(today, -1)) return `Yesterday${time}`;
+  if (task.dueDate === today) return `Heute${time}`;
+  if (task.dueDate === addDays(today, 1)) return `Morgen${time}`;
+  if (task.dueDate === addDays(today, -1)) return `Gestern${time}`;
   const [y, m, d] = task.dueDate.split("-").map(Number);
   const date = new Date(y!, m! - 1, d!);
   const sameYear = y === now.getFullYear();
@@ -137,5 +137,5 @@ export function relativeDueLabel(task: Pick<Task, "dueDate" | "dueTime">, now: D
 }
 
 export function noteTitle(note: Pick<Note, "title" | "body">): string {
-  return note.title.trim() || note.body.trim().split("\n")[0]?.replace(/^#+\s*/, "").slice(0, 60) || "Untitled note";
+  return note.title.trim() || note.body.trim().split("\n")[0]?.replace(/^#+\s*/, "").slice(0, 60) || "Notiz ohne Titel";
 }

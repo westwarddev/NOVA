@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-present"
+description = "Enables the dock_present command without any pre-configured scope."
+commands.allow = ["dock_present"]
+
+[[permission]]
+identifier = "deny-dock-present"
+description = "Denies the dock_present command without any pre-configured scope."
+commands.deny = ["dock_present"]

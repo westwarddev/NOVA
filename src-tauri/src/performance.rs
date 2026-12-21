@@ -258,7 +258,7 @@ pub async fn performance_memory<R: Runtime>(app: AppHandle<R>) -> CommandResult<
     tauri::async_runtime::spawn_blocking(move || {
         let mut system = lock(&state(&handle).processes);
         if system.is_none() {
-            *system = Some(System::new().map_err(|e| format!("Windows doesn't tell which processes run: {e}"))?);
+            *system = Some(System::new().map_err(|e| format!("Windows verrät gerade nicht, was läuft: {e}"))?);
         }
         let all = system.as_mut().map(processes).unwrap_or_default();
         Ok(attribute(&all, std::process::id(), &crate::speech::helper_pids(&handle)))

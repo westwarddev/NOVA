@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { migrateNavigation, NAV_ITEMS, resolveSidebar, WORKSPACE_ORDERABLE_ROUTES } from "./navigation";
+import { isUnderMore, migrateNavigation, NAV_ITEMS, ORDERABLE_ROUTES, resolveSidebar, sidebarEntry } from "./navigation";
 import { ROUTES } from "./routes";
 
 describe("navigation registry", () => {
@@ -16,46 +16,64 @@ describe("navigation registry", () => {
     }
   });
 
-  it("covers every section required by the product spec", () => {
+  it("covers every section, in German", () => {
     expect(NAV_ITEMS.map((item) => item.label)).toEqual([
-      "Home",
+      "Start",
+      "Gestalten",
+      "Aufräumen",
+      "Routinen",
       "System",
       "Apps",
       "NOVA AI",
-      "Productivity",
-      "Routines",
-      "NOVA Island",
+      "Mail",
+      "Aufgaben & Notizen",
       "Discord",
-      "Live Information",
-      "Media",
-      "Files",
-      "Widget Studio",
+      "Live-Infos",
+      "Medien",
+      "Dateien",
       "Plugins",
-      "Settings",
+      "NOVA Island",
+      "Widget Studio",
+      "Einstellungen",
     ]);
   });
 
-  it("applies the user's sidebar order and visibility", () => {
-    const groups = resolveSidebar(["media", "system", "apps", "ai", "productivity", "routines", "files", "live"], ["apps", "studio", "plugins"]);
-    expect(groups.workspace.map((i) => i.id)).toEqual(["home", "media", "system", "ai", "productivity", "routines", "files", "live", "island", "discord"]);
-    expect(groups.customize).toEqual([]);
+  it("always shows Start, Gestalten, Aufräumen and Routinen, whatever the user ordered or hid", () => {
+    const groups = resolveSidebar([...ORDERABLE_ROUTES].reverse(), ["home", "design", "cleanup", "routines", "settings"]);
+    expect(groups.main.map((i) => i.id)).toEqual(["home", "design", "cleanup", "routines"]);
     expect(groups.footer.map((i) => i.id)).toEqual(["settings"]);
   });
 
-  it("puts Island and Discord where Media and Files were, and hides those two", () => {
+  it("applies the user's order and visibility to what lies under Mehr", () => {
+    const groups = resolveSidebar(["media", "system", "apps", "ai", "productivity", "files", "live"], ["apps", "plugins"]);
+    expect(groups.more.map((i) => i.id)).toEqual(["media", "system", "ai", "productivity", "files", "live", "mail", "discord"]);
+  });
+
+  it("keeps the pages reached from Gestalten out of the sidebar and lights Gestalten for them", () => {
+    const groups = resolveSidebar([...ORDERABLE_ROUTES], []);
+    const shown = [...groups.main, ...groups.more, ...groups.footer].map((i) => i.id);
+    expect(shown).not.toContain("island");
+    expect(shown).not.toContain("studio");
+    expect(sidebarEntry("island")).toBe("design");
+    expect(sidebarEntry("studio")).toBe("design");
+    expect(sidebarEntry("system")).toBe("system");
+  });
+
+  it("knows which pages unfold Mehr", () => {
+    expect(isUnderMore("system")).toBe(true);
+    expect(isUnderMore("plugins")).toBe(true);
+    expect(isUnderMore("home")).toBe(false);
+    expect(isUnderMore("island")).toBe(false);
+    expect(isUnderMore("settings")).toBe(false);
+  });
+
+  it("puts Discord where Files were in settings from before 1.13, and hides Media and Files", () => {
     const next = migrateNavigation(["files", "system", "media", "apps"], ["plugins"]);
-    expect(next.order.slice(0, 4)).toEqual(["discord", "system", "island", "apps"]);
-    expect(next.order).toHaveLength(WORKSPACE_ORDERABLE_ROUTES.length);
+    expect(next.order.slice(0, 3)).toEqual(["discord", "system", "apps"]);
+    expect(next.order).toHaveLength(ORDERABLE_ROUTES.length);
     expect(new Set(next.order).size).toBe(next.order.length);
     expect(next.hidden).toEqual(["plugins", "media", "files"]);
     // Running it twice changes nothing more.
     expect(migrateNavigation(next.order, next.hidden).hidden).toEqual(next.hidden);
   });
-
-  it("never hides or moves Home and Settings", () => {
-    const groups = resolveSidebar([...WORKSPACE_ORDERABLE_ROUTES].reverse(), ["home", "settings"]);
-    expect(groups.workspace[0]?.id).toBe("home");
-    expect(groups.footer.map((i) => i.id)).toEqual(["settings"]);
-  });
-
 });

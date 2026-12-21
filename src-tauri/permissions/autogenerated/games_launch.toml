@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-games-launch"
+description = "Enables the games_launch command without any pre-configured scope."
+commands.allow = ["games_launch"]
+
+[[permission]]
+identifier = "deny-games-launch"
+description = "Denies the games_launch command without any pre-configured scope."
+commands.deny = ["games_launch"]

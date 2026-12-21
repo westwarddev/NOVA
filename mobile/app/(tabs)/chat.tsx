@@ -2,7 +2,7 @@ import type { ChatEntry } from "@nova/companion-protocol/state";
 import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
-import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useDictation } from "../../src/dictation";
@@ -10,9 +10,9 @@ import { haptic } from "../../src/haptics";
 import { appendDictation, displayName, screenshotsOf } from "../../src/logic";
 import { powerIntent } from "../../src/remote-logic";
 import { useCompanion } from "../../src/store";
-import { radius, space, TAB_BAR_ROOM, themed, TOUCH, type, useTheme } from "../../src/theme";
+import { space, TAB_BAR_ROOM, themed, TOUCH, useTheme } from "../../src/theme";
 import { toast } from "../../src/toast";
-import { Button, Dot, GlassSheen, GradientFill, Icon, linkText, OfflineBanner, Orb, Press, TabScene, Text, useKeyboardVisible, useLinkColor } from "../../src/ui";
+import { ApprovalBanner, Button, Dot, Icon, linkText, OfflineBanner, Orb, Press, TabScene, Text, useKeyboardVisible, useLinkColor } from "../../src/ui";
 
 const STATE_TEXT: Partial<Record<ChatEntry["state"], string>> = {
   sending: "Wartet auf deinen PC",
@@ -53,13 +53,12 @@ const NovaReply = memo(function NovaReply({ entry, onRetry }: RowProps) {
       <Orb size={28} active={entry.state === "running"} />
       {/* A plain pressable, not Press: a bubble that shrank under every scrolling finger would be restless. */}
       <Pressable accessibilityHint={entry.text ? "Gedrückt halten zum Kopieren" : undefined} onLongPress={entry.text ? () => void copy(entry.text) : undefined} style={styles.novaBubble}>
-        <GlassSheen />
         {entry.steps.length > 0 && (
           <View style={styles.steps}>
             {entry.steps.map((step) => (
               <View key={step.toolId} style={styles.step}>
-                <View style={[styles.stepIcon, { backgroundColor: step.ok === undefined ? colors.surfaceStrong : step.ok ? colors.tints.green.bg : colors.tints.red.bg }]}>
-                  <Icon name={step.ok === false ? "x" : "check"} size={11} strokeWidth={2.4} color={step.ok === undefined ? colors.subtle : step.ok ? colors.success : colors.danger} />
+                <View style={[styles.stepIcon, { backgroundColor: step.ok === false ? colors.tints.red.bg : colors.surfaceStrong }]}>
+                  <Icon name={step.ok === false ? "x" : "check"} size={11} strokeWidth={2.4} color={step.ok === undefined ? colors.subtle : step.ok ? colors.accentText : colors.danger} />
                 </View>
                 <Text variant="footnote" style={styles.stepText} numberOfLines={2}>
                   {step.title}
@@ -101,11 +100,6 @@ const UserBubble = memo(function UserBubble({ entry }: { entry: ChatEntry }) {
   const { colors } = useTheme();
   return (
     <Pressable accessibilityHint="Gedrückt halten zum Kopieren" onLongPress={() => void copy(entry.text)} style={styles.userBubble}>
-      {colors.scheme === "dark" && (
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <GradientFill from={colors.accent} to={colors.accentDeep} />
-        </View>
-      )}
       <Text style={{ color: colors.onBubble }}>{entry.text}</Text>
     </Pressable>
   );
@@ -113,9 +107,10 @@ const UserBubble = memo(function UserBubble({ entry }: { entry: ChatEntry }) {
 
 export default function ChatScreen() {
   const styles = useStyles();
-  const { colors } = useTheme();
+  const { colors, type } = useTheme();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardVisible();
+  const tall = useWindowDimensions().height >= 740;
   const chat = useCompanion((s) => s.chat);
   const send = useCompanion((s) => s.send);
   const pcName = useCompanion((s) => s.status?.pcName ?? s.pc?.pcName ?? null);
@@ -168,11 +163,10 @@ export default function ChatScreen() {
       {/* "padding" adds only what the keyboard really covers, so it is right whether or not Android resizes the window itself. */}
       <KeyboardAvoidingView style={styles.fill} behavior="padding">
         <View style={[styles.topBar, { marginTop: insets.top + 10 }]}>
-          <GlassSheen />
-          <Orb size={40} active={link === "online" && busy} />
+          <Orb size={42} active={link === "online" && busy} />
           <View style={styles.fill}>
             <Text variant="headline" accessibilityRole="header">
-              NOVA AI
+              NOVA
             </Text>
             <View style={styles.link}>
               <Dot color={linkColor} size={6} />
@@ -182,9 +176,13 @@ export default function ChatScreen() {
             </View>
           </View>
         </View>
+        <View style={styles.approval}>
+          <ApprovalBanner />
+        </View>
         <FlatList
           data={entries}
           inverted
+          fadingEdgeLength={20}
           keyExtractor={(entry) => `${entry.taskId}:${entry.role}`}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
@@ -194,12 +192,12 @@ export default function ChatScreen() {
           windowSize={9}
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Orb size={64} />
-              <Text variant="title" center>
+              <Orb size={tall ? 96 : 56} />
+              <Text variant="display" center style={styles.emptyTitle}>
                 Was soll NOVA tun?
               </Text>
               <Text variant="callout" center>
-                NOVA arbeitet auf deinem PC und antwortet hier, mit Screenshot, wenn du willst.
+                Sie arbeitet auf deinem PC und antwortet hier.
               </Text>
               <View style={styles.suggestions}>
                 {SUGGESTIONS.map((suggestion) => (
@@ -213,7 +211,7 @@ export default function ChatScreen() {
             </View>
           }
         />
-        <View style={[styles.composer, { marginBottom: keyboard ? space.sm : TAB_BAR_ROOM - 30 + insets.bottom }]}>
+        <View style={[styles.composer, { marginBottom: keyboard ? space.sm : TAB_BAR_ROOM - 26 + insets.bottom }]}>
           {link !== "online" && !keyboard && <OfflineBanner />}
           {dictation.error && (
             <Text variant="footnote" tone="warning" style={styles.hint}>
@@ -221,16 +219,15 @@ export default function ChatScreen() {
             </Text>
           )}
           <View style={styles.field}>
-            <GlassSheen />
             <Press
               role="switch"
               state={{ checked: screenshot }}
               label="Screenshot mitschicken"
               haptic="select"
               onPress={() => setScreenshot((on) => !on)}
-              style={[styles.inline, screenshot && { backgroundColor: colors.tints.cyan.bg }]}
+              style={[styles.inline, screenshot && { backgroundColor: colors.tints.accent.bg }]}
             >
-              <Icon name="image" size={19} color={screenshot ? colors.tints.cyan.fg : colors.subtle} />
+              <Icon name="image" size={19} color={screenshot ? colors.tints.accent.fg : colors.subtle} />
             </Press>
             <TextInput
               style={[type.body, styles.input]}
@@ -256,9 +253,9 @@ export default function ChatScreen() {
                   typed.current = text;
                   void dictation.start();
                 }}
-                style={[styles.send, { backgroundColor: dictation.listening ? colors.cyan : colors.primary }]}
+                style={[styles.send, { backgroundColor: dictation.listening ? colors.accent : colors.surfaceHigh }]}
               >
-                <Icon name="mic" size={20} color={dictation.listening ? colors.background : colors.onPrimary} />
+                <Icon name="mic" size={20} color={dictation.listening ? colors.onAccent : colors.text} />
               </Press>
             )}
           </View>
@@ -273,18 +270,20 @@ export default function ChatScreen() {
   );
 }
 
-const useStyles = themed(({ colors }) => ({
+const useStyles = themed(({ colors, radius }) => ({
   fill: { flex: 1 },
-  topBar: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: space.lg, paddingLeft: 10, paddingRight: space.lg, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.bar, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop, overflow: "hidden" },
+  topBar: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: space.lg, paddingLeft: 10, paddingRight: space.lg, paddingVertical: 9, borderRadius: radius.control === 999 ? 32 : radius.control, backgroundColor: colors.surface, backgroundImage: colors.sheen, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop },
+  approval: { marginHorizontal: space.lg, marginTop: space.sm },
   link: { flexDirection: "row", alignItems: "center", gap: 6 },
   list: { padding: space.lg, gap: space.md, flexGrow: 1 },
   // The list is upside down; its empty state has to be turned back.
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.sm + 2, padding: space.xl, transform: [{ scaleY: -1 }] },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.md, padding: space.lg, transform: [{ scaleY: -1 }] },
+  emptyTitle: { marginTop: space.md },
   suggestions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm, marginTop: space.sm + 2 },
-  suggestion: { minHeight: TOUCH, justifyContent: "center", paddingHorizontal: 16, paddingVertical: space.sm, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop },
-  userBubble: { alignSelf: "flex-end", maxWidth: "80%", borderRadius: 22, borderBottomRightRadius: 6, paddingHorizontal: space.lg, paddingVertical: space.md, overflow: "hidden", backgroundColor: colors.bubble },
+  suggestion: { minHeight: TOUCH, justifyContent: "center", paddingHorizontal: 16, paddingVertical: space.sm, borderRadius: radius.control, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  userBubble: { alignSelf: "flex-end", maxWidth: "80%", borderRadius: radius.lg + 2, borderBottomRightRadius: 6, paddingHorizontal: space.lg, paddingVertical: space.md, overflow: "hidden", backgroundColor: colors.bubble },
   novaRow: { flexDirection: "row", gap: space.sm, alignItems: "flex-start", maxWidth: "94%" },
-  novaBubble: { flexShrink: 1, gap: space.sm + 2, paddingHorizontal: space.lg, paddingVertical: 14, borderRadius: 22, borderTopLeftRadius: 6, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop, overflow: "hidden" },
+  novaBubble: { flexShrink: 1, gap: space.sm + 2, paddingHorizontal: space.lg, paddingVertical: 14, borderRadius: radius.lg + 2, borderTopLeftRadius: 6, backgroundColor: colors.surface, backgroundImage: colors.sheen, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop },
   steps: { gap: 6, paddingBottom: space.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   step: { flexDirection: "row", gap: space.sm, alignItems: "center" },
   stepIcon: { width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center" },
@@ -293,8 +292,8 @@ const useStyles = themed(({ colors }) => ({
   shotButton: { gap: space.xs },
   composer: { paddingHorizontal: 14, paddingTop: space.sm, gap: 6 },
   hint: { paddingHorizontal: space.sm },
-  field: { flexDirection: "row", alignItems: "flex-end", gap: 4, padding: 7, paddingLeft: 9, borderRadius: 32, backgroundColor: colors.barSolid, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop, overflow: "hidden" },
-  inline: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: "center", justifyContent: "center" },
+  field: { flexDirection: "row", alignItems: "flex-end", gap: 4, padding: 7, paddingLeft: 9, borderRadius: radius.control === 999 ? 32 : radius.control + 6, backgroundColor: colors.barSolid, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop },
+  inline: { width: TOUCH, height: TOUCH, borderRadius: radius.control, alignItems: "center", justifyContent: "center" },
   input: { flex: 1, color: colors.text, maxHeight: 130, minHeight: TOUCH, paddingVertical: 10, paddingHorizontal: 4 },
-  send: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  send: { width: 48, height: 48, borderRadius: radius.control, alignItems: "center", justifyContent: "center" },
 }));

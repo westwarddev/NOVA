@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-place-remove"
+description = "Enables the tidy_place_remove command without any pre-configured scope."
+commands.allow = ["tidy_place_remove"]
+
+[[permission]]
+identifier = "deny-tidy-place-remove"
+description = "Denies the tidy_place_remove command without any pre-configured scope."
+commands.deny = ["tidy_place_remove"]

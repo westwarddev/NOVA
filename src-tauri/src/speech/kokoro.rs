@@ -42,19 +42,19 @@ pub fn tokens(phonemes: &str) -> Vec<i64> {
 /// Reads a float32 `.npy` array (Kokoro's voice: style vectors by length).
 pub fn read_npy(bytes: &[u8]) -> Result<(Vec<usize>, Vec<f32>), String> {
     if bytes.get(..6) != Some(b"\x93NUMPY".as_slice()) {
-        return Err("Not a .npy file".into());
+        return Err("Das ist keine .npy-Datei".into());
     }
     let major = bytes[6];
-    let (len, start) = if major == 1 { (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10) } else { (u32::from_le_bytes(bytes[8..12].try_into().map_err(|_| "Bad .npy")?) as usize, 12) };
-    let header = std::str::from_utf8(bytes.get(start..start + len).ok_or("Bad .npy")?).map_err(|e| e.to_string())?;
+    let (len, start) = if major == 1 { (u16::from_le_bytes([bytes[8], bytes[9]]) as usize, 10) } else { (u32::from_le_bytes(bytes[8..12].try_into().map_err(|_| "Die .npy-Datei ist kaputt")?) as usize, 12) };
+    let header = std::str::from_utf8(bytes.get(start..start + len).ok_or("Die .npy-Datei ist kaputt")?).map_err(|e| e.to_string())?;
     if !header.contains("'<f4'") || header.contains("'fortran_order': True") {
-        return Err("Unexpected voice format".into());
+        return Err("Das Format der Stimme ist unbekannt".into());
     }
-    let shape_text = header.split("'shape':").nth(1).and_then(|s| s.split('(').nth(1)).and_then(|s| s.split(')').next()).ok_or("Bad .npy shape")?;
+    let shape_text = header.split("'shape':").nth(1).and_then(|s| s.split('(').nth(1)).and_then(|s| s.split(')').next()).ok_or("Die .npy-Datei hat eine ungültige Form")?;
     let shape: Vec<usize> = shape_text.split(',').filter_map(|d| d.trim().parse().ok()).collect();
     let data: Vec<f32> = bytes[start + len..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
     if data.len() != shape.iter().product::<usize>() {
-        return Err("The voice file is incomplete".into());
+        return Err("Die Datei der Stimme ist unvollständig".into());
     }
     Ok((shape, data))
 }
@@ -75,12 +75,12 @@ impl Kokoro {
     pub fn open(runtime: &Runtime, model: &Path, voice: &Path, device: &Device, espeak: &Path) -> Result<Self, String> {
         let (shape, styles) = read_npy(&std::fs::read(voice).map_err(|e| e.to_string())?)?;
         if shape.last() != Some(&STYLE) {
-            return Err("Unexpected Kokoro voice".into());
+            return Err("Diese Kokoro-Stimme kennt NOVA nicht".into());
         }
         let session = runtime::session(runtime, model, device)?;
-        let ids = session.inputs().iter().find(|i| i.name() == "input_ids" || i.name() == "tokens").map(|i| i.name().to_string()).ok_or("Unexpected Kokoro model")?;
+        let ids = session.inputs().iter().find(|i| i.name() == "input_ids" || i.name() == "tokens").map(|i| i.name().to_string()).ok_or("Dieses Kokoro-Modell kennt NOVA nicht")?;
         let int_speed = session.inputs().iter().find(|i| i.name() == "speed").and_then(|i| i.dtype().tensor_type()) == Some(TensorElementType::Int32);
-        let output = session.outputs().first().map(|o| o.name().to_string()).ok_or("Kokoro has no output")?;
+        let output = session.outputs().first().map(|o| o.name().to_string()).ok_or("Kokoro hat nichts ausgegeben")?;
         Ok(Self { session, rows: styles.len() / STYLE, styles, espeak: espeak.to_path_buf(), device: device.clone(), names: (ids, int_speed), output })
     }
 

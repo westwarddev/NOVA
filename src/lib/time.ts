@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 /**
- * Locale used for dates in NOVA's English UI: the system locale when it is an
- * English variant, otherwise British English (day-month order, Monday weeks).
+ * Locale used for dates in NOVA's UI. NOVA 2.0 speaks German, so dates, months and
+ * weekdays read the German way (Monday weeks), whatever language Windows is set to.
  */
 export function uiLocale(): string {
-  const system = typeof navigator === "undefined" ? "en-GB" : navigator.language;
-  return system.toLowerCase().startsWith("en") ? system : "en-GB";
+  return "de-DE";
 }
 
 /** Whether the OS locale prefers a 24-hour clock. */
@@ -18,10 +17,11 @@ export function systemPrefers24Hour(): boolean {
 
 export function greetingFor(date: Date): string {
   const hour = date.getHours();
-  if (hour < 5) return "Good night";
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
+  // "Gute Nacht" is a goodbye in German, so the small hours just say hello.
+  if (hour < 5) return "Hallo";
+  if (hour < 12) return "Guten Morgen";
+  if (hour < 18) return "Guten Tag";
+  return "Guten Abend";
 }
 
 /** ISO-8601 week number (weeks start Monday; week 1 contains Jan 4th). */
@@ -60,6 +60,16 @@ export function whileVisible(start: () => () => void): () => void {
     document.removeEventListener("visibilitychange", sync);
     stop?.();
   };
+}
+
+const onVisibility = (changed: () => void) => {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+};
+
+/** Whether someone can see this window: not while it is in the tray or minimized. */
+export function usePageVisible(): boolean {
+  return useSyncExternalStore(onVisibility, () => !document.hidden);
 }
 
 /**

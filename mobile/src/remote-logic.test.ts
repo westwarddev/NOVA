@@ -239,7 +239,7 @@ describe("what the app says about the PC", () => {
   it("says offline only with the relay's word, and failed with the reason otherwise", () => {
     expect(run([{ type: "gone", at: t0, confirmed: true, reason: "x" }]).phase).toBe("offline");
     expect(run([{ type: "gone", at: t0, confirmed: false, reason: "Kein Netz." }])).toMatchObject({ phase: "failed", note: "Kein Netz." });
-    expect(run([{ type: "failed", at: t0, reason: "Der Relay ist nicht erreichbar." }])).toMatchObject({ phase: "failed", note: "Der Relay ist nicht erreichbar." });
+    expect(run([{ type: "failed", at: t0, reason: "Das Relay ist nicht erreichbar." }])).toMatchObject({ phase: "failed", note: "Das Relay ist nicht erreichbar." });
   });
 
   it("shows a shutdown someone else started when the relay reports it", () => {

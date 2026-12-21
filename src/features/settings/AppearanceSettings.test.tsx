@@ -66,7 +66,13 @@ describe("Darstellung", () => {
     fireEvent.change(screen.getByRole("slider", { name: "Richtung" }), { target: { value: "90" } });
     // Changing it makes the gradient one's own, which then has its own card to return to.
     expect(useSettings.getState().backdropGradient).toMatchObject({ presetId: null, style: "linear", angle: 90 });
-    expect(screen.getByRole("radio", { name: "Dein Verlauf" })).toHaveAttribute("aria-checked", "true");
+    const own = screen.getByRole("radio", { name: "Dein Verlauf" });
+    expect(own).toHaveAttribute("aria-checked", "true");
+    // It would be gone with another background: an arrow key only passes by.
+    own.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "Aurora" })).toHaveFocus();
+    expect(useSettings.getState().backdropGradient).toMatchObject({ presetId: null, style: "linear", angle: 90 });
 
     await user.click(screen.getByRole("button", { name: "Farbe hinzufügen" }));
     expect(useSettings.getState().backdropGradient?.colors).toHaveLength(4);
@@ -119,13 +125,19 @@ describe("Darstellung", () => {
     useSettings.setState({ displayName: "Luca", navOrder: ["media", ...defaultSettings().navOrder.filter((id) => id !== "media")], navHidden: ["system"] });
     renderWithQuery(<AppearanceSettings />);
     const pages = within(within(stage()).getByRole("navigation", { name: "Seiten der Vorschau" })).getAllByRole("button");
-    // Home first, then the user's order, without what they hid.
-    expect(pages.slice(0, 3).map((button) => button.getAttribute("aria-label"))).toEqual(["Home in der Vorschau zeigen", "Media in der Vorschau zeigen", "Apps in der Vorschau zeigen"]);
+    // The fixed sections first, then the user's order under Mehr, without what they hid.
+    expect(pages.slice(0, 5).map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Start in der Vorschau zeigen",
+      "Gestalten in der Vorschau zeigen",
+      "Aufräumen in der Vorschau zeigen",
+      "Routinen in der Vorschau zeigen",
+      "Medien in der Vorschau zeigen",
+    ]);
     expect(pages[0]).toHaveAttribute("aria-current", "page");
     expect(within(stage()).getByText(/, Luca$/)).toBeInTheDocument();
-    await user.click(pages[1]!);
-    expect(pages[1]).toHaveAttribute("aria-current", "page");
-    expect(await within(stage()).findByText("Control what's playing on this PC")).toBeInTheDocument();
+    await user.click(pages[4]!);
+    expect(pages[4]).toHaveAttribute("aria-current", "page");
+    expect(await within(stage()).findByText("Steuere, was auf diesem PC läuft")).toBeInTheDocument();
   });
 });
 
@@ -138,7 +150,7 @@ describe("Navigation", () => {
     fireEvent.keyDown(grip, { key: " " });
     fireEvent.keyDown(grip, { key: "ArrowUp" });
     expect(useSettings.getState().navOrder.slice(0, 2)).toEqual(["apps", "system"]);
-    expect(screen.getByRole("status")).toHaveTextContent("Apps: Platz 1 von 10");
+    expect(screen.getByRole("status")).toHaveTextContent(`Apps: Platz 1 von ${defaultSettings().navOrder.length}`);
     fireEvent.keyDown(grip, { key: " " });
     // The cards follow the stored order.
     expect(within(screen.getByRole("list", { name: "Reihenfolge der Seitenleiste" })).getAllByRole("listitem")[0]).toHaveTextContent("Apps");
@@ -148,16 +160,16 @@ describe("Navigation", () => {
     const user = userEvent.setup();
     renderWithQuery(<NavigationSettings />);
     // Media and Files start hidden; showing Media again and hiding Live works the same way.
-    await user.click(screen.getByRole("switch", { name: "Media in der Seitenleiste zeigen" }));
+    await user.click(screen.getByRole("switch", { name: "Medien in der Seitenleiste zeigen" }));
     expect(useSettings.getState().navHidden).toEqual(["files"]);
-    await user.click(screen.getByRole("switch", { name: "Live Information in der Seitenleiste zeigen" }));
+    await user.click(screen.getByRole("switch", { name: "Live-Infos in der Seitenleiste zeigen" }));
     expect(useSettings.getState().navHidden).toEqual(["files", "live"]);
     expect(screen.getAllByText("Ausgeblendet").length).toBeGreaterThan(0);
     expect(useSettings.getState().navOrder).toEqual(defaultSettings().navOrder);
-    // Widget Studio has a fixed place, so it only has a switch.
-    await user.click(screen.getByRole("switch", { name: "Widget Studio in der Seitenleiste zeigen" }));
-    expect(useSettings.getState().navHidden).toEqual(["files", "live", "studio"]);
-    expect(screen.queryByRole("button", { name: "Widget Studio verschieben" })).toBeNull();
+    // Widget Studio and NOVA Island are reached from Gestalten: nothing to order or hide here.
+    expect(screen.queryByRole("switch", { name: "Widget Studio in der Seitenleiste zeigen" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "NOVA Island verschieben" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Routinen verschieben" })).toBeNull();
   });
 
   it("restores the default order on the second click", async () => {

@@ -56,6 +56,8 @@ export const configureWake = (prefs: WakePrefs) => callNative<WakeStatus>("wake_
 export const testWake = (on: boolean) => callNative<WakeStatus>("wake_test", { on });
 /** NOVA's own voice must not wake it. */
 export const setSpeaking = (speaking: boolean) => void callNative<void>("wake_set_speaking", { speaking }).catch(() => {});
+/** Where NOVA's voice goes right now, and whether Windows knows it is worn. */
+export const outputDevice = () => callNative<{ name: string; headphones: boolean } | null>("wake_output_device");
 
 export const NOT_A_CLAP: Record<NotAClap, string> = {
   noSuddenStart: "kein plötzlicher Anfang",

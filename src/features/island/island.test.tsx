@@ -5,11 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import { EMPTY_DATA, type IslandActions, type IslandData, layoutOf } from "./data";
 import defaults from "./default-prefs.json";
 import { IslandView } from "./IslandView";
-import { islandTone, islandVariables, motionTiming, paneTone } from "./look";
+import { islandTone, islandVariables, motionTiming, paneTone, shownTheme } from "./look";
 import { applyPreset, cleanLook, CURATED_PRESETS, decodePreset, encodePreset, matchingPreset, presetFrom } from "./presets";
 import { sceneById, SCENES } from "./scenes";
 import { commit, redo, startHistory, undo } from "./studio/history";
 import { IslandStudio } from "./studio/IslandStudio";
+import { appName, TuckNeverList } from "./studio/TuckNever";
+import { offTheEdgeFor } from "./studio/useStudioPrefs";
 import { materialOf } from "./studio/LookPanels";
 import { clampCenter, magnet, restCenter, settle, SIDE_GAP, SNAP } from "./studio/position";
 import { DEFAULT_ISLAND_PREFS, DEFAULT_LOOK, type IslandPrefs, LIMITS } from "./types";
@@ -44,7 +46,7 @@ describe("looks as CSS variables", () => {
   });
 
   it("builds a material of one's own, with ink that can be read on it", () => {
-    const custom: IslandPrefs = { ...DEFAULT_ISLAND_PREFS, theme: "custom", look: { ...DEFAULT_LOOK, background: "#f4f4f7", opacity: 50, border: "glow", shadow: 0, accent: "#22d3ee" } };
+    const custom: IslandPrefs = { ...DEFAULT_ISLAND_PREFS, edge: false, theme: "custom", look: { ...DEFAULT_LOOK, background: "#f4f4f7", opacity: 50, border: "glow", shadow: 0, accent: "#22d3ee" } };
     const style = islandVariables(custom);
     expect(variable(style, "--island-bg")).toBe("rgb(244 244 247 / 0.500)");
     expect(variable(style, "--island-rim")).toContain("--nova-accent");
@@ -53,6 +55,9 @@ describe("looks as CSS variables", () => {
     expect(islandTone(custom)).toBe("light");
     expect(paneTone("#12283a")).toBe("dark");
     expect(islandTone({ theme: "white", look: DEFAULT_LOOK })).toBe("light");
+    // On the edge it is black, whatever the design: dark ink would vanish on it.
+    expect(islandTone({ ...custom, edge: true })).toBe("dark");
+    expect(islandVariables({ ...custom, theme: shownTheme({ ...custom, edge: true }) })).not.toHaveProperty("--island-bg");
     // Not a color: never reaches CSS.
     expect(variable(islandVariables({ ...custom, look: { ...custom.look, background: "red;}" } }), "--island-bg")).toBe("rgb(0 0 0 / 0.500)");
   });
@@ -166,10 +171,13 @@ describe("placing the island on the stage", () => {
 // ---------------------------------------------------------------------------
 
 function actions(): IslandActions {
-  return { mediaControl: vi.fn(), lyrics: vi.fn(async () => []), callAction: vi.fn(), talk: vi.fn(), openAssistant: vi.fn(), menu: vi.fn() };
+  return { mediaControl: vi.fn(), lyrics: vi.fn(async () => []), callAction: vi.fn(), talk: vi.fn(), send: vi.fn(), command: vi.fn(), menu: vi.fn() };
 }
 
-function View({ prefs = DEFAULT_ISLAND_PREFS, data, expanded = false, on = actions(), onExpanded = vi.fn() }: { prefs?: IslandPrefs; data: IslandData; expanded?: boolean; on?: IslandActions; onExpanded?: (expanded: boolean) => void }) {
+/** Without NOVA's mark, so sizes are about the content alone (the mark has its own test). */
+const PLAIN: IslandPrefs = { ...DEFAULT_ISLAND_PREFS, dotInIsland: false };
+
+function View({ prefs = PLAIN, data, expanded = false, on = actions(), onExpanded = vi.fn() }: { prefs?: IslandPrefs; data: IslandData; expanded?: boolean; on?: IslandActions; onExpanded?: (expanded: boolean) => void }) {
   return <IslandView prefs={prefs} data={data} actions={on} expanded={expanded} lyrics={false} hovered={false} onExpanded={onExpanded} onLyrics={vi.fn()} />;
 }
 
@@ -192,7 +200,7 @@ describe("IslandView", () => {
     expect(pill().style.height).toBe("38px");
     expect(pill().textContent).toContain("Nachtflug");
     expect(slots()).toEqual(["left:cover", "right:visualizer"]);
-    const mine: IslandPrefs = { ...DEFAULT_ISLAND_PREFS, look: { ...DEFAULT_LOOK, closedHeight: 44 }, slots: { ...DEFAULT_ISLAND_PREFS.slots, music: { left: "none", right: "clock" } } };
+    const mine: IslandPrefs = { ...PLAIN, look: { ...DEFAULT_LOOK, closedHeight: 44 }, slots: { ...DEFAULT_ISLAND_PREFS.slots, music: { left: "none", right: "clock" } } };
     rerender(<View data={music} prefs={mine} />);
     expect(slots()).toEqual(["right:clock"]);
     expect(pill().style.width).toBe(`${206 + 36 + 9}px`);
@@ -200,12 +208,54 @@ describe("IslandView", () => {
   });
 
   it("carries theme, tone and the look's variables on its own elements", () => {
-    render(<View data={music} prefs={{ ...DEFAULT_ISLAND_PREFS, theme: "custom", anchor: "left", look: { ...DEFAULT_LOOK, background: "#ffffff", radius: 9 }, motion: { style: "minimal", speed: 100 } }} />);
-    const stage = pill().parentElement!;
+    render(<View data={music} prefs={{ ...PLAIN, edge: false, theme: "custom", anchor: "left", look: { ...DEFAULT_LOOK, background: "#ffffff", radius: 9 }, motion: { style: "minimal", speed: 100 } }} />);
+    const stage = pill().closest<HTMLElement>(".island-stage")!;
     expect(pill().dataset).toMatchObject({ theme: "custom", tone: "light", open: "false" });
     expect(stage.dataset).toMatchObject({ anchor: "left", motionStyle: "minimal" });
     expect(stage.style.getPropertyValue("--island-radius")).toBe("9px");
     expect(stage.style.getPropertyValue("--island-bg")).toBe("rgb(255 255 255 / 1.000)");
+  });
+
+  it("hangs black from the edge, with its corners, and slides into it when tucked", () => {
+    const { rerender } = render(<IslandView prefs={{ ...PLAIN, theme: "glass" }} data={music} actions={actions()} expanded={false} lyrics={false} hovered={false} onExpanded={vi.fn()} onLyrics={vi.fn()} />);
+    const stage = pill().closest<HTMLElement>(".island-stage")!;
+    const anchor = pill().parentElement!;
+    expect(stage.dataset.edge).toBe("true");
+    expect(pill().dataset).toMatchObject({ theme: "black", tone: "dark" });
+    expect([...anchor.querySelectorAll<HTMLElement>(".island-ear")].map((ear) => ear.dataset.side)).toEqual(["left", "right"]);
+    expect(anchor.dataset.tucked).toBeUndefined();
+    rerender(<IslandView prefs={{ ...PLAIN, theme: "glass" }} data={music} actions={actions()} expanded={false} lyrics={false} hovered={false} onExpanded={vi.fn()} onLyrics={vi.fn()} tucked />);
+    expect(anchor.dataset.tucked).toBe("true");
+    // The pointer on it: out again, lifted a little with its corners.
+    rerender(<IslandView prefs={{ ...PLAIN, theme: "glass" }} data={music} actions={actions()} expanded={false} lyrics={false} hovered onExpanded={vi.fn()} onLyrics={vi.fn()} />);
+    expect(anchor.dataset).toMatchObject({ lifted: "true" });
+    expect(anchor.dataset.tucked).toBeUndefined();
+    // Floating, it takes its design again and has no corners.
+    rerender(<IslandView prefs={{ ...PLAIN, edge: false, theme: "glass" }} data={music} actions={actions()} expanded={false} lyrics={false} hovered={false} onExpanded={vi.fn()} onLyrics={vi.fn()} tucked />);
+    expect(stage.dataset.edge).toBeUndefined();
+    expect(pill().dataset.theme).toBe("glass");
+    expect(document.querySelector(".island-ear")).toBeNull();
+    expect(anchor.dataset.tucked).toBeUndefined();
+  });
+
+  it("lists the apps it never slides in for by the names people know, and lets one go", () => {
+    expect([appName("msedge"), appName("spotify"), appName("someapp")]).toEqual(["Microsoft Edge", "Spotify", "Someapp"]);
+    const update = vi.fn();
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><TuckNeverList prefs={{ ...DEFAULT_ISLAND_PREFS, tuckNever: ["spotify", "chrome"] }} update={update} /></QueryClientProvider>);
+    expect(screen.getByText("Google Chrome")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Spotify entfernen" }));
+    const change = update.mock.calls[0]![0] as (prefs: IslandPrefs) => IslandPrefs;
+    expect(change({ ...DEFAULT_ISLAND_PREFS, tuckNever: ["spotify", "chrome"] }).tuckNever).toEqual(["chrome"]);
+    expect(screen.getByRole("button", { name: /App hinzufügen/ })).toBeTruthy();
+  });
+
+  it("leaves the edge when another design is chosen, and keeps the design when it goes back", () => {
+    const edge: IslandPrefs = { ...DEFAULT_ISLAND_PREFS, edge: true, theme: "black" };
+    expect(offTheEdgeFor(edge, { ...edge, theme: "glass" })).toMatchObject({ edge: false, theme: "glass" });
+    expect(offTheEdgeFor(edge, { ...edge, theme: "black", offset: 20 })).toMatchObject({ edge: true });
+    const floating: IslandPrefs = { ...edge, edge: false, theme: "glass" };
+    expect(offTheEdgeFor(floating, { ...floating, edge: true })).toMatchObject({ edge: true, theme: "glass" });
   });
 
   it("opens on a click, and with Enter or Space on the pill only", () => {
@@ -229,13 +279,13 @@ describe("IslandView", () => {
     expect(onExpanded).toHaveBeenLastCalledWith(false);
   });
 
-  it("opens NOVA AI from an island with nothing to show, and NOVA's menu on a right-click", () => {
+  it("lets NOVA listen from an island with nothing to show, and opens NOVA's menu on a right-click", () => {
     const on = actions();
     const onExpanded = vi.fn();
     render(<View data={EMPTY_DATA} on={on} onExpanded={onExpanded} />);
     expect(pill().style.width).toBe("112px");
     fireEvent.click(pill());
-    expect(on.openAssistant).toHaveBeenCalledTimes(1);
+    expect(on.talk).toHaveBeenCalledTimes(1);
     expect(onExpanded).not.toHaveBeenCalled();
     fireEvent.contextMenu(pill());
     expect(on.menu).toHaveBeenCalledTimes(1);
@@ -257,18 +307,18 @@ describe("IslandView", () => {
     expect(screen.getByText("Am Handy annehmen")).toBeTruthy();
   });
 
-  it("carries the NOVA dot, and then leaves NOVA AI's status slot empty", () => {
+  it("carries NOVA's mark, which lets NOVA listen and leaves NOVA's status slot empty", () => {
     const on = actions();
     const thinking = sceneById("aiThinking").data(0);
-    const inside: IslandPrefs = { ...DEFAULT_ISLAND_PREFS, mode: "islandOnly", dotInIsland: true };
     const { rerender } = render(<View data={thinking} on={on} />);
     expect(slots()).toEqual(["left:aiStatus"]);
     expect(screen.queryByRole("button", { name: "Mit NOVA sprechen" })).toBeNull();
-    rerender(<View data={thinking} prefs={inside} on={on} />);
+    // The mark is on by default: NOVA lives in the island.
+    rerender(<View data={thinking} prefs={DEFAULT_ISLAND_PREFS} on={on} />);
     expect(slots()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Mit NOVA sprechen" }));
-    expect(on.openAssistant).toHaveBeenCalledTimes(1);
-    expect(pill().textContent).toContain("Denkt nach");
+    expect(on.talk).toHaveBeenCalledTimes(1);
+    expect(pill().textContent).toContain("Sucht in Downloads");
   });
 
   it("says nothing of a notification whose preview is hidden", () => {
@@ -297,6 +347,16 @@ function renderStudio() {
 const stagePill = () => document.querySelector<HTMLElement>("[aria-label^='Vorschau'] .island")!;
 
 describe("Island Studio", () => {
+  it("says what the switched-off island still comes for", () => {
+    renderStudio();
+    const shown = screen.getByRole("switch", { name: "Nova Island anzeigen" });
+    const off = /Ausgeschaltet kommt die Island nur noch für NOVA/;
+    const before = shown.getAttribute("aria-checked") === "true";
+    expect(screen.queryByText(off) === null).toBe(before);
+    fireEvent.click(shown);
+    expect(screen.queryByText(off) === null).toBe(!before);
+  });
+
   it("shows the real island on its stage and plays every scene", () => {
     renderStudio();
     expect(stagePill().textContent).toContain("Nachtflug");
@@ -323,7 +383,7 @@ describe("Island Studio", () => {
     expect(undoButton).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: /Neon/ }));
     expect(stagePill().dataset.theme).toBe("custom");
-    expect(stagePill().parentElement!.style.getPropertyValue("--nova-accent")).toBe("#ff3df0");
+    expect(stagePill().closest<HTMLElement>(".island-stage")!.style.getPropertyValue("--nova-accent")).toBe("#ff3df0");
     fireEvent.click(screen.getByRole("radio", { name: /Paper/ }));
     expect(stagePill().dataset.theme).toBe("white");
     fireEvent.click(undoButton);
@@ -338,15 +398,15 @@ describe("Island Studio", () => {
   it("turns a slider into a look right away, and touching the material into a design of one's own", () => {
     renderStudio();
     fireEvent.change(screen.getByRole("slider", { name: "Eckenradius" }), { target: { value: "10" } });
-    expect(stagePill().parentElement!.style.getPropertyValue("--island-radius")).toBe("10px");
+    expect(stagePill().closest<HTMLElement>(".island-stage")!.style.getPropertyValue("--island-radius")).toBe("10px");
     fireEvent.change(screen.getByRole("slider", { name: "Größe" }), { target: { value: "120" } });
-    expect(stagePill().parentElement!.style.getPropertyValue("--island-scale")).toBe("1.2");
+    expect(stagePill().closest<HTMLElement>(".island-stage")!.style.getPropertyValue("--island-scale")).toBe("1.2");
     fireEvent.click(screen.getByRole("radio", { name: "Glas" }));
     expect(stagePill().dataset.theme).toBe("glass");
     fireEvent.change(screen.getByRole("slider", { name: "Deckkraft" }), { target: { value: "70" } });
     expect(stagePill().dataset.theme).toBe("custom");
     // It starts from the glass on screen, not from a black pane.
-    expect(stagePill().parentElement!.style.getPropertyValue("--island-bg")).toBe("rgb(20 20 30 / 0.700)");
+    expect(stagePill().closest<HTMLElement>(".island-stage")!.style.getPropertyValue("--island-bg")).toBe("rgb(20 20 30 / 0.700)");
   });
 
   it("fills a side slot from the chips and follows the state being set", () => {
@@ -360,7 +420,7 @@ describe("Island Studio", () => {
     expect(screen.queryByRole("button", { name: "Fortschrittsring nach Links" })).toBeNull();
     expect(screen.getByRole("button", { name: "Restzeit nach Links" })).toBeTruthy();
     // Choosing a scene on the stage brings the editor along.
-    fireEvent.click(screen.getByRole("radio", { name: "KI denkt" }));
+    fireEvent.click(screen.getByRole("radio", { name: "NOVA denkt" }));
     expect(within(states).getByRole("radio", { name: "KI" }).getAttribute("aria-checked")).toBe("true");
   });
 
@@ -380,13 +440,14 @@ describe("Island Studio", () => {
     expect(order.slice(0, 2)).toEqual(["NOVA AI verschieben", "Anrufe verschieben"]);
   });
 
-  it("moves the dot into the island and out again without a mouse", () => {
+  it("shows NOVA's mark in the island, or not, and has no dot beside it any more", () => {
     renderStudio();
-    fireEvent.click(screen.getByRole("button", { name: "NOVA-Punkt in die Island legen" }));
     expect(within(stagePill()).getByRole("button", { name: "Mit NOVA sprechen" })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "In der Island" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(screen.getByRole("radio", { name: "Neben der Island" }));
+    expect(screen.queryByRole("button", { name: /NOVA-Punkt/ })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "NOVA-Zeichen in der Island" }));
     expect(within(stagePill()).queryByRole("button", { name: "Mit NOVA sprechen" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "NOVA-Zeichen in der Island" }));
+    expect(within(stagePill()).getByRole("button", { name: "Mit NOVA sprechen" })).toBeTruthy();
   });
 
   it("saves the current look as a preset, imports one by code and says why a bad code fails", () => {
@@ -408,7 +469,7 @@ describe("Island Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Importieren" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(within(own).getByRole("button", { name: "Von Lena anwenden" }).getAttribute("aria-pressed")).toBe("true");
-    expect(stagePill().parentElement!.style.getPropertyValue("--nova-accent")).toBe("#ff3df0");
+    expect(stagePill().closest<HTMLElement>(".island-stage")!.style.getPropertyValue("--nova-accent")).toBe("#ff3df0");
 
     fireEvent.click(within(own).getByRole("button", { name: "Abendlicht löschen" }));
     expect(within(own).getAllByRole("listitem")).toHaveLength(1);

@@ -116,7 +116,7 @@ fn check_project_ref(project_id: &Option<String>) -> Result<(), StorageError> {
 /// Maps foreign-key violations (unknown project) to a readable error.
 fn map_fk(error: rusqlite::Error) -> StorageError {
     if error.to_string().contains("FOREIGN KEY") {
-        StorageError::Invalid("The selected project no longer exists".into())
+        StorageError::Invalid("Das gewählte Projekt gibt es nicht mehr".into())
     } else {
         StorageError::Sqlite(error)
     }
@@ -184,12 +184,12 @@ pub fn save_project(conn: &mut Connection, project: &Project) -> Result<Project,
     check_id(&project.id)?;
     let name = project.name.trim();
     if name.is_empty() || name.chars().count() > 60 {
-        return invalid("Project name must be 1–60 characters");
+        return invalid("Der Name des Projekts braucht 1 bis 60 Zeichen");
     }
     let color_ok = project.color.is_empty()
         || (project.color.len() == 7 && project.color.starts_with('#') && project.color[1..].chars().all(|c| c.is_ascii_hexdigit()));
     if !color_ok {
-        return invalid("Project color must be a #rrggbb value");
+        return invalid("Die Farbe des Projekts braucht die Form #rrggbb");
     }
     let now = now_millis();
     conn.execute(
@@ -210,22 +210,22 @@ pub fn save_task(conn: &mut Connection, task: &Task) -> Result<Task, StorageErro
     check_project_ref(&task.project_id)?;
     let title = task.title.trim();
     if title.is_empty() || title.chars().count() > MAX_TITLE {
-        return invalid(format!("Task title must be 1–{MAX_TITLE} characters"));
+        return invalid(format!("Der Titel der Aufgabe braucht 1 bis {MAX_TITLE} Zeichen"));
     }
     if task.notes.len() > MAX_TASK_NOTES {
-        return invalid("Task notes are too long");
+        return invalid("Die Notizen zur Aufgabe sind zu lang");
     }
     if task.priority > 3 {
-        return invalid("Priority must be between 0 and 3");
+        return invalid("Die Priorität geht von 0 bis 3");
     }
     if task.due_date.as_deref().is_some_and(|d| !is_valid_date(d)) {
-        return invalid("Due date must be a valid YYYY-MM-DD date");
+        return invalid("Das Datum braucht die Form JJJJ-MM-TT");
     }
     if task.due_time.as_deref().is_some_and(|t| !is_valid_time(t)) {
-        return invalid("Due time must be HH:MM");
+        return invalid("Die Uhrzeit braucht die Form HH:MM");
     }
     if task.due_time.is_some() && task.due_date.is_none() {
-        return invalid("A due time needs a due date");
+        return invalid("Zu einer Uhrzeit gehört auch ein Datum");
     }
     let now = now_millis();
     conn.execute(
@@ -260,10 +260,10 @@ pub fn save_note(conn: &mut Connection, note: &Note) -> Result<Note, StorageErro
     check_id(&note.id)?;
     check_project_ref(&note.project_id)?;
     if note.title.chars().count() > MAX_TITLE {
-        return invalid(format!("Note title must be at most {MAX_TITLE} characters"));
+        return invalid(format!("Der Titel der Notiz darf höchstens {MAX_TITLE} Zeichen haben"));
     }
     if note.body.len() > MAX_NOTE_BODY {
-        return invalid("Note is too long");
+        return invalid("Die Notiz ist zu lang");
     }
     let now = now_millis();
     conn.execute(

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { AudioLines, BrainCircuit, Coins, Download, FolderSearch, History, Lock, Play, Plus, RefreshCw, Square, Trash, Volume2 } from "lucide-react";
+import { AudioLines, Coins, Download, FolderSearch, History, Lock, Play, Plus, RefreshCw, Square, Trash, Volume2 } from "lucide-react";
+import { NovaGlyph } from "@/components/icons";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { PreviewStage, SegmentedControl, SettingCard, SettingLine, SliderRow } from "@/components/settings-kit";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -12,11 +13,10 @@ import { notifyError, notify } from "@/features/notifications/store";
 import { recordChange } from "@/features/settings/recent";
 import { FIELD, MoreOptions, SettingsNotice, SettingsSection } from "@/features/settings/SettingsLayout";
 import { cn } from "@/lib/cn";
+import { decimalDe } from "@/lib/format";
 import { isDesktop } from "@/lib/native";
 import {
   agentStatus,
-  ASSISTANT_STATUS_KEY,
-  assistantStatus,
   clearHistory,
   configureAgent,
   finderAddAllDrives,
@@ -28,7 +28,9 @@ import {
   finderStatus,
 } from "./api";
 import { NovaDot } from "./components/NovaDot";
-import { approvalMode, approvalPatch } from "./components/NovaToolbar";
+import { ACTIONS_KEY, ActionHistory } from "./ActionHistory";
+import { BargeInSetting } from "./BargeInSetting";
+import { approvalMode, approvalPatch } from "./approval";
 import { ASSISTANT_EVENTS, type AgentPrefs, type AgentStatus, type AssistantState, DEFAULT_DOT_LOOK, type FinderStatus, type ProviderId } from "./types";
 import { useSpeech } from "./speech/api";
 import { GEMINI_VOICES, OnlineVoiceKeyRow, serviceOf, useOnlineVoices } from "./OnlineVoiceSettings";
@@ -115,7 +117,7 @@ export function WholePcDialog({ open, onClose, onConfirm }: AskProps) {
   );
 }
 
-const multiple = (value: number) => `${value.toFixed(1)}×`;
+const multiple = (value: number) => `${decimalDe(value)}×`;
 const percentOf = (value: number) => `${Math.round(value * 100)} %`;
 
 /** Settings → Modell & Stimme. */
@@ -221,9 +223,10 @@ export function AgentSettings() {
         <SettingLine label="Weiter zuhören" description="Nach einer gesprochenen Antwort öffnet sich das Mikrofon wieder, und du redest einfach weiter. Sagst du nichts, schließt es sich von selbst.">
           <Switch label="Weiter zuhören" checked={prefs?.keepListening ?? true} disabled={!prefs} onChange={(keepListening) => update({ keepListening })} />
         </SettingLine>
+        <BargeInSetting prefs={prefs} update={update} />
       </SettingCard>
 
-      <SettingCard title="KI" description="Wer antwortet, und wie viel NOVA von sich aus tun darf." icon={BrainCircuit}>
+      <SettingCard title="KI" description="Wer antwortet, und wie viel NOVA von sich aus tun darf." icon={NovaGlyph}>
         <SettingLine
           label="KI-Anbieter"
           htmlFor={providerId}
@@ -258,7 +261,7 @@ export function AgentSettings() {
             stacked
             description={
               approvalMode(prefs ?? null) === "auto"
-                ? "Auto, auf deine Gefahr: NOVA handelt, ohne vorher zu fragen (außer bei PowerShell). Alles, was es tut, steht im Aktionsverlauf."
+                ? "Auto, auf deine Gefahr: NOVA handelt, ohne vorher zu fragen (außer bei PowerShell). Alles, was es tut, steht unter Datenschutz im Verlauf."
                 : approvalMode(prefs ?? null) === "balanced"
                   ? "Ausgewogen: Schauen, Lesen und Anlegen ohne Frage. Senden, Löschen, Beenden, Tippen, Herunterfahren und PowerShell nur mit deinem OK."
                   : "Manuell: NOVA fragt vor allem, was etwas am PC tut. Auch im NOVA-Fenster umschaltbar."
@@ -270,7 +273,7 @@ export function AgentSettings() {
               options={[
                 { value: "manual", label: "Manuell" },
                 { value: "balanced", label: "Ausgewogen" },
-                { value: "auto", label: "Auto" },
+                { value: "auto", label: "Auto", asks: true },
               ]}
               onChange={(mode) => {
                 if (!prefs) return;
@@ -318,8 +321,8 @@ export function AgentSettings() {
           htmlFor={limitId}
           description={
             <>
-              Diesen Monat: {usage?.requests ?? 0} Anfragen · {((usage?.inputTokens ?? 0) / 1000).toFixed(1)}k rein · {((usage?.outputTokens ?? 0) / 1000).toFixed(1)}k raus
-              {spent > 0 && ` · ≈ ${spent.toFixed(2)} $`}
+              Diesen Monat: {usage?.requests ?? 0} Anfragen · {decimalDe((usage?.inputTokens ?? 0) / 1000)} Tsd. Tokens rein · {decimalDe((usage?.outputTokens ?? 0) / 1000)} Tsd. raus
+              {spent > 0 && ` · ≈ ${decimalDe(spent, 2)} $`}
               {(usage?.unpricedRequests ?? 0) > 0 && ` · ${usage?.unpricedRequests} ohne Preisschätzung (sie zählen nicht zum Limit)`}. Die Kosten sind Schätzungen für Claude-Modelle, nur die deckt das Limit ab. Verbindlich ist die Rechnung deines Anbieters.
             </>
           }
@@ -384,7 +387,6 @@ interface VoiceStageProps {
  * while the voice is being made and follows it while it speaks, with the real level.
  */
 function VoiceStage({ prefs, german, name }: VoiceStageProps) {
-  const { data: assistant } = useQuery({ queryKey: ASSISTANT_STATUS_KEY, queryFn: assistantStatus });
   const speaking = useVoice((s) => s.mode === "speaking");
   const level = useVoice((s) => s.level);
   // From the click until the first sound: the voice is being made.
@@ -409,9 +411,9 @@ function VoiceStage({ prefs, german, name }: VoiceStageProps) {
   return (
     <PreviewStage label="Probe: so klingt NOVA" backdrop="dusk" height={212}>
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6">
-        {/* A picture of the dot at work: nothing to click, so it is no stop for the keyboard. */}
+        {/* A picture of NOVA's mark at work: nothing to click, so it is no stop for the keyboard. */}
         <div inert className="flex">
-          <NovaDot look={{ ...(assistant?.look ?? DEFAULT_DOT_LOOK), diameter: 56, idleOpacity: 100, activity: true }} open={false} state={state} level={level} onToggle={() => {}} onMenu={() => {}} onDragStart={() => {}} />
+          <NovaDot look={{ ...DEFAULT_DOT_LOOK, diameter: 56, idleOpacity: 100, activity: true }} open={false} state={state} level={level} onToggle={() => {}} onMenu={() => {}} onDragStart={() => {}} />
         </div>
         <p className="text-[12.5px] text-white/75" role="status">
           {speaking ? `${name} spricht …` : preparing ? `${name} holt Luft …` : name}
@@ -558,15 +560,18 @@ export function FinderSettings() {
   );
 }
 
-/** Clears NOVA AI's action log and usage records. */
+/** What NOVA AI has done, and the button that clears that log and the usage records. */
 export function AssistantHistoryCard() {
   const [confirming, setConfirming] = useState(false);
   const client = useQueryClient();
   if (!isDesktop()) return null;
   return (
     <>
-      <SettingCard title="Verlauf von NOVA AI" icon={History}>
-        <SettingLine label="Aktionsverlauf und Nutzung" description="NOVA AI hält lokal fest, was es getan hat (Suchen, Geöffnetes, Dokumente, Dateiänderungen, Screenshots), und wie viele Tokens es verbraucht hat. Unterhaltungen werden nie gespeichert.">
+      <SettingCard title="Verlauf von NOVA AI" description="Was NOVA für dich getan hat und was du abgelehnt hast. Das steht nur auf diesem PC." icon={History}>
+        <div data-setting="Aktionsverlauf" className="pb-4">
+          <ActionHistory />
+        </div>
+        <SettingLine label="Verlauf und Nutzung löschen" description="Löscht diese Liste und wie viele Tokens NOVA verbraucht hat. Unterhaltungen werden nie gespeichert.">
           <Button size="sm" variant="secondary" icon={<History size={14} aria-hidden />} onClick={() => setConfirming(true)}>
             Löschen …
           </Button>
@@ -585,6 +590,7 @@ export function AssistantHistoryCard() {
           void clearHistory().then(
             () => {
               void client.invalidateQueries({ queryKey: AGENT_KEY });
+              void client.invalidateQueries({ queryKey: ACTIONS_KEY });
               notify("Verlauf von NOVA AI gelöscht", { kind: "success" });
             },
             (error: unknown) => notifyError("Der Verlauf ließ sich nicht löschen", error),

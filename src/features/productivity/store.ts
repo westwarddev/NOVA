@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { notifyError } from "@/features/notifications/store";
 import { callNative, isDesktop } from "@/lib/native";
@@ -28,6 +28,7 @@ function writeLocal(update: (data: ProductivityData) => ProductivityData) {
 
 type Entity = "project" | "task" | "note";
 const COLLECTION = { project: "projects", task: "tasks", note: "notes" } as const;
+const SPOKEN = { project: "Das Projekt", task: "Die Aufgabe", note: "Die Notiz" } as const;
 
 async function persist<T extends { id: string; createdAt: number; updatedAt: number }>(entity: Entity, item: T): Promise<T> {
   if (isDesktop()) return callNative<T>(`${entity}_save`, { [entity]: item });
@@ -68,6 +69,14 @@ interface ProductivityState extends ProductivityData {
   deleteNote: (id: string) => void;
 }
 
+/** Sent along with this window's own changes: its own listener skips them. */
+const FROM_MAIN = "main";
+
+/** The dock (and other windows) read the store again after a change made here. */
+function announceChange() {
+  if (isDesktop()) void emit("productivity://changed", FROM_MAIN).catch(() => {});
+}
+
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   return list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
 }
@@ -80,10 +89,11 @@ export const useProductivity = create<ProductivityState>()((set, get) => {
     try {
       const saved = await persist(entity, item);
       set({ [key]: upsert(get()[key] as { id: string }[], saved) } as Partial<ProductivityState>);
+      announceChange();
       return saved;
     } catch (error) {
       set({ [key]: previous } as Partial<ProductivityState>);
-      notifyError(`Couldn't save the ${entity}`, error);
+      notifyError(`${SPOKEN[entity]} ließ sich nicht speichern`, error);
       return null;
     }
   };
@@ -97,10 +107,12 @@ export const useProductivity = create<ProductivityState>()((set, get) => {
         notes: get().notes.map((n) => (n.projectId === id ? { ...n, projectId: null } : n)),
       });
     }
-    remove(entity, id).catch((error) => {
-      set(previous);
-      notifyError(`Couldn't delete the ${entity}`, error);
-    });
+    remove(entity, id)
+      .then(announceChange)
+      .catch((error) => {
+        set(previous);
+        notifyError(`${SPOKEN[entity]} ließ sich nicht löschen`, error);
+      });
   };
 
   return {
@@ -136,7 +148,8 @@ export const useProductivity = create<ProductivityState>()((set, get) => {
 
 // NOVA AI writes tasks and notes on the Rust side: show them without a flash of the loading state.
 if (isDesktop()) {
-  void listen("productivity://changed", async () => {
+  void listen<unknown>("productivity://changed", async ({ payload }) => {
+    if (payload === FROM_MAIN) return;
     try {
       const data = await callNative<ProductivityData>("productivity_load");
       useProductivity.setState({ ...data, status: "ready", error: null });

@@ -1,7 +1,7 @@
 // Android build settings the app needs, applied during `expo prebuild` (EAS runs it).
 const fs = require("node:fs");
 const path = require("node:path");
-const { withAndroidManifest, withDangerousMod, withGradleProperties } = require("expo/config-plugins");
+const { withAndroidManifest, withAndroidStyles, withDangerousMod, withGradleProperties } = require("expo/config-plugins");
 
 // One CPU architecture: arm64 covers practically every phone from the last years
 // and keeps the APK small enough for GitHub (all four made it 122 MB).
@@ -45,4 +45,57 @@ function withRoomKept(config) {
   ]);
 }
 
-module.exports = (config) => withArm64Only(withRoomKept(withLocalNetwork(config)));
+// Expo's Android template starts with a placeholder picture (grey rings on white), and
+// that is what the app showed for a moment at every start. NOVA starts dark: its N without
+// a tile on the ground of NOVA 2.0 (src/design/palette.ts), so nothing flashes before the
+// first screen. Android 12 and newer draw the picture themselves, 288 dp large, and show its
+// middle circle of 192; the older ones get the same size from the layer list.
+const GROUND = "#08090B";
+const PICTURE = "drawable-xxxhdpi/nova_splash.png"; // 1152 pixels: 288 dp at this density
+const START = {
+  "values/nova_start.xml": `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="nova_ground">${GROUND}</color>
+</resources>
+`,
+  "drawable/nova_start.xml": `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+  <item android:drawable="@color/nova_ground" />
+  <item android:width="288dp" android:height="288dp" android:gravity="center" android:drawable="@drawable/nova_splash" />
+</layer-list>
+`,
+  "values-v31/nova_start.xml": `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Theme.App.SplashScreen" parent="AppTheme">
+    <item name="android:windowBackground">@color/nova_ground</item>
+    <item name="android:windowSplashScreenBackground">@color/nova_ground</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@drawable/nova_splash</item>
+  </style>
+</resources>
+`,
+};
+
+function withDarkStart(config) {
+  const files = withDangerousMod(config, [
+    "android",
+    async (mod) => {
+      const res = path.join(mod.modRequest.platformProjectRoot, "app", "src", "main", "res");
+      for (const [name, text] of Object.entries(START)) {
+        const file = path.join(res, name);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      }
+      fs.mkdirSync(path.dirname(path.join(res, PICTURE)), { recursive: true });
+      fs.copyFileSync(path.join(mod.modRequest.projectRoot, "assets", "splash-icon.png"), path.join(res, PICTURE));
+      return mod;
+    },
+  ]);
+  return withAndroidStyles(files, (mod) => {
+    const splash = mod.modResults.resources.style?.find((style) => style.$.name === "Theme.App.SplashScreen");
+    const background = splash?.item?.find((item) => item.$.name === "android:windowBackground");
+    if (background) background._ = "@drawable/nova_start";
+    return mod;
+  });
+}
+
+module.exports = (config) => withArm64Only(withRoomKept(withLocalNetwork(withDarkStart(config))));

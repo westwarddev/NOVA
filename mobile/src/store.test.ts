@@ -51,6 +51,7 @@ const world = vi.hoisted(() => {
     found: [] as string[],
     remote: null as unknown,
     mode: null as string | null,
+    design: null as unknown,
   };
 });
 
@@ -74,11 +75,11 @@ vi.mock("./updates", () => ({ useUpdates: { getState: () => ({ check: vi.fn(asyn
 vi.mock("./discovery", () => ({ discover: vi.fn(async () => world.found) }));
 
 vi.mock("./phone", () => ({
-  DEFAULT_PHONE_SETTINGS: { notifications: false, calls: false, onlyAppNames: false, skipSilent: true, mutedApps: [], seenApps: [], checkUpdates: false, appearance: "system", haptics: true },
+  DEFAULT_PHONE_SETTINGS: { notifications: false, calls: false, onlyAppNames: false, skipSilent: true, mutedApps: [], seenApps: [], checkUpdates: false, appearance: "dark", design: { base: "pc", accent: null, corners: null }, haptics: true },
   applyPhoneSettings: vi.fn(),
   callSnapshot: () => world.snapshot,
   handleCallAction: vi.fn(async () => true),
-  loadPhoneSettings: async () => ({ notifications: false, calls: false, onlyAppNames: false, skipSilent: true, mutedApps: [], seenApps: [], checkUpdates: false, appearance: "system", haptics: true }),
+  loadPhoneSettings: async () => ({ notifications: false, calls: false, onlyAppNames: false, skipSilent: true, mutedApps: [], seenApps: [], checkUpdates: false, appearance: "dark", design: { base: "pc", accent: null, corners: null }, haptics: true }),
   savePhoneSettings: vi.fn(async () => {}),
   startPhoneBridge: (forward: (message: PhoneMessage) => void) => {
     world.forward = forward;
@@ -103,6 +104,10 @@ vi.mock("./storage", () => ({
   loadMode: async () => world.mode,
   saveMode: vi.fn(async (mode: string | null) => {
     world.mode = mode;
+  }),
+  loadDesign: async () => world.design,
+  saveDesign: vi.fn(async (design: unknown) => {
+    world.design = design;
   }),
   savePc: vi.fn(async (pc: PairedPc) => {
     world.pc = pc;
@@ -168,6 +173,7 @@ beforeEach(() => {
   world.found = [];
   world.remote = null;
   world.mode = null;
+  world.design = null;
 });
 
 afterEach(() => {
@@ -633,5 +639,46 @@ describe("approval mode", () => {
 
     latest().close();
     await expect(store.getState().setMode("manual")).rejects.toThrow("nicht erreichbar");
+  });
+});
+
+describe("the PC's design", () => {
+  const FOG = { accent: "#9dc1ff", material: "glass", corners: 115, motion: "soft", backdrop: ["#46606c", "#1f252c", "#4a5058", "#141a20"], glassTint: "#7d8a93", glassOpacity: 44 } as const;
+  const config = (design: object) => ({ type: "design.config", id: "d", ts: Date.now(), ...design }) as PcMessage;
+  const look = async () => (await import("./appearance")).useAppearance.getState().shown;
+
+  it("takes it over, keeps it for later and follows a change", async () => {
+    await start();
+    expect((await look()).pc).toBeNull();
+    latest().receive(config(FOG));
+    expect((await look()).pc).toEqual(FOG);
+    expect(world.design).toEqual(FOG);
+    latest().receive(config({ ...FOG, accent: "#ff9a5c" }));
+    expect((await look()).pc?.accent).toBe("#ff9a5c");
+  });
+
+  it("wears the last known one while the PC is off", async () => {
+    world.design = FOG;
+    world.reachable.clear();
+    const store = await start();
+    expect(store.getState().link).toBe("offline");
+    expect((await look()).pc).toEqual(FOG);
+  });
+
+  it("works as before with a PC that never says how it looks", async () => {
+    const store = await start();
+    latest().receive(status());
+    expect(store.getState().link).toBe("online");
+    expect((await look()).pc).toBeNull();
+    // Nothing new goes to the PC either: an older one would answer it with an error.
+    expect(latest().types()).toEqual(["status.get", "notices.get", "tasks.list"]);
+  });
+
+  it("forgets it with the pairing, but not the user's own choice", async () => {
+    const store = await start();
+    latest().receive(config(FOG));
+    await store.getState().setSettings({ design: { base: "kiln", accent: null, corners: 90 } });
+    await store.getState().forget();
+    expect(await look()).toEqual({ mode: "dark", choice: { base: "kiln", accent: null, corners: 90 }, pc: null });
   });
 });

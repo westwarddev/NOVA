@@ -24,6 +24,10 @@
   --color-success: #34d399;
   --color-warning: #fbbf24;
   --color-danger: #f87171;
+  /* The window's three buttons (NOVA 2.0): tokens, so a design can recolor them. */
+  --color-window-close: #ff5f57;
+  --color-window-minimize: #febc2e;
+  --color-window-maximize: #28c840;
 
   --radius-widget: 24px;
   --radius-control: 12px;
@@ -347,31 +351,6 @@
   }
 }
 
-/* The tour: the logo breathes, and the sidebar button to try next glows. */
-@keyframes nova-tour-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-5px);
-  }
-}
-
-@keyframes nova-tour-glow {
-  0%,
-  100% {
-    box-shadow: inset 0 0 0 1px var(--nova-accent), 0 0 0 0 var(--nova-accent-glow);
-  }
-  50% {
-    box-shadow: inset 0 0 0 1px var(--nova-accent), 0 0 16px 3px var(--nova-accent-glow);
-  }
-}
-
-[data-tour-glow] {
-  animation: nova-tour-glow 1.6s ease-in-out infinite;
-}
-
 /* The rounded main window: the sidebar sits 10px in with 24px corners, so the window's corners are
    concentric at 34px. A hairline keeps the edge visible on dark wallpapers. */
 .nova-window-frame {
@@ -398,4 +377,63 @@
   background-clip: text;
   -webkit-text-stroke: 1px rgb(255 255 255 / 0.32);
   filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.28)) drop-shadow(0 10px 24px rgb(0 0 0 / 0.38));
+}
+
+/* A tick box in NOVA's look: quiet while empty, the accent with a drawn tick when on. */
+.nova-tick {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 1.5px solid rgb(255 255 255 / 0.28);
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.05);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+.nova-tick::after {
+  content: "";
+  width: 32%;
+  height: 60%;
+  margin-top: -12%;
+  border: solid var(--color-on-accent, #fff);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0.4);
+  opacity: 0;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 100ms ease;
+}
+.nova-tick:hover:not(:disabled) {
+  border-color: rgb(255 255 255 / 0.5);
+}
+.nova-tick:checked {
+  border-color: transparent;
+  background: var(--nova-accent);
+}
+.nova-tick:checked::after {
+  transform: rotate(45deg) scale(1);
+  opacity: 1;
+}
+/* Some of what it stands for: a dash. */
+.nova-tick:indeterminate {
+  border-color: transparent;
+  background: var(--nova-accent);
+}
+.nova-tick:indeterminate::after {
+  width: 50%;
+  height: 0;
+  margin-top: 0;
+  border-width: 0 0 2px;
+  transform: none;
+  opacity: 1;
+}
+.nova-tick:disabled {
+  opacity: 0.45;
+}
+@media (forced-colors: active) {
+  .nova-tick {
+    appearance: auto;
+  }
 }

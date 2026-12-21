@@ -27,7 +27,7 @@ mod platform {
             ..Default::default()
         };
         // SAFETY: all pointers reference buffers that outlive the call.
-        unsafe { CredWriteW(&credential, 0) }.map_err(|e| format!("Could not save to Credential Manager: {}", e.message()))
+        unsafe { CredWriteW(&credential, 0) }.map_err(|e| format!("Im Windows-Tresor ließ sich nichts speichern: {}", e.message()))
     }
 
     pub fn get(target: &str) -> Result<Option<String>, String> {
@@ -59,7 +59,7 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     pub fn set(_: &str, _: &str) -> Result<(), String> {
-        Err("Secure storage requires Windows".into())
+        Err("Der sichere Speicher geht nur unter Windows".into())
     }
     pub fn get(_: &str) -> Result<Option<String>, String> {
         Ok(None)

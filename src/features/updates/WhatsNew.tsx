@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { Gift } from "lucide-react";
 import { create } from "zustand";
 import changelog from "../../../CHANGELOG.md?raw";
 import { Button } from "@/components/ui/Button";
@@ -58,6 +58,11 @@ export function showWhatsNew(): void {
   useWhatsNew.setState({ sections: parseChangelog(changelog).slice(0, 3) });
 }
 
+/** The setup's short variant has just shown it: no second window about the same. */
+export function dismissWhatsNew(): void {
+  useWhatsNew.setState({ sections: [] });
+}
+
 /** "What's new": appears by itself once, right after an update. */
 export function WhatsNewDialog() {
   const sections = useWhatsNew((s) => s.sections);
@@ -69,10 +74,10 @@ export function WhatsNewDialog() {
       open={sections.length > 0 && !consentOpen && !tourPending}
       onClose={close}
       size="lg"
-      title={sections.length === 1 ? `What's new in NOVA ${sections[0]!.version}` : "What's new in NOVA"}
+      title={sections.length === 1 ? `Neu in NOVA ${sections[0]!.version}` : "Neu in NOVA"}
       footer={
         <Button size="sm" variant="primary" onClick={close} data-autofocus>
-          Let's go
+          Los geht's
         </Button>
       }
     >
@@ -81,7 +86,7 @@ export function WhatsNewDialog() {
           <section key={section.version}>
             {sections.length > 1 && (
               <h3 className="mb-1.5 flex items-center gap-2 text-[13.5px] font-semibold text-fg">
-                <Sparkles size={14} className="text-accent-text" aria-hidden />
+                <Gift size={14} className="text-accent-text" aria-hidden />
                 NOVA {section.version}
               </h3>
             )}

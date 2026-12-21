@@ -105,5 +105,6 @@ export function examples(aliases: RelayAlias[]): string[] {
   if (voice) out.push(`Sag im ${voice}-Call, dass ich gleich dazukomme.`);
   else out.push("Sag den Leuten im Call, dass ich gleich dazukomme.");
   if (text) out.push(`Frag in ${text}, wer heute Abend zocken will. Locker, mit Emojis.`);
+  if (text) out.push(`Schick einen Screenshot von meinem Bildschirm an ${text}.`);
   return out;
 }

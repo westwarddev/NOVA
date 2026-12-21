@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-find-home"
+description = "Enables the dock_find_home command without any pre-configured scope."
+commands.allow = ["dock_find_home"]
+
+[[permission]]
+identifier = "deny-dock-find-home"
+description = "Denies the dock_find_home command without any pre-configured scope."
+commands.deny = ["dock_find_home"]

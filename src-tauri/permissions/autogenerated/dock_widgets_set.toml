@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-widgets-set"
+description = "Enables the dock_widgets_set command without any pre-configured scope."
+commands.allow = ["dock_widgets_set"]
+
+[[permission]]
+identifier = "deny-dock-widgets-set"
+description = "Denies the dock_widgets_set command without any pre-configured scope."
+commands.deny = ["dock_widgets_set"]

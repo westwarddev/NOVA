@@ -51,7 +51,7 @@ pub fn vendor_name(id: u32) -> &'static str {
         0x8086 => "Intel",
         0x1414 => "Microsoft",
         0x5143 => "Qualcomm",
-        _ => "Unknown",
+        _ => "Unbekannt",
     }
 }
 
@@ -108,7 +108,7 @@ pub fn detect() -> Report {
     use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
     let sys = System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()).with_memory(MemoryRefreshKind::everything())).ok();
     let cpus = sys.as_ref().map(|s| s.cpus()).unwrap_or_default();
-    let cpu = cpus.first().map(|c| c.brand().trim().to_string()).filter(|b| !b.is_empty()).unwrap_or_else(|| "Unknown processor".into());
+    let cpu = cpus.first().map(|c| c.brand().trim().to_string()).filter(|b| !b.is_empty()).unwrap_or_else(|| "Unbekannter Prozessor".into());
     let logical = cpus.len().max(1);
     #[cfg(target_arch = "x86_64")]
     let (avx2, avx512) = (std::arch::is_x86_feature_detected!("avx2"), std::arch::is_x86_feature_detected!("avx512f"));

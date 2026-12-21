@@ -40,7 +40,7 @@ describe("PerformanceSettings", () => {
   it("shows what NOVA uses, part by part", async () => {
     renderWithQuery(<PerformanceSettings />);
     expect(await screen.findByText("356 MB")).toBeInTheDocument();
-    expect(screen.getByText(/in 6 Prozesse · davon gerade im RAM: 210 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/in 6 Prozessen · davon gerade im RAM: 210 MB/)).toBeInTheDocument();
     expect(screen.getByText("48 MB")).toBeInTheDocument();
     expect(screen.getByText("308 MB")).toBeInTheDocument();
     expect(screen.getByText(/5 Prozesse/)).toBeInTheDocument();
@@ -51,7 +51,7 @@ describe("PerformanceSettings", () => {
     memory = { ...IDLE, privateBytes: 1056 * MB, processes: 7, parts: [...IDLE.parts, { part: "speech", processes: 1, privateBytes: 700 * MB, workingBytes: 690 * MB }] };
     renderWithQuery(<PerformanceSettings />);
     expect(await screen.findByText("1,03 GB")).toBeInTheDocument();
-    expect(screen.getByText(/Gerade geladen: 700 MB in 1 Prozess\./)).toBeInTheDocument();
+    expect(screen.getByText(/Gerade geladen: 700 MB in einem Prozess\./)).toBeInTheDocument();
   });
 
   it("measures again every two seconds, and only while the section is shown", async () => {
@@ -88,7 +88,7 @@ describe("PerformanceSettings", () => {
 
   it("sets how long the closed panel stays, down to never ending it", async () => {
     renderWithQuery(<PerformanceSettings />);
-    const slider = await screen.findByRole("slider", { name: "NOVA-AI-Fenster freigeben nach" });
+    const slider = await screen.findByRole("slider", { name: "NOVA im Hintergrund schlafen legen nach" });
     expect(slider).toHaveAttribute("aria-valuetext", "5 min");
     // Dragged over several values: the slider follows at once, and one save follows the last.
     for (const value of ["12", "3", "0"]) fireEvent.change(slider, { target: { value } });
@@ -99,7 +99,7 @@ describe("PerformanceSettings", () => {
 
   it("saves a change that still waits when the page is left", async () => {
     const { unmount } = renderWithQuery(<PerformanceSettings />);
-    fireEvent.change(await screen.findByRole("slider", { name: "NOVA-AI-Fenster freigeben nach" }), { target: { value: "20" } });
+    fireEvent.change(await screen.findByRole("slider", { name: "NOVA im Hintergrund schlafen legen nach" }), { target: { value: "20" } });
     unmount();
     expect(call).toHaveBeenCalledWith("performance_configure", { prefs: { releaseMainWindow: true, panelIdleMinutes: 20 } });
   });

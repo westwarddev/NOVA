@@ -13,8 +13,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { displayName, screenshotsOf } from "../src/logic";
 import { useCompanion } from "../src/store";
-import { radius, space, themed } from "../src/theme";
-import { EmptyState, goBack, IconButton, Press, Text } from "../src/ui";
+import { space, themed, TOUCH } from "../src/theme";
+import { EmptyState, goBack, Icon, IconButton, Press, Screen, Text } from "../src/ui";
 
 /** About eight times is a Full HD screenshot pixel for pixel on a phone. */
 const MAX_SCALE = 8;
@@ -136,16 +136,31 @@ export default function ShotScreen() {
   const [index, setIndex] = useState(() => clamp(Number(params.index) || 0, 0, Math.max(0, shots.length - 1)));
   const shot = shots[index] ?? shots[0];
 
+  if (!shot) {
+    return (
+      <Screen>
+        <View style={[styles.top, { paddingTop: insets.top + space.sm }]}>
+          <IconButton icon="x" label="Schließen" onPress={goBack} />
+        </View>
+        <View style={styles.gone}>
+          <EmptyState icon="image" title="Nicht mehr da" text="Screenshots bleiben nur für die neuesten Antworten auf dem Handy. Frag NOVA einfach noch einmal mit Screenshot." />
+        </View>
+      </Screen>
+    );
+  }
+
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
       <View style={[styles.top, { paddingTop: insets.top + space.sm }]}>
-        <IconButton icon="x" label="Schließen" onPress={goBack} />
+        <Press label="Schließen" onPress={goBack} style={styles.close}>
+          <Icon name="x" size={20} color="#FFFFFF" />
+        </Press>
         <View style={styles.chips}>
           {shots.length > 1 ? (
             shots.map((_, i) => (
-              <Press key={i} label={displayName(i, shots.length)} onPress={() => setIndex(i)} style={[styles.chip, i === index && styles.chipOn]}>
-                <Text variant="footnote" style={styles.chipText}>
+              <Press key={i} label={displayName(i, shots.length)} state={{ selected: i === index }} onPress={() => setIndex(i)} style={[styles.chip, i === index && styles.chipOn]}>
+                <Text variant="callout" style={i === index ? styles.chipTextOn : styles.chipText}>
                   {displayName(i, shots.length)}
                 </Text>
               </Press>
@@ -157,32 +172,27 @@ export default function ShotScreen() {
           )}
         </View>
       </View>
-      {shot ? (
-        // A new display starts unzoomed.
-        <ZoomableShot key={index} shot={shot} label={displayName(index, shots.length)} />
-      ) : (
-        <View style={styles.gone}>
-          <EmptyState icon="image" title="Nicht mehr da" text="Screenshots bleiben nur für die neuesten Antworten auf dem Handy. Frag NOVA einfach noch einmal mit Screenshot." />
-        </View>
-      )}
-      {shot ? (
-        <Text variant="footnote" style={[styles.hint, { paddingBottom: insets.bottom + space.md }]}>
-          Mit zwei Fingern zoomen, doppelt tippen für die Nahansicht.
-        </Text>
-      ) : null}
+      {/* A new display starts unzoomed. */}
+      <ZoomableShot key={index} shot={shot} label={displayName(index, shots.length)} />
+      <Text variant="footnote" style={[styles.hint, { paddingBottom: insets.bottom + space.md }]}>
+        Mit zwei Fingern zoomen, doppelt tippen für die Nahansicht.
+      </Text>
     </View>
   );
 }
 
-const useStyles = themed(({ colors }) => ({
+const useStyles = themed(({ radius }) => ({
   screen: { flex: 1, backgroundColor: "#000000" },
   top: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.sm, zIndex: 1 },
+  close: { width: TOUCH, height: TOUCH, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
   chips: { flex: 1, flexDirection: "row", flexWrap: "wrap", gap: space.sm, alignItems: "center" },
-  chip: { paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: "rgba(255,255,255,0.12)" },
-  chipOn: { backgroundColor: colors.primary },
+  // The viewer is always black, whatever the design: a screenshot needs a neutral ground.
+  chip: { minHeight: TOUCH - 4, justifyContent: "center", paddingHorizontal: space.lg, borderRadius: radius.control, backgroundColor: "rgba(255,255,255,0.12)" },
+  chipOn: { backgroundColor: "#FFFFFF" },
+  chipTextOn: { color: "#06070A" },
   chipText: { color: "#FFFFFF" },
   stage: { flex: 1, overflow: "hidden" },
   fill: { flex: 1 },
-  hint: { color: "rgba(255,255,255,0.7)", textAlign: "center", paddingTop: space.sm },
+  hint: { color: "rgba(255,255,255,0.7)", textAlign: "center", paddingTop: space.sm, paddingHorizontal: space.xl },
   gone: { flex: 1, justifyContent: "center", padding: space.xl },
 }));

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-layer-pc"
+description = "Enables the desktop_layer_pc command without any pre-configured scope."
+commands.allow = ["desktop_layer_pc"]
+
+[[permission]]
+identifier = "deny-desktop-layer-pc"
+description = "Denies the desktop_layer_pc command without any pre-configured scope."
+commands.deny = ["desktop_layer_pc"]

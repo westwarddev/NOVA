@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-clear-windows-temp-elevated"
+description = "Enables the tidy_clear_windows_temp_elevated command without any pre-configured scope."
+commands.allow = ["tidy_clear_windows_temp_elevated"]
+
+[[permission]]
+identifier = "deny-tidy-clear-windows-temp-elevated"
+description = "Denies the tidy_clear_windows_temp_elevated command without any pre-configured scope."
+commands.deny = ["tidy_clear_windows_temp_elevated"]

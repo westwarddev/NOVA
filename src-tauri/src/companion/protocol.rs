@@ -555,6 +555,51 @@ pub enum PcMessage {
         #[serde(deserialize_with = "Option::deserialize")]
         reply_to: Option<String>,
     },
+    /// How NOVA looks here (2.0), for phones that want to look the same (design.rs).
+    #[serde(rename = "design.config")]
+    DesignConfig {
+        id: String,
+        ts: u64,
+        #[serde(flatten)]
+        design: Design,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesignMaterial {
+    #[default]
+    Glass,
+    Frost,
+    Black,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesignMotion {
+    #[default]
+    Springy,
+    Soft,
+    Minimal,
+}
+
+/// PRIVACY: only colours and numbers; never a picture, a path or a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Design {
+    /// "#rrggbb", lower case.
+    pub accent: String,
+    pub material: DesignMaterial,
+    /// Corners in percent of NOVA's own, 60 to 150.
+    pub corners: u8,
+    pub motion: DesignMotion,
+    /// The background's colours, 2 to 4; empty for the wallpaper or an own picture.
+    pub backdrop: Vec<String>,
+    // Required, though it may be null.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub glass_tint: Option<String>,
+    /// How dense the glass is, 0 to 100.
+    pub glass_opacity: u8,
 }
 
 /// A fresh message id: 16 random bytes, base64url.

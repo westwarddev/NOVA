@@ -1,6 +1,7 @@
 import "../island.css";
-import { PanelTop, Redo2, Undo2 } from "lucide-react";
+import { Redo2, Undo2 } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
+import { IslandIcon } from "@/components/icons";
 import { ResetButton } from "@/components/settings-kit";
 import { IconButton } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
@@ -52,7 +53,7 @@ export function IslandStudio() {
     <section id="settings-island" aria-labelledby="settings-island-title" className="space-y-4">
       <header className="glass flex items-center gap-3 rounded-widget px-5 py-4">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.04] text-accent-text">
-          <PanelTop size={17} aria-hidden />
+          <IslandIcon size={18} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <h2 id="settings-island-title" className="text-[15px] font-semibold text-fg">
@@ -76,6 +77,8 @@ export function IslandStudio() {
           <Switch label="Nova Island anzeigen" checked={prefs.enabled} onChange={(enabled) => update((now) => ({ ...now, enabled }), "enabled")} />
         </div>
       </header>
+
+      {off && <p className="px-5 text-[12.5px] leading-relaxed text-fg-muted">Ausgeschaltet kommt die Island nur noch für NOVA: wenn es zuhört, antwortet oder dich etwas fragt. Danach geht sie wieder.</p>}
 
       <Stage prefs={prefs} update={update} playing={playing} onScene={play} pillRef={pill} slotHint={slotHint} desktop={desktop} />
 

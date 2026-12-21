@@ -1,0 +1,157 @@
+/* A desktop window (desktop.html): transparent, with the widgets of one display in it. */
+:root {
+  color-scheme: dark;
+  /* First-paint accent; replaced by the accent engine (useAssistantAppearance). */
+  --color-accent: #8fb6ff;
+  --nova-accent: #8fb6ff;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+/* "Bewegung: Reduziert" in NOVA's settings (the main window has the same in index.css). */
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* While the desktop is arranged: a little darker, so the widgets come forward, with the dots
+ * they snap to. */
+.nd-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.nd-stage[data-editing] {
+  background:
+    radial-gradient(circle at center, rgb(255 255 255 / 0.16) 0.8px, transparent 1.2px) 0 0 / 32px 32px,
+    rgb(5 7 11 / 0.42);
+  animation: nd-dim 260ms ease both;
+}
+@keyframes nd-dim {
+  from {
+    opacity: 0;
+  }
+}
+
+.nd-bar {
+  position: absolute;
+  z-index: 60;
+  /* Below the closed Island, which hangs in the middle of the top edge, over every window. */
+  top: 60px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 99px;
+  font-size: 13px;
+  color: #fff;
+  background: rgb(14 16 22 / 0.92);
+  box-shadow:
+    0 24px 60px -16px rgb(0 0 0 / 0.75),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  translate: -50% 0;
+}
+.nd-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 99px;
+  font: inherit;
+  font-weight: 550;
+  color: rgb(255 255 255 / 0.86);
+  background: none;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.nd-bar button:enabled:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+.nd-bar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.nd-bar button[data-icon] {
+  width: 36px;
+  justify-content: center;
+  padding: 0;
+}
+.nd-bar button[data-main] {
+  color: #0b0d14;
+  background: var(--nova-accent);
+}
+.nd-bar button:focus-visible,
+.nd-panel :is(button, input):focus-visible {
+  outline: 2px solid var(--nova-accent);
+  outline-offset: 2px;
+}
+.nd-bar hr {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  border: 0;
+  background: rgb(255 255 255 / 0.14);
+}
+.nd-hint {
+  position: absolute;
+  z-index: 60;
+  bottom: 22px;
+  left: 50%;
+  max-width: 80%;
+  padding: 8px 16px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  color: rgb(255 255 255 / 0.82);
+  background: rgb(14 16 22 / 0.82);
+  translate: -50% 0;
+}
+
+/* The gallery beside the widgets, and what can be set about the picked one. */
+.nd-panel {
+  position: absolute;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  max-height: calc(100% - 128px);
+  overflow-y: auto;
+  padding: 16px;
+  scrollbar-width: none;
+  border-radius: 22px;
+  font-size: 13px;
+  color: #fff;
+  background: rgb(14 16 22 / 0.95);
+  box-shadow:
+    0 30px 80px -20px rgb(0 0 0 / 0.8),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.nd-panel[data-gallery] {
+  top: 118px;
+  left: 50%;
+  width: min(760px, calc(100% - 48px));
+  max-height: calc(100% - 180px);
+  overflow: hidden;
+  translate: -50% 0;
+}

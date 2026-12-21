@@ -22,6 +22,10 @@ pub enum Intent {
     WebSearch(String),
     /// "neue Aufgabe Müll rausbringen".
     AddTask(String),
+    /// "wie spät ist es".
+    Clock,
+    /// "welcher Tag ist heute".
+    Today,
     Greeting,
     Help,
     Unknown,
@@ -49,15 +53,26 @@ const GERMAN_HINTS: &[&str] = &[
 ];
 
 pub fn language(text: &str) -> Lang {
+    // NOVA talks German. English only when the words clearly are: a short or
+    // badly heard request ("Hello", "Nova") stays German.
     let lower = format!(" {} ", text.to_lowercase());
-    let german = text.contains(['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü'])
-        || GERMAN_HINTS.iter().any(|h| lower.contains(&format!(" {h}")) || lower.contains(&format!("{h} ")));
-    if german {
-        Lang::De
-    } else {
+    let has = |h: &str| lower.contains(&format!(" {h}")) || lower.contains(&format!("{h} "));
+    let german = text.contains(['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü']) || GERMAN_HINTS.iter().any(|h| has(h));
+    let english = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| ENGLISH_HINTS.contains(w))
+        .count();
+    if !german && english >= 2 {
         Lang::En
+    } else {
+        Lang::De
     }
 }
+
+const ENGLISH_HINTS: &[&str] = &[
+    "the", "my", "what", "what's", "how", "please", "can", "could", "you", "find", "open", "show", "where", "is", "it", "me", "time", "today", "help",
+    "thanks", "file", "folder", "screen", "play", "search", "for",
+];
 
 const ORDINALS: &[(&str, usize)] = &[
     ("first", 1), ("second", 2), ("third", 3), ("fourth", 4), ("fifth", 5), ("sixth", 6), ("seventh", 7), ("eighth", 8), ("ninth", 9), ("tenth", 10),
@@ -99,6 +114,16 @@ pub fn parse(text: &str) -> Intent {
     }
     if ["help", "hilfe", "what can you do", "was kannst du"].iter().any(|h| lower.starts_with(h)) {
         return Intent::Help;
+    }
+    // Whole questions only: "wie spät ist es in Tokio" needs an AI.
+    const CLOCK: &[&str] = &["wie spät ist es", "wie spät ist es gerade", "wie spät ist es jetzt", "wie spät", "wie spät haben wir", "wie viel uhr ist es", "wieviel uhr ist es", "uhrzeit", "what time is it", "what's the time", "what is the time"];
+    const TODAY: &[&str] = &["welcher tag ist heute", "welchen tag haben wir heute", "welches datum ist heute", "welches datum haben wir heute", "der wievielte ist heute", "den wievielten haben wir heute", "what day is it", "what day is it today", "what's the date", "what is the date today"];
+    let plain = lower.strip_prefix("bitte ").or_else(|| lower.strip_prefix("sag mir bitte ")).or_else(|| lower.strip_prefix("sag mal ")).or_else(|| lower.strip_prefix("sag mal, ")).unwrap_or(&lower);
+    if CLOCK.contains(&plain) {
+        return Intent::Clock;
+    }
+    if TODAY.contains(&plain) {
+        return Intent::Today;
     }
     if ["screen", "bildschirm", "screenshot"].iter().any(|k| lower.contains(k)) && ["look", "schau", "see", "sieh", "analy", "take", "mach"].iter().any(|k| lower.contains(k)) {
         return Intent::LookAtScreen;
@@ -186,6 +211,28 @@ fn find_after(text: &str, verb: &str) -> Option<String> {
     (!rest.trim().is_empty()).then(|| rest.trim().to_string())
 }
 
+/// `hour` and `minute` as the PC's clock shows them.
+pub fn clock(lang: Lang, hour: u16, minute: u16) -> String {
+    match lang {
+        Lang::De => format!("Es ist {hour}:{minute:02} Uhr."),
+        Lang::En => format!("It's {hour}:{minute:02}."),
+    }
+}
+
+/// `weekday` counts from Sunday = 0, `month` from January = 1, like Windows does.
+pub fn today(lang: Lang, weekday: u16, day: u16, month: u16, year: u16) -> String {
+    const DAYS: [(&str, &str); 7] = [("Sonntag", "Sunday"), ("Montag", "Monday"), ("Dienstag", "Tuesday"), ("Mittwoch", "Wednesday"), ("Donnerstag", "Thursday"), ("Freitag", "Friday"), ("Samstag", "Saturday")];
+    const MONTHS: [(&str, &str); 12] = [
+        ("Januar", "January"), ("Februar", "February"), ("März", "March"), ("April", "April"), ("Mai", "May"), ("Juni", "June"),
+        ("Juli", "July"), ("August", "August"), ("September", "September"), ("Oktober", "October"), ("November", "November"), ("Dezember", "December"),
+    ];
+    let (day_de, day_en) = DAYS[usize::from(weekday) % 7];
+    let (month_de, month_en) = MONTHS[usize::from(month.clamp(1, 12)) - 1];
+    match lang {
+        Lang::De => format!("Heute ist {day_de}, der {day}. {month_de} {year}."),
+        Lang::En => format!("Today is {day_en}, {day} {month_en} {year}."),
+    }
+}
 
 pub fn no_provider(lang: Lang) -> &'static str {
     match lang {
@@ -209,6 +256,20 @@ mod tests {
     fn letters_that_change_length_in_lower_case_dont_crash_it() {
         assert_eq!(find_after("İ find ü", "find "), Some("ü".into()));
         assert_eq!(find_after("ẞ öffne Spotify", "öffne "), Some("spotify".into()));
+    }
+
+    #[test]
+    fn tells_the_time_and_the_day() {
+        assert_eq!(parse("Hey NOVA, wie spät ist es?"), Intent::Clock);
+        assert_eq!(parse("Sag mir bitte wie spät ist es"), Intent::Clock);
+        assert_eq!(parse("What time is it?"), Intent::Clock);
+        assert_eq!(parse("Welcher Tag ist heute?"), Intent::Today);
+        // Somewhere else is a question for an AI, not for this PC's clock.
+        assert_eq!(parse("Wie spät ist es in Tokio?"), Intent::Unknown);
+        assert_eq!(language("Wie spät ist es?"), Lang::De);
+        assert_eq!(clock(Lang::De, 9, 5), "Es ist 9:05 Uhr.");
+        assert_eq!(today(Lang::De, 3, 16, 12, 2026), "Heute ist Mittwoch, der 16. Dezember 2026.");
+        assert_eq!(today(Lang::En, 0, 1, 3, 2026), "Today is Sunday, 1 March 2026.");
     }
 
     #[test]
@@ -260,5 +321,10 @@ mod tests {
         assert_eq!(language("Finde meine Datei"), Lang::De);
         assert_eq!(language("Größe"), Lang::De);
         assert_eq!(language("Find my file"), Lang::En);
+        // A word the recognition got wrong, or nothing telling: German.
+        assert_eq!(language("Hello"), Lang::De);
+        assert_eq!(language("Nova"), Lang::De);
+        assert_eq!(language("open Spotify"), Lang::De);
+        assert_eq!(language("What time is it?"), Lang::En);
     }
 }

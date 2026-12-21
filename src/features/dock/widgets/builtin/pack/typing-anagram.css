@@ -1,0 +1,470 @@
+/* Tipptrainer und Wortsalat. Tiles size in em (1em is a quarter of an icon), cards in px.
+ * Every rule for a button starts with .nova-dock (its button reset would win otherwise). */
+
+/* ---------------------------------------------------------------------------
+ * Shared: record in the head, intro and result screens
+ * ------------------------------------------------------------------------- */
+.pk-typing-anagram-best {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.nova-w-head .pk-typing-anagram-best svg {
+  color: #ffd166;
+}
+.pk-typing-anagram-intro,
+.pk-typing-anagram-done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 0;
+  text-align: center;
+}
+.pk-typing-anagram-intro > b {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.pk-typing-anagram-intro > span:not(.nova-w-foot) {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+.pk-typing-anagram-intro .nova-w-btn {
+  margin-top: 4px;
+}
+.pk-typing-anagram-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-typing-anagram-final {
+  font-size: 46px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-accent);
+}
+.pk-typing-anagram-unit {
+  margin-top: -4px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-typing-anagram-record {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  color: #0b0d12;
+  background: #ffd166;
+}
+.pk-typing-anagram-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+.pk-typing-anagram-stats span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: 11px;
+  font-size: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06);
+}
+.pk-typing-anagram-stats b {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+}
+.pk-typing-anagram-keys {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+}
+.pk-typing-anagram-keys i {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.3);
+  transform: translateY(var(--y, 0)) rotate(var(--r, 0deg));
+}
+.pk-typing-anagram-keys i:nth-child(odd) {
+  --y: 3px;
+  --r: -4deg;
+}
+.pk-typing-anagram-keys i:nth-child(even) {
+  --y: -2px;
+  --r: 3deg;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tiles
+ * ------------------------------------------------------------------------- */
+.pk-typing-anagram-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.28em;
+  min-width: 0;
+}
+.pk-typing-anagram-tile-icon {
+  flex: none;
+  width: 1.7em;
+  height: 1.7em;
+  color: var(--dock-accent);
+  filter: drop-shadow(0 0 0.3em color-mix(in srgb, var(--dock-accent) 55%, transparent));
+}
+.pk-typing-anagram-tile-num {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  font-weight: 700;
+  font-size: 1.15em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-typing-anagram-tile-num small {
+  font-size: 0.62em;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-typing-anagram-chip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.4em;
+  height: 2.4em;
+  border-radius: 0.8em;
+  color: var(--dock-accent);
+  background: color-mix(in srgb, var(--dock-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 30%, transparent);
+}
+.pk-typing-anagram-chip svg {
+  width: 1.4em;
+  height: 1.4em;
+}
+.pk-typing-anagram-tile-spark {
+  flex: none;
+  width: 4.6em;
+  opacity: 0.9;
+}
+.pk-typing-anagram-letters {
+  display: grid;
+  grid-template-columns: repeat(2, 1.15em);
+  gap: 0.18em;
+  transform: rotate(-6deg);
+}
+.pk-typing-anagram-letters i {
+  display: grid;
+  place-items: center;
+  height: 1.15em;
+  border-radius: 0.3em;
+  font-size: 0.82em;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1;
+  color: #0b0d12;
+  background: color-mix(in srgb, var(--dock-accent) 78%, #fff);
+}
+.pk-typing-anagram-letters i:nth-child(2) {
+  background: #ffd166;
+  transform: translateY(0.12em);
+}
+.pk-typing-anagram-letters i:nth-child(3) {
+  background: #a7f3d0;
+  transform: translateY(-0.08em);
+}
+.pk-typing-anagram-letters i:nth-child(4) {
+  background: #ff8fb1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tipptrainer card
+ * ------------------------------------------------------------------------- */
+.pk-typing-anagram-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pk-typing-anagram-secs {
+  font-size: 15px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.pk-typing-anagram-live {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pk-typing-anagram-live b {
+  font-size: 22px;
+  font-weight: 750;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.pk-typing-anagram-live span {
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-typing-anagram-acc {
+  margin-left: auto;
+  text-align: right;
+}
+.pk-typing-anagram-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 10px 12px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.22);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.pk-typing-anagram-word {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  min-height: 32px;
+}
+.pk-typing-anagram-word span {
+  color: rgb(255 255 255 / 0.38);
+  border-bottom: 2px solid transparent;
+  transition: color 90ms ease;
+}
+.pk-typing-anagram-word span[data-s="ok"] {
+  color: var(--dock-text);
+}
+.pk-typing-anagram-word span[data-s="bad"] {
+  color: #fb7185;
+  border-bottom-color: #fb7185;
+}
+.pk-typing-anagram-word span[data-s="cursor"] {
+  color: var(--dock-text);
+  border-bottom-color: var(--dock-accent);
+}
+.pk-typing-anagram-next {
+  display: flex;
+  gap: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--dock-muted);
+}
+.pk-typing-anagram-next span:nth-child(2) {
+  opacity: 0.7;
+}
+.pk-typing-anagram-next span:nth-child(3) {
+  opacity: 0.45;
+}
+.pk-typing-anagram-hint {
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------------------
+ * Wortsalat card
+ * ------------------------------------------------------------------------- */
+.pk-typing-anagram-dots {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.pk-typing-anagram-dots i {
+  flex: 1;
+  height: 5px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+}
+.pk-typing-anagram-dots i[data-s="done"] {
+  background: var(--dock-accent);
+}
+.pk-typing-anagram-dots i[data-s="skip"] {
+  background: rgb(255 255 255 / 0.3);
+}
+.pk-typing-anagram-dots i[data-s="now"] {
+  background: color-mix(in srgb, var(--dock-accent) 45%, transparent);
+}
+.pk-typing-anagram-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--dock-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pk-typing-anagram-meta b {
+  color: var(--dock-text);
+  font-weight: 700;
+}
+.pk-typing-anagram-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pk-typing-anagram-streak[data-hot] {
+  color: #fb923c;
+}
+.pk-typing-anagram-board {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 8px 14px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.22);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.pk-typing-anagram-slots,
+.pk-typing-anagram-pool {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+}
+.nova-dock .pk-typing-anagram-slot,
+.nova-dock .pk-typing-anagram-letter {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 32px;
+  height: 38px;
+  border-radius: 10px;
+  font-size: 17px;
+  font-weight: 750;
+  line-height: 1;
+  color: var(--dock-text);
+}
+.nova-dock .pk-typing-anagram-slot {
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.1);
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+.nova-dock .pk-typing-anagram-slot[data-filled] {
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dock-accent) 55%, transparent);
+}
+.nova-dock .pk-typing-anagram-slots[data-flash="right"] .pk-typing-anagram-slot {
+  color: #0b0d12;
+  background: #86efac;
+  box-shadow: none;
+}
+.nova-dock .pk-typing-anagram-slots[data-flash="wrong"] .pk-typing-anagram-slot[data-filled] {
+  color: #fff;
+  background: #e5484d;
+  box-shadow: none;
+}
+.nova-dock .pk-typing-anagram-slots[data-flash="wrong"] {
+  animation: pk-typing-anagram-shake 320ms ease;
+}
+.nova-dock .pk-typing-anagram-slots[data-flash="skip"] .pk-typing-anagram-slot {
+  color: var(--dock-muted);
+}
+@keyframes pk-typing-anagram-shake {
+  20% {
+    transform: translateX(-5px);
+  }
+  45% {
+    transform: translateX(5px);
+  }
+  70% {
+    transform: translateX(-3px);
+  }
+}
+.nova-dock .pk-typing-anagram-letter {
+  background: color-mix(in srgb, var(--dock-accent) 30%, rgb(255 255 255 / 0.1));
+  box-shadow:
+    inset 0 -2px 0 rgb(0 0 0 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.18);
+  transition:
+    transform 140ms var(--dock-spring),
+    opacity 140ms ease,
+    filter 140ms ease;
+}
+.nova-dock .pk-typing-anagram-letter:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+.nova-dock .pk-typing-anagram-letter:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.nova-dock .pk-typing-anagram-letter:disabled {
+  opacity: 0.18;
+  transform: scale(0.88);
+  box-shadow: none;
+}
+.pk-typing-anagram-gain {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 750;
+  color: #86efac;
+}
+.pk-typing-anagram-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.nova-dock .pk-typing-anagram-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 12px !important;
+  font-weight: 600;
+  color: var(--dock-text) !important;
+  background: rgb(255 255 255 / 0.08) !important;
+  transition:
+    background-color 120ms ease,
+    transform 140ms var(--dock-spring);
+}
+.nova-dock .pk-typing-anagram-actions button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.15) !important;
+}
+.nova-dock .pk-typing-anagram-actions button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.nova-dock .pk-typing-anagram-actions button:disabled {
+  opacity: 0.38;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-dock .pk-typing-anagram-slots[data-flash="wrong"] {
+    animation: none;
+  }
+}

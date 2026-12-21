@@ -237,31 +237,31 @@ fn seconds(value: &Value, default: f64, max: f64) -> f64 {
 }
 
 pub fn parse_step(value: &Value) -> Result<Step, String> {
-    let action = value["action"].as_str().ok_or("Each step needs an action")?;
+    let action = value["action"].as_str().ok_or("Jeder Schritt braucht eine action")?;
     Ok(match action {
         "walk" => {
             let direction = value["direction"].as_str().unwrap_or("forward").to_string();
             if !["forward", "back", "left", "right"].contains(&direction.as_str()) {
-                return Err(format!("walk direction “{direction}”: use forward, back, left or right"));
+                return Err(format!("walk kennt „{direction}“ nicht: Wähle forward, back, left oder right"));
             }
             Step::Walk { direction, seconds: seconds(value, 1.0, MAX_HOLD_SECONDS), sprint: value["sprint"].as_bool().unwrap_or(false), jump: value["jump"].as_bool().unwrap_or(false) }
         }
-        "turn" => Step::Turn { degrees: value["degrees"].as_f64().filter(|d| d.is_finite()).ok_or("turn needs degrees (positive = right)")?.clamp(-360.0, 360.0) },
-        "look" => Step::Look { degrees: value["degrees"].as_f64().filter(|d| d.is_finite()).ok_or("look needs degrees (positive = up)")?.clamp(-180.0, 180.0) },
-        "aim" => Step::Aim { x: value["x"].as_f64().ok_or("aim needs x and y in the last game picture")?, y: value["y"].as_f64().ok_or("aim needs x and y in the last game picture")? },
+        "turn" => Step::Turn { degrees: value["degrees"].as_f64().filter(|d| d.is_finite()).ok_or("turn braucht degrees (positiv = rechts)")?.clamp(-360.0, 360.0) },
+        "look" => Step::Look { degrees: value["degrees"].as_f64().filter(|d| d.is_finite()).ok_or("look braucht degrees (positiv = hoch)")?.clamp(-180.0, 180.0) },
+        "aim" => Step::Aim { x: value["x"].as_f64().ok_or("aim braucht x und y im letzten Spielbild")?, y: value["y"].as_f64().ok_or("aim braucht x und y im letzten Spielbild")? },
         "attack" | "mine" => Step::Attack { seconds: seconds(value, 0.2, MAX_HOLD_SECONDS) },
         "use" => Step::Use { seconds: seconds(value, 0.1, MAX_HOLD_SECONDS) },
         "jump" => Step::Jump,
         "sneak" => Step::Sneak { seconds: seconds(value, 1.0, MAX_HOLD_SECONDS) },
         "hotbar" => {
-            let slot = value["slot"].as_u64().filter(|s| (1..=9).contains(s)).ok_or("hotbar needs a slot from 1 to 9")?;
+            let slot = value["slot"].as_u64().filter(|s| (1..=9).contains(s)).ok_or("hotbar braucht einen Platz (slot) von 1 bis 9")?;
             Step::Hotbar { slot: slot as u8 }
         }
         "inventory" => Step::Inventory,
         "drop" => Step::Drop,
         "close" | "escape" => Step::Close,
         "wait" => Step::Wait { seconds: seconds(value, 0.5, 5.0) },
-        other => return Err(format!("Unknown game step “{other}”")),
+        other => return Err(format!("Den Spielschritt „{other}“ gibt es nicht")),
     })
 }
 
@@ -273,9 +273,9 @@ pub fn find_window() -> Result<(isize, String, bool), String> {
         return Ok((w.hwnd, w.title.clone(), w.foreground));
     }
     if windows.iter().any(|w| w.process.starts_with("minecraft.windows") || w.process == "minecraft") {
-        return Err("This is Minecraft Bedrock Edition. NOVA controls Minecraft: Java Edition so far; Bedrock's controls and settings work differently.".into());
+        return Err("Das ist die Minecraft Bedrock Edition. NOVA steuert bisher nur Minecraft: Java Edition, denn Bedrock funktioniert anders.".into());
     }
-    Err("Minecraft (Java Edition) isn't open. Start it and join a world first.".into())
+    Err("Minecraft (Java Edition) ist nicht offen. Starte es und geh in eine Welt.".into())
 }
 
 /// What the last game picture showed: its geometry and the window it came from.
@@ -290,7 +290,7 @@ fn in_front(hwnd: isize) -> Result<(), String> {
         Ok(())
     } else {
         input::release_all();
-        Err("Minecraft isn't in front anymore, so NOVA stopped. Don't go on unless the user asks again.".into())
+        Err("Minecraft ist nicht mehr vorn, darum hat NOVA aufgehört. Es geht erst weiter, wenn du es sagst.".into())
     }
 }
 
@@ -349,11 +349,11 @@ pub fn run(steps: &[Step], options: &Options, hwnd: isize) -> Result<Vec<String>
                 format!("looked {:.0}° {}", degrees.abs(), if *degrees >= 0.0 { "up" } else { "down" })
             }
             Step::Aim { x, y } => {
-                let (geometry, from) = lock_view().ok_or("Take a game picture first (view), then aim at a point in it.")?;
+                let (geometry, from) = lock_view().ok_or("Erst ein Spielbild machen (view), dann auf einen Punkt darin zielen.")?;
                 if from != hwnd {
-                    return Err("The last game picture is from another window. Take a new one with view.".into());
+                    return Err("Das letzte Spielbild ist von einem anderen Fenster. Mach mit view ein neues.".into());
                 }
-                let (sx, sy) = geometry.to_screen(*x, *y).ok_or("That point isn't in the last game picture")?;
+                let (sx, sy) = geometry.to_screen(*x, *y).ok_or("Dieser Punkt liegt nicht im letzten Spielbild")?;
                 let (cx, cy) = (geometry.x as f64 + geometry.width as f64 / 2.0, geometry.y as f64 + geometry.height as f64 / 2.0);
                 let (right, up) = options.angles_to(sx as f64 - cx, sy as f64 - cy, geometry.height as f64);
                 turn(options, right, up)?;
@@ -403,9 +403,9 @@ pub fn run(steps: &[Step], options: &Options, hwnd: isize) -> Result<Vec<String>
 
 /// A picture of the game (its client area, as on screen).
 pub fn view<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hwnd: isize) -> Result<crate::capture::Screenshot, String> {
-    let (x, y, w, h) = input::client_rect(hwnd).ok_or("Couldn't find Minecraft's window area")?;
+    let (x, y, w, h) = input::client_rect(hwnd).ok_or("Das Fenster von Minecraft ist nicht zu finden")?;
     if w <= 0 || h <= 0 {
-        return Err("Minecraft's window is minimized".into());
+        return Err("Das Fenster von Minecraft ist minimiert".into());
     }
     let shot = crate::capture::capture_area(app, x, y, w, h, "Minecraft", GAME_PICTURE_EDGE)?;
     *lock_view() = Some((shot.geometry, hwnd));

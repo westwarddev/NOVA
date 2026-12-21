@@ -1,0 +1,164 @@
+/* Speicherplatz-Ringe und Laufwerks-Warner. */
+.pk-diskrings-diskwarn-tile {
+  gap: 0.5em;
+}
+.pk-diskrings-diskwarn-cell {
+  flex: none;
+  display: grid;
+  justify-items: center;
+}
+.pk-diskrings-diskwarn-ringnum {
+  font-size: 0.86em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-diskrings-diskwarn-ringnum small {
+  font-size: 0.7em;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+
+/* Card: rings in a grid */
+.pk-diskrings-diskwarn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 14px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-diskrings-diskwarn-grid li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 6px 10px;
+  border-radius: 14px;
+  text-align: center;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-diskrings-diskwarn-big {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-diskrings-diskwarn-big small {
+  font-size: 0.6em;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-diskrings-diskwarn-name {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pk-diskrings-diskwarn-name b {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-diskrings-diskwarn-name span {
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-diskrings-diskwarn-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Warner */
+.pk-diskrings-diskwarn-glyph {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.7em;
+  height: 2.7em;
+  border-radius: 50%;
+  color: var(--c, var(--dock-accent));
+  background: color-mix(in srgb, var(--c, var(--dock-accent)) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c, var(--dock-accent)) 45%, transparent);
+  transition:
+    color 300ms ease,
+    background-color 300ms ease;
+}
+.nova-dock-tile[data-warn] {
+  --tile-bg: linear-gradient(180deg, rgb(248 113 113 / 0.26), rgb(248 113 113 / 0.1));
+}
+.pk-diskrings-diskwarn-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  color: var(--c, var(--dock-accent));
+  background: color-mix(in srgb, var(--c, var(--dock-accent)) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--dock-accent)) 30%, transparent);
+}
+.pk-diskrings-diskwarn-state > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pk-diskrings-diskwarn-state b {
+  font-size: 13.5px;
+  color: var(--dock-text);
+}
+.pk-diskrings-diskwarn-state span span {
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-diskrings-diskwarn-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-diskrings-diskwarn-rows li {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pk-diskrings-diskwarn-rowhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.pk-diskrings-diskwarn-rowhead b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-diskrings-diskwarn-rowhead span {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-diskrings-diskwarn-rows li[data-full] .pk-diskrings-diskwarn-rowhead span {
+  color: #f87171;
+}
+.pk-diskrings-diskwarn-meter {
+  position: relative;
+}
+.pk-diskrings-diskwarn-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.7);
+}

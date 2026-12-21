@@ -70,7 +70,7 @@ async fn fetch_whole(file: &File, dest: &Path, progress: &(dyn Fn(u64) + Sync)) 
     }
     let mut response = request.send().await.map_err(crate::http::describe)?;
     if !response.status().is_success() {
-        return Err(format!("The download server answered {}", response.status()));
+        return Err(format!("Der Download-Server antwortet mit {}", response.status()));
     }
     // Only a partial answer continues the earlier attempt; anything else starts over.
     let (mut hasher, mut received, append) = match earlier {
@@ -78,13 +78,13 @@ async fn fetch_whole(file: &File, dest: &Path, progress: &(dyn Fn(u64) + Sync)) 
         _ => (Sha256::new(), 0u64, false),
     };
     let opened = if append { std::fs::OpenOptions::new().append(true).open(&partial) } else { std::fs::File::create(&partial) };
-    let mut out = std::io::BufWriter::new(opened.map_err(|e| format!("Couldn't write {}: {e}", partial.display()))?);
+    let mut out = std::io::BufWriter::new(opened.map_err(|e| format!("{} ließ sich nicht speichern: {e}", partial.display()))?);
     progress(received);
     let result: Result<(), String> = async {
         while let Some(chunk) = response.chunk().await.map_err(crate::http::describe)? {
             received += chunk.len() as u64;
             if received > file.size {
-                return Err("The download is larger than expected".into());
+                return Err("Der Download ist größer als erwartet".into());
             }
             hasher.update(&chunk);
             out.write_all(&chunk).map_err(|e| e.to_string())?;
@@ -104,7 +104,7 @@ async fn fetch_whole(file: &File, dest: &Path, progress: &(dyn Fn(u64) + Sync)) 
     }
     if hex(&hasher.finalize()) != file.sha256 {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!("{} didn't match (checksum differs)", file.name));
+        return Err(format!("{} stimmt nicht (andere Prüfsumme)", file.name));
     }
     std::fs::rename(&partial, dest).map_err(|e| e.to_string())
 }
@@ -117,7 +117,7 @@ async fn range(url: &str, start: i64, end: Option<u64>, progress: Option<&(dyn F
     };
     let mut response = crate::http::client().get(url).header("Range", header).timeout(Duration::from_secs(3600)).send().await.map_err(crate::http::describe)?;
     if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return Err(format!("The download server doesn't send parts of files ({})", response.status()));
+        return Err(format!("Der Download-Server schickt keine Teile von Dateien ({})", response.status()));
     }
     let total = response
         .headers()
@@ -125,11 +125,11 @@ async fn range(url: &str, start: i64, end: Option<u64>, progress: Option<&(dyn F
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.rsplit('/').next())
         .and_then(|v| v.parse::<u64>().ok())
-        .ok_or("The download server sent no file size")?;
+        .ok_or("Der Download-Server antwortet ohne Dateigröße")?;
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(crate::http::describe)? {
         if body.len() + chunk.len() > 256 << 20 {
-            return Err("A part of the download is larger than expected".into());
+            return Err("Ein Teil des Downloads ist größer als erwartet".into());
         }
         body.extend_from_slice(&chunk);
         if let Some(progress) = progress {
@@ -189,10 +189,10 @@ fn inflate(method: u16, data: &[u8], size: u64) -> Result<Vec<u8>, String> {
         0 => Ok(data.to_vec()),
         8 => {
             let mut out = Vec::with_capacity(size as usize);
-            flate2::read::DeflateDecoder::new(data).take(size + 1).read_to_end(&mut out).map_err(|e| format!("Couldn't unpack the download: {e}"))?;
+            flate2::read::DeflateDecoder::new(data).take(size + 1).read_to_end(&mut out).map_err(|e| format!("Der Download ließ sich nicht entpacken: {e}"))?;
             Ok(out)
         }
-        other => Err(format!("The archive uses an unknown compression ({other})")),
+        other => Err(format!("Das Archiv ist unbekannt gepackt ({other})")),
     }
 }
 
@@ -200,7 +200,7 @@ async fn fetch_zip_entry(file: &File, name: &str, dest: &Path, progress: &(dyn F
     // The size first: GitHub's download servers refuse "the last n bytes".
     let (_, total) = range(file.url, 0, Some(0), None).await?;
     let (tail, _) = range(file.url, total.saturating_sub(65_536 + 22) as i64, Some(total.saturating_sub(1)), None).await?;
-    let (offset, size) = central_directory(&tail).ok_or("The archive has no directory")?;
+    let (offset, size) = central_directory(&tail).ok_or("Das Archiv hat kein Verzeichnis")?;
     // The directory is usually inside the tail already.
     let tail_start = total.saturating_sub(tail.len() as u64);
     let directory = if offset >= tail_start {
@@ -208,19 +208,19 @@ async fn fetch_zip_entry(file: &File, name: &str, dest: &Path, progress: &(dyn F
     } else {
         range(file.url, offset as i64, Some(offset + size - 1), None).await?.0
     };
-    let entry = find_entry(&directory, name).ok_or_else(|| format!("The archive has no {name}"))?;
+    let entry = find_entry(&directory, name).ok_or_else(|| format!("Im Archiv fehlt {name}"))?;
     if entry.size != file.size {
-        return Err(format!("{name} has an unexpected size"));
+        return Err(format!("{name} hat die falsche Größe"));
     }
     let (local, _) = range(file.url, entry.local_header as i64, Some(entry.local_header + 29), None).await?;
-    let data_start = entry.local_header + 30 + u16_at(&local, 26).ok_or("Bad archive")? as u64 + u16_at(&local, 28).ok_or("Bad archive")? as u64;
+    let data_start = entry.local_header + 30 + u16_at(&local, 26).ok_or("Das Archiv ist kaputt")? as u64 + u16_at(&local, 28).ok_or("Das Archiv ist kaputt")? as u64;
     let (data, _) = range(file.url, data_start as i64, Some(data_start + entry.compressed - 1), Some(&|n| progress(n * file.size / entry.compressed.max(1)))).await?;
     let bytes = inflate(entry.method, &data, entry.size)?;
     if bytes.len() as u64 != file.size || sha256_hex(&bytes) != file.sha256 {
-        return Err(format!("{} didn't match (checksum differs)", file.name));
+        return Err(format!("{} stimmt nicht (andere Prüfsumme)", file.name));
     }
     let partial = dest.with_extension("part");
-    std::fs::write(&partial, &bytes).map_err(|e| format!("Couldn't write {}: {e}", partial.display()))?;
+    std::fs::write(&partial, &bytes).map_err(|e| format!("{} ließ sich nicht speichern: {e}", partial.display()))?;
     std::fs::rename(&partial, dest).map_err(|e| e.to_string())
 }
 

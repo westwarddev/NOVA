@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-mode"
+description = "Enables the dock_mode command without any pre-configured scope."
+commands.allow = ["dock_mode"]
+
+[[permission]]
+identifier = "deny-dock-mode"
+description = "Denies the dock_mode command without any pre-configured scope."
+commands.deny = ["dock_mode"]

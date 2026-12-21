@@ -56,12 +56,12 @@ fn is_github_name(value: &str) -> bool {
 pub fn manifest_url(source: &str) -> CommandResult<Url> {
     let source = source.trim().trim_end_matches('/');
     if source.contains("://") {
-        let url = Url::parse(source).map_err(|_| "That isn't a valid update address".to_string())?;
+        let url = Url::parse(source).map_err(|_| "Das ist keine gültige Adresse für Updates".to_string())?;
         let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
         return match url.scheme() {
             "https" => Ok(url),
             "http" if local => Ok(url),
-            _ => Err("Update addresses must use https".into()),
+            _ => Err("Adressen für Updates brauchen https".into()),
         };
     }
     let source = source.strip_prefix("github.com/").unwrap_or(source);
@@ -70,16 +70,18 @@ pub fn manifest_url(source: &str) -> CommandResult<Url> {
         (Some(owner), Some(repo), None) if is_github_name(owner) && is_github_name(repo) => {
             Url::parse(&format!("https://raw.githubusercontent.com/{owner}/{repo}/main/releases/latest.json")).map_err(|e| e.to_string())
         }
-        _ => Err("Enter your GitHub repository as owner/name, for example lucawarmers/nova".into()),
+        _ => Err("Gib das GitHub-Repository als Besitzer/Name ein, z. B. lucawarmers/nova".into()),
     }
 }
 
 fn describe(error: tauri_plugin_updater::Error) -> String {
     let message = error.to_string();
     if message.contains("404") || message.contains("Not Found") {
-        "No release was found at the update source yet".into()
+        "Unter dieser Adresse gibt es noch keine Version".into()
     } else if message.to_lowercase().contains("signature") {
-        "The update's signature is invalid, so it was not installed".into()
+        "Die Signatur des Updates ist ungültig, darum wurde es nicht installiert".into()
+    } else if message.contains("error sending request") {
+        "Keine Verbindung. Bist du online?".into()
     } else {
         message
     }
@@ -108,29 +110,43 @@ pub async fn update_check(app: AppHandle, pending: tauri::State<'_, PendingUpdat
 /// Downloads, verifies and installs the pending update. On Windows the process
 /// exits while the installer runs, and the installer starts NOVA again.
 #[tauri::command]
-pub async fn update_install(pending: tauri::State<'_, PendingUpdate>, on_event: Channel<InstallEvent>) -> CommandResult<()> {
+pub async fn update_install(app: tauri::AppHandle, pending: tauri::State<'_, PendingUpdate>, on_event: Channel<InstallEvent>) -> CommandResult<()> {
     let mut update = pending
         .0
         .lock()
         .map_err(|_| "update state lock poisoned")?
         .take()
-        .ok_or("Check for updates first")?;
+        .ok_or("Such zuerst nach Updates")?;
     // The check's 30 seconds are too short for a whole download on a slow line.
     update.timeout = None;
-    let progress = on_event.clone();
     let mut downloaded = 0u64;
-    update
-        .download_and_install(
+    let installer = update
+        .download(
             |chunk, total| {
                 downloaded += chunk as u64;
-                let _ = progress.send(InstallEvent::Progress { downloaded, total });
+                let _ = on_event.send(InstallEvent::Progress { downloaded, total });
             },
-            || {
-                let _ = on_event.send(InstallEvent::Installing);
-            },
+            || {},
         )
         .await
+        .map_err(describe)?;
+    let _ = on_event.send(InstallEvent::Installing);
+    // Giving Windows back takes a moment, and so does unpacking: on a thread that may wait.
+    tauri::async_runtime::spawn_blocking(move || install(|| crate::let_go(&app), || update.install(&installer), || crate::take_up_again(&app)))
+        .await
+        .map_err(|e| e.to_string())?
         .map_err(describe)
+}
+
+/// Starting the installer ends NOVA on the spot, without the steps of a normal end: those come
+/// first. When it doesn't start, NOVA goes on as before.
+fn install<E>(let_go: impl FnOnce(), start: impl FnOnce() -> Result<(), E>, take_up_again: impl FnOnce()) -> Result<(), E> {
+    let_go();
+    let started = start();
+    if started.is_err() {
+        take_up_again();
+    }
+    started
 }
 
 #[cfg(test)]
@@ -147,6 +163,23 @@ mod tests {
             manifest_url(" github.com/luca-w/NOVA.app/ ").unwrap().as_str(),
             "https://raw.githubusercontent.com/luca-w/NOVA.app/main/releases/latest.json"
         );
+    }
+
+    #[test]
+    fn windows_is_back_before_the_installer_and_nova_goes_on_without_it() {
+        let steps = std::cell::RefCell::new(Vec::new());
+        let step = |name: &'static str| steps.borrow_mut().push(name);
+        let refused = install(
+            || step("back"),
+            || {
+                step("installer");
+                Err("no")
+            },
+            || step("again"),
+        );
+        assert_eq!((refused, steps.take()), (Err("no"), vec!["back", "installer", "again"]));
+        let started: Result<(), ()> = install(|| step("back"), || Ok(step("installer")), || step("again"));
+        assert_eq!((started, steps.take()), (Ok(()), vec!["back", "installer"]));
     }
 
     #[test]

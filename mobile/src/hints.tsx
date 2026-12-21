@@ -2,7 +2,7 @@
 // that doesn't come from a store, and how to reach a PC without Wi-Fi.
 import { View } from "react-native";
 import { openAppSettings } from "./permissions";
-import { fonts, radius, space, themed, useTheme } from "./theme";
+import { fonts, space, themed, useTheme } from "./theme";
 import { Button, IconTile, Text } from "./ui";
 
 /** One drawn step of a dialog: two lines of "text" and the button to tap, highlighted. */
@@ -81,25 +81,25 @@ export function ConnectionHelp() {
   return (
     <View style={styles.help}>
       <View style={styles.tip}>
-        <IconTile name="cable" tint="cyan" size={34} />
+        <IconTile name="cable" size={36} />
         <Text variant="footnote" style={styles.tipText}>
           <Text variant="footnote" style={[styles.strong, { color: colors.text }]}>
             PC am LAN-Kabel:{" "}
           </Text>
-          Hängt er am selben Router wie dein WLAN, klappt es direkt. Blockt Windows die Verbindung, klicke am PC auf der Seite „Phone“ auf „Allow NOVA in the firewall“ und bestätige die Windows-Abfrage.
+          Hängt er am selben Router wie dein WLAN, klappt es direkt. Blockt Windows die Verbindung, klicke am PC auf der Seite „Handy“ auf „NOVA in der Firewall erlauben“ und bestätige die Windows-Abfrage.
         </Text>
       </View>
       <View style={styles.tip}>
-        <IconTile name="shield" tint="amber" size={34} />
+        <IconTile name="shield" size={36} />
         <Text variant="footnote" style={styles.tipText}>
           <Text variant="footnote" style={[styles.strong, { color: colors.text }]}>
             Virenschutz mit Firewall:{" "}
           </Text>
-          Programme wie Avast oder Norton haben eine eigene Firewall, die auch blocken kann. Stell dort dein Heimnetz auf „Privat“ oder erlaube NOVA eingehende Verbindungen. „Check network“ am PC zeigt, ob so eine Firewall aktiv ist.
+          Programme wie Avast oder Norton haben eine eigene Firewall, die auch blocken kann. Stell dort dein Heimnetz auf „Privat“ oder erlaube NOVA eingehende Verbindungen. „Netzwerk prüfen“ am PC zeigt, ob so eine Firewall aktiv ist.
         </Text>
       </View>
       <View style={styles.tip}>
-        <IconTile name="usb" tint="violet" size={34} />
+        <IconTile name="usb" size={36} />
         <Text variant="footnote" style={styles.tipText}>
           <Text variant="footnote" style={[styles.strong, { color: colors.text }]}>
             Ganz ohne WLAN:{" "}
@@ -111,13 +111,13 @@ export function ConnectionHelp() {
   );
 }
 
-const useStyles = themed(({ colors }) => ({
+const useStyles = themed(({ colors, radius }) => ({
   steps: { gap: space.md },
   frames: { flexDirection: "row", gap: space.sm },
   frame: { flex: 1, gap: 6 },
   dialog: { minHeight: 96, borderRadius: radius.md, backgroundColor: colors.field, borderWidth: 1, borderColor: colors.border, padding: space.sm, gap: 6, justifyContent: "flex-end" },
   number: { position: "absolute", top: 6, left: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  numberText: { fontFamily: fonts.bold, fontSize: 11, lineHeight: 14 },
+  numberText: { fontFamily: fonts.semibold, fontSize: 11, lineHeight: 14 },
   line: { height: 5, borderRadius: radius.pill, backgroundColor: colors.surfaceHigh },
   tap: { borderRadius: radius.sm, borderWidth: 1.5, borderColor: colors.accentText, paddingHorizontal: 4, paddingVertical: 4, marginTop: 2 },
   tapText: { fontFamily: fonts.semibold, fontSize: 10.5, lineHeight: 13, textAlign: "center" },

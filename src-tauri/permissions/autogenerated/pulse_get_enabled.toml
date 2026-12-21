@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pulse-get-enabled"
+description = "Enables the pulse_get_enabled command without any pre-configured scope."
+commands.allow = ["pulse_get_enabled"]
+
+[[permission]]
+identifier = "deny-pulse-get-enabled"
+description = "Denies the pulse_get_enabled command without any pre-configured scope."
+commands.deny = ["pulse_get_enabled"]

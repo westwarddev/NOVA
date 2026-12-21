@@ -10,8 +10,8 @@ import { dayOfYear, greetingFor, isoWeek } from "./time";
 describe("format", () => {
   it("formats binary sizes", () => {
     expect(formatBytes(0)).toBe("0 B");
-    expect(formatBytes(1536)).toBe("1.5 KB");
-    expect(formatBytes(8 * 1024 ** 3)).toBe("8.0 GB");
+    expect(formatBytes(1536)).toBe("1,5 KB");
+    expect(formatBytes(8 * 1024 ** 3)).toBe("8,0 GB");
     expect(formatBytes(-1)).toBe("—");
   });
 
@@ -22,13 +22,13 @@ describe("format", () => {
   });
 
   it("formats uptime compactly", () => {
-    expect(formatUptime(59)).toBe("0m");
-    expect(formatUptime(3 * 3600 + 12 * 60)).toBe("3h 12m");
-    expect(formatUptime(2 * 86400 + 5 * 3600)).toBe("2d 5h");
+    expect(formatUptime(59)).toBe("0 min");
+    expect(formatUptime(3 * 3600 + 12 * 60)).toBe("3 h 12 min");
+    expect(formatUptime(2 * 86400 + 5 * 3600)).toBe("2 T 5 h");
   });
 
   it("formats frequency", () => {
-    expect(formatFrequency(2000)).toBe("2.00 GHz");
+    expect(formatFrequency(2000)).toBe("2,00 GHz");
     expect(formatFrequency(800)).toBe("800 MHz");
     expect(formatFrequency(0)).toBe("—");
   });
@@ -41,10 +41,10 @@ describe("format", () => {
 
 describe("time", () => {
   it("greets by time of day", () => {
-    expect(greetingFor(new Date(2026, 10, 1, 8))).toBe("Good morning");
-    expect(greetingFor(new Date(2026, 10, 1, 14))).toBe("Good afternoon");
-    expect(greetingFor(new Date(2026, 10, 1, 20))).toBe("Good evening");
-    expect(greetingFor(new Date(2026, 10, 1, 2))).toBe("Good night");
+    expect(greetingFor(new Date(2026, 10, 1, 8))).toBe("Guten Morgen");
+    expect(greetingFor(new Date(2026, 10, 1, 14))).toBe("Guten Tag");
+    expect(greetingFor(new Date(2026, 10, 1, 20))).toBe("Guten Abend");
+    expect(greetingFor(new Date(2026, 10, 1, 2))).toBe("Hallo");
   });
 
   it("computes ISO weeks, including year boundaries", () => {
@@ -104,7 +104,7 @@ describe("dashboard helpers", () => {
   });
 
   it("labels volumes like Explorer", () => {
-    expect(volumeLabel({ name: "", mountPoint: "C:\\" })).toBe("Local Disk (C:)");
+    expect(volumeLabel({ name: "", mountPoint: "C:\\" })).toBe("Lokaler Datenträger (C:)");
     expect(volumeLabel({ name: "Data", mountPoint: "D:\\" })).toBe("Data (D:)");
   });
 });

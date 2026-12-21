@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultSettings, sanitizeSettings, SETTINGS_STORAGE_KEY, skipTourAfterUpdate, useSettings } from "./settings";
+import { defaultSettings, pickLook, sanitizeSettings, SETTINGS_STORAGE_KEY, skipTourAfterUpdate, useSettings } from "./settings";
 
 describe("sanitizeSettings", () => {
   it("keeps valid fields", () => {
@@ -23,7 +23,7 @@ describe("sanitizeSettings", () => {
   it("repairs navigation preferences", () => {
     const sanitized = sanitizeSettings({ navOrder: ["media", "media", "bogus", "home", "system"], navHidden: ["home", "files", "settings"] });
     expect(sanitized.navOrder?.slice(0, 2)).toEqual(["media", "system"]);
-    expect(sanitized.navOrder).toHaveLength(10);
+    expect(sanitized.navOrder).toHaveLength(defaultSettings().navOrder.length);
     expect(sanitized.navHidden).toEqual(["files"]);
   });
 
@@ -82,7 +82,8 @@ describe("settings store persistence", () => {
 
     const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? "{}");
     expect(stored.state.accent).toEqual({ kind: "preset", id: "amber" });
-    expect(stored.state.sidebarCollapsed).toBe(true);
+    // Slim by default; toggled once, the names show.
+    expect(stored.state.sidebarCollapsed).toBe(false);
     // Actions are never serialized.
     expect(stored.state.setAccent).toBeUndefined();
   });
@@ -96,6 +97,56 @@ describe("settings store persistence", () => {
 
     expect(useSettings.getState().accent).toEqual({ kind: "preset", id: "cyan" });
     expect(useSettings.getState().motion).toBe("system");
+  });
+
+  it("starts everyone coming from 1.x with the slim rail, once", async () => {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version: 2, state: { sidebarCollapsed: false, accent: { kind: "preset", id: "cyan" } } }));
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().sidebarCollapsed).toBe(true);
+    expect(useSettings.getState().accent).toEqual({ kind: "preset", id: "cyan" });
+
+    // Chosen again in 2.0, the names stay.
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version: 3, state: { sidebarCollapsed: false } }));
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().sidebarCollapsed).toBe(false);
+  });
+
+  it("shows whoever used 1.x the setup's short variant, and nobody else", async () => {
+    const rehydrate = async (version: number, state: object) => {
+      useSettings.setState(defaultSettings());
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version, state }));
+      await useSettings.persist.rehydrate();
+      const { tourSeen, updateTour, accent } = useSettings.getState();
+      return { tourSeen, updateTour, accent };
+    };
+    const accent = { kind: "preset", id: "cyan" };
+    expect(await rehydrate(2, { tourSeen: true, lastSeenVersion: "1.14.0", accent })).toEqual({ tourSeen: true, updateTour: true, accent });
+    expect(await rehydrate(3, { tourSeen: true, lastSeenVersion: "2.0.0", accent })).toEqual({ tourSeen: true, updateTour: false, accent });
+    expect((await rehydrate(2, { tourSeen: false, lastSeenVersion: "" })).updateTour).toBe(false);
+  });
+
+  it("keeps the setup's place and answers, and drops what it doesn't know", async () => {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version: 3, state: { setupStep: "speak", pcUses: ["code", "mining", "games"] } }));
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState()).toMatchObject({ setupStep: "speak", pcUses: ["games", "code"] });
+    useSettings.getState().resetSettings();
+    expect(useSettings.getState()).toMatchObject({ setupStep: "speak", pcUses: ["games", "code"] });
+
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version: 3, state: { setupStep: "../x", pcUses: "games" } }));
+    useSettings.setState(defaultSettings());
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState()).toMatchObject({ setupStep: "", pcUses: [] });
+  });
+
+  it("keeps how the window looked before a look was tried, checked like the settings themselves", async () => {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version: 3, state: { setupLook: { cornerScale: 120, glassOpacity: "much", tourSeen: true } } }));
+    await useSettings.persist.rehydrate();
+    const { setupLook } = useSettings.getState();
+    expect(setupLook).toEqual({ ...pickLook(defaultSettings()), cornerScale: 120 });
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ version: 3, state: { setupLook: "kiln" } }));
+    useSettings.setState(defaultSettings());
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().setupLook).toBeNull();
   });
 
   it("resets to defaults", () => {

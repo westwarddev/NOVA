@@ -14,16 +14,16 @@ export function GpuWidget() {
   const samples = useMetricHistory((s) => s.samples);
 
   return (
-    <WidgetFrame title="Graphics" icon={Zap} live={snapshot.isSuccess}>
+    <WidgetFrame title="Grafik" icon={Zap} live={snapshot.isSuccess}>
       {snapshot.error ? (
-        <StatusMessage error={snapshot.error} subject="GPU data" onRetry={() => void snapshot.refetch()} />
+        <StatusMessage error={snapshot.error} subject="die Grafikdaten" onRetry={() => void snapshot.refetch()} />
       ) : snapshot.isPending ? (
         <div className="space-y-3">
           <Skeleton className="h-10 w-24" />
           <Skeleton className="h-24" />
         </div>
       ) : snapshot.data.gpus.length === 0 ? (
-        <p className="flex h-full items-center justify-center text-center text-[13px] text-fg-muted">No graphics adapter was reported by Windows.</p>
+        <p className="flex h-full items-center justify-center text-center text-[13px] text-fg-muted">Windows meldet keine Grafikkarte.</p>
       ) : (
         <div className="flex h-full flex-col">
           {(() => {
@@ -33,7 +33,7 @@ export function GpuWidget() {
               <>
                 <p className="flex items-baseline gap-1 tabular-nums">
                   {usage === null ? (
-                    <span className="text-[13px] text-fg-subtle">Measuring utilization…</span>
+                    <span className="text-[13px] text-fg-subtle">Messe Auslastung …</span>
                   ) : (
                     <>
                       <span className="text-[40px] leading-none font-semibold tracking-tight text-fg">{Math.round(usage)}</span>
@@ -45,7 +45,7 @@ export function GpuWidget() {
                   {gpu.name}
                 </p>
                 {showChart ? (
-                  <div className="mt-3 min-h-0 flex-1" aria-label="GPU usage over this session">
+                  <div className="mt-3 min-h-0 flex-1" aria-label="Auslastung der Grafikkarte in dieser Sitzung">
                     <MetricChart samples={samples} series={[{ key: "gpu", label: "GPU" }]} />
                   </div>
                 ) : (
@@ -54,7 +54,7 @@ export function GpuWidget() {
                 <p className="mt-3 text-[12px] text-fg-muted tabular-nums">
                   {gpu.memoryTotal !== null
                     ? `${gpu.memoryUsed !== null ? `${formatBytes(gpu.memoryUsed)} / ` : ""}${formatBytes(gpu.memoryTotal)} VRAM`
-                    : "Uses shared system memory"}
+                    : "Nutzt den Arbeitsspeicher mit"}
                 </p>
               </>
             );

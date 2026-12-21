@@ -50,7 +50,7 @@ export async function openItem(entry: Pick<FileEntry, "path" | "name">) {
   try {
     await callNative("files_open", { path: entry.path });
   } catch (error) {
-    notifyError(`Couldn't open ${entry.name}`, error);
+    notifyError(`${entry.name} ließ sich nicht öffnen`, error);
   }
 }
 
@@ -58,7 +58,7 @@ export async function revealItem(entry: Pick<FileEntry, "path" | "name">) {
   try {
     await callNative("files_reveal", { path: entry.path });
   } catch (error) {
-    notifyError(`Couldn't show ${entry.name} in Explorer`, error);
+    notifyError(`${entry.name} ließ sich nicht im Explorer zeigen`, error);
   }
 }
 
@@ -96,7 +96,7 @@ export const useFavorites = create<FavoritesState>()((set, get) => {
     add: (path) => {
       if (get().favorites.some((f) => f.path.toLowerCase() === path.toLowerCase())) return;
       save([...get().favorites, { path, name: folderName(path) }]);
-      notify(`${folderName(path)} added to favorites`, { kind: "success" });
+      notify(`${folderName(path)} liegt jetzt in den Favoriten`, { kind: "success" });
     },
     remove: (path) => save(get().favorites.filter((f) => f.path !== path)),
   };

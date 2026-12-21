@@ -1,27 +1,22 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "@/components/ui/Markdown";
 import * as native from "@/lib/native";
+import { useUi } from "@/stores/ui";
 import { renderWithQuery } from "@/test/render";
-import * as api from "./api";
 import { sanitizeAppearance } from "./appearance";
 import { AssistantSettings } from "./AssistantSettings";
 import { WakeSettings } from "./WakeSettings";
-import { usageLine } from "./components/NovaConversation";
 import { BREATH_MS, NovaDot, REST_MS } from "./components/NovaDot";
-import { NovaPanel } from "./components/NovaPanel";
-import { NovaScan } from "./components/NovaScan";
-import { FreedCard } from "./components/NovaToolCard";
 import { HeadlessVoice } from "./panel/HeadlessVoice";
-import { elapsedLabel, useScan } from "./scan";
+import { Turns } from "./panel/Turns";
 import { reduceReply, replyText, useConversation } from "./conversation";
 import { displayedState } from "./panel/PanelApp";
 import { shortcutLabels, shortcutText, toAccelerator } from "./shortcut";
-import { type AgentEvent, type AgentStatus, type AssistantStatus, DEFAULT_DOT_LOOK, type FinderStatus } from "./types";
+import { type AgentStatus, type AssistantStatus, DEFAULT_DOT_LOOK } from "./types";
 import { isOnlineVoice, isStopCommand, listen, NOVA_VOICE, speakableText, speaksGerman, speechChunks, usesNovaVoice, useVoice, type VoiceEvent, voiceLine } from "./voice";
 import { voiceDescription } from "./AgentSettings";
-import { NovaVoiceLine } from "./components/NovaVoiceLine";
 import { describeHeard, listenerLabel, type WakeStatus } from "./wake";
 
 // The assistant windows talk over Tauri events, which need the native bridge.
@@ -77,9 +72,9 @@ describe("NovaDot", () => {
   it("toggles on click and announces its state", () => {
     const h = handlers();
     const { rerender } = render(<NovaDot look={DEFAULT_DOT_LOOK} open={false} {...h} />);
-    const dot = screen.getByRole("button", { name: "Talk to NOVA" });
+    const dot = screen.getByRole("button", { name: "Mit NOVA sprechen" });
     expect(dot).toHaveAttribute("aria-expanded", "false");
-    expect(dot).toHaveAttribute("title", "Talk to NOVA");
+    expect(dot).toHaveAttribute("title", "Mit NOVA sprechen");
 
     fireEvent.pointerDown(dot, { button: 0, buttons: 1, screenX: 100, screenY: 100 });
     fireEvent.pointerMove(dot, { buttons: 1, screenX: 102, screenY: 101 });
@@ -88,13 +83,13 @@ describe("NovaDot", () => {
     expect(h.onDragStart).not.toHaveBeenCalled();
 
     rerender(<NovaDot look={DEFAULT_DOT_LOOK} open {...h} />);
-    expect(screen.getByRole("button", { name: "Close NOVA AI" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "NOVA AI schließen" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("hands longer pointer travel to a window drag instead of toggling", () => {
     const h = handlers();
     render(<NovaDot look={DEFAULT_DOT_LOOK} open={false} {...h} />);
-    const dot = screen.getByRole("button", { name: "Talk to NOVA" });
+    const dot = screen.getByRole("button", { name: "Mit NOVA sprechen" });
     fireEvent.pointerDown(dot, { button: 0, buttons: 1, screenX: 100, screenY: 100 });
     fireEvent.pointerMove(dot, { buttons: 1, screenX: 110, screenY: 100 });
     fireEvent.pointerUp(dot, { button: 0, screenX: 110, screenY: 100 });
@@ -106,7 +101,7 @@ describe("NovaDot", () => {
     vi.useFakeTimers();
     const breathing = { ...DEFAULT_DOT_LOOK, glow: true, breathe: true };
     const { rerender } = render(<NovaDot look={breathing} open={false} {...handlers()} />);
-    const dot = screen.getByRole("button", { name: "Talk to NOVA" });
+    const dot = screen.getByRole("button", { name: "Mit NOVA sprechen" });
     expect(dot).toHaveAttribute("data-breathing", "true");
     act(() => vi.advanceTimersByTime(2 * BREATH_MS));
     expect(dot).toHaveAttribute("data-breathing", "false");
@@ -117,19 +112,19 @@ describe("NovaDot", () => {
     // While the panel is open the ring shows instead.
     rerender(<NovaDot look={breathing} open {...handlers()} />);
     act(() => vi.advanceTimersByTime(REST_MS));
-    expect(screen.getByRole("button", { name: "Close NOVA AI" })).toHaveAttribute("data-breathing", "false");
+    expect(screen.getByRole("button", { name: "NOVA AI schließen" })).toHaveAttribute("data-breathing", "false");
     vi.useRealTimers();
   });
 
   it("stays still unless it glows and may breathe", () => {
     render(<NovaDot look={DEFAULT_DOT_LOOK} open={false} {...handlers()} />);
-    expect(screen.getByRole("button", { name: "Talk to NOVA" })).toHaveAttribute("data-breathing", "false");
+    expect(screen.getByRole("button", { name: "Mit NOVA sprechen" })).toHaveAttribute("data-breathing", "false");
   });
 
   it("draws the chosen look", () => {
     const look = { ...DEFAULT_DOT_LOOK, style: "ring" as const, diameter: 30, idleOpacity: 40, color: "white", icon: false, activity: false };
     const { container } = render(<NovaDot look={look} open={false} state="thinking" {...handlers()} />);
-    const dot = screen.getByRole("button", { name: "Talk to NOVA" });
+    const dot = screen.getByRole("button", { name: "Mit NOVA sprechen" });
     expect(dot).toHaveAttribute("data-style", "ring");
     expect(dot).toHaveAttribute("data-light", "true");
     expect(dot).toHaveAttribute("data-activity", "false");
@@ -143,7 +138,7 @@ describe("NovaDot", () => {
   it("opens its menu on right-click and works from the keyboard", () => {
     const h = handlers();
     render(<NovaDot look={DEFAULT_DOT_LOOK} open={false} {...h} />);
-    const dot = screen.getByRole("button", { name: "Talk to NOVA" });
+    const dot = screen.getByRole("button", { name: "Mit NOVA sprechen" });
     fireEvent.contextMenu(dot);
     expect(h.onMenu).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(dot, { key: "Enter" });
@@ -152,9 +147,9 @@ describe("NovaDot", () => {
 
   it("can be drawn as pointed at for the preview", () => {
     const { rerender } = render(<NovaDot look={DEFAULT_DOT_LOOK} open={false} {...handlers()} />);
-    expect(screen.getByRole("button", { name: "Talk to NOVA" })).not.toHaveAttribute("data-hover");
+    expect(screen.getByRole("button", { name: "Mit NOVA sprechen" })).not.toHaveAttribute("data-hover");
     rerender(<NovaDot look={DEFAULT_DOT_LOOK} open={false} hovered {...handlers()} />);
-    expect(screen.getByRole("button", { name: "Talk to NOVA" })).toHaveAttribute("data-hover", "true");
+    expect(screen.getByRole("button", { name: "Mit NOVA sprechen" })).toHaveAttribute("data-hover", "true");
   });
 });
 
@@ -167,44 +162,12 @@ const AGENT: AgentStatus = {
   running: false,
 };
 
-const NO_FOLDERS: FinderStatus = {
-  folders: [],
-  content: true,
-  progress: { running: false, scanned: 0, indexed: 0, current: null, lastFinished: null, error: null },
-};
-
-function renderPanel(overrides: Partial<Parameters<typeof NovaPanel>[0]> = {}) {
-  const props = {
-    origin: "bottomRight" as const,
-    name: "Luca",
-    agent: AGENT,
-    finder: NO_FOLDERS,
-    state: "idle" as const,
-    onCollapse: vi.fn(),
-    onOpenSettings: vi.fn(),
-    onOpenProviders: vi.fn(),
-    onIndexFolders: vi.fn(),
-    pinned: false,
-    onPin: vi.fn(),
-    onUnmove: vi.fn(),
-    onPrefs: vi.fn(),
-    ...overrides,
-  };
-  render(<NovaPanel {...props} />);
-  return props;
-}
-
-const HITS = [
-  { path: "C:\\Users\\me\\Documents\\LEGO_v2.xlsx", name: "LEGO_v2.xlsx", ext: "xlsx", folder: "C:\\Users\\me\\Documents", kind: "spreadsheet", size: 20480, modified: Date.now(), snippet: null },
-  { path: "C:\\Users\\me\\Documents\\Old\\LEGO_v1.xlsx", name: "LEGO_v1.xlsx", ext: "xlsx", folder: "C:\\Users\\me\\Documents\\Old", kind: "spreadsheet", size: 10240, modified: 0, snippet: null },
-];
-
-describe("NovaPanel", () => {
+describe("a conversation in NOVA's engine", () => {
   beforeEach(() => {
-    useConversation.setState({ items: [], state: "idle", detail: null, busy: false, attachments: [], lastPrompt: null });
+    useConversation.setState({ items: [], state: "idle", detail: null, busy: false });
   });
 
-  describe("stopping and listening again", () => {
+  describe("listening again", () => {
     // A voice turn opens a Tauri channel.
     beforeEach(() => {
       Object.assign(window, { __TAURI_INTERNALS__: { transformCallback: () => 1 } });
@@ -212,27 +175,7 @@ describe("NovaPanel", () => {
     afterEach(() => {
       Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
       vi.useRealTimers();
-      useVoice.setState({ mode: "idle" });
-    });
-
-    it("goes quiet from the stop button and from the X, and the X closes only once it is quiet", async () => {
-      const user = userEvent.setup();
-      const props = renderPanel();
-      act(() => useVoice.setState({ mode: "speaking" }));
-      const [header, bar] = screen.getAllByRole("button", { name: "Stop speaking" });
-      expect(screen.getByText("NOVA is speaking")).toBeInTheDocument();
-      await user.click(bar!);
-      expect(useVoice.getState().mode).toBe("idle");
-      expect(screen.queryByText("NOVA is speaking")).toBeNull();
-      expect(props.onCollapse).not.toHaveBeenCalled();
-
-      act(() => useVoice.setState({ mode: "speaking" }));
-      await user.click(header!);
-      expect(useVoice.getState().mode).toBe("idle");
-      expect(props.onCollapse).not.toHaveBeenCalled();
-
-      await user.click(screen.getByRole("button", { name: "Close" }));
-      expect(props.onCollapse).toHaveBeenCalledOnce();
+      useVoice.setState({ mode: "idle", error: null, line: null });
     });
 
     // What the microphone hears: nothing at all.
@@ -242,14 +185,19 @@ describe("NovaPanel", () => {
         return {} as never;
       });
 
-    it("opens the microphone after a spoken reply", async () => {
+    it("opens the microphone after a spoken reply, not any more once the conversation is closed", async () => {
       const listening = silentTurns();
       vi.useFakeTimers();
-      renderPanel();
+      const { unmount } = render(<Turns agent={AGENT} wake={null} />);
       act(() => useVoice.setState((s) => ({ followUps: s.followUps + 1 })));
       expect(listening).not.toHaveBeenCalledWith("voice_listen", expect.anything());
       await act(() => vi.advanceTimersByTimeAsync(400));
       expect(listening).toHaveBeenCalledWith("voice_listen", expect.anything());
+      listening.mockClear();
+      act(() => useVoice.setState((s) => ({ followUps: s.followUps + 1 })));
+      unmount();
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(listening).not.toHaveBeenCalledWith("voice_listen", expect.anything());
       listening.mockRestore();
     });
 
@@ -263,15 +211,16 @@ describe("NovaPanel", () => {
       listening.mockRestore();
     });
 
-    it("leaves the microphone closed while something is typed", async () => {
-      const listening = vi.spyOn(native, "callNative").mockImplementation(async () => ({}) as never);
-      renderPanel();
-      fireEvent.change(screen.getByRole("textbox", { name: "Message NOVA" }), { target: { value: "Moment" } });
+    it("lets go of what it said around a turn once the reply is there", async () => {
       vi.useFakeTimers();
-      act(() => useVoice.setState((s) => ({ followUps: s.followUps + 1 })));
-      await act(() => vi.advanceTimersByTimeAsync(400));
-      expect(listening).not.toHaveBeenCalledWith("voice_listen", expect.anything());
-      listening.mockRestore();
+      render(<Turns agent={AGENT} wake={null} />);
+      act(() => useConversation.setState({ busy: true }));
+      act(() => useVoice.setState({ line: "Einen Moment." }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(useVoice.getState().line).toBe("Einen Moment.");
+      act(() => useConversation.setState({ busy: false }));
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(useVoice.getState().line).toBeNull();
     });
   });
 
@@ -294,217 +243,6 @@ describe("NovaPanel", () => {
       expect(onDone).toHaveBeenCalled();
     });
   });
-
-  it("shows how much space was won and what went", async () => {
-    render(<FreedCard card={{ kind: "freed", bytes: 2 * 1024 ** 3, freeNow: 50 * 1024 ** 3, items: [{ label: "Recycle Bin", bytes: 2 * 1024 ** 3 }] }} />);
-    expect(screen.getByLabelText("2.0 GB free again")).toBeInTheDocument();
-    expect(screen.getByText("Recycle Bin")).toBeInTheDocument();
-    expect(screen.getByText(/50\.0 GB free now/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("2.0 GB free again")).toHaveTextContent("2.0 GB"));
-  });
-
-  it("shows a virus scan running and what came of it", () => {
-    useScan.setState({ dismissed: false, status: { state: "running", kind: "quick", startedAt: Date.now(), finishedAt: 0, threats: [], message: null } });
-    const { rerender } = render(<NovaScan german={false} />);
-    expect(screen.getByRole("status", { name: "Quick virus scan running" })).toBeInTheDocument();
-    act(() => useScan.setState({ status: { state: "failed", kind: "quick", startedAt: 1, finishedAt: 2, threats: [], message: "Malwarebytes protects this PC." } }));
-    rerender(<NovaScan german={false} />);
-    expect(screen.getByText("Malwarebytes protects this PC.")).toBeInTheDocument();
-    act(() => useScan.setState({ status: { state: "threats", kind: "quick", startedAt: 1, finishedAt: 2, threats: ["Virus:DOS/EICAR"], message: null } }));
-    expect(screen.getByText("1 threat found")).toBeInTheDocument();
-    act(() => useScan.setState({ status: { state: "cancelled", kind: "quick", startedAt: 1, finishedAt: 2, threats: [], message: null } }));
-    expect(screen.queryByRole("status")).toBeNull();
-    expect(elapsedLabel(65_000)).toBe("1:05");
-    expect(elapsedLabel(3_725_000)).toBe("1:02:05");
-    useScan.setState({ status: { state: "idle", kind: null, startedAt: 0, finishedAt: 0, threats: [], message: null } });
-  });
-
-  it("shows when auto mode is on", () => {
-    renderPanel({ agent: { ...AGENT, prefs: { ...AGENT.prefs, autoMode: true } } });
-    expect(screen.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("greets quietly and keeps everything else in one menu", async () => {
-    const user = userEvent.setup();
-    const props = renderPanel();
-    expect(screen.getByRole("dialog", { name: "NOVA AI" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/, Luca$/);
-    expect(screen.getByText("How can I help?")).toBeInTheDocument();
-    // No footer, and in the header only pin, menu and close.
-    expect(screen.queryByText("Microphone off")).toBeNull();
-    expect(screen.queryByRole("button", { name: "New conversation" })).toBeNull();
-    expect(screen.getAllByRole("button").filter((b) => b.closest("header"))).toHaveLength(3);
-
-    await user.click(screen.getByRole("button", { name: "Index my folders for smarter file search" }));
-    expect(props.onIndexFolders).toHaveBeenCalledOnce();
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(props.onCollapse).toHaveBeenCalledOnce();
-
-    await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(screen.getByRole("menuitem", { name: "Assistant settings" }));
-    expect(props.onOpenSettings).toHaveBeenCalledOnce();
-    await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(screen.getByRole("menuitem", { name: "Anthropic · claude-opus-5-5" }));
-    expect(props.onOpenProviders).toHaveBeenCalledOnce();
-    await user.click(screen.getByRole("button", { name: "Read aloud" }));
-    expect(props.onPrefs).toHaveBeenCalledWith({ speakReplies: true });
-    await user.click(screen.getByRole("button", { name: /^Pin here/ }));
-    expect(props.onPin).toHaveBeenCalledWith(true);
-    await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(screen.getByRole("menuitem", { name: "Back beside the dot" }));
-    expect(props.onUnmove).toHaveBeenCalledOnce();
-  });
-
-  it("only moves by its header while it isn't pinned", () => {
-    renderPanel();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("data-tauri-drag-region");
-    cleanup();
-    renderPanel({ pinned: true });
-    expect(screen.getByRole("heading", { level: 1 })).not.toHaveAttribute("data-tauri-drag-region");
-  });
-
-  it("explains local mode without a provider", async () => {
-    const user = userEvent.setup();
-    const props = renderPanel({ agent: { ...AGENT, activeProvider: null, activeModel: null } });
-    expect(screen.getByText("I can find files and open apps for you.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Connect an AI provider for conversations and documents" }));
-    expect(props.onOpenProviders).toHaveBeenCalledOnce();
-  });
-
-  it("puts files and screenshots behind one add button", async () => {
-    const user = userEvent.setup();
-    const targets = vi.spyOn(api, "captureTargets").mockResolvedValue({
-      screens: [{ index: 0, label: "Display 1", primary: true, width: 1920, height: 1080, current: true }],
-      window: "Untitled - Notepad",
-    });
-    renderPanel();
-    await user.click(screen.getByRole("button", { name: "Add a file or a screenshot" }));
-    const menu = await screen.findByRole("menu", { name: "Add" });
-    expect(menu).toHaveTextContent("Attach a file…");
-    expect(await screen.findByRole("menuitem", { name: /My screen/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Untitled - Notepad" })).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("menu", { name: "Add" })).toBeNull();
-    targets.mockRestore();
-  });
-
-  it("streams a reply with tool results, asks before changes and shows usage", async () => {
-    const user = userEvent.setup();
-    let emit: (event: AgentEvent) => void = () => {};
-    let finish: () => void = () => {};
-    vi.mocked(api.sendMessage).mockImplementation((_text, _voice, onEvent) => {
-      emit = onEvent;
-      return new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-    });
-    vi.mocked(api.answerConfirmation).mockResolvedValue();
-    renderPanel();
-
-    await user.type(screen.getByRole("textbox", { name: "Message NOVA" }), "Finde meine LEGO-Berechnung{Enter}");
-    expect(api.sendMessage).toHaveBeenCalledWith("Finde meine LEGO-Berechnung", false, expect.any(Function));
-    expect(screen.getByText("Finde meine LEGO-Berechnung")).toBeInTheDocument();
-
-    act(() => {
-      emit({ type: "status", state: "searching", detail: "Search files for “lego berechnung”" });
-      emit({ type: "text", text: "Ich suche " });
-      emit({ type: "text", text: "danach." });
-      emit({ type: "toolStarted", id: "t1", name: "search_files", title: "Search files for “lego berechnung”", risk: "safe" });
-      emit({ type: "toolFinished", id: "t1", ok: true, summary: "2 matches", card: { kind: "files", hits: HITS, source: "index" } });
-      emit({ type: "toolStarted", id: "t2", name: "delete_item", title: "Delete LEGO_v1.xlsx", risk: "high" });
-      emit({ type: "confirmRequired", id: "t2", title: "Delete LEGO_v1.xlsx", detail: "Moves this file to the Recycle Bin.", risk: "high" });
-    });
-    expect(screen.getByText("Ich suche danach.")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Search results" })).toHaveTextContent("LEGO_v2.xlsx");
-    const confirmation = screen.getByRole("alertdialog", { name: /Delete LEGO_v1.xlsx/ });
-    expect(confirmation).toHaveTextContent("Moves this file to the Recycle Bin.");
-
-    await user.click(screen.getByRole("button", { name: "Yes, do it" }));
-    expect(api.answerConfirmation).toHaveBeenCalledWith("t2", true);
-
-    act(() => {
-      emit({ type: "toolFinished", id: "t2", ok: true, summary: "Moved LEGO_v1.xlsx to the Recycle Bin", card: null });
-      emit({ type: "usage", provider: "Anthropic", model: "claude-opus-5-5", inputTokens: 1200, outputTokens: 300, costUsd: 0.0108 });
-      emit({ type: "status", state: "completed", detail: null });
-      emit({ type: "done" });
-      finish();
-    });
-    await waitFor(() => expect(screen.getByText("claude-opus-5-5 · 1.2k in · 300 out · ≈ $0.0108")).toBeInTheDocument());
-    expect(screen.getByText("Moved LEGO_v1.xlsx to the Recycle Bin")).toBeInTheDocument();
-    // A conversation can be started over from the header.
-    expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
-  });
-
-  it("shows errors with a retry", async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.sendMessage).mockImplementation(async (_text, _voice, onEvent) => onEvent({ type: "failed", error: "The API key was rejected" }));
-    renderPanel();
-    await user.type(screen.getByRole("textbox", { name: "Message NOVA" }), "Hallo{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("The API key was rejected");
-    await user.click(screen.getByRole("button", { name: /Retry/ }));
-    expect(api.sendMessage).toHaveBeenCalledTimes(2);
-  });
-
-  it("copies a reply and brings the last message back with Up", async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.sendMessage).mockImplementation(async (_text, _voice, onEvent) => {
-      onEvent({ type: "text", text: "Hier ist die Antwort." });
-      onEvent({ type: "done" });
-    });
-    renderPanel();
-    const box = screen.getByRole("textbox", { name: "Message NOVA" });
-    await user.type(box, "Wie spät ist es?{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Copy reply" }));
-    expect(await navigator.clipboard.readText()).toBe("Hier ist die Antwort.");
-    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
-
-    await waitFor(() => expect(box).toHaveValue(""));
-    box.focus();
-    await user.keyboard("{ArrowUp}");
-    expect(box).toHaveValue("Wie spät ist es?");
-  });
-
-  it("starts a new conversation with Ctrl+N and copies the last reply with Ctrl+Shift+C", async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.sendMessage).mockImplementation(async (_text, _voice, onEvent) => {
-      onEvent({ type: "text", text: "Erledigt." });
-      onEvent({ type: "done" });
-    });
-    const resetConversation = vi.spyOn(api, "resetConversation").mockResolvedValue();
-    renderPanel();
-    // Nothing to start over from yet.
-    fireEvent.keyDown(window, { key: "n", code: "KeyN", ctrlKey: true });
-    expect(screen.getByText("How can I help?")).toBeInTheDocument();
-
-    await user.type(screen.getByRole("textbox", { name: "Message NOVA" }), "Öffne den Rechner{Enter}");
-    expect(await screen.findByText("Erledigt.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New conversation" })).toHaveAttribute("title", "New conversation (Ctrl+N)");
-    // Plain typing is left alone.
-    fireEvent.keyDown(window, { key: "n", code: "KeyN" });
-    expect(screen.getByText("Erledigt.")).toBeInTheDocument();
-
-    fireEvent.keyDown(window, { key: "C", code: "KeyC", ctrlKey: true, shiftKey: true });
-    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe("Erledigt."));
-
-    fireEvent.keyDown(window, { key: "n", code: "KeyN", ctrlKey: true });
-    expect(await screen.findByText("How can I help?")).toBeInTheDocument();
-    expect(screen.queryByText("Erledigt.")).toBeNull();
-    expect(resetConversation).toHaveBeenCalledOnce();
-    resetConversation.mockRestore();
-  });
-
-  it("shows the action history under the header title", async () => {
-    const user = userEvent.setup();
-    const history = vi.spyOn(api, "actionHistory").mockResolvedValue([]);
-    renderPanel();
-    await user.click(screen.getByRole("button", { name: "History" }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What NOVA did");
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
-    expect(await screen.findByText(/Nothing yet/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to the conversation" }));
-    expect(screen.getByText("How can I help?")).toBeInTheDocument();
-    history.mockRestore();
-  });
 });
 
 describe("conversation helpers", () => {
@@ -519,16 +257,9 @@ describe("conversation helpers", () => {
     expect(replyText(reply)).toBe("A\n\nB");
     const declined = reduceReply(
       reduceReply(reduceReply(empty, { type: "toolStarted", id: "d", name: "delete_item", title: "Delete x", risk: "high" }), { type: "confirmRequired", id: "d", title: "Delete x", detail: null, risk: "high" }),
-      { type: "toolFinished", id: "d", ok: false, summary: "Not allowed", card: null },
+      { type: "toolFinished", id: "d", ok: false, summary: "Nicht erlaubt", card: null },
     );
     expect(declined.segments[0]).toMatchObject({ type: "tool", tool: { state: "declined" } });
-  });
-
-  it("summarizes usage across rounds, with cost only when every round is priced", () => {
-    const round = { provider: "Anthropic", model: "claude-opus-5-5", inputTokens: 900, outputTokens: 100, costUsd: 0.0056 };
-    expect(usageLine([round, round])).toBe("claude-opus-5-5 · 1.8k in · 200 out · ≈ $0.0112");
-    expect(usageLine([{ ...round, costUsd: null }])).toBe("claude-opus-5-5 · 900 in · 100 out");
-    expect(usageLine([])).toBeNull();
   });
 
   it("prepares replies for reading aloud", () => {
@@ -545,8 +276,9 @@ describe("conversation helpers", () => {
 
   it("greets and acknowledges in the language NOVA listens in", () => {
     expect(speaksGerman("de-DE")).toBe(true);
-    expect(speaksGerman("auto", "de-AT")).toBe(true);
-    expect(speaksGerman("en-US", "de-DE")).toBe(false);
+    expect(speaksGerman("auto")).toBe(true);
+    expect(speaksGerman("de-AT")).toBe(true);
+    expect(speaksGerman("en-US")).toBe(false);
     expect(voiceLine("greet", "de-DE", () => 0)).toBe("Hey! Was kann ich für dich tun?");
     expect(voiceLine("ack", "de-DE", () => 0)).toBe("Einen Moment.");
     expect(voiceLine("ack", "en-US", () => 0.99)).toBe("Got it.");
@@ -555,26 +287,6 @@ describe("conversation helpers", () => {
   it("knows when the user wants to stop and start over", () => {
     for (const said of ["Stopp.", "Nova, Stopp!", "Hey Nova stopp", "Tschüss Nova", "Das war's.", "Neuer Chat", "stop"]) expect(isStopCommand(said)).toBe(true);
     for (const said of ["Stopp die Musik", "Halt den Timer an", "Wann ist das Spiel zu Ende?", "Nova", ""]) expect(isStopCommand(said)).toBe(false);
-  });
-
-  it("shows what was understood with a voice line to finish or cancel", async () => {
-    const user = userEvent.setup();
-    const done = vi.fn();
-    const cancel = vi.fn();
-    const { rerender } = render(<NovaVoiceLine level={0.4} active ready={false} transcript="" german onDone={done} onCancel={cancel} />);
-    // The microphone isn't open yet: don't invite speaking.
-    expect(screen.getByRole("group", { name: "NOVA is listening" })).toHaveTextContent("Einen Moment");
-    rerender(<NovaVoiceLine level={0.4} active ready transcript="" german onDone={done} onCancel={cancel} />);
-    expect(screen.getByRole("group", { name: "NOVA is listening" })).toHaveTextContent("Ich höre zu");
-    rerender(<NovaVoiceLine level={0.4} active ready transcript="Öffne meine Downloads" german onDone={done} onCancel={cancel} />);
-    expect(screen.getByText("Öffne meine Downloads")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Done, send it" }));
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(done).toHaveBeenCalledOnce();
-    expect(cancel).toHaveBeenCalledOnce();
-    rerender(<NovaVoiceLine level={0} active={false} ready transcript="" german={false} onDone={done} onCancel={cancel} />);
-    expect(screen.getByText("One moment …")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done, send it" })).toBeDisabled();
   });
 
   it("speaks German with NOVA's own voice unless a Windows voice is chosen", () => {
@@ -616,16 +328,8 @@ describe("conversation helpers", () => {
 
 describe("AssistantSettings", () => {
   const STATUS: AssistantStatus = {
-    enabled: true,
-    placement: "taskbar",
-    corner: "bottomRight",
-    look: DEFAULT_DOT_LOOK,
-    taskbarAvailable: true,
     shortcut: "Ctrl+Alt+Space",
-    background: false,
-    hideInFullscreen: false,
-    customPosition: false,
-    docked: true,
+    background: true,
     shortcutError: null,
     defaultShortcut: "Ctrl+Alt+Space",
     panelOpen: false,
@@ -645,11 +349,6 @@ describe("AssistantSettings", () => {
         const update = args?.update as Partial<AssistantStatus>;
         if (update.shortcut === "Ctrl+Alt+J") throw new Error("This shortcut is already used by another app. Choose a different one.");
         status = { ...status, ...update };
-        status.docked = status.enabled && status.placement === "taskbar";
-        return status;
-      }
-      if (command === "assistant_reset_position") {
-        status = { ...status, customPosition: false };
         return status;
       }
       if (command === "autostart_get") return autostart;
@@ -661,13 +360,25 @@ describe("AssistantSettings", () => {
     });
   });
 
+  it("says that NOVA lives in the island and leads there", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ route: "settings" });
+    renderWithQuery(<AssistantSettings />);
+    expect(await screen.findByText("NOVA wohnt in der Island")).toBeInTheDocument();
+    // Nothing about the old dot is left.
+    expect(screen.queryByRole("switch", { name: "NOVA-Punkt anzeigen" })).toBeNull();
+    expect(screen.queryByText(/Punkt/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Island gestalten" }));
+    expect(useUi.getState().route).toBe("island");
+  });
+
   it("turns Start with Windows on and off", async () => {
     const user = userEvent.setup();
     renderWithQuery(<AssistantSettings />);
     const toggle = await screen.findByRole("switch", { name: "Mit Windows starten" });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).not.toBeChecked();
-    expect(screen.getByText(/startet im Hintergrund, nur mit dem Punkt/)).toBeInTheDocument();
+    expect(screen.getByText(/startet im Hintergrund, nur mit der Island/)).toBeInTheDocument();
     await user.click(toggle);
     expect(call).toHaveBeenCalledWith("autostart_set", { enabled: true });
     await waitFor(() => expect(toggle).toBeChecked());
@@ -676,22 +387,18 @@ describe("AssistantSettings", () => {
     expect(autostart).toBe(false);
   });
 
-  it("sends complete preferences when one setting changes", async () => {
+  it("keeps NOVA around in the background by this switch, and sends nothing of the old dot", async () => {
     const user = userEvent.setup();
     renderWithQuery(<AssistantSettings />);
-    // While the dot is shown, NOVA always stays available after the window closes.
-    expect(await screen.findByRole("switch", { name: "Im Hintergrund verfügbar bleiben" })).toBeDisabled();
-    await user.click(screen.getByRole("switch", { name: "NOVA-Punkt anzeigen" }));
-    expect(call).toHaveBeenCalledWith("assistant_configure", {
-      update: { enabled: false, placement: "taskbar", corner: "bottomRight", look: DEFAULT_DOT_LOOK, shortcut: "Ctrl+Alt+Space", background: false, hideInFullscreen: false },
-    });
-    await user.click(screen.getByRole("switch", { name: "Im Hintergrund verfügbar bleiben" }));
-    await user.click(screen.getByRole("switch", { name: "NOVA-Punkt anzeigen" }));
-    // Corners appear once the dot leaves the taskbar.
-    expect(screen.queryByRole("radio", { name: "Oben links" })).toBeNull();
-    await user.click(screen.getByRole("radio", { name: "In einer Ecke" }));
-    await user.click(await screen.findByRole("radio", { name: "Oben links" }));
-    await waitFor(() => expect(call).toHaveBeenLastCalledWith("assistant_configure", { update: expect.objectContaining({ enabled: true, placement: "corner", corner: "topLeft", background: true }) }));
+    // On by default (Rust carries a dot that was on before over to it).
+    const stays = await screen.findByRole("switch", { name: "Im Hintergrund verfügbar bleiben" });
+    await waitFor(() => expect(stays).toBeEnabled());
+    expect(stays).toBeChecked();
+    await user.click(stays);
+    expect(call).toHaveBeenCalledWith("assistant_configure", { update: { shortcut: "Ctrl+Alt+Space", background: false } });
+    await waitFor(() => expect(stays).not.toBeChecked());
+    await user.click(stays);
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith("assistant_configure", { update: { shortcut: "Ctrl+Alt+Space", background: true } }));
   });
 
   it("records a new shortcut and shows why one was rejected", async () => {
@@ -725,84 +432,6 @@ describe("AssistantSettings", () => {
     await waitFor(() => expect(status.shortcut).toBe("Ctrl+Alt+Space"));
   });
 
-  it("offers to move a dragged dot back", async () => {
-    status.customPosition = true;
-    status.docked = false;
-    const user = userEvent.setup();
-    const view = renderWithQuery(<AssistantSettings />);
-    expect(await screen.findByText(/Wo du ihn hingezogen hast/)).toBeInTheDocument();
-    view.unmount();
-
-    // Moved along the taskbar: still in it.
-    status.docked = true;
-    renderWithQuery(<AssistantSettings />);
-    expect(await screen.findByText(/Wo du ihn in der Taskleiste abgelegt hast/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Zurück an seinen Platz" }));
-    expect(call).toHaveBeenCalledWith("assistant_reset_position");
-    expect(await screen.findByText(/In der Taskleiste, direkt hinter deinen App-Symbolen/)).toBeInTheDocument();
-  });
-
-  it("previews look changes at once and saves them", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    renderWithQuery(<AssistantSettings />);
-    await user.click(await screen.findByRole("radio", { name: "Ring" }));
-    const dot = () => screen.getByRole("group", { name: /Vorschau: der NOVA-Punkt/ }).querySelector<HTMLElement>(".nova-dot")!;
-    expect(dot()).toHaveAttribute("data-style", "ring");
-    await waitFor(() => expect(call).toHaveBeenLastCalledWith("assistant_configure", { update: expect.objectContaining({ look: expect.objectContaining({ style: "ring" }) }) }));
-
-    fireEvent.change(screen.getByRole("slider", { name: "Größe" }), { target: { value: "40" } });
-    expect(dot().style.getPropertyValue("--dot")).toBe("40px");
-    act(() => vi.advanceTimersByTime(300));
-    await waitFor(() => expect(call).toHaveBeenLastCalledWith("assistant_configure", { update: expect.objectContaining({ look: expect.objectContaining({ style: "ring", diameter: 40 }) }) }));
-
-    // White keeps the name Rust knows it by, not the picker's hex value.
-    await user.click(screen.getByRole("radio", { name: "Weiß" }));
-    await waitFor(() => expect(status.look.color).toBe("white"));
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Weiß" })).toHaveAttribute("aria-checked", "true"));
-    // Going back to the default look takes a second click, so a stray one throws nothing away.
-    await user.click(screen.getByRole("button", { name: "Standard-Aussehen" }));
-    expect(status.look.color).toBe("white");
-    await user.click(screen.getByRole("button", { name: "Wirklich zurücksetzen" }));
-    await waitFor(() => expect(status.look).toEqual(DEFAULT_DOT_LOOK));
-    vi.useRealTimers();
-  });
-
-  it("previews the dot as pointed at", async () => {
-    const user = userEvent.setup();
-    renderWithQuery(<AssistantSettings />);
-    const preview = await screen.findByRole("group", { name: /Vorschau: der NOVA-Punkt/ });
-    expect(preview.querySelector(".nova-dot")).not.toHaveAttribute("data-hover");
-    await user.click(screen.getByRole("radio", { name: "Zeiger" }));
-    expect(preview.querySelector(".nova-dot")).toHaveAttribute("data-hover", "true");
-    expect(preview.querySelector(".nova-dot")).toHaveAttribute("data-state", "idle");
-  });
-
-  it("shows the dot listening, thinking and speaking, by the control or by clicking the dot", async () => {
-    const user = userEvent.setup();
-    renderWithQuery(<AssistantSettings />);
-    const preview = await screen.findByRole("group", { name: /Vorschau: der NOVA-Punkt/ });
-    const state = () => preview.querySelector(".nova-dot")?.getAttribute("data-state");
-    await user.click(screen.getByRole("radio", { name: "Spricht" }));
-    expect(state()).toBe("speaking");
-    await user.click(screen.getByRole("radio", { name: "Denkt" }));
-    expect(state()).toBe("thinking");
-    // The dot on the stage says what a click on it does there, and does it.
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Nächsten Zustand zeigen" }), { button: 0 });
-    fireEvent.pointerUp(screen.getByRole("button", { name: "Nächsten Zustand zeigen" }), { button: 0 });
-    expect(state()).toBe("speaking");
-    // None of this reaches the dot on the desktop.
-    expect(call).not.toHaveBeenCalledWith("assistant_configure", expect.anything());
-  });
-
-  it("puts the stage's dot where the real one sits", async () => {
-    status = { ...status, placement: "corner", corner: "topLeft", docked: false, look: { ...DEFAULT_DOT_LOOK, edgeGap: 20 } };
-    renderWithQuery(<AssistantSettings />);
-    const preview = await screen.findByRole("group", { name: /Vorschau: der NOVA-Punkt/ });
-    const place = preview.querySelector<HTMLElement>(".nova-dot")!.parentElement!;
-    expect(place.style.left).toBe("20px");
-    expect(place.style.top).toBe("20px");
-  });
 });
 
 describe("WakeSettings", () => {
@@ -831,6 +460,8 @@ describe("WakeSettings", () => {
         return status;
       }
       if (command === "voice_open_settings") return undefined;
+      if (command === "speech_setup" || command === "speech_prepare")
+        return { hears: false, hearing: "offline", hearingBytes: 680 * 1024 ** 2, voice: "", voiceReady: true, voiceBytes: 0, work: command === "speech_prepare" ? { state: "loading", percent: 7 } : { state: "idle" }, covered: false };
       throw new Error(`unexpected ${command}`);
     });
   });
@@ -853,11 +484,14 @@ describe("WakeSettings", () => {
     expect(call).toHaveBeenCalledWith("wake_configure", { prefs: expect.objectContaining({ clap: true, muted: false }) });
   });
 
-  it("explains that listening after waking needs online speech recognition", async () => {
+  it("says that nothing can listen yet, and gets NOVA's own hearing or leads to Windows' switch", async () => {
     const user = userEvent.setup();
     renderWithQuery(<WakeSettings />);
-    await user.click(await screen.findByRole("button", { name: "Einschalten" }));
+    await user.click(await screen.findByRole("button", { name: "Windows-Einstellung öffnen" }));
     expect(call).toHaveBeenCalledWith("voice_open_settings", { page: "privacy-speech" });
+    await user.click(await screen.findByRole("button", { name: "Offline-Gehör laden (680 MB)" }));
+    expect(call).toHaveBeenCalledWith("speech_prepare", { what: "hearing" });
+    expect(await screen.findByText(/lädt, 7 %/)).toBeInTheDocument();
   });
 
   it("runs a test that opens nothing", async () => {

@@ -4,12 +4,12 @@ import type { ComponentType } from "react";
 export type WidgetCategory = "overview" | "system" | "time" | "productivity" | "media" | "information" | "plugin";
 
 export const CATEGORY_LABELS: Record<WidgetCategory, string> = {
-  overview: "Overview",
+  overview: "Überblick",
   system: "System",
-  time: "Time",
-  productivity: "Productivity",
-  media: "Media",
-  information: "Information",
+  time: "Zeit",
+  productivity: "Produktivität",
+  media: "Medien",
+  information: "Infos",
   plugin: "Plugins",
 };
 

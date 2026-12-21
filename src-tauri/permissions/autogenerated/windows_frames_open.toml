@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-frames-open"
+description = "Enables the windows_frames_open command without any pre-configured scope."
+commands.allow = ["windows_frames_open"]
+
+[[permission]]
+identifier = "deny-windows-frames-open"
+description = "Denies the windows_frames_open command without any pre-configured scope."
+commands.deny = ["windows_frames_open"]

@@ -26,15 +26,15 @@ export function WidgetSettingsDialog({ instanceId, onClose }: { instanceId: stri
     <Dialog
       open={open}
       onClose={onClose}
-      title={definition ? `${definition.name} settings` : "Widget settings"}
-      description="Changes apply immediately."
+      title={definition ? `Einstellungen für ${definition.name}` : "Widget-Einstellungen"}
+      description="Änderungen gelten sofort."
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={restoreDefaults}>
-            Restore defaults
+            Standard wiederherstellen
           </Button>
           <Button size="sm" variant="primary" onClick={onClose}>
-            Done
+            Fertig
           </Button>
         </>
       }

@@ -1,0 +1,350 @@
+/* The desktop's gallery and a widget's settings, the same in NOVA's window and on the desktop
+ * itself (which has no other styles loaded). */
+
+.nd-set {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: rgb(255 255 255 / 0.92);
+}
+.nd-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 38px;
+}
+.nd-set-row > span {
+  flex: none;
+  color: rgb(255 255 255 / 0.72);
+}
+.nd-choices {
+  display: flex;
+  padding: 3px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.06);
+}
+.nd-choices button {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 99px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: rgb(255 255 255 / 0.66);
+  background: none;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.nd-choices button:hover {
+  color: #fff;
+}
+.nd-choices button[aria-checked="true"] {
+  color: #0b0d14;
+  background: var(--nova-accent, var(--color-accent));
+}
+.nd-faces {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.nd-faces button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px 8px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 13px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  color: rgb(255 255 255 / 0.68);
+  background: rgb(255 255 255 / 0.03);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+.nd-faces button:hover {
+  color: #fff;
+  border-color: rgb(255 255 255 / 0.2);
+}
+.nd-faces button[aria-checked="true"] {
+  color: #fff;
+  border-color: var(--nova-accent, var(--color-accent));
+  background: color-mix(in srgb, var(--nova-accent, var(--color-accent)) 14%, transparent);
+}
+.nd-faces button[aria-checked="true"] .nd-glyph {
+  color: var(--nova-accent, var(--color-accent));
+}
+.nd-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.16);
+  cursor: pointer;
+  transition: background-color 180ms ease;
+}
+.nd-switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  transition: translate 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nd-switch[aria-checked="true"] {
+  background: var(--nova-accent, var(--color-accent));
+}
+.nd-switch[aria-checked="true"] i {
+  translate: 16px 0;
+}
+.nd-colors {
+  display: flex;
+  gap: 7px;
+}
+.nd-colors button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: var(--color-accent, #8fb6ff);
+  cursor: pointer;
+}
+.nd-colors button[data-own] {
+  background: conic-gradient(from 210deg, #f87171, #fbbf24, #4ade80, #5eead4, #8fb6ff, #a78bfa, #f472b6, #f87171);
+}
+.nd-colors button[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px #14161c,
+    0 0 0 3.5px #fff;
+}
+.nd-remove {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 7px;
+  height: 32px;
+  margin-top: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 99px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: #ff9d9f;
+  background: rgb(229 72 77 / 0.12);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.nd-remove:hover {
+  background: rgb(229 72 77 / 0.22);
+}
+.nd-set :is(button):focus-visible,
+.nd-gallery :is(button, input):focus-visible {
+  outline: 2px solid var(--nova-accent, var(--color-accent));
+  outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+ * The gallery
+ * ------------------------------------------------------------------------- */
+
+.nd-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  color: rgb(255 255 255 / 0.94);
+}
+.nd-gallery header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nd-gallery header label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 99px;
+  color: rgb(255 255 255 / 0.6);
+  background: rgb(255 255 255 / 0.05);
+}
+.nd-gallery header label:focus-within {
+  border-color: var(--nova-accent, var(--color-accent));
+}
+.nd-gallery header input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  font: inherit;
+  font-size: 13.5px;
+  color: #fff;
+  background: none;
+  outline: none !important;
+}
+.nd-gallery header input::placeholder {
+  color: rgb(255 255 255 / 0.42);
+}
+.nd-round {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 99px;
+  color: rgb(255 255 255 / 0.84);
+  background: rgb(255 255 255 / 0.07);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.nd-round:enabled:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+.nd-round[data-add]:enabled:hover {
+  color: #0b0d14;
+  background: var(--nova-accent, var(--color-accent));
+}
+.nd-round:disabled {
+  color: var(--nova-accent, var(--color-accent));
+  cursor: default;
+}
+.nd-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.nd-tabs button {
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 99px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: rgb(255 255 255 / 0.64);
+  background: none;
+  cursor: pointer;
+}
+.nd-tabs button:hover {
+  color: #fff;
+}
+.nd-tabs button[aria-checked="true"] {
+  color: #fff;
+  background: rgb(255 255 255 / 0.12);
+}
+.nd-note {
+  margin: 0;
+  padding: 9px 14px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: #ffd9a8;
+  background: rgb(251 146 60 / 0.13);
+}
+.nd-empty {
+  margin: 0;
+  padding: 48px 0;
+  font-size: 13.5px;
+  text-align: center;
+  color: rgb(255 255 255 / 0.6);
+}
+.nd-cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 12px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+}
+.nd-cells li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  overflow: hidden;
+  border-radius: 18px;
+  background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.nd-cells li[data-there] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--nova-accent, var(--color-accent)) 60%, transparent);
+}
+.nd-cell-picture {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 148px;
+  overflow: hidden;
+  background:
+    radial-gradient(90% 90% at 18% 12%, rgb(74 106 146 / 0.55), transparent 62%),
+    radial-gradient(90% 90% at 88% 90%, rgb(88 60 140 / 0.5), transparent 62%),
+    #141923;
+}
+/* What stands free is shown on this ground, not on the wallpaper. */
+.nd-cell-picture .nd-shade {
+  display: none;
+}
+/* Cards are tall: their upper part, fading out. */
+.nd-cell-picture[data-card] {
+  place-items: start center;
+  padding-top: 14px;
+  box-sizing: border-box;
+  mask-image: linear-gradient(180deg, #000 74%, transparent);
+}
+.nd-cell-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 11px 4px 13px 14px;
+}
+.nd-cell-text b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.nd-cell-text b svg {
+  color: rgb(255 255 255 / 0.5);
+}
+.nd-cell-text span {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgb(255 255 255 / 0.6);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.nd-cells .nd-round {
+  margin: 11px 12px 0 6px;
+}

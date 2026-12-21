@@ -1,0 +1,344 @@
+/* Ausgang-Wechsler and Lautstärke-Stufen. Everything is prefixed so it never clashes. */
+
+/* ---- tiles ---- */
+.nova-dock .pk-audioswap-volpresets-hit {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--dock-text);
+  background: transparent !important;
+}
+.pk-audioswap-volpresets-badge {
+  position: absolute;
+  right: 0.55em;
+  bottom: 0.55em;
+  display: grid;
+  place-items: center;
+  width: 1.35em;
+  height: 1.35em;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: var(--dock-accent);
+  box-shadow: 0 0 0 0.14em rgb(20 22 28 / 0.9);
+}
+.pk-audioswap-volpresets-disc {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5em;
+  height: 2.5em;
+  border-radius: 50%;
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.nova-dock .pk-audioswap-volpresets-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.3em;
+  height: 2.3em;
+  margin-left: auto;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring),
+    opacity 160ms ease;
+}
+.nova-dock .pk-audioswap-volpresets-round:hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.nova-dock .pk-audioswap-volpresets-round:active {
+  transform: scale(0.9);
+}
+.pk-audioswap-volpresets-round[data-off] {
+  opacity: 0.4;
+}
+.pk-audioswap-volpresets-pair {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3em;
+  width: 100%;
+}
+.nova-dock .pk-audioswap-volpresets-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25em;
+  min-width: 0;
+  padding: 0.5em 0.2em;
+  border-radius: 0.9em;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05) !important;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color 160ms ease,
+    box-shadow 200ms ease,
+    color 160ms ease;
+}
+.nova-dock span.pk-audioswap-volpresets-side {
+  cursor: default;
+}
+.nova-dock .pk-audioswap-volpresets-side:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.pk-audioswap-volpresets-side.pk-audioswap-volpresets-on {
+  color: var(--dock-text);
+  background: color-mix(in srgb, var(--dock-accent) 18%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 55%, transparent);
+}
+.pk-audioswap-volpresets-side.pk-audioswap-volpresets-on svg {
+  color: var(--dock-accent);
+}
+.pk-audioswap-volpresets-side small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.78em;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-audioswap-volpresets-steps {
+  display: flex;
+  align-items: stretch;
+  gap: 0.28em;
+  width: 100%;
+  height: 100%;
+  padding: 0.5em 0;
+}
+.nova-dock .pk-audioswap-volpresets-step {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  border-radius: 0.8em;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color 160ms ease,
+    box-shadow 200ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-audioswap-volpresets-step:hover {
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .pk-audioswap-volpresets-step:active {
+  transform: scale(0.94);
+}
+.pk-audioswap-volpresets-step b {
+  font-size: 1.12em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pk-audioswap-volpresets-step small {
+  font-size: 0.74em;
+  font-weight: 600;
+}
+.pk-audioswap-volpresets-step.pk-audioswap-volpresets-on {
+  color: var(--dock-text);
+  background: color-mix(in srgb, var(--dock-accent) 20%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 60%, transparent);
+}
+.pk-audioswap-volpresets-step.pk-audioswap-volpresets-on b {
+  color: var(--dock-accent);
+}
+
+/* ---- cards ---- */
+.pk-audioswap-volpresets-card {
+  gap: 10px;
+}
+.pk-audioswap-volpresets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-audioswap-volpresets-row {
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 6px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color 160ms ease,
+    box-shadow 200ms ease;
+}
+.pk-audioswap-volpresets-row[data-now] {
+  background: color-mix(in srgb, var(--dock-accent) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 50%, transparent);
+}
+.pk-audioswap-volpresets-row[data-off] {
+  opacity: 0.55;
+}
+.pk-audioswap-volpresets-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.07);
+}
+.pk-audioswap-volpresets-row[data-now] .pk-audioswap-volpresets-icon {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.pk-audioswap-volpresets-row b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-audioswap-volpresets-row small {
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-audioswap-volpresets-slots {
+  display: flex;
+  gap: 4px;
+}
+.nova-dock .pk-audioswap-volpresets-slot {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.08) !important;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-audioswap-volpresets-slot:hover {
+  background: rgb(255 255 255 / 0.16) !important;
+}
+.nova-dock .pk-audioswap-volpresets-slot:active {
+  transform: scale(0.9);
+}
+.nova-dock .pk-audioswap-volpresets-slot[aria-pressed="true"] {
+  color: #0b0d12;
+  background: var(--dock-accent) !important;
+}
+.pk-audioswap-volpresets-flip {
+  transition: rotate 380ms var(--dock-spring);
+}
+.pk-audioswap-volpresets-flip[data-flipped] {
+  rotate: 180deg;
+}
+.pk-audioswap-volpresets-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-audioswap-volpresets-error {
+  color: #fca5a5;
+}
+.pk-audioswap-volpresets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.nova-dock .pk-audioswap-volpresets-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 4px 10px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  transition:
+    background-color 160ms ease,
+    box-shadow 200ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-audioswap-volpresets-preset:hover {
+  background: rgb(255 255 255 / 0.11) !important;
+}
+.nova-dock .pk-audioswap-volpresets-preset:active {
+  transform: scale(0.95);
+}
+.pk-audioswap-volpresets-preset[data-on] {
+  background: color-mix(in srgb, var(--dock-accent) 17%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 60%, transparent);
+}
+.pk-audioswap-volpresets-preset[data-on] .pk-audioswap-volpresets-icon {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.pk-audioswap-volpresets-preset b {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.pk-audioswap-volpresets-preset small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-audioswap-volpresets-vol {
+  display: grid;
+  grid-template-columns: auto 1fr 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 6px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.04);
+}
+.pk-audioswap-volpresets-vol b {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.pk-audioswap-volpresets-vol[data-muted] b {
+  color: var(--dock-muted);
+}
+.nova-dock .pk-audioswap-volpresets-mute {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.08) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-audioswap-volpresets-mute:hover {
+  background: rgb(255 255 255 / 0.16) !important;
+}
+.nova-dock .pk-audioswap-volpresets-mute:active {
+  transform: scale(0.92);
+}
+.pk-audioswap-volpresets-vol[data-muted] .pk-audioswap-volpresets-mute {
+  color: var(--dock-muted);
+}
+.pk-audioswap-volpresets-tune {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pk-audioswap-volpresets-tune > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}

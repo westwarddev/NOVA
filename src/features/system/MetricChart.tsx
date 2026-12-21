@@ -27,7 +27,7 @@ const MetricChartCanvas = lazy(() => import("./MetricChartCanvas"));
 /** Sliding session-history area chart. */
 export function MetricChart(props: MetricChartProps) {
   if (props.samples.length < 2) {
-    return <div className="flex h-full items-center justify-center text-[12px] text-fg-subtle">Collecting samples…</div>;
+    return <div className="flex h-full items-center justify-center text-[12px] text-fg-subtle">Sammelt Messwerte …</div>;
   }
   return (
     <Suspense fallback={<div className="h-full" aria-hidden />}>

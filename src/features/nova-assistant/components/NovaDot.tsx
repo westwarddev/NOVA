@@ -1,8 +1,8 @@
 import "../orb.css";
 import "./nova-dot.css";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { NovaGlyph } from "@/components/icons";
 import type { AssistantState, DotLook } from "../types";
-import { Sparkle } from "./Sparkle";
 
 /** Pointer travel (px) that turns a press into a drag. */
 export const DRAG_THRESHOLD = 4;
@@ -77,7 +77,7 @@ export function NovaDot({ look, open, state = "idle", level = 0, onToggle, onMen
   const press = useRef<{ x: number; y: number } | null>(null);
   const resting = state === "idle" || state === "completed";
   const breathing = useBreathing(look.breathe && look.glow && !open && resting);
-  const label = actionLabel ?? (open ? "Close NOVA AI" : "Talk to NOVA");
+  const label = actionLabel ?? (open ? "NOVA AI schließen" : "Mit NOVA sprechen");
 
   return (
     <button
@@ -140,7 +140,7 @@ export function NovaDot({ look, open, state = "idle", level = 0, onToggle, onMen
   );
 }
 
-/** What the dot is drawn from: glow, focus ring, activity ring and the body with its sparkle. */
+/** What the dot is drawn from: glow, focus ring, activity ring and the body with NOVA's mark. */
 function DotLayers({ look }: { look: DotLook }) {
   return (
     <>
@@ -148,7 +148,7 @@ function DotLayers({ look }: { look: DotLook }) {
       <span className="nova-dot__ring" aria-hidden />
       <span className="nova-dot__activity" aria-hidden />
       <span className={look.style === "orb" ? "nova-dot__body nova-orb" : "nova-dot__body"} aria-hidden>
-        {look.icon && <Sparkle />}
+        {look.icon && <NovaGlyph />}
       </span>
     </>
   );

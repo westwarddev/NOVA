@@ -5,9 +5,9 @@ import { type LayoutTemplate, MAX_LAYOUT_NAME } from "@/features/dashboard/layou
 import { cn } from "@/lib/cn";
 
 const TEMPLATES: readonly { value: LayoutTemplate; label: string; description: string }[] = [
-  { value: "duplicate", label: "Duplicate current", description: "Same widgets and settings" },
-  { value: "default", label: "Default", description: "NOVA's starting dashboard" },
-  { value: "empty", label: "Empty", description: "Start from scratch" },
+  { value: "duplicate", label: "Aktuelles kopieren", description: "Gleiche Widgets und Einstellungen" },
+  { value: "default", label: "Standard", description: "So wie NOVA beginnt" },
+  { value: "empty", label: "Leer", description: "Ganz von vorn" },
 ];
 
 interface LayoutNameDialogProps {
@@ -42,15 +42,15 @@ export function LayoutNameDialog({ open, mode, initialName, onClose, onSubmit }:
     <Dialog
       open={open}
       onClose={onClose}
-      title={mode === "create" ? "New layout" : "Rename layout"}
-      description={mode === "create" ? "Layouts let you switch between dashboards for different moments." : undefined}
+      title={mode === "create" ? "Neues Layout" : "Layout umbenennen"}
+      description={mode === "create" ? "Mit Layouts wechselst du zwischen Startseiten für verschiedene Momente." : undefined}
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={onClose}>
-            Cancel
+            Abbrechen
           </Button>
           <Button size="sm" variant="primary" type="submit" form={formId} disabled={!name.trim()}>
-            {mode === "create" ? "Create layout" : "Save"}
+            {mode === "create" ? "Layout anlegen" : "Speichern"}
           </Button>
         </>
       }
@@ -66,13 +66,13 @@ export function LayoutNameDialog({ open, mode, initialName, onClose, onSubmit }:
             value={name}
             onChange={(event) => setName(event.target.value)}
             maxLength={MAX_LAYOUT_NAME}
-            placeholder="e.g. Focus, Gaming, Evening"
+            placeholder="z. B. Fokus, Gaming, Abend"
             className="h-10 w-full rounded-control border border-line bg-black/25 px-3 text-[14px] text-fg outline-none select-text placeholder:text-fg-subtle focus:border-line-strong"
           />
         </div>
         {mode === "create" && (
           <fieldset>
-            <legend className="mb-2 text-[13px] font-medium text-fg">Start from</legend>
+            <legend className="mb-2 text-[13px] font-medium text-fg">Beginnen mit</legend>
             <div className="grid grid-cols-3 gap-2">
               {TEMPLATES.map((option) => (
                 <label

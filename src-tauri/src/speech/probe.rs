@@ -56,7 +56,7 @@ fn measure(task: &Task) -> Result<(u64, u64, f64), String> {
     let runtime = super::runtime::get(&task.runtime)?;
     match task.engine {
         Engine::Piper | Engine::Kokoro => {
-            let espeak = task.espeak.as_deref().ok_or("eSpeak NG is missing")?;
+            let espeak = task.espeak.as_deref().ok_or("eSpeak NG fehlt")?;
             let opened = Instant::now();
             let mut engine: Box<dyn super::TtsEngine> = if task.engine == Engine::Piper {
                 Box::new(super::piper::Piper::open(runtime, &task.model, &task.config, &task.device, task.speaker.as_deref(), espeak)?)
@@ -78,8 +78,8 @@ fn measure(task: &Task) -> Result<(u64, u64, f64), String> {
         }
         Engine::Parakeet => {
             // Test speech from a voice on the processor, then the recognizer on the device.
-            let (model, config) = task.voice.as_ref().ok_or("No voice to make test speech with")?;
-            let espeak = task.espeak.as_deref().ok_or("eSpeak NG is missing")?;
+            let (model, config) = task.voice.as_ref().ok_or("Es fehlt eine Stimme für die Messung")?;
+            let espeak = task.espeak.as_deref().ok_or("eSpeak NG fehlt")?;
             let mut voice = super::piper::Piper::open(runtime, model, config, &Device::Cpu { threads: 2 }, None, espeak)?;
             let speech = voice.synthesize(SENTENCES[1], 1.0)?;
             let audio = super::wav::resample(&speech.samples, speech.rate, 16_000);
@@ -94,7 +94,7 @@ fn measure(task: &Task) -> Result<(u64, u64, f64), String> {
             asr.transcribe(&audio)?;
             Ok((load, first, warm.elapsed().as_secs_f64() / (audio.len() as f64 / 16_000.0)))
         }
-        Engine::Onnx => Err("Nothing to measure".into()),
+        Engine::Onnx => Err("Es gibt nichts zu messen".into()),
     }
 }
 
@@ -126,8 +126,8 @@ pub fn run(request: &str) -> i32 {
 /// Runs one task in a probe process (below normal priority, no window).
 pub fn spawn(task: &Task) -> Run {
     let failed = |error: String| Run { item: task.item.clone(), device: task.device.clone(), ok: false, error: Some(error), load_ms: 0, first_ms: 0, rtf: 0.0, peak_mb: 0 };
-    let Ok(exe) = std::env::current_exe() else { return failed("NOVA can't find itself".into()) };
-    let Ok(json) = serde_json::to_string(task) else { return failed("Bad task".into()) };
+    let Ok(exe) = std::env::current_exe() else { return failed("NOVA findet sich selbst nicht".into()) };
+    let Ok(json) = serde_json::to_string(task) else { return failed("Ungültiger Auftrag".into()) };
     let mut command = std::process::Command::new(exe);
     command.arg("--speech-probe").arg(json).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -138,7 +138,7 @@ pub fn spawn(task: &Task) -> Run {
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(e) => return failed(format!("The measurement couldn't start: {e}")),
+        Err(e) => return failed(format!("Die Messung ist nicht gestartet: {e}")),
     };
     let started = Instant::now();
     loop {
@@ -152,12 +152,12 @@ pub fn spawn(task: &Task) -> Run {
                     .lines()
                     .rev()
                     .find_map(|line| serde_json::from_str::<Run>(line).ok())
-                    .unwrap_or_else(|| failed(format!("The measurement stopped unexpectedly ({status})")));
+                    .unwrap_or_else(|| failed(format!("Die Messung ist abgebrochen ({status})")));
             }
             Ok(None) if started.elapsed() > PROBE_LIMIT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return failed("The measurement hung and was stopped".into());
+                return failed("Die Messung hing fest und wurde beendet".into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return failed(e.to_string()),

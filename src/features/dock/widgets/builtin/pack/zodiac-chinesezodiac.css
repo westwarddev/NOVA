@@ -1,0 +1,231 @@
+/* Sternzeichen, Chinesisches Tierkreiszeichen. In a tile 1em is a quarter of an icon.
+ * The colour of a sign comes in as --pk-zodiac-chinesezodiac-c. Nothing here loops: the only
+ * motion is a single pop when a sign is picked in an open card. */
+
+.nova-dock-tile.pk-zodiac-chinesezodiac-tile {
+  --tile-bg: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 34%, rgb(255 255 255 / 0.05)),
+    color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 9%, rgb(255 255 255 / 0.03))
+  );
+}
+.pk-zodiac-chinesezodiac-s {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  min-width: 0;
+  max-width: 100%;
+}
+.pk-zodiac-chinesezodiac-glyph {
+  font-size: 1.95em;
+  font-weight: 400;
+  line-height: 1;
+  color: color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 55%, #fff);
+}
+.pk-zodiac-chinesezodiac-cap {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.62em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-zodiac-chinesezodiac-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.7em;
+  height: 2.7em;
+  border-radius: 50%;
+  font-size: 1.45em;
+  line-height: 1;
+  color: color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 55%, #fff);
+  background: color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 22%, rgb(0 0 0 / 0.2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 45%, transparent);
+}
+.pk-zodiac-chinesezodiac-badge > span {
+  font-size: 0.62em;
+}
+
+/* Card */
+.pk-zodiac-chinesezodiac-card {
+  gap: 11px;
+}
+.pk-zodiac-chinesezodiac-birth {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-zodiac-chinesezodiac-birth input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  color-scheme: dark;
+}
+.pk-zodiac-chinesezodiac-birth input:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-zodiac-chinesezodiac-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 26%, rgb(255 255 255 / 0.04)),
+    rgb(255 255 255 / 0.04)
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 30%, transparent);
+}
+.pk-zodiac-chinesezodiac-hero-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  font-size: 32px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 55%, #fff);
+  background: rgb(0 0 0 / 0.24);
+  animation: pk-zodiac-chinesezodiac-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes pk-zodiac-chinesezodiac-pop {
+  from {
+    opacity: 0.2;
+    transform: scale(0.7);
+  }
+}
+.pk-zodiac-chinesezodiac-hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pk-zodiac-chinesezodiac-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-zodiac-chinesezodiac-name {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.pk-zodiac-chinesezodiac-sub {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-zodiac-chinesezodiac-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.pk-zodiac-chinesezodiac-facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-zodiac-chinesezodiac-facts span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-zodiac-chinesezodiac-facts b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-zodiac-chinesezodiac-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--dock-text) 82%, transparent);
+}
+.pk-zodiac-chinesezodiac-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pk-zodiac-chinesezodiac-traits span {
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 60%, #fff);
+  background: color-mix(in srgb, var(--pk-zodiac-chinesezodiac-c, var(--dock-accent)) 16%, rgb(255 255 255 / 0.03));
+}
+.pk-zodiac-chinesezodiac-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+.nova-dock .pk-zodiac-chinesezodiac-grid button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border-radius: 10px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-zodiac-chinesezodiac-grid button:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.12);
+}
+.nova-dock .pk-zodiac-chinesezodiac-grid button:active {
+  transform: scale(0.92);
+}
+.nova-dock .pk-zodiac-chinesezodiac-grid button[aria-pressed="true"] {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.pk-zodiac-chinesezodiac-grid button[data-own]::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+.pk-zodiac-chinesezodiac-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+.pk-zodiac-chinesezodiac-note b {
+  color: var(--dock-text);
+  font-weight: 650;
+}

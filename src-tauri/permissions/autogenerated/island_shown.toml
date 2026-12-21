@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-island-shown"
+description = "Enables the island_shown command without any pre-configured scope."
+commands.allow = ["island_shown"]
+
+[[permission]]
+identifier = "deny-island-shown"
+description = "Denies the island_shown command without any pre-configured scope."
+commands.deny = ["island_shown"]

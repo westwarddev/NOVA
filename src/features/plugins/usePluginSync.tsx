@@ -15,7 +15,7 @@ export function pluginWidgetDefinitions(plugins: readonly PluginInfo[]): WidgetD
     plugin.widgets.map((widget) => ({
       id: widget.key,
       name: widget.name,
-      description: widget.description || `From the plugin ${plugin.name}.`,
+      description: widget.description || `Aus dem Plugin ${plugin.name}.`,
       category: "plugin" as const,
       icon: Puzzle,
       defaultSize: { w: widget.w, h: widget.h },

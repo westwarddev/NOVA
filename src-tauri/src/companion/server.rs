@@ -55,7 +55,7 @@ impl Server {
     pub fn start<R: Runtime>(app: AppHandle<R>, key: KeyPair, config: &Config) -> Result<Server, String> {
         let listener = TcpListener::bind(("0.0.0.0", config.port))
             .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
-            .map_err(|e| format!("The phone connection couldn't open a network port: {e}"))?;
+            .map_err(|e| format!("Die Verbindung zum Handy konnte keinen Anschluss öffnen: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -210,6 +210,8 @@ fn serve<R: Runtime>(
     super::tasks::handle(app, device_id, first);
     ws.get_mut().set_read_timeout(Some(POLL)).map_err(|e| e.to_string())?;
     let mut heard = Instant::now();
+    // Right after the connect, then whenever the design changed; old apps ignore it.
+    let mut look = super::design::Watch::default();
     loop {
         if revoked.load(Ordering::SeqCst) {
             let message = PcMessage::DeviceRevoked { id: protocol::new_id(), ts: protocol::now() };
@@ -234,6 +236,11 @@ fn serve<R: Runtime>(
             Ok(Message::Text(_) | Message::Close(_)) => return Ok(()),
             Err(error) if waiting(&error) => {}
             Err(error) => return Err(error.to_string()),
+        }
+        if let Some(design) = look.changed(app) {
+            let message = PcMessage::DesignConfig { id: protocol::new_id(), ts: protocol::now(), design };
+            let plain = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+            ws.send(Message::binary(channel.frame(&plain))).map_err(|e| e.to_string())?;
         }
         for message in outgoing.try_iter() {
             let plain = serde_json::to_vec(&message).map_err(|e| e.to_string())?;

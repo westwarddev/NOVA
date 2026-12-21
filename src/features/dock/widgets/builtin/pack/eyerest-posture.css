@@ -1,0 +1,165 @@
+/* Augenpause and Haltungs-Erinnerung (eyerest-posture.tsx). In a tile 1em is a quarter of an
+ * icon; tiles only use still pictures. Only the open card may move, and it rests with
+ * prefers-reduced-motion. Buttons start with .nova-dock (the dock resets buttons with that weight). */
+
+.pk-eyerest-posture-tile {
+  --w-color: var(--dock-accent);
+}
+.pk-eyerest-posture-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--w-color) 42%, transparent), transparent 72%);
+  transition: opacity 400ms ease;
+}
+.pk-eyerest-posture-halo[data-on] {
+  opacity: 1;
+}
+.pk-eyerest-posture-tile .nova-w-fill {
+  position: relative;
+}
+.pk-eyerest-posture-lines {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A round button inside a tile (it doesn't open the card). */
+.nova-dock .pk-eyerest-posture-go {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.1em;
+  height: 2.1em;
+  margin-left: auto;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-eyerest-posture-go:hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.nova-dock .pk-eyerest-posture-go:active {
+  transform: scale(0.9);
+}
+.nova-dock .pk-eyerest-posture-go[data-hot] {
+  color: #111;
+  background: var(--w-color) !important;
+}
+
+/* The card: a ring with the time, a line, buttons, settings. */
+.pk-eyerest-posture-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 4px 0 2px;
+}
+.pk-eyerest-posture-stage > .nova-w-ring {
+  position: relative;
+}
+.pk-eyerest-posture-aura {
+  position: absolute;
+  width: 11.2em;
+  height: 11.2em;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle, color-mix(in srgb, var(--w-color) 38%, transparent), transparent 68%);
+  transition: opacity 400ms ease;
+}
+.pk-eyerest-posture-aura[data-on] {
+  opacity: 0.9;
+  animation: pk-eyerest-posture-breathe 4.2s ease-in-out infinite;
+}
+@keyframes pk-eyerest-posture-breathe {
+  50% {
+    opacity: 0.45;
+    transform: scale(1.08);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-eyerest-posture-aura[data-on] {
+    animation: none;
+  }
+}
+.pk-eyerest-posture-time {
+  font-size: 1.95em;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-eyerest-posture-word {
+  max-width: 7.6em;
+  overflow: hidden;
+  font-size: 0.86em;
+  font-weight: 500;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dock-muted);
+}
+.pk-eyerest-posture-line {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-eyerest-posture-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  transition:
+    background-color 240ms ease,
+    box-shadow 240ms ease;
+}
+.pk-eyerest-posture-tip[data-due] {
+  background: color-mix(in srgb, var(--w-color) 15%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--w-color) 60%, transparent);
+}
+.pk-eyerest-posture-tip > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--w-color);
+}
+.pk-eyerest-posture-tip b {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+}
+.pk-eyerest-posture-tip span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+.pk-eyerest-posture-today {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-eyerest-posture-today .nova-w-dots {
+  gap: 5px;
+}
+.pk-eyerest-posture-today .nova-w-dots i {
+  width: 8px;
+  height: 8px;
+}
+.pk-eyerest-posture-settings {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}

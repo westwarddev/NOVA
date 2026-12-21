@@ -1,167 +1,187 @@
-import { Check, Layers, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
-import { motion } from "motion/react";
-import { useMemo } from "react";
-import { NAV_GROUP_LABELS, type NavItem, resolveSidebar } from "@/app/navigation";
-import { NovaMark } from "@/components/brand/NovaMark";
-import { Menu, type MenuEntry } from "@/components/ui/Menu";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useId, useMemo, useRef } from "react";
+import { isUnderMore, MORE_LABEL, type NavItem, resolveSidebar, sidebarEntry } from "@/app/navigation";
+import { MoreIcon } from "@/components/icons";
 import { runnable, usePlugins } from "@/features/plugins/api";
 import { pluginIcon } from "@/features/plugins/icons";
-import { useProfiles } from "@/features/profiles/store";
-import { useProfile } from "@/features/profile/useProfile";
 import { cn } from "@/lib/cn";
 import { useSettings } from "@/stores/settings";
 import { useUi } from "@/stores/ui";
 
-const SIDEBAR_WIDTH = { expanded: 248, collapsed: 76 } as const;
+/** The rail's width: icons alone, or icons with their names (Ctrl+B). */
+const RAIL_WIDTH = { slim: 60, wide: 212 } as const;
 
-const GROUPS = ["workspace", "customize"] as const;
-
+/**
+ * NOVA 2.0: a slim rail of icons floating at the left. The four fixed areas, then "Mehr" (a
+ * panel beside the rail with every other section and the plugins' pages), then the settings.
+ * Names show on hover; Ctrl+B shows them beside the icons for good. The rail is only as tall
+ * as what it holds.
+ */
 export function Sidebar() {
   const collapsed = useSettings((s) => s.sidebarCollapsed);
   const toggleSidebar = useSettings((s) => s.toggleSidebar);
   const route = useUi((s) => s.route);
   const pluginPage = useUi((s) => s.pluginPage);
   const navigate = useUi((s) => s.navigate);
-  const profile = useProfile();
+  const moreOpen = useUi((s) => s.moreOpen);
+  const setMoreOpen = useUi((s) => s.setMoreOpen);
   const navOrder = useSettings((s) => s.navOrder);
   const navHidden = useSettings((s) => s.navHidden);
   const groups = useMemo(() => resolveSidebar(navOrder, navHidden), [navOrder, navHidden]);
-  const profiles = useProfiles((s) => s.profiles);
-  const activeProfileId = useProfiles((s) => s.activeId);
-  const applyProfile = useProfiles((s) => s.apply);
-  const activeProfile = profiles.find((p) => p.id === activeProfileId);
-  const profileEntries: MenuEntry[] = [
-    ...profiles.map(
-      (p): MenuEntry => ({
-        kind: "item",
-        id: p.id,
-        label: p.name,
-        checked: p.id === activeProfileId,
-        icon: p.id === activeProfileId ? <Check size={14} /> : null,
-        onSelect: () => applyProfile(p.id),
-      }),
-    ),
-    { kind: "separator", id: "sep" },
-    { kind: "item", id: "manage", label: "Manage profiles…", icon: <Layers size={14} />, onSelect: () => navigate("settings") },
-    { kind: "item", id: "settings", label: "Settings", icon: <Settings size={14} />, onSelect: () => navigate("settings") },
-  ];
+  const { data: plugins } = usePlugins();
+  const pluginPages = (plugins ?? []).filter(runnable).flatMap((plugin) => plugin.pages.map((page) => ({ plugin, page })));
+  const rail = useRef<HTMLElement>(null);
+  const panelId = useId();
+  // Pages reached from Gestalten keep Gestalten lit.
+  const entry = sidebarEntry(route);
+  const isActive = (item: NavItem) => entry === item.id && pluginPage === null;
+  // Where you are, when that is under "Mehr": the button says so.
+  const underMore = isUnderMore(route);
+  const hereUnderMore = pluginPage ? pluginPages.find(({ plugin, page }) => plugin.id === pluginPage.pluginId && page.id === pluginPage.pageId)?.page.title : groups.more.find((item) => item.id === route)?.label;
+
+  // The panel closes on Escape and on a click anywhere outside the rail.
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (rail.current && !rail.current.contains(event.target as Node)) setMoreOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [moreOpen, setMoreOpen]);
+
+  const hasMore = groups.more.length > 0 || pluginPages.length > 0;
 
   return (
     <motion.aside
-      aria-label="Primary"
+      ref={rail}
+      aria-label="Hauptnavigation"
       data-collapsed={collapsed}
       initial={false}
-      animate={{ width: collapsed ? SIDEBAR_WIDTH.collapsed : SIDEBAR_WIDTH.expanded }}
+      animate={{ width: collapsed ? RAIL_WIDTH.slim : RAIL_WIDTH.wide }}
       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      className="glass relative z-20 my-2.5 ml-2.5 flex h-[calc(100%-20px)] shrink-0 flex-col rounded-[24px]"
+      className="glass relative z-20 mt-1 mb-3 ml-3 flex shrink-0 flex-col self-start rounded-[22px] p-2"
     >
-      <div data-tauri-drag-region className="flex h-16 shrink-0 items-center gap-3 overflow-hidden pl-[22px]">
-        <NovaMark size={32} />
-        <div data-tauri-drag-region aria-hidden={collapsed} className={cn("min-w-0 transition-opacity duration-200", collapsed && "opacity-0")}>
-          <p data-tauri-drag-region className="text-[15px] leading-none font-semibold tracking-[0.18em] text-fg">
-            NOVA
-          </p>
-          <p data-tauri-drag-region className="mt-1 text-[11px] leading-none whitespace-nowrap text-fg-subtle" title={`Installed version: ${__NOVA_VERSION__}`}>
-            Command Center · v{__NOVA_VERSION__}
-          </p>
-        </div>
-      </div>
+      <nav aria-label="Bereiche">
+        <ul className="space-y-1">
+          {groups.main.map((item) => (
+            <li key={item.id}>
+              <NavButton item={item} active={isActive(item)} collapsed={collapsed} onSelect={navigate} />
+            </li>
+          ))}
+        </ul>
 
-      <nav aria-label="Sections" className={cn("flex-1 px-3 pt-2", collapsed ? "overflow-visible" : "overflow-x-hidden overflow-y-auto")}>
-        {GROUPS.filter((group) => groups[group].length > 0).map((group) => (
-          <div key={group} className="mb-3">
-            <div className="flex h-7 items-center px-[17px]">
-              {collapsed ? (
-                <span aria-hidden className="h-px w-[18px] bg-line" />
-              ) : (
-                <span className="text-[11px] font-semibold tracking-wider whitespace-nowrap text-fg-subtle uppercase">{NAV_GROUP_LABELS[group]}</span>
+        {hasMore && (
+          <>
+            <Divider />
+            <button
+              type="button"
+              aria-label={hereUnderMore ? `${MORE_LABEL}, gerade: ${hereUnderMore}` : MORE_LABEL}
+              aria-haspopup="true"
+              aria-expanded={moreOpen}
+              aria-controls={panelId}
+              data-active={underMore || undefined}
+              onClick={() => setMoreOpen(!moreOpen)}
+              className={cn(
+                "group relative flex h-11 w-full items-center gap-[11px] rounded-[14px] pl-3 text-[13.5px] font-medium transition-colors duration-200",
+                underMore || moreOpen ? "text-fg" : "text-fg-muted hover:bg-white/[0.05] hover:text-fg",
               )}
-            </div>
+            >
+              {underMore && <motion.span layoutId="nav-active-surface" className="glass-pill absolute inset-0 rounded-[14px]" transition={{ type: "spring", stiffness: 520, damping: 42 }} />}
+              {moreOpen && !underMore && <span aria-hidden className="absolute inset-0 rounded-[14px] bg-white/[0.06]" />}
+              <MoreIcon size={20} aria-hidden className={cn("relative shrink-0 transition-colors", underMore && "icon-on text-accent-text")} />
+              <span aria-hidden={collapsed} className={cn("relative truncate transition-opacity duration-200", collapsed && "opacity-0")}>
+                {MORE_LABEL}
+              </span>
+              {collapsed && !moreOpen && <Tooltip>{hereUnderMore ? `${MORE_LABEL} · ${hereUnderMore}` : MORE_LABEL}</Tooltip>}
+            </button>
+          </>
+        )}
+      </nav>
+
+      <Divider />
+      {groups.footer.map((item) => (
+        <NavButton key={item.id} item={item} active={route === item.id} collapsed={collapsed} onSelect={navigate} />
+      ))}
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        aria-label={collapsed ? "Namen in der Leiste zeigen" : "Leiste schmal machen"}
+        title={`${collapsed ? "Namen in der Leiste zeigen" : "Leiste schmal machen"} (Strg+B)`}
+        className="mt-1 flex h-8 w-full items-center justify-center rounded-[12px] text-fg-subtle transition-colors hover:bg-white/[0.06] hover:text-fg-muted"
+      >
+        {collapsed ? <PanelLeftOpen size={15} aria-hidden /> : <PanelLeftClose size={15} aria-hidden />}
+      </button>
+
+      {/* Inside the rail's own glass a blur has nothing to blur: the panel is solid, or the page shows through. */}
+      <AnimatePresence>
+        {moreOpen && hasMore && (
+          <motion.div
+            id={panelId}
+            role="region"
+            aria-label={MORE_LABEL}
+            initial={{ opacity: 0, x: -8, scale: 0.98 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: -6, scale: 0.98, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="glass-strong !bg-canvas-raised absolute top-0 left-full z-50 ml-3 max-h-[calc(100vh-110px)] w-[248px] origin-top-left overflow-y-auto rounded-[20px] p-2 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.7)]"
+          >
+            <p className="px-3 pt-1.5 pb-2 text-[11px] font-semibold tracking-[0.16em] text-fg-subtle uppercase">{MORE_LABEL}</p>
             <ul className="space-y-0.5">
-              {groups[group].map((item) => (
+              {groups.more.map((item) => (
                 <li key={item.id}>
-                  <NavButton item={item} active={route === item.id && pluginPage === null} collapsed={collapsed} onSelect={navigate} />
+                  <NavButton item={item} active={isActive(item)} collapsed={false} onSelect={navigate} surface="nav-more-surface" />
                 </li>
               ))}
             </ul>
-          </div>
-        ))}
-        <PluginPages collapsed={collapsed} />
-      </nav>
-
-      <div className="shrink-0 space-y-1 border-t border-white/[0.06] px-3 pt-3 pb-3">
-        {groups.footer.map((item) => (
-          <NavButton key={item.id} item={item} active={route === item.id} collapsed={collapsed} onSelect={navigate} />
-        ))}
-
-        <div className={cn("flex items-center gap-1", collapsed && "flex-col")}>
-          <Menu
-            label="Workspace profiles"
-            side="top"
-            entries={profileEntries}
-            trigger={(menuProps) => (
-          <button
-            type="button"
-            {...menuProps}
-            aria-label={`Profile: ${profile.fullName ?? "Local user"}${activeProfile ? `, ${activeProfile.name} workspace` : ""}`}
-            title={collapsed ? (profile.fullName ?? "Local user") : undefined}
-            className={cn(
-              "flex h-12 min-w-0 items-center gap-3 rounded-control text-left transition-colors hover:bg-white/[0.05]",
-              collapsed ? "w-[52px] justify-center" : "flex-1 pl-[11px]",
+            {pluginPages.length > 0 && (
+              <>
+                <p className="px-3 pt-3 pb-2 text-[11px] font-semibold tracking-[0.16em] text-fg-subtle uppercase">Erweiterungen</p>
+                <ul className="space-y-0.5">
+                  {pluginPages.map(({ plugin, page }) => (
+                    <li key={`${plugin.id}:${page.id}`}>
+                      <NavButton
+                        item={{ id: "plugins", label: page.title, icon: pluginIcon(plugin), description: plugin.description, group: "more" }}
+                        active={route === "plugins" && pluginPage?.pluginId === plugin.id && pluginPage.pageId === page.id}
+                        collapsed={false}
+                        surface="nav-more-surface"
+                        onSelect={() => {
+                          useUi.getState().openPluginPage({ pluginId: plugin.id, pageId: page.id });
+                          setMoreOpen(false);
+                        }}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
-          >
-            <span className="accent-gradient flex size-[30px] shrink-0 items-center justify-center rounded-full text-[12px] font-semibold text-on-accent">
-              {profile.initials}
-            </span>
-            {/* Removed from layout when collapsed: an invisible label would widen the button and push the avatar off-center. */}
-            <span className={cn("min-w-0", collapsed && "hidden")}>
-              <span className="block truncate text-[13px] font-medium text-fg">{profile.fullName ?? "Local user"}</span>
-              <span className="block truncate text-[11px] text-fg-subtle">{activeProfile ? `${activeProfile.name} workspace` : "Local profile"}</span>
-            </span>
-          </button>
-            )}
-          />
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={`${collapsed ? "Expand" : "Collapse"} sidebar (Ctrl+B)`}
-            className="flex size-9 shrink-0 items-center justify-center rounded-control text-fg-subtle transition-colors hover:bg-white/[0.07] hover:text-fg"
-          >
-            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
-          </button>
-        </div>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.aside>
   );
 }
 
-/** The pages of enabled plugins, under their own heading. */
-function PluginPages({ collapsed }: { collapsed: boolean }) {
-  const { data: plugins } = usePlugins();
-  const route = useUi((s) => s.route);
-  const current = useUi((s) => s.pluginPage);
-  const openPage = useUi((s) => s.openPluginPage);
-  const pages = (plugins ?? []).filter(runnable).flatMap((plugin) => plugin.pages.map((page) => ({ plugin, page })));
-  if (pages.length === 0) return null;
+function Divider() {
+  return <span aria-hidden className="mx-auto my-2 block h-px w-6 bg-white/[0.09]" />;
+}
+
+/** The name of an icon in the slim rail, beside it on hover or keyboard focus. */
+function Tooltip({ children }: { children: string }) {
   return (
-    <div className="mb-3">
-      <div className="flex h-7 items-center px-[17px]">
-        {collapsed ? <span aria-hidden className="h-px w-[18px] bg-line" /> : <span className="text-[11px] font-semibold tracking-wider whitespace-nowrap text-fg-subtle uppercase">Extensions</span>}
-      </div>
-      <ul className="space-y-0.5">
-        {pages.map(({ plugin, page }) => (
-          <li key={`${plugin.id}:${page.id}`}>
-            <NavButton
-              item={{ id: "plugins", label: page.title, icon: pluginIcon(plugin), description: plugin.description, group: "customize" }}
-              active={route === "plugins" && current?.pluginId === plugin.id && current.pageId === page.id}
-              collapsed={collapsed}
-              onSelect={() => openPage({ pluginId: plugin.id, pageId: page.id })}
-            />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <span
+      role="tooltip"
+      className="glass-strong pointer-events-none absolute left-full z-50 ml-3 rounded-[8px] px-2.5 py-1.5 text-[12px] whitespace-nowrap text-fg opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+    >
+      {children}
+    </span>
   );
 }
 
@@ -170,9 +190,11 @@ interface NavButtonProps {
   active: boolean;
   collapsed: boolean;
   onSelect: (id: NavItem["id"]) => void;
+  /** Which moving highlight marks it: the rail's, or the panel's own. */
+  surface?: string;
 }
 
-function NavButton({ item, active, collapsed, onSelect }: NavButtonProps) {
+function NavButton({ item, active, collapsed, onSelect, surface = "nav-active-surface" }: NavButtonProps) {
   const Icon = item.icon;
   return (
     <button
@@ -182,34 +204,16 @@ function NavButton({ item, active, collapsed, onSelect }: NavButtonProps) {
       aria-label={item.label}
       data-nav={item.id}
       className={cn(
-        "group relative flex h-10 w-full items-center gap-3 rounded-control pl-[17px] text-[13.5px] font-medium transition-colors duration-200",
-        active ? "text-fg" : "text-fg-muted hover:bg-white/[0.04] hover:text-fg",
+        "group relative flex h-11 w-full items-center gap-[11px] rounded-[14px] pl-3 text-[13.5px] font-medium transition-colors duration-200",
+        active ? "text-fg" : "text-fg-muted hover:bg-white/[0.05] hover:text-fg",
       )}
     >
-      {active && (
-        <motion.span
-          layoutId="nav-active-surface"
-          className="glass-pill absolute inset-0 rounded-[12px]"
-          transition={{ type: "spring", stiffness: 520, damping: 42 }}
-        />
-      )}
-      <Icon
-        size={18}
-        strokeWidth={1.8}
-        aria-hidden
-        className={cn("relative shrink-0 transition-colors", active ? "text-accent-text" : "text-fg-subtle group-hover:text-fg-muted")}
-      />
-      <span aria-hidden={collapsed} className={cn("relative truncate transition-opacity duration-200", collapsed && "opacity-0")}>
+      {active && <motion.span layoutId={surface} className="glass-pill absolute inset-0 rounded-[14px]" transition={{ type: "spring", stiffness: 520, damping: 42 }} />}
+      <Icon size={20} strokeWidth={1.9} aria-hidden className={cn("relative shrink-0 transition-colors", active && "icon-on text-accent-text")} />
+      <span aria-hidden={collapsed} className={cn("relative truncate pr-2 transition-opacity duration-200", collapsed && "opacity-0")}>
         {item.label}
       </span>
-      {collapsed && (
-        <span
-          role="tooltip"
-          className="glass-strong pointer-events-none absolute left-full z-50 ml-3 rounded-[8px] px-2.5 py-1.5 text-[12px] whitespace-nowrap text-fg opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
-        >
-          {item.label}
-        </span>
-      )}
+      {collapsed && <Tooltip>{item.label}</Tooltip>}
     </button>
   );
 }

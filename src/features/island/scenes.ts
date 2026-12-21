@@ -3,6 +3,7 @@
 // seconds, when the Studio's "show on the desktop" is on.
 
 import type { LyricLine } from "@/features/media/api";
+import { IDLE_ASSISTANT } from "./assistant";
 import { EMPTY_DATA, type IslandData } from "./data";
 import type { SceneId } from "./types";
 
@@ -95,21 +96,31 @@ export const SCENES: readonly Scene[] = [
   },
   {
     id: "aiThinking",
-    label: "KI denkt",
-    expanded: false,
-    lyrics: false,
-    data: () => ({ ...EMPTY_DATA, ai: { state: "thinking", level: 0 }, aiNote: { reply: "", task: "Sucht in Downloads" } }),
-  },
-  {
-    id: "aiReply",
-    label: "KI antwortet",
+    label: "NOVA denkt",
     expanded: true,
     lyrics: false,
     data: () => ({
       ...EMPTY_DATA,
-      ai: { state: "completed", level: 0 },
-      aiNote: { reply: "Der Download ist in etwa 12 Minuten fertig: 8,4 von 31 GB sind da.", task: null },
-      aiReplyShown: true,
+      nova: { ...IDLE_ASSISTANT, state: "searching", active: true, heard: "Wo ist meine Steuererklärung vom letzten Jahr?", task: "Sucht in Downloads" },
+      novaFocus: true,
+    }),
+  },
+  {
+    id: "aiReply",
+    label: "NOVA spricht",
+    expanded: true,
+    lyrics: false,
+    data: (startedAt) => ({
+      ...EMPTY_DATA,
+      nova: {
+        ...IDLE_ASSISTANT,
+        state: "speaking",
+        active: true,
+        heard: "Wie lange braucht der Download noch?",
+        reply: "Der Download ist in etwa 12 Minuten fertig: 8,4 von 31 GB sind schon da.",
+        speech: { startedAt, endsAt: startedAt + 6500 },
+      },
+      novaFocus: true,
     }),
   },
   {

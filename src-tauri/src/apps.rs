@@ -168,7 +168,7 @@ pub fn scan_start_menu() -> Catalog {
 
 impl AppCatalog {
     pub(crate) fn scanned(&self, refresh: bool) -> CommandResult<Catalog> {
-        let mut guard = self.scanned.lock().map_err(|_| "app catalog lock poisoned".to_string())?;
+        let mut guard = self.scanned.lock().map_err(|_| "Die Liste der Apps ist gerade gesperrt".to_string())?;
         if refresh || guard.is_none() {
             *guard = Some(scan_start_menu());
         }
@@ -179,7 +179,7 @@ impl AppCatalog {
         if let Some(path) = self.scanned(false)?.1.get(id) {
             return Ok(path.clone());
         }
-        let shortcut = db.with(|conn| storage::shortcuts::get(conn, id))?.ok_or_else(|| "Unknown app".to_string())?;
+        let shortcut = db.with(|conn| storage::shortcuts::get(conn, id))?.ok_or_else(|| "Diese App gibt es nicht".to_string())?;
         Ok(PathBuf::from(shortcut.path))
     }
 }
@@ -195,7 +195,7 @@ pub async fn apps_list(
     let (mut apps, _) = catalog.scanned(refresh)?;
     // Custom shortcuts are listed even if storage is degraded for scanning.
     if let Ok(custom) = db.with(storage::shortcuts::list) {
-        apps.extend(custom.into_iter().map(|s| AppEntry { id: s.id, name: s.name, category: "Custom".into(), source: "custom" }));
+        apps.extend(custom.into_iter().map(|s| AppEntry { id: s.id, name: s.name, category: "Eigene".into(), source: "custom" }));
     }
     Ok(apps)
 }
@@ -222,10 +222,10 @@ pub async fn app_launch(catalog: tauri::State<'_, AppCatalog>, db: tauri::State<
 pub async fn app_shortcut_add(db: tauri::State<'_, Database>, name: String, path: String) -> CommandResult<AppEntry> {
     let path_buf = PathBuf::from(&path);
     if !path_buf.is_file() {
-        return Err("The selected file does not exist".into());
+        return Err("Diese Datei gibt es nicht".into());
     }
     if !has_launchable_extension(&path_buf) {
-        return Err(format!("Only {} files can be added as apps", LAUNCHABLE_EXTENSIONS.join(", ")));
+        return Err(format!("Als App gehen nur Dateien mit {}", LAUNCHABLE_EXTENSIONS.join(", ")));
     }
     let name = if name.trim().is_empty() {
         path_buf.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "App".into())
@@ -233,7 +233,7 @@ pub async fn app_shortcut_add(db: tauri::State<'_, Database>, name: String, path
         name
     };
     let shortcut = db.with(|conn| storage::shortcuts::insert(conn, &name, &path))?;
-    Ok(AppEntry { id: shortcut.id, name: shortcut.name, category: "Custom".into(), source: "custom" })
+    Ok(AppEntry { id: shortcut.id, name: shortcut.name, category: "Eigene".into(), source: "custom" })
 }
 
 #[tauri::command]

@@ -28,10 +28,10 @@ pub fn get(conn: &mut Connection, id: &str) -> Result<Option<Shortcut>, StorageE
 pub fn insert(conn: &mut Connection, name: &str, path: &str) -> Result<Shortcut, StorageError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 80 {
-        return Err(StorageError::Invalid("App name must be 1–80 characters".into()));
+        return Err(StorageError::Invalid("Der Name der App braucht 1 bis 80 Zeichen".into()));
     }
     if path.len() > 1024 {
-        return Err(StorageError::Invalid("Path is too long".into()));
+        return Err(StorageError::Invalid("Der Pfad ist zu lang".into()));
     }
     let shortcut = Shortcut { id: new_id("custom"), name: name.to_string(), path: path.to_string() };
     conn.execute(

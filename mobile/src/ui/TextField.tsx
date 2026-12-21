@@ -1,13 +1,13 @@
 import { type ReactNode, useState } from "react";
 import { TextInput, type TextInputProps, View } from "react-native";
-import { radius, space, themed, type, useTheme } from "../theme";
+import { space, themed, useTheme } from "../theme";
 import { Text } from "./Text";
 
 export interface TextFieldProps extends Omit<TextInputProps, "placeholderTextColor"> {
   /** Shown above the field and read by screen readers. */
   label: string;
   helper?: string;
-  /** Replaces the helper and turns the rim red. */
+  /** Replaces the helper and turns the rim amber. */
   error?: string | null;
   /** A button inside the field, on the right. */
   right?: ReactNode;
@@ -16,7 +16,7 @@ export interface TextFieldProps extends Omit<TextInputProps, "placeholderTextCol
 /** One line or several of typed text, with its label, a hint and an error underneath. */
 export function TextField({ label, helper, error, right, style, onFocus, onBlur, ...input }: TextFieldProps) {
   const styles = useStyles();
-  const { colors } = useTheme();
+  const { colors, type } = useTheme();
   const [focused, setFocused] = useState(false);
   return (
     <View style={styles.wrap}>
@@ -51,10 +51,10 @@ export function TextField({ label, helper, error, right, style, onFocus, onBlur,
   );
 }
 
-const useStyles = themed(({ colors }) => ({
-  wrap: { gap: 6 },
-  field: { flexDirection: "row", alignItems: "flex-end", backgroundColor: colors.field, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg, paddingHorizontal: space.md + 2, paddingVertical: 2, minHeight: 50 },
-  focused: { borderColor: colors.accent },
+const useStyles = themed(({ colors, radius }) => ({
+  wrap: { gap: 7 },
+  field: { flexDirection: "row", alignItems: "flex-end", backgroundColor: colors.field, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: space.md + 2, paddingVertical: 2, minHeight: 52 },
+  focused: { borderColor: colors.accentText },
   invalid: { borderColor: colors.warning },
-  input: { flex: 1, color: colors.text, paddingVertical: space.md, minHeight: 46 },
+  input: { flex: 1, color: colors.text, paddingVertical: space.md, minHeight: 48 },
 }));

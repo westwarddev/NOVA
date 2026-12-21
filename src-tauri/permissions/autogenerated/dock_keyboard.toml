@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-keyboard"
+description = "Enables the dock_keyboard command without any pre-configured scope."
+commands.allow = ["dock_keyboard"]
+
+[[permission]]
+identifier = "deny-dock-keyboard"
+description = "Denies the dock_keyboard command without any pre-configured scope."
+commands.deny = ["dock_keyboard"]

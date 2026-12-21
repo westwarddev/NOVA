@@ -28,7 +28,7 @@ export function PairDialog() {
   const decide = (approved: boolean) => {
     setRequest(null);
     callNative("companion_pair_decide", { approved }).catch((error: unknown) => {
-      if (approved) notifyError("The phone couldn't be paired", error);
+      if (approved) notifyError("Das Handy ließ sich nicht koppeln", error);
     });
   };
 
@@ -36,15 +36,15 @@ export function PairDialog() {
     <Dialog
       open={request !== null}
       onClose={() => decide(false)}
-      title={`Pair “${request?.deviceName ?? ""}”?`}
-      description="This phone scanned your pairing code. Once paired, it can ask NOVA AI and start the apps you allowed; changes need your fingerprint on the phone."
+      title={`„${request?.deviceName ?? ""}“ koppeln?`}
+      description="Dieses Handy hat deinen Code gescannt. Gekoppelt darf es NOVA fragen und die Apps starten, die du erlaubt hast; Änderungen gibst du am Handy mit dem Fingerabdruck frei. Sag nur bei deinem eigenen Handy Ja."
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={() => decide(false)} data-autofocus>
-            Don't pair
+            Nicht koppeln
           </Button>
           <Button size="sm" variant="primary" onClick={() => decide(true)}>
-            Pair
+            Koppeln
           </Button>
         </>
       }

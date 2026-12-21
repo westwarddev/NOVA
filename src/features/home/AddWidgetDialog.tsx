@@ -6,9 +6,9 @@ import { allWidgets } from "@/widgets/registry";
 import type { WidgetDataSource } from "@/widgets/types";
 
 const SOURCE_LABEL: Record<WidgetDataSource, string> = {
-  local: "Local only",
-  system: "System data",
-  network: "Uses internet",
+  local: "Nur lokal",
+  system: "Daten vom PC",
+  network: "Nutzt das Internet",
 };
 
 interface AddWidgetDialogProps {
@@ -27,8 +27,8 @@ export function AddWidgetDialog({ open, onClose, onAdded }: AddWidgetDialogProps
       open={open}
       onClose={onClose}
       size="lg"
-      title="Add a widget"
-      description={full ? `This layout has reached ${MAX_WIDGETS_PER_LAYOUT} widgets.` : "Widgets are added to the end of your layout."}
+      title="Widget hinzufügen"
+      description={full ? `Dieses Layout hat schon ${MAX_WIDGETS_PER_LAYOUT} Widgets, mehr gehen nicht.` : "Neue Widgets landen am Ende deines Layouts."}
     >
       <ul className="grid grid-cols-2 gap-2.5">
         {allWidgets().map((widget) => {
@@ -57,7 +57,7 @@ export function AddWidgetDialog({ open, onClose, onAdded }: AddWidgetDialogProps
                       {widget.defaultSize.w} × {widget.defaultSize.h}
                     </span>
                     <span>{SOURCE_LABEL[widget.dataSource]}</span>
-                    {count > 0 && <span className="text-accent-text">On dashboard{count > 1 ? ` ×${count}` : ""}</span>}
+                    {count > 0 && <span className="text-accent-text">Schon auf der Startseite{count > 1 ? ` ×${count}` : ""}</span>}
                   </span>
                 </span>
                 <Plus size={16} className="mt-0.5 shrink-0 text-fg-subtle transition-colors group-hover:text-accent-text" aria-hidden />

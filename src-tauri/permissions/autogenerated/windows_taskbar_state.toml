@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-taskbar-state"
+description = "Enables the windows_taskbar_state command without any pre-configured scope."
+commands.allow = ["windows_taskbar_state"]
+
+[[permission]]
+identifier = "deny-windows-taskbar-state"
+description = "Denies the windows_taskbar_state command without any pre-configured scope."
+commands.deny = ["windows_taskbar_state"]

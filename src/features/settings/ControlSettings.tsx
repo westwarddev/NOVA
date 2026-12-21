@@ -158,7 +158,7 @@ export function ControlSettings() {
         </SettingLine>
         <SliderRow
           label="Höchstens pro Auftrag"
-          description="So lange darf ein Auftrag wie „fäll alle Bäume hier“ laufen. Danach hört NOVA auf und sagt, wie weit sie gekommen ist."
+          description="So lange darf ein Auftrag wie „fäll alle Bäume hier“ laufen. Danach hört NOVA auf und sagt, wie weit es gekommen ist."
           value={view.prefs.gameMinutes}
           min={1}
           max={30}

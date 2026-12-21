@@ -6,6 +6,7 @@ import { ACCENT_PRESETS, type AccentPresetId, type AccentSetting, type AccentTok
 import { contrastRatio, normalizeHex } from "@/design/color";
 import type { WallpaperPaletteResult } from "@/design/wallpaper";
 import { cn } from "@/lib/cn";
+import { decimalDe } from "@/lib/format";
 import { NativeUnavailableError } from "@/lib/native";
 
 const PRESET_NAMES: Record<AccentPresetId, string> = { purple: "Violett", blue: "Blau", cyan: "Cyan", emerald: "Smaragd", amber: "Bernstein" };
@@ -108,7 +109,7 @@ function ContrastRow({ label, ratio }: { label: string; ratio: number }) {
       <dt className="text-fg-muted">{label}</dt>
       <dd className={cn("flex items-center gap-1 font-semibold tabular-nums", passes ? "text-success" : "text-warning")} title={passes ? "Gut lesbar" : "Schwer lesbar"}>
         {passes ? <Check size={13} aria-hidden /> : <CircleAlert size={13} aria-hidden />}
-        {ratio.toFixed(1)}:1
+        {decimalDe(ratio)}:1
       </dd>
     </div>
   );

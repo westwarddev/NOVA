@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-icons-restore"
+description = "Enables the windows_icons_restore command without any pre-configured scope."
+commands.allow = ["windows_icons_restore"]
+
+[[permission]]
+identifier = "deny-windows-icons-restore"
+description = "Denies the windows_icons_restore command without any pre-configured scope."
+commands.deny = ["windows_icons_restore"]

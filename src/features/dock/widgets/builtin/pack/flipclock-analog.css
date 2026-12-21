@@ -1,0 +1,277 @@
+/* Klappuhr and Analoguhr (widget pack). Everything is prefixed pk-flipclock-analog-. */
+
+/* ---- Klappuhr ---- */
+.pk-flipclock-analog-flip {
+  --pk-fs: 1.45em;
+  display: flex;
+  align-items: center;
+  gap: 0.16em;
+  font-size: var(--pk-fs);
+  perspective: 12em;
+}
+.pk-flipclock-analog-flip[data-size="s"] {
+  --pk-fs: 0.95em;
+  flex-direction: column;
+  gap: 0.18em;
+}
+.pk-flipclock-analog-flip[data-size="l"] {
+  --pk-fs: 1.6em;
+}
+.pk-flipclock-analog-flip[data-size="card"] {
+  --pk-fs: 44px;
+  gap: 0.12em;
+}
+.pk-flipclock-analog-pair {
+  display: flex;
+  gap: 0.07em;
+}
+.pk-flipclock-analog-colon {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22em;
+  padding: 0 0.04em;
+}
+.pk-flipclock-analog-colon i {
+  width: 0.13em;
+  height: 0.13em;
+  border-radius: 50%;
+  background: var(--dock-muted);
+}
+.pk-flipclock-analog-card {
+  position: relative;
+  display: block;
+  width: 1.1em;
+  height: 1.6em;
+  font-size: 1em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: #f4f6fb;
+  border-radius: 0.16em;
+  box-shadow: 0 0.08em 0.22em rgb(0 0 0 / 0.38);
+}
+.pk-flipclock-analog-card::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  height: 1px;
+  background: rgb(0 0 0 / 0.6);
+  transform: translateY(-0.5px);
+}
+.pk-flipclock-analog-half {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 50%;
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+.pk-flipclock-analog-half > i {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200%;
+  font-size: 1.12em;
+  font-style: normal;
+}
+.pk-flipclock-analog-top {
+  top: 0;
+  border-radius: 0.16em 0.16em 0 0;
+  background: linear-gradient(180deg, #343a48, #272c37);
+}
+.pk-flipclock-analog-top > i {
+  top: 0;
+}
+.pk-flipclock-analog-bottom {
+  bottom: 0;
+  border-radius: 0 0 0.16em 0.16em;
+  background: linear-gradient(180deg, #20242d, #292e3a);
+}
+.pk-flipclock-analog-bottom > i {
+  bottom: 0;
+}
+.pk-flipclock-analog-fold-top {
+  z-index: 3;
+  transform-origin: bottom;
+  animation: pk-flipclock-analog-fold-top 240ms ease-in both;
+}
+.pk-flipclock-analog-fold-bottom {
+  z-index: 3;
+  transform-origin: top;
+  transform: rotateX(90deg);
+  animation: pk-flipclock-analog-fold-bottom 240ms 240ms ease-out both;
+}
+@keyframes pk-flipclock-analog-fold-top {
+  from {
+    transform: rotateX(0deg);
+  }
+  to {
+    transform: rotateX(-90deg);
+  }
+}
+@keyframes pk-flipclock-analog-fold-bottom {
+  from {
+    transform: rotateX(90deg);
+  }
+  to {
+    transform: rotateX(0deg);
+  }
+}
+.pk-flipclock-analog-date {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  min-width: 0;
+  line-height: 1.1;
+}
+.pk-flipclock-analog-date b {
+  font-size: 0.95em;
+  font-weight: 750;
+  color: var(--dock-accent);
+}
+.pk-flipclock-analog-date span {
+  overflow: hidden;
+  font-size: 0.82em;
+  font-weight: 550;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-flipclock-analog-tile[data-size="l"] {
+  gap: 0.7em;
+}
+
+/* ---- Analoguhr ---- */
+.pk-flipclock-analog-clock {
+  --pk-face: #f5f6f8;
+  --pk-rim: #cfd3db;
+  --pk-tick: #2a2f3b;
+  --pk-minor: #9aa2b1;
+  --pk-hand: #1c1f26;
+  --pk-num: #1c1f26;
+  display: block;
+  flex: none;
+  width: 3.5em;
+  height: 3.5em;
+}
+.pk-flipclock-analog-clock[data-look="dark"] {
+  --pk-face: #14171d;
+  --pk-rim: #3a404c;
+  --pk-tick: #e9ecf2;
+  --pk-minor: #5b6272;
+  --pk-hand: #f4f6fb;
+  --pk-num: #e9ecf2;
+}
+.pk-flipclock-analog-clock[data-big] {
+  width: 190px;
+  height: 190px;
+  filter: drop-shadow(0 12px 22px rgb(0 0 0 / 0.45));
+}
+.pk-flipclock-analog-clock svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pk-flipclock-analog-plate {
+  fill: var(--pk-face);
+  stroke: var(--pk-rim);
+  stroke-width: 2.2;
+}
+.pk-flipclock-analog-major {
+  stroke: var(--pk-tick);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.pk-flipclock-analog-minor {
+  stroke: var(--pk-minor);
+  stroke-width: 0.9;
+}
+.pk-flipclock-analog-num {
+  font-family: "Inter", "Segoe UI", sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  fill: var(--pk-num);
+}
+.pk-flipclock-analog-h {
+  stroke: var(--pk-hand);
+  stroke-width: 4.6;
+  stroke-linecap: round;
+}
+.pk-flipclock-analog-m {
+  stroke: var(--pk-hand);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.pk-flipclock-analog-s {
+  stroke: var(--dock-accent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.pk-flipclock-analog-pin {
+  fill: var(--dock-accent);
+}
+.pk-flipclock-analog-pin-hole {
+  fill: var(--pk-face);
+}
+.pk-flipclock-analog-time {
+  font-size: 1.7em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.pk-flipclock-analog-time small {
+  margin-left: 0.2em;
+  font-size: 0.5em;
+  font-weight: 650;
+  color: var(--dock-muted);
+}
+.pk-flipclock-analog-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 0 2px;
+}
+.pk-flipclock-analog-stage .pk-flipclock-analog-flip {
+  margin: 8px 0 2px;
+}
+.pk-flipclock-analog-stage-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.pk-flipclock-analog-stage-text b {
+  font-size: 15px;
+  font-weight: 750;
+}
+.pk-flipclock-analog-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pk-flipclock-analog-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pk-flipclock-analog-option > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-flipclock-analog-fold-top,
+  :root:not([data-motion="full"]) .pk-flipclock-analog-fold-bottom {
+    animation: none !important;
+  }
+}

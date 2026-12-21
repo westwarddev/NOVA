@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-icons-apply"
+description = "Enables the windows_icons_apply command without any pre-configured scope."
+commands.allow = ["windows_icons_apply"]
+
+[[permission]]
+identifier = "deny-windows-icons-apply"
+description = "Denies the windows_icons_apply command without any pre-configured scope."
+commands.deny = ["windows_icons_apply"]

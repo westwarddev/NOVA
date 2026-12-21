@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-regular-dismiss"
+description = "Enables the tidy_regular_dismiss command without any pre-configured scope."
+commands.allow = ["tidy_regular_dismiss"]
+
+[[permission]]
+identifier = "deny-tidy-regular-dismiss"
+description = "Denies the tidy_regular_dismiss command without any pre-configured scope."
+commands.deny = ["tidy_regular_dismiss"]

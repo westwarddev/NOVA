@@ -22,14 +22,14 @@ export function QuickLaunchWidget() {
   }, [apps, favorites, recents, source]);
 
   return (
-    <WidgetFrame title={source === "recent" ? "Recent apps" : "Quick launch"} icon={Rocket}>
+    <WidgetFrame title={source === "recent" ? "Zuletzt benutzt" : "Schnellstart"} icon={Rocket}>
       {error ? (
-        <StatusMessage error={error} subject="apps" compact />
+        <StatusMessage error={error} subject="deine Apps" compact />
       ) : list.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-          <p className="text-[13px] text-fg-muted">{source === "recent" ? "Apps you open from NOVA show up here." : "Star apps to pin them here."}</p>
+          <p className="text-[13px] text-fg-muted">{source === "recent" ? "Apps, die du in NOVA öffnest, erscheinen hier." : "Markiere Apps mit einem Stern, dann stehen sie hier."}</p>
           <button type="button" onClick={() => navigate("apps")} className="text-[12px] font-medium text-accent-text hover:underline">
-            Open Apps
+            Apps öffnen
           </button>
         </div>
       ) : (
@@ -39,7 +39,7 @@ export function QuickLaunchWidget() {
               <button
                 type="button"
                 onClick={() => launch.mutate(app)}
-                title={`Open ${app.name}`}
+                title={`${app.name} öffnen`}
                 className="flex w-full flex-col items-center gap-1.5 rounded-[14px] p-2 transition-colors hover:bg-white/[0.06] active:scale-95"
               >
                 <AppIcon id={app.id} name={app.name} size={36} />

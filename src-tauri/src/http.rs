@@ -38,7 +38,7 @@ pub async fn read_limited(mut response: reqwest::Response, limit: usize) -> Resu
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(describe)? {
         if body.len() + chunk.len() > limit {
-            return Err(format!("Response exceeds {} KB", limit / 1024));
+            return Err(format!("Die Antwort ist größer als {} KB", limit / 1024));
         }
         body.extend_from_slice(&chunk);
     }
@@ -65,13 +65,16 @@ pub fn decode_text(bytes: &[u8]) -> String {
 
 /// A readable message for transport errors (offline, timeout, TLS).
 pub fn describe(error: reqwest::Error) -> String {
+    // SECURITY: an address can be a key (a Discord webhook's is), and this text goes to the
+    // screen, the log and the AI.
+    let error = error.without_url();
     if error.is_timeout() {
-        "The request timed out".into()
+        "Das hat zu lange gedauert".into()
     } else if error.is_connect() {
-        "Couldn't connect — check your internet connection".into()
+        "Keine Verbindung. Bist du online?".into()
     } else {
         // reqwest's own text only says "error sending request"; the reason is further down.
-        let mut text = format!("Network error: {error}");
+        let mut text = format!("Netzwerkfehler: {error}");
         let mut cause = std::error::Error::source(&error);
         while let Some(reason) = cause {
             text.push_str(&format!(": {reason}"));
@@ -87,11 +90,11 @@ pub fn api_error_message(status: reqwest::StatusCode, body: &str) -> String {
         .ok()
         .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
     match (status.as_u16(), detail) {
-        (401 | 403, Some(d)) => format!("The API key was rejected: {d}"),
-        (401 | 403, None) => "The API key was rejected".into(),
-        (429, Some(d)) => format!("Rate limited: {d}"),
+        (401 | 403, Some(d)) => format!("Der API-Schlüssel wurde abgelehnt: {d}"),
+        (401 | 403, None) => "Der API-Schlüssel wurde abgelehnt".into(),
+        (429, Some(d)) => format!("Zu viele Anfragen: {d}"),
         (_, Some(d)) => d,
-        (code, None) => format!("Request failed with HTTP {code}"),
+        (code, None) => format!("Das ging nicht (HTTP {code})"),
     }
 }
 
@@ -112,7 +115,7 @@ mod tests {
     fn extracts_provider_error_messages() {
         let body = r#"{"error":{"type":"invalid_request_error","message":"model not found"}}"#;
         assert_eq!(api_error_message(reqwest::StatusCode::BAD_REQUEST, body), "model not found");
-        assert!(api_error_message(reqwest::StatusCode::UNAUTHORIZED, "{}").contains("rejected"));
-        assert_eq!(api_error_message(reqwest::StatusCode::BAD_GATEWAY, "<html>"), "Request failed with HTTP 502");
+        assert!(api_error_message(reqwest::StatusCode::UNAUTHORIZED, "{}").contains("abgelehnt"));
+        assert_eq!(api_error_message(reqwest::StatusCode::BAD_GATEWAY, "<html>"), "Das ging nicht (HTTP 502)");
     }
 }

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpeechStatus } from "@/features/nova-assistant/speech/api";
-import { type AgentStatus, type AssistantStatus, DEFAULT_DOT_LOOK, type FinderStatus } from "@/features/nova-assistant/types";
+import type { AgentStatus, AssistantStatus, FinderStatus } from "@/features/nova-assistant/types";
 import type { WakeStatus } from "@/features/nova-assistant/wake";
 import type { TelemetryStatus } from "@/features/telemetry/api";
 import * as native from "@/lib/native";
@@ -74,11 +74,11 @@ describe("the Settings home", () => {
     const beside = within(screen.getByRole("navigation", { name: "Bereiche der Einstellungen" }));
     await user.type(beside.getByRole("combobox", { name: "Einstellungen durchsuchen" }), "titelleiste");
     // The results take the place of the list of sections.
-    expect(beside.queryByRole("button", { name: "Dashboard" })).toBeNull();
+    expect(beside.queryByRole("button", { name: "Startseite" })).toBeNull();
     await user.click(beside.getByRole("option", { name: /Uhr in der Titelleiste/ }));
-    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Startseite" })).toBeInTheDocument();
     await waitFor(() => expect(row("Uhr in der Titelleiste")).toHaveClass("setting-found"));
-    expect(beside.getByRole("button", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
+    expect(beside.getByRole("button", { name: "Startseite" })).toHaveAttribute("aria-current", "page");
   });
 
   it("shows every section as a tile", async () => {
@@ -99,7 +99,7 @@ describe("the Settings home", () => {
     expect(screen.getByText(/Was du änderst, steht danach hier/)).toBeInTheDocument();
     const beside = within(screen.getByRole("navigation", { name: "Bereiche der Einstellungen" }));
 
-    await user.click(beside.getByRole("button", { name: "Dashboard" }));
+    await user.click(beside.getByRole("button", { name: "Startseite" }));
     await user.click(await screen.findByRole("switch", { name: "24-Stunden-Uhr" }));
     await user.click(screen.getByRole("radio", { name: "Uhrzeit & Datum" }));
     expect(useSettings.getState().titleBarClock).toBe("time-date");
@@ -107,9 +107,9 @@ describe("the Settings home", () => {
     await user.click(beside.getByRole("button", { name: "Übersicht" }));
     const recent = within(screen.getByRole("region", { name: "Zuletzt geändert" }));
     // The newest change first, each with its section and how long ago it was.
-    expect(recent.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Uhr in der TitelleisteDashboard · gerade eben", "24-Stunden-UhrDashboard · gerade eben"]);
+    expect(recent.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Uhr in der TitelleisteStartseite · gerade eben", "24-Stunden-UhrStartseite · gerade eben"]);
     await user.click(recent.getByRole("button", { name: /24-Stunden-Uhr/ }));
-    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Startseite" })).toBeInTheDocument();
     await waitFor(() => expect(row("24-Stunden-Uhr")).toHaveClass("setting-found"));
 
     await user.click(beside.getByRole("button", { name: "Übersicht" }));
@@ -138,16 +138,8 @@ describe("the Settings home", () => {
 
 describe("what the search can find", () => {
   const ASSISTANT: AssistantStatus = {
-    enabled: true,
-    placement: "corner",
-    corner: "bottomRight",
-    look: DEFAULT_DOT_LOOK,
-    taskbarAvailable: true,
     shortcut: "Ctrl+Alt+Space",
-    background: false,
-    hideInFullscreen: false,
-    customPosition: false,
-    docked: false,
+    background: true,
     shortcutError: null,
     defaultShortcut: "Ctrl+Alt+Space",
     panelOpen: false,
@@ -196,6 +188,7 @@ describe("what the search can find", () => {
     memory_list: [],
     productivity_load: { projects: [], tasks: [], notes: [] },
     autostart_get: false,
+    pulse_get_enabled: true,
     wake_status: WAKE,
     speech_status: SPEECH,
     online_voice_keys: { gemini: false, elevenlabs: false },

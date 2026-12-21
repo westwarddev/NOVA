@@ -15,7 +15,7 @@ use super::{mic, Confidence, WAKE_PHRASE};
 use crate::speech::stt::dictation::Downsampler;
 use crate::speech::stt::vad::{Edge, Segmenter, FRAME};
 use crate::speech::stt::{self, Recognizer};
-use crate::voice::VoiceError;
+use crate::voice::{Trouble, VoiceError};
 
 /// Silence that ends a phrase.
 const PHRASE_END_MS: u32 = 300;
@@ -85,6 +85,25 @@ pub fn read_call(text: &str) -> (Call, Option<String>) {
     (best.0, (best.0 != Call::No && request.chars().filter(|c| c.is_alphanumeric()).count() >= 3).then(|| request.to_string()))
 }
 
+/// "NOVA Live", "Öffne NOVA Live": says what it wants and the name, so it needs no "Hey".
+fn asks_for_live(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    // "Öffne nur live": the name was misheard, but it is told to open something.
+    let told = words.next().is_some_and(|word| matches!(word, "öffne" | "öffnen" | "starte" | "start"));
+    let named = lower.split(|c: char| !c.is_alphanumeric()).any(sounds_like_name);
+    // Everything said near the microphone comes by here, so at most a few words.
+    (named || told) && lower.split_whitespace().count() <= 5 && crate::nova_live::command::is_live_start(&lower)
+}
+
+/// What a phrase means for NOVA: a call with what follows it, or NOVA Live by its name.
+pub fn read(text: &str) -> (Call, Option<String>) {
+    match read_call(text) {
+        (Call::No, _) if asks_for_live(text) => (Call::Sure, Some("live".into())),
+        call => call,
+    }
+}
+
 /// A phrase as Parakeet reads it best: at a steady level whatever the microphone
 /// gives, with a moment of silence around it so the first and last sound count.
 fn prepared(audio: &[f32]) -> Vec<f32> {
@@ -143,7 +162,7 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, on_heard: &dyn Fn(
                     let text = asr.transcribe(&prepared(&crate::speech::wav::resample(&audio, rate, 16_000))).unwrap_or_default();
                     let duration_ms = (seconds * 1000.0) as i64;
                     // Longer calls ("Hey NOVA, wie spät ist es") count, so the duration doesn't decide here.
-                    on_heard(match read_call(&text) {
+                    on_heard(match read(&text) {
                         (Call::Sure, request) => Heard { text: WAKE_PHRASE.to_string(), confidence: Confidence::High, raw: 1.0, duration_ms: 0, request },
                         // Passes only on "More forgiving": see `accepts`.
                         (Call::Near, request) => Heard { text: WAKE_PHRASE.to_string(), confidence: Confidence::Medium, raw: 0.6, duration_ms: 0, request },
@@ -154,7 +173,7 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, on_heard: &dyn Fn(
             }
         }
     })
-    .map_err(|e| format!("The microphone couldn't be used ({e:?})"))?;
+    .map_err(|e| format!("Das Mikrofon ließ sich nicht benutzen ({e:?})"))?;
     failure.map_or(Ok(()), Err)
 }
 
@@ -168,7 +187,7 @@ pub struct Spotter {
 
 impl Spotter {
     pub fn start<R: Runtime>(app: &AppHandle<R>, on_heard: impl Fn(Heard) + Send + 'static) -> Result<Self, VoiceError> {
-        let mut recognizer = stt::take(app).map_err(|e| VoiceError::from(format!("NOVA's offline recognizer couldn't start: {e}")))?;
+        let mut recognizer = stt::take(app).map_err(|e| VoiceError::new(Trouble::OfflineFailed, e))?;
         stt::WITH_SPOTTER.store(true, Ordering::SeqCst);
         let (stop, ended) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (stop_flag, ended_flag, app) = (stop.clone(), ended.clone(), app.clone());
@@ -381,6 +400,20 @@ mod tests {
         // A stray sound is no request.
         assert_eq!(read_call("Hey Nova, äh").1, None);
         assert_eq!(read_call("Die Nova ist ein Stern").1, None);
+    }
+
+    #[test]
+    fn nova_live_by_its_name_needs_no_hey() {
+        for text in ["Nova Live.", "Nova Life", "Öffne Nova Live.", "Starte Nova Live!", "Mach mal Nova Live an", "Nowa live", "Öffne nur live.", "Öffne Nova Leibe."] {
+            assert_eq!(read(text), (Call::Sure, Some("live".into())), "{text}");
+        }
+        // With the call before it, the words after it say the same.
+        assert!(crate::nova_live::command::is_live_start(&read("Nova, live.").1.unwrap()));
+        assert!(crate::nova_live::command::is_live_start(&read("Hey Nova, live").1.unwrap()));
+        assert!(crate::nova_live::command::is_live_start(&read("Hey Nova, starte Live").1.unwrap()));
+        for text in ["Live", "Wir sind live", "Die Nova ist live im Fernsehen", "Nova kann live", "Öffne YouTube", "Nur live.", "Was ist Nova Live?", "Mach Nova Live aus"] {
+            assert_eq!(read(text).0, Call::No, "{text}");
+        }
     }
 
     #[test]

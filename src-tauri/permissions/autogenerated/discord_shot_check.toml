@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discord-shot-check"
+description = "Enables the discord_shot_check command without any pre-configured scope."
+commands.allow = ["discord_shot_check"]
+
+[[permission]]
+identifier = "deny-discord-shot-check"
+description = "Denies the discord_shot_check command without any pre-configured scope."
+commands.deny = ["discord_shot_check"]

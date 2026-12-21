@@ -28,13 +28,13 @@ export default function ProductivityPage() {
 
   return (
     <Page>
-      <PageHeader title="Productivity" description="Tasks, projects and notes — stored on this PC." />
+      <PageHeader title="Aufgaben & Notizen" description="Aufgaben, Projekte und Notizen, gespeichert auf diesem PC." />
       {status === "error" ? (
         <div className="glass rounded-widget p-10 text-center">
-          <p className="text-[14px] font-medium text-fg">Couldn't load your tasks</p>
+          <p className="text-[14px] font-medium text-fg">Deine Aufgaben ließen sich nicht laden</p>
           <p className="mt-1 text-[13px] text-fg-muted">{error}</p>
           <Button size="sm" className="mt-4" onClick={() => void load()}>
-            Retry
+            Nochmal versuchen
           </Button>
         </div>
       ) : status !== "ready" ? (
@@ -63,16 +63,16 @@ function Sidebar({ view, onView }: { view: View; onView: (view: View) => void })
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const items: { id: View; label: string; icon: typeof Sun; count?: number }[] = [
-    { id: "today", label: "Today", icon: Sun, count: groups.today.length + groups.overdue.length },
-    { id: "upcoming", label: "Upcoming", icon: CalendarRange, count: groups.upcoming.length },
-    { id: "all", label: "All tasks", icon: Inbox, count: tasks.filter((t) => t.completedAt === null).length },
-    { id: "completed", label: "Completed", icon: CircleCheck },
-    { id: "calendar", label: "Calendar", icon: CalendarDays },
-    { id: "notes", label: "Notes", icon: StickyNote, count: notes.length },
+    { id: "today", label: "Heute", icon: Sun, count: groups.today.length + groups.overdue.length },
+    { id: "upcoming", label: "Demnächst", icon: CalendarRange, count: groups.upcoming.length },
+    { id: "all", label: "Alle Aufgaben", icon: Inbox, count: tasks.filter((t) => t.completedAt === null).length },
+    { id: "completed", label: "Erledigt", icon: CircleCheck },
+    { id: "calendar", label: "Kalender", icon: CalendarDays },
+    { id: "notes", label: "Notizen", icon: StickyNote, count: notes.length },
   ];
 
   return (
-    <nav aria-label="Productivity views" className="sticky top-0 space-y-4">
+    <nav aria-label="Ansichten" className="sticky top-0 space-y-4">
       <ul className="space-y-0.5">
         {items.map(({ id, label, icon: Icon, count }) => (
           <li key={id}>
@@ -82,13 +82,13 @@ function Sidebar({ view, onView }: { view: View; onView: (view: View) => void })
       </ul>
       <div>
         <div className="mb-1 flex items-center justify-between px-3">
-          <p className="text-[11px] font-semibold tracking-wider text-fg-subtle uppercase">Projects</p>
-          <IconButton size="sm" label="New project" onClick={() => setCreating(true)}>
+          <p className="text-[11px] font-semibold tracking-wider text-fg-subtle uppercase">Projekte</p>
+          <IconButton size="sm" label="Neues Projekt" onClick={() => setCreating(true)}>
             <Plus size={14} />
           </IconButton>
         </div>
         <ul className="space-y-0.5">
-          {projects.length === 0 && <li className="px-3 text-[12px] text-fg-subtle">Group tasks and notes into projects.</li>}
+          {projects.length === 0 && <li className="px-3 text-[12px] text-fg-subtle">Fass Aufgaben und Notizen in Projekten zusammen.</li>}
           {projects.map((project) => (
             <li key={project.id} className="group relative">
               <SidebarButton
@@ -100,7 +100,7 @@ function Sidebar({ view, onView }: { view: View; onView: (view: View) => void })
               />
               <IconButton
                 size="sm"
-                label={`Delete project ${project.name}`}
+                label={`Projekt ${project.name} löschen`}
                 onClick={() => setConfirmDelete(project.id)}
                 className="absolute top-1.5 right-1 opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100"
               >
@@ -113,9 +113,9 @@ function Sidebar({ view, onView }: { view: View; onView: (view: View) => void })
       <ProjectDialog open={creating} onClose={() => setCreating(false)} onCreated={(id) => onView(`project:${id}`)} />
       <ConfirmDialog
         open={confirmDelete !== null}
-        title="Delete this project?"
-        description="Its tasks and notes are kept and move to “No project”."
-        confirmLabel="Delete project"
+        title="Dieses Projekt löschen?"
+        description="Seine Aufgaben und Notizen bleiben und stehen dann unter „Kein Projekt“."
+        confirmLabel="Projekt löschen"
         danger
         onConfirm={() => {
           if (confirmDelete) deleteProject(confirmDelete);
@@ -160,14 +160,14 @@ function ProjectDialog({ open, onClose, onCreated }: { open: boolean; onClose: (
     <Dialog
       open={open}
       onClose={onClose}
-      title="New project"
+      title="Neues Projekt"
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={onClose}>
-            Cancel
+            Abbrechen
           </Button>
           <Button size="sm" variant="primary" disabled={!name.trim()} onClick={() => void submit()}>
-            Create project
+            Projekt anlegen
           </Button>
         </>
       }
@@ -190,13 +190,13 @@ function ProjectDialog({ open, onClose, onCreated }: { open: boolean; onClose: (
           />
         </label>
         <fieldset>
-          <legend className="mb-2 text-[13px] font-medium text-fg">Color</legend>
+          <legend className="mb-2 text-[13px] font-medium text-fg">Farbe</legend>
           <div className="flex gap-2.5">
             {PROJECT_COLORS.map((c) => (
               <button
                 key={c}
                 type="button"
-                aria-label={`Color ${c}`}
+                aria-label={`Farbe ${c}`}
                 aria-pressed={color === c}
                 onClick={() => setColor(c)}
                 className={cn("size-8 rounded-full transition-transform hover:scale-110", color === c && "ring-2 ring-fg ring-offset-2 ring-offset-canvas-raised")}
@@ -254,20 +254,20 @@ function ViewContent({ view, onOpen }: { view: View; onOpen: (task: Task) => voi
     return (
       <>
         <div className="mb-5 grid grid-cols-3 gap-3">
-          <Stat label="Due today" value={groups.today.length} />
-          <Stat label="Overdue" value={groups.overdue.length} tone={groups.overdue.length ? "danger" : undefined} />
-          <Stat label="Done today" value={doneToday.length} />
+          <Stat label="Heute fällig" value={groups.today.length} />
+          <Stat label="Überfällig" value={groups.overdue.length} tone={groups.overdue.length ? "danger" : undefined} />
+          <Stat label="Heute erledigt" value={doneToday.length} />
         </div>
-        <QuickAdd defaults={{ dueDate: today }} placeholder="Add a task for today" />
-        <TaskSection title="Overdue" tasks={groups.overdue} onOpen={onOpen} tone="danger" />
-        <TaskSection title="Today" tasks={groups.today} onOpen={onOpen} />
-        <TaskSection title="Done today" tasks={doneToday} onOpen={onOpen} />
+        <QuickAdd defaults={{ dueDate: today }} placeholder="Aufgabe für heute" />
+        <TaskSection title="Überfällig" tasks={groups.overdue} onOpen={onOpen} tone="danger" />
+        <TaskSection title="Heute" tasks={groups.today} onOpen={onOpen} />
+        <TaskSection title="Heute erledigt" tasks={doneToday} onOpen={onOpen} />
         {groups.today.length === 0 && groups.overdue.length === 0 && (
-          <EmptyState icon={Sun} title="Nothing due today" body="Enjoy the space — or add something above." />
+          <EmptyState icon={Sun} title="Heute steht nichts an" body="Genieß die freie Zeit oder trag oben etwas ein." />
         )}
         {pinned.length > 0 && (
-          <section aria-label="Pinned notes" className="mt-6">
-            <h3 className="mb-1.5 px-3 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Pinned notes</h3>
+          <section aria-label="Angeheftete Notizen" className="mt-6">
+            <h3 className="mb-1.5 px-3 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Angeheftete Notizen</h3>
             <div className="grid grid-cols-3 gap-3">
               {pinned.map((note) => (
                 <article key={note.id} className="glass rounded-widget p-4">
@@ -287,9 +287,9 @@ function ViewContent({ view, onOpen }: { view: View; onOpen: (task: Task) => voi
     for (const task of groups.upcoming) byDay.set(task.dueDate!, [...(byDay.get(task.dueDate!) ?? []), task]);
     return (
       <>
-        <QuickAdd defaults={{ dueDate: toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) }} placeholder="Add a task for tomorrow" />
+        <QuickAdd defaults={{ dueDate: toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) }} placeholder="Aufgabe für morgen" />
         {byDay.size === 0 ? (
-          <EmptyState icon={CalendarRange} title="Nothing scheduled" body="Tasks with a future due date appear here, grouped by day." />
+          <EmptyState icon={CalendarRange} title="Nichts geplant" body="Hier stehen Aufgaben, die erst später fällig sind, nach Tagen sortiert." />
         ) : (
           [...byDay.entries()].map(([day, list]) => (
             <TaskSection
@@ -306,9 +306,9 @@ function ViewContent({ view, onOpen }: { view: View; onOpen: (task: Task) => voi
 
   if (view === "completed") {
     return groups.completed.length ? (
-      <TaskSection title="Completed" tasks={groups.completed} onOpen={onOpen} />
+      <TaskSection title="Erledigt" tasks={groups.completed} onOpen={onOpen} />
     ) : (
-      <EmptyState icon={CircleCheck} title="No completed tasks yet" body="Checked-off tasks are kept here." />
+      <EmptyState icon={CircleCheck} title="Noch nichts erledigt" body="Was du abhakst, bleibt hier stehen." />
     );
   }
 
@@ -326,24 +326,24 @@ function ViewContent({ view, onOpen }: { view: View; onOpen: (task: Task) => voi
       )}
       <div className="mb-4 flex gap-3">
         <div className="flex-1">
-          <QuickAdd defaults={{ projectId }} placeholder={project ? `Add a task to ${project.name}` : "Add a task"} />
+          <QuickAdd defaults={{ projectId }} placeholder={project ? `Aufgabe für ${project.name}` : "Neue Aufgabe"} />
         </div>
         <label className="glass flex h-11 w-60 items-center rounded-full px-4">
-          <span className="sr-only">Search tasks</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tasks" className="h-full w-full bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
+          <span className="sr-only">Aufgaben suchen</span>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Aufgaben suchen" className="h-full w-full bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
         </label>
       </div>
-      <TaskSection title="Overdue" tasks={filtered.overdue} onOpen={onOpen} tone="danger" />
-      <TaskSection title="Today" tasks={filtered.today} onOpen={onOpen} />
-      <TaskSection title="Upcoming" tasks={filtered.upcoming} onOpen={onOpen} />
-      <TaskSection title="No date" tasks={filtered.someday} onOpen={onOpen} />
-      {project && <TaskSection title="Completed" tasks={filtered.completed} onOpen={onOpen} />}
+      <TaskSection title="Überfällig" tasks={filtered.overdue} onOpen={onOpen} tone="danger" />
+      <TaskSection title="Heute" tasks={filtered.today} onOpen={onOpen} />
+      <TaskSection title="Demnächst" tasks={filtered.upcoming} onOpen={onOpen} />
+      <TaskSection title="Ohne Datum" tasks={filtered.someday} onOpen={onOpen} />
+      {project && <TaskSection title="Erledigt" tasks={filtered.completed} onOpen={onOpen} />}
       {filtered.overdue.length + filtered.today.length + filtered.upcoming.length + filtered.someday.length === 0 && (
-        <EmptyState icon={ListTodo} title={query ? "No matching tasks" : "No open tasks"} body={query ? "Try a different search." : "Add one above."} />
+        <EmptyState icon={ListTodo} title={query ? "Keine passende Aufgabe" : "Keine offenen Aufgaben"} body={query ? "Versuch es mit einem anderen Wort." : "Oben trägst du eine neue ein."} />
       )}
       {project && (
         <div className="mt-6">
-          <h3 className="mb-2 px-3 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Notes in {project.name}</h3>
+          <h3 className="mb-2 px-3 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Notizen in {project.name}</h3>
           <NotesView projectId={project.id} />
         </div>
       )}
@@ -384,7 +384,7 @@ function CalendarView({ onOpen }: { onOpen: (task: Task) => void }) {
 
   return (
     <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_300px]">
-      <section aria-label="Month" className="glass rounded-widget p-5">
+      <section aria-label="Monat" className="glass rounded-widget p-5">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-[18px] font-semibold text-fg">
             {new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(new Date(cursor.year, cursor.month, 1))}
@@ -398,12 +398,12 @@ function CalendarView({ onOpen }: { onOpen: (task: Task) => void }) {
                 setSelected(null);
               }}
             >
-              Today
+              Heute
             </Button>
-            <IconButton size="sm" label="Previous month" onClick={() => shift(-1)}>
+            <IconButton size="sm" label="Voriger Monat" onClick={() => shift(-1)}>
               <ChevronLeft size={16} />
             </IconButton>
-            <IconButton size="sm" label="Next month" onClick={() => shift(1)}>
+            <IconButton size="sm" label="Nächster Monat" onClick={() => shift(1)}>
               <ChevronRight size={16} />
             </IconButton>
           </div>
@@ -426,7 +426,7 @@ function CalendarView({ onOpen }: { onOpen: (task: Task) => void }) {
                 type="button"
                 onClick={() => setSelected(iso)}
                 aria-pressed={selected === iso}
-                aria-label={`${day.date.toDateString()}, ${open.length} open tasks`}
+                aria-label={`${day.date.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, ${open.length === 1 ? "1 offene Aufgabe" : `${open.length} offene Aufgaben`}`}
                 className={cn(
                   "flex h-20 flex-col items-start rounded-[10px] border p-1.5 text-left transition-colors",
                   selected === iso ? "border-accent/60 bg-accent/10" : "border-transparent hover:bg-white/[0.04]",
@@ -442,20 +442,20 @@ function CalendarView({ onOpen }: { onOpen: (task: Task) => void }) {
                       {t.title}
                     </span>
                   ))}
-                  {open.length > 2 && <span className="block text-[10px] text-fg-subtle">+{open.length - 2} more</span>}
+                  {open.length > 2 && <span className="block text-[10px] text-fg-subtle">+{open.length - 2} weitere</span>}
                 </span>
               </button>
             );
           })}
         </div>
       </section>
-      <section aria-label="Selected day" className="glass flex flex-col rounded-widget p-4">
+      <section aria-label="Gewählter Tag" className="glass flex flex-col rounded-widget p-4">
         <h3 className="mb-3 text-[14px] font-semibold text-fg">
           {new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date(`${selected}T00:00`))}
         </h3>
-        <QuickAdd defaults={{ dueDate: selected }} placeholder="Add a task" />
+        <QuickAdd defaults={{ dueDate: selected }} placeholder="Neue Aufgabe" />
         {selectedTasks.length === 0 ? (
-          <p className="text-[13px] text-fg-muted">No tasks on this day.</p>
+          <p className="text-[13px] text-fg-muted">An diesem Tag steht nichts an.</p>
         ) : (
           <ul className="-mx-1.5">
             {selectedTasks.map((t) => (
@@ -463,7 +463,7 @@ function CalendarView({ onOpen }: { onOpen: (task: Task) => void }) {
             ))}
           </ul>
         )}
-        <p className="mt-auto pt-4 text-[11px] text-fg-subtle">Calendar sync with Outlook or Google is planned as an optional adapter.</p>
+        <p className="mt-auto pt-4 text-[11px] text-fg-subtle">Ein Abgleich mit Outlook oder Google ist geplant.</p>
       </section>
     </div>
   );

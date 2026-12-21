@@ -90,6 +90,11 @@ fn display_at<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32) -> Option<(i32, i3
     Some((monitor.position().x, monitor.position().y, monitor.size().width as i32, monitor.size().height as i32, monitor.scale_factor()))
 }
 
+/// How much larger Windows draws things on the display at this point (1.0, 1.5, …).
+pub fn scale_at<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32) -> f64 {
+    display_at(app, x, y).map_or(1.0, |(.., scale)| scale)
+}
+
 /// Screen pixels → CSS pixels of the window over `display`.
 pub fn to_view(display: (i32, i32, i32, i32, f64), marks: &[Mark], banner: Option<String>) -> GuideView {
     let (dx, dy, _, _, scale) = display;

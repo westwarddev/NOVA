@@ -38,9 +38,9 @@ export function useReminders(): void {
       if (due.length === 0 || cancelled) return;
       for (const task of due) {
         reminded.add(reminderKey(task));
-        const body = `Due at ${clockTime(task.dueTime!, useSettings.getState().use24HourClock, uiLocale())}${task.notes ? ` — ${task.notes.split("\n")[0]}` : ""}`;
+        const body = `Fällig um ${clockTime(task.dueTime!, useSettings.getState().use24HourClock, uiLocale())}${task.notes ? `, ${task.notes.split("\n")[0]}` : ""}`;
         notify(task.title, { kind: "reminder", body });
-        void showSystemNotification(`Reminder: ${task.title}`, body);
+        void showSystemNotification(`Erinnerung: ${task.title}`, body);
       }
       void writeJson(REMINDED_KEY, [...reminded].slice(-300));
     };

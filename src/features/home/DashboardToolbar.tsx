@@ -1,4 +1,5 @@
-import { Check, ChevronDown, LayoutGrid, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash, Undo2 } from "lucide-react";
+import { Check, ChevronDown, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash, Undo2 } from "lucide-react";
+import { WidgetsIcon } from "@/components/icons";
 import { useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -30,12 +31,12 @@ export function DashboardToolbar({ onAddWidget }: { onAddWidget: () => void }) {
       }),
     ),
     { kind: "separator", id: "sep" },
-    { kind: "item", id: "new", label: "New layout…", icon: <Plus size={14} />, onSelect: () => setDialog("create") },
-    { kind: "item", id: "rename", label: `Rename “${active.name}”…`, icon: <Pencil size={14} />, onSelect: () => setDialog("rename") },
+    { kind: "item", id: "new", label: "Neues Layout …", icon: <Plus size={14} />, onSelect: () => setDialog("create") },
+    { kind: "item", id: "rename", label: `„${active.name}“ umbenennen …`, icon: <Pencil size={14} />, onSelect: () => setDialog("rename") },
     {
       kind: "item",
       id: "delete",
-      label: `Delete “${active.name}”…`,
+      label: `„${active.name}“ löschen …`,
       icon: <Trash size={14} />,
       danger: true,
       disabled: layouts.length <= 1,
@@ -46,7 +47,7 @@ export function DashboardToolbar({ onAddWidget }: { onAddWidget: () => void }) {
   return (
     <div className="mb-4 flex min-h-9 items-center justify-between gap-3">
       <Menu
-        label="Dashboard layouts"
+        label="Layouts der Startseite"
         entries={entries}
         trigger={(props) => (
           <button
@@ -54,10 +55,10 @@ export function DashboardToolbar({ onAddWidget }: { onAddWidget: () => void }) {
             {...props}
             className="flex h-9 items-center gap-2 rounded-control px-2.5 text-[14px] font-semibold text-fg transition-colors hover:bg-white/[0.06]"
           >
-            <LayoutGrid size={16} className="text-accent-text" aria-hidden />
+            <WidgetsIcon size={16} className="text-accent-text" aria-hidden />
             <span className="max-w-60 truncate">{active.name}</span>
             <ChevronDown size={15} className="text-fg-subtle" aria-hidden />
-            <span className="sr-only">— switch layout</span>
+            <span className="sr-only">— Layout wechseln</span>
           </button>
         )}
       />
@@ -74,22 +75,22 @@ export function DashboardToolbar({ onAddWidget }: { onAddWidget: () => void }) {
           <>
             {lastRemoved && (
               <Button size="sm" variant="ghost" icon={<Undo2 size={14} aria-hidden />} onClick={undoRemove}>
-                Undo remove
+                Entfernen rückgängig
               </Button>
             )}
             <Button size="sm" variant="ghost" icon={<RotateCcw size={14} aria-hidden />} onClick={() => setDialog("reset")}>
-              Reset
+              Zurücksetzen
             </Button>
             <Button size="sm" variant="secondary" icon={<Plus size={14} aria-hidden />} onClick={onAddWidget}>
-              Add widget
+              Widget hinzufügen
             </Button>
             <Button size="sm" variant="primary" icon={<Check size={14} aria-hidden />} onClick={() => setEditing(false)}>
-              Done
+              Fertig
             </Button>
           </>
         ) : (
           <Button size="sm" variant="secondary" icon={<SlidersHorizontal size={14} aria-hidden />} onClick={() => setEditing(true)}>
-            Customize
+            Anpassen
           </Button>
         )}
       </div>
@@ -103,18 +104,20 @@ export function DashboardToolbar({ onAddWidget }: { onAddWidget: () => void }) {
       />
       <ConfirmDialog
         open={dialog === "delete"}
-        title={`Delete “${active.name}”?`}
-        description="This layout and its widget settings will be removed. Other layouts are not affected."
-        confirmLabel="Delete layout"
+        title={`„${active.name}“ löschen?`}
+        description="Das Layout und die Einstellungen seiner Widgets werden entfernt. Deine anderen Layouts bleiben, wie sie sind."
+        confirmLabel="Layout löschen"
+        cancelLabel="Abbrechen"
         danger
         onConfirm={() => deleteLayout(active.id)}
         onClose={() => setDialog(null)}
       />
       <ConfirmDialog
         open={dialog === "reset"}
-        title="Reset this layout?"
-        description="Widgets, sizes and widget settings return to the default dashboard."
-        confirmLabel="Reset layout"
+        title="Dieses Layout zurücksetzen?"
+        description="Widgets, Größen und Einstellungen sind danach wieder wie am Anfang."
+        confirmLabel="Layout zurücksetzen"
+        cancelLabel="Abbrechen"
         danger
         onConfirm={resetActiveLayout}
         onClose={() => setDialog(null)}

@@ -1,0 +1,401 @@
+/* NOVA's Start screen: the five designs and what they share. Prefix nova-start-. */
+
+@property --nova-start-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* ------------------------------------------------------------------ shared */
+
+.nova-start-shelf {
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  /* Room for a lifted cover, its glow and the launch ring. */
+  padding-top: 14px;
+  padding-bottom: 18px;
+  margin-top: -14px;
+  margin-bottom: -18px;
+}
+.nova-start-shelf::-webkit-scrollbar {
+  display: none;
+}
+/* Reduced motion (NOVA's setting, or the system's when it follows it): the row jumps instead. */
+:root[data-motion="reduced"] .nova-start-shelf {
+  scroll-behavior: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion="system"] .nova-start-shelf {
+    scroll-behavior: auto;
+  }
+}
+
+.nova-start-tile {
+  cursor: default;
+  isolation: isolate;
+  transition:
+    transform 0.42s var(--ease-nova),
+    box-shadow 0.42s var(--ease-nova),
+    filter 0.42s var(--ease-nova),
+    opacity 0.3s;
+  -webkit-tap-highlight-color: transparent;
+}
+.nova-start-tile:active {
+  transform: scale(0.955) !important;
+  transition-duration: 0.12s;
+}
+.nova-start-tile[data-launching] {
+  animation: nova-start-launch 0.85s var(--ease-nova);
+}
+.nova-start-tile .nova-start-art {
+  transition: transform 0.6s var(--ease-nova);
+}
+.nova-start-tile:hover .nova-start-art,
+.nova-start-tile:focus-visible .nova-start-art {
+  transform: scale(1.045);
+}
+
+/* The words of a starting (or running) game take the place of its drawn name. */
+.nova-start-art-name {
+  transition: opacity 0.2s;
+}
+.nova-start-tile:has(.nova-start-veil) .nova-start-art-name {
+  opacity: 0;
+}
+/* "Update" goes up where a drawn name has the foot of the tile. */
+.nova-start-tile:has(.nova-start-art-name) .nova-start-update {
+  top: 0.5rem;
+  bottom: auto;
+}
+
+@keyframes nova-start-launch {
+  0% {
+    transform: scale(0.95);
+  }
+  45% {
+    transform: scale(1.06) translateY(-6px);
+  }
+  100% {
+    transform: scale(1.02) translateY(-4px);
+  }
+}
+
+/* The light running around a starting game. */
+.nova-start-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  padding: 2.5px;
+  background: conic-gradient(from var(--nova-start-angle), transparent 0 52%, color-mix(in srgb, var(--nova-accent-text) 60%, transparent) 70%, #fff 82%, transparent 90%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: nova-start-sweep 1.15s linear infinite;
+  pointer-events: none;
+}
+@keyframes nova-start-sweep {
+  to {
+    --nova-start-angle: 360deg;
+  }
+}
+
+.nova-start-burst {
+  position: absolute;
+  inset: -30%;
+  z-index: 2;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--nova-accent-text) 55%, transparent), transparent);
+  opacity: 0;
+  animation: nova-start-burst 0.9s var(--ease-nova);
+  pointer-events: none;
+}
+@keyframes nova-start-burst {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+.nova-start-veil {
+  z-index: 2;
+  animation: nova-start-fade-in 0.35s var(--ease-nova) both;
+}
+.nova-start-spinner {
+  animation: nova-start-spin 0.8s linear infinite;
+}
+@keyframes nova-start-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nova-start-fade-in {
+  animation: nova-start-fade-in 0.7s var(--ease-nova) both;
+}
+@keyframes nova-start-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.nova-start-rise {
+  animation: nova-start-rise 0.7s var(--ease-nova) both;
+}
+@keyframes nova-start-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A game without art: a look of its own, from its name. */
+.nova-start-generated {
+  background:
+    radial-gradient(120% 70% at 18% 0%, color-mix(in srgb, var(--art-from) 90%, white 10%), transparent 62%),
+    radial-gradient(90% 60% at 100% 100%, color-mix(in srgb, var(--art-to) 80%, black), transparent 70%),
+    linear-gradient(165deg, var(--art-from), var(--art-to));
+}
+.nova-start-generated::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgb(255 255 255 / 0.09) 1px, transparent 1.4px);
+  background-size: 9px 9px;
+  mask-image: linear-gradient(180deg, #000, transparent 75%);
+}
+
+.nova-start-skeleton {
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.04) 25%, rgb(255 255 255 / 0.1) 50%, rgb(255 255 255 / 0.04) 75%);
+  background-size: 200% 100%;
+  animation: nova-shimmer 1.6s linear infinite;
+}
+
+.nova-start-menu {
+  animation: nova-start-menu 0.16s var(--ease-nova) both;
+  transform-origin: top left;
+}
+@keyframes nova-start-menu {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
+}
+
+/* A running game: a green dot that breathes. */
+.nova-start-running {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--color-success) 45%, transparent),
+    0 2px 10px rgb(0 0 0 / 0.35);
+}
+.nova-start-running-dot {
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--color-success) 70%, transparent);
+  animation: nova-start-breathe 2.4s ease-in-out infinite;
+}
+@keyframes nova-start-breathe {
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 2px 0 color-mix(in srgb, var(--color-success) 40%, transparent);
+  }
+}
+
+/* ------------------------------------------------------------------ Lounge */
+
+.nova-start-lounge .nova-start-tile {
+  border-radius: 16px;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.12) inset,
+    0 18px 40px -18px rgb(0 0 0 / 0.85);
+}
+.nova-start-lounge .nova-start-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.14), transparent 38%);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.nova-start-lounge .nova-start-tile:hover,
+.nova-start-lounge .nova-start-tile:focus-visible {
+  transform: translateY(-10px) scale(1.04);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.2) inset,
+    0 28px 50px -16px rgb(0 0 0 / 0.9),
+    0 0 0 2px rgb(255 255 255 / 0.85);
+  outline: none;
+}
+.nova-start-lounge .nova-start-clock {
+  text-shadow: 0 6px 40px rgb(0 0 0 / 0.35);
+}
+
+/* ------------------------------------------------------------------ Konsole */
+
+.nova-start-konsole .nova-start-tile {
+  border-radius: 14px;
+  box-shadow: 0 12px 28px -14px rgb(0 0 0 / 0.9);
+  transition:
+    width 0.45s var(--ease-nova),
+    height 0.45s var(--ease-nova),
+    transform 0.42s var(--ease-nova),
+    box-shadow 0.42s var(--ease-nova),
+    opacity 0.3s;
+}
+.nova-start-konsole .nova-start-tile[aria-current="true"] {
+  box-shadow:
+    0 0 0 3px #fff,
+    0 0 0 7px rgb(255 255 255 / 0.18),
+    0 22px 48px -14px rgb(0 0 0 / 0.95);
+}
+.nova-start-konsole .nova-start-tile:not([aria-current="true"]) {
+  opacity: 0.82;
+}
+.nova-start-konsole .nova-start-tile:not([aria-current="true"]):hover {
+  opacity: 1;
+  transform: translateY(-3px);
+}
+.nova-start-konsole .nova-start-tile:focus-visible {
+  outline: none;
+}
+.nova-start-konsole .nova-start-hero-text {
+  animation: nova-start-rise 0.6s var(--ease-nova) both;
+}
+.nova-start-play {
+  transition:
+    transform 0.25s var(--ease-nova),
+    box-shadow 0.25s var(--ease-nova),
+    background-color 0.2s;
+}
+.nova-start-play:hover {
+  transform: scale(1.04);
+  box-shadow: 0 10px 30px -8px rgb(255 255 255 / 0.45);
+}
+.nova-start-play:active {
+  transform: scale(0.96);
+}
+
+/* ------------------------------------------------------------------ Minimal */
+
+.nova-start-minimal .nova-start-tile {
+  border-radius: 12px;
+  box-shadow: 0 10px 26px -16px rgb(0 0 0 / 0.8);
+}
+.nova-start-minimal .nova-start-item:hover .nova-start-tile,
+.nova-start-minimal .nova-start-tile:focus-visible {
+  transform: translateY(-4px);
+}
+.nova-start-minimal .nova-start-item:hover .nova-start-name {
+  color: var(--color-fg);
+}
+
+/* ------------------------------------------------------------------ Kiln */
+
+.nova-start-kiln {
+  background-color: #09090a;
+  background-image:
+    radial-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1.3px),
+    radial-gradient(70% 55% at 50% 18%, color-mix(in srgb, var(--nova-accent) 16%, transparent), transparent 70%);
+  background-size:
+    14px 14px,
+    100% 100%;
+}
+.nova-start-kiln .nova-start-dot-on {
+  fill: #f4f4f2;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--nova-accent-text) 70%, transparent));
+}
+.nova-start-kiln .nova-start-dot-off {
+  fill: rgb(255 255 255 / 0.06);
+}
+.nova-start-kiln .nova-start-dot-colon {
+  animation: nova-start-blink 2s steps(1) infinite;
+}
+@keyframes nova-start-blink {
+  50% {
+    opacity: 0.15;
+  }
+}
+.nova-start-kiln .nova-start-tile {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  filter: grayscale(0.85) brightness(0.78) contrast(1.05);
+}
+.nova-start-kiln .nova-start-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  background: repeating-linear-gradient(0deg, rgb(0 0 0 / 0.16) 0 1px, transparent 1px 3px);
+  pointer-events: none;
+  transition: box-shadow 0.35s;
+}
+.nova-start-kiln .nova-start-item:hover .nova-start-tile,
+.nova-start-kiln .nova-start-tile:focus-visible,
+.nova-start-kiln .nova-start-tile[data-launching] {
+  filter: none;
+  transform: translateY(-4px);
+  box-shadow: 0 0 34px -6px color-mix(in srgb, var(--nova-accent) 55%, transparent);
+  outline: none;
+}
+/* The running game glows in its colors among the gray ones. */
+.nova-start-kiln .nova-start-tile[data-running] {
+  filter: none;
+}
+.nova-start-kiln .nova-start-item:hover .nova-start-tile::after,
+.nova-start-kiln .nova-start-tile:focus-visible::after {
+  box-shadow: inset 0 0 0 1px var(--nova-accent-text);
+}
+.nova-start-kiln .nova-start-item:hover .nova-start-caption,
+.nova-start-kiln .nova-start-item:focus-within .nova-start-caption {
+  color: rgb(255 255 255 / 0.92);
+}
+
+/* ------------------------------------------------------------------ Karussell */
+
+.nova-start-carousel {
+  perspective: 1500px;
+  perspective-origin: 50% 46%;
+}
+.nova-start-flow {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform-style: preserve-3d;
+  transition:
+    transform 0.62s var(--ease-nova),
+    opacity 0.5s var(--ease-nova),
+    filter 0.5s var(--ease-nova);
+  will-change: transform;
+}
+.nova-start-flow .nova-start-tile {
+  border-radius: 14px;
+  -webkit-box-reflect: below 10px linear-gradient(transparent 74%, rgb(255 255 255 / 0.2));
+  box-shadow: 0 30px 60px -24px rgb(0 0 0 / 0.95);
+}
+.nova-start-flow[data-active] .nova-start-tile {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.25),
+    0 36px 70px -20px rgb(0 0 0 / 0.95),
+    0 0 80px -20px color-mix(in srgb, var(--nova-accent) 50%, transparent);
+}
+.nova-start-flow .nova-start-tile:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 3px #fff,
+    0 36px 70px -20px rgb(0 0 0 / 0.95);
+}

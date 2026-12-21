@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-pin"
+description = "Enables the dock_pin command without any pre-configured scope."
+commands.allow = ["dock_pin"]
+
+[[permission]]
+identifier = "deny-dock-pin"
+description = "Denies the dock_pin command without any pre-configured scope."
+commands.deny = ["dock_pin"]

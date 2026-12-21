@@ -30,8 +30,8 @@ fn allowed(list: &[AllowedApp], kind: AllowedKind, id: &str) -> bool {
     list.iter().any(|entry| entry.kind == kind && entry.id == id)
 }
 
-/// Why something is never done from the phone, for the model to pass on.
-pub const NEVER_FROM_PHONE: &str = "Not allowed from the phone: this only works at the PC. Tell the user in one short sentence that they can do it at the PC.";
+/// Why something is never done from the phone, for the card and for the model to pass on.
+pub const NEVER_FROM_PHONE: &str = "Das geht nur direkt am PC, nicht vom Handy aus.";
 
 pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
     use Action::*;
@@ -39,7 +39,8 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         // Questions, status and looking: free.
         Search(_) | List(_) | SystemInfo | LookAtScreen(_) | ListTasks { .. } | NowPlaying | TaskManager | InstalledPrograms | ListWindows | ListGames
         | GameSettings { .. } | FindJunk | ListInstalledGames | ListTimers | Weather(_) | InternetSpeed | YoutubeSearch(_) | YoutubeChannel(_)
-        | YoutubeAbout(_) | ListAudioApps | ListOutputs | ListRoutines | ListWatchers | ListMemory(_) | RecallMemory(_) | PcCheck | GameTime | RecentLoad | VirusScanStatus
+        | YoutubeAbout(_) | ListAudioApps | ListOutputs | ListRoutines | ListWatchers | ListMemory(_) | RecallMemory(_) | PcCheck
+        | FindDuplicates { .. } | ShowDesktopPlan(_) | StorageUsage(_) | GameTime | RecentLoad | VirusScanStatus
         | ReadWebpage(_) | RelayChannels | ListPronunciations | LookupPronunciation(_) => Tier::Free,
         // Chosen by the user as free (2026-11-08): music controls, timers, websites.
         Media { .. } | SetTimer { .. } | CancelTimers(_) | OpenUrl(_) => Tier::Free,
@@ -56,6 +57,7 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         // Since 1.13.4 NOVA works mouse, keyboard and games for the phone too (decided
         // 2026-12-03). Looking, moving the pointer and markers without waiting change nothing.
         Mouse { action: crate::control::MouseAction::Move, .. } | ClearMarks => Tier::Free,
+        MouseSteps(steps) if steps.iter().all(|step| step.action == crate::control::MouseAction::Move) => Tier::Free,
         GameControl { steps, .. } if steps.is_empty() => Tier::Free,
         Minecraft(crate::control::McTask::Status | crate::control::McTask::FindTrees { .. } | crate::control::McTask::Wait | crate::control::McTask::Stop) => Tier::Free,
         GameControl { .. } | Minecraft(_) => Tier::Approve,
@@ -95,11 +97,23 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         | UseElement { .. } | SpotifyPlay { .. } | SpotifyPlayFromLibrary(_) | SpotifyLibrary | ChangeGameSettings { .. } | RestoreGameSettings(_)
         | VirusScan(_) | CleanUp { .. } | Uninstall { .. } | Power { .. } | ReadClipboard | CopyToClipboard(_) | YoutubePlay(_) | YoutubeKey(_)
         | SetAudioApp { .. } | SetOutput(_) | RunRoutine(_) | StopWatching(_) | Remember(_) | UpdateMemory(_) | Forget(_) | Tidy(_) | UndoTidy | ReadFile { .. }
+        | RemoveDuplicates(_) | TidyDesktop(_) | UndoDesktop(_)
         | BrowserRead(_) | SavePronunciation(_) | DeletePronunciation { .. } | Clip { .. } | SendClip(_) | DiscordSend(_) | RelaySend { .. } | RelayAnnounce { .. }
         // Since 1.13.4: clicks, working websites and Spotify's buttons, like at the PC.
-        | Mouse { .. } | BrowserUse { .. } | SpotifyControl(_) => Tier::Approve,
+        | Mouse { .. } | MouseSteps(_) | Draw(_) | BrowserUse { .. } | SpotifyControl(_)
+        // NOVA's own look (2.0): harmless and taken back in a click, but someone may be at the PC.
+        | ChangeLook(_) => Tier::Approve,
+        // Mail (2.0): reading asks like other private things; drafts stay on the PC. Sending is
+        // in `always_asked`, with the whole letter in the question.
+        Mail(job) if job.reads() || job.sends() => Tier::Approve,
+        Mail(_) => Tier::Free,
         // Never from the phone: lasting automation, which would act by itself later.
         SaveRoutine(_) | DeleteRoutine(_) => Tier::Never,
+        // SECURITY: a screenshot for Discord is shown before anyone says yes, and the phone's
+        // approval has no picture.
+        DiscordShot { .. } => Tier::Never,
+        // Opens the PC's microphone for as long as it is on: only somebody at the PC does that.
+        StartLive => Tier::Never,
     }
 }
 
@@ -108,7 +122,7 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
 /// (the phone's settings promise that the chat always asks before those).
 pub fn always_asked(action: &Action) -> bool {
     use crate::agent::everyday::Power;
-    matches!(action, Action::PowerShell { .. } | Action::Power { action: Power::Shutdown | Power::Restart, .. })
+    matches!(action, Action::Mail(job) if job.sends()) || matches!(action, Action::PowerShell { .. } | Action::Power { action: Power::Shutdown | Power::Restart, .. })
 }
 
 #[cfg(test)]
@@ -145,13 +159,23 @@ mod tests {
         assert_eq!(tier(&Action::ReadClipboard, &[]), Tier::Approve);
         assert_eq!(tier(&Action::RecallMemory(Default::default()), &[]), Tier::Free);
         assert_eq!(tier(&Action::UpdateMemory(Default::default()), &[]), Tier::Approve);
+        assert_eq!(tier(&Action::StorageUsage("drive-c".into()), &[]), Tier::Free);
+        assert_eq!(tier(&Action::RemoveDuplicates(vec!["1-0-1".into()]), &[]), Tier::Approve);
+        assert_eq!(tier(&Action::TidyDesktop(vec!["1-0".into()]), &[]), Tier::Approve);
     }
 
     #[test]
     fn lasting_automation_is_never_from_the_phone() {
         assert_eq!(tier(&Action::SaveRoutine(Routine::default()), &[]), Tier::Never);
+        assert_eq!(tier(&Action::StartLive, &[]), Tier::Never);
         assert_eq!(tier(&Action::StartWatching { what: "game_ready".into(), input: json!({ "routine": "Gaming" }) }, &[]), Tier::Never);
         assert_eq!(tier(&Action::StartWatching { what: "game_ready".into(), input: json!({ "game": "Fortnite" }) }, &[]), Tier::Free);
+    }
+
+    #[test]
+    fn a_picture_nobody_can_see_is_never_approved_on_the_phone() {
+        let shot = Action::DiscordShot { id: "a".into(), place: "chat".into(), name: "die Jungs".into(), text: String::new() };
+        assert_eq!(tier(&shot, &[]), Tier::Never);
     }
 
     #[test]
@@ -171,9 +195,11 @@ mod tests {
     fn mouse_keyboard_and_games_work_from_the_phone() {
         use crate::control::{McTask, MouseAction, Point};
         let point = || Point { x: 10, y: 10, radius: 20, what: "OK".into() };
-        let mouse = |action| Action::Mouse { action, point: point(), to: None, amount: 0 };
+        let mouse = |action| Action::Mouse { action, point: point(), to: None, amount: 0, window: "Bilder (mspaint)".into() };
         assert_eq!(tier(&mouse(MouseAction::Click), &[]), Tier::Approve);
         assert_eq!(tier(&mouse(MouseAction::Move), &[]), Tier::Free);
+        let steps = |action| Action::MouseSteps(vec![crate::control::MouseStep { action, points: vec![(1, 1)], amount: 0, window: "Bilder (mspaint)".into(), on: None }]);
+        assert_eq!((tier(&steps(MouseAction::Click), &[]), tier(&steps(MouseAction::Move), &[])), (Tier::Approve, Tier::Free));
         assert_eq!(tier(&Action::Minecraft(McTask::Status), &[]), Tier::Free);
         assert_eq!(tier(&Action::Minecraft(McTask::ChopTrees { radius: 32, max_trees: 5 }), &[]), Tier::Approve);
         assert_eq!(tier(&Action::GameControl { steps: Vec::new(), view: true }, &[]), Tier::Free);

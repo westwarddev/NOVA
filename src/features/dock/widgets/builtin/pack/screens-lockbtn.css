@@ -1,0 +1,228 @@
+/* Bildschirme (screens) and Sperren (lockbtn). In a tile 1em is a quarter of an icon; nothing
+ * here animates endlessly. Every rule that styles a button starts with .nova-dock (the dock
+ * resets buttons with that weight). */
+
+/* ---------------------------------------------------------------------------
+ * Bildschirme
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-tile.pk-screens-lockbtn-tile {
+  --tile-bg: linear-gradient(180deg, color-mix(in srgb, var(--pk-scene, #fcd34d) 18%, transparent), color-mix(in srgb, var(--pk-scene, #fcd34d) 4%, transparent));
+}
+.pk-screens-lockbtn-glyph {
+  color: var(--pk-scene, #fcd34d);
+  filter: drop-shadow(0 0 0.35em color-mix(in srgb, var(--pk-scene, #fcd34d) 70%, transparent));
+}
+.nova-dock .pk-screens-lockbtn-mini {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.1em;
+  height: 2.1em;
+  border-radius: 50%;
+  color: var(--pk-scene);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-screens-lockbtn-mini:hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.nova-dock .pk-screens-lockbtn-mini:active {
+  transform: scale(0.9);
+}
+.pk-screens-lockbtn-minis {
+  flex: none;
+  display: flex;
+  gap: 0.35em;
+  margin-left: auto;
+}
+
+.pk-screens-lockbtn-card {
+  --w-color: #fcd34d;
+}
+.pk-screens-lockbtn-scenes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.nova-dock .pk-screens-lockbtn-scene {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 11px 4px 9px;
+  border-radius: 16px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-screens-lockbtn-scene:hover {
+  background: rgb(255 255 255 / 0.11) !important;
+}
+.nova-dock .pk-screens-lockbtn-scene:active {
+  transform: scale(0.95);
+}
+.nova-dock .pk-screens-lockbtn-scene[data-on] {
+  background: color-mix(in srgb, var(--pk-scene) 20%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pk-scene) 60%, transparent);
+}
+.pk-screens-lockbtn-scene-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--pk-scene);
+  background: color-mix(in srgb, var(--pk-scene) 16%, transparent);
+}
+.pk-screens-lockbtn-scene b {
+  font-size: 12px;
+  font-weight: 650;
+}
+.pk-screens-lockbtn-scene small {
+  margin-top: -2px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-screens-lockbtn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-screens-lockbtn-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-screens-lockbtn-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.pk-screens-lockbtn-head svg {
+  flex: none;
+  color: var(--dock-muted);
+}
+.pk-screens-lockbtn-head b {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-screens-lockbtn-head small {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-screens-lockbtn-row {
+  display: grid;
+  grid-template-columns: 1fr 40px;
+  align-items: center;
+  gap: 9px;
+}
+.pk-screens-lockbtn-row b {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.pk-screens-lockbtn-range {
+  background:
+    linear-gradient(90deg, #f59e0b, #fde68a) 0 / var(--fill) 100% no-repeat,
+    rgb(255 255 255 / 0.14);
+}
+.pk-screens-lockbtn-tune {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pk-screens-lockbtn-tune h4 {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-screens-lockbtn-error {
+  color: #fca5a5;
+}
+
+/* ---------------------------------------------------------------------------
+ * Sperren
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-tile.pk-screens-lockbtn-lock {
+  padding: 0;
+  --tile-bg: linear-gradient(160deg, rgb(96 165 250 / 0.3), rgb(129 140 248 / 0.1));
+}
+.nova-dock .pk-screens-lockbtn-big {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
+  width: 100%;
+  height: 100%;
+  padding: 0 0.6em;
+  border-radius: inherit;
+  color: #dbeafe;
+  background: transparent !important;
+  transition:
+    background-color 160ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-screens-lockbtn-big:hover {
+  background: rgb(255 255 255 / 0.08) !important;
+}
+.nova-dock .pk-screens-lockbtn-big:active {
+  transform: scale(0.94);
+}
+.pk-screens-lockbtn-disc {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 50%;
+  color: #dbeafe;
+  background: radial-gradient(circle at 35% 30%, rgb(96 165 250 / 0.5), rgb(96 165 250 / 0.16));
+  box-shadow:
+    inset 0 0 0 1px rgb(147 197 253 / 0.4),
+    0 0 0.9em rgb(96 165 250 / 0.28);
+  transition: background 200ms ease;
+}
+.pk-screens-lockbtn-disc[data-done] {
+  color: #bbf7d0;
+  background: radial-gradient(circle at 35% 30%, rgb(74 222 128 / 0.45), rgb(74 222 128 / 0.14));
+  box-shadow: inset 0 0 0 1px rgb(134 239 172 / 0.45);
+}
+.pk-screens-lockbtn-disc[data-failed] {
+  color: #fecaca;
+  background: radial-gradient(circle at 35% 30%, rgb(248 113 113 / 0.4), rgb(248 113 113 / 0.12));
+  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.4);
+}
+.pk-screens-lockbtn-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.16em;
+  text-align: left;
+}

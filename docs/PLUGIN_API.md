@@ -75,12 +75,24 @@ parent.postMessage({ nova: 1, ready: true }, "*");                    // within 
 parent.postMessage({ nova: 1, id: 1, method: "storage.get", params: { key: "x" } }, "*");
 addEventListener("message", ({ data }) => {
   // { nova: 1, id: 1, result } or { nova: 1, id: 1, error }
-  // { nova: 1, event: "theme", data: { accent, accentText, accentSecondary, onAccent, reducedMotion } }
+  // { nova: 1, event: "theme", data: { … } }: the user's design, after every start and change; see below
   // { nova: 1, event: "ping" }: answer with parent.postMessage({ nova: 1, pong: 1 }, "*")
 });
 ```
 
 A plugin that doesn't start or stops answering gets an error card; after three times it is turned off. Widgets only run while they are on screen. A page or widget should draw its own surfaces: a frame can't blur what's behind it. Set `:root { color-scheme: dark; }`, or the browser paints the frame white instead of transparent.
+
+The theme is a set of finished values to draw with, so a page looks like the NOVA around it. It says nothing else about the user: no picture, no wallpaper, no setting.
+
+| Key | Value |
+| --- | --- |
+| `accent`, `accentText`, `accentStrong`, `accentSecondary`, `onAccent`, `glow`, `soft` | The accent as CSS colors: for surfaces, for text, for hover, the second one, for text on the accent, for shadows, for tinted grounds |
+| `surface`, `surfaceStrong` | The glass of a card and of a raised card, as CSS colors. Opaque when transparency is off, thicker over the user's own picture |
+| `radiusWidget`, `radiusControl`, `radiusChip` | Corner radii in pixels |
+| `font` | The interface font as a CSS `font-family` list. A frame can't use NOVA's font files: bring a font as `.woff2`, or the list falls back to one of Windows |
+| `reducedMotion` | `true`: no animation |
+
+Up to NOVA 1.14 only the accent and `reducedMotion` are sent, so keep a fallback for the rest. `plugins/companion/payload/companion.css` shows one way: CSS variables with default values, filled from the event.
 
 ## Isolation
 

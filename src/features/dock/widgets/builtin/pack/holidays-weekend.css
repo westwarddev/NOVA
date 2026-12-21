@@ -1,0 +1,357 @@
+/* Feiertage und "Bis zum Wochenende". In a tile 1em is a quarter of an icon.
+ * Nothing here moves on its own: only a changed value eases in. */
+
+/* ---------------------------------------------------------------------------
+ * Feiertage: tile
+ * ------------------------------------------------------------------------- */
+
+.pk-holidays-weekend-leaf {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 2.7em;
+  height: 2.9em;
+  overflow: hidden;
+  border-radius: 0.55em;
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+.pk-holidays-weekend-leaf > span {
+  align-self: stretch;
+  padding: 0.14em 0;
+  font-size: 0.62em;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.pk-holidays-weekend-leaf > b {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 1.3em;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.pk-holidays-weekend-leaf[data-today] > span {
+  background: #4ade80;
+}
+.pk-holidays-weekend-days {
+  align-items: center;
+  gap: 0;
+}
+.pk-holidays-weekend-days b {
+  font-size: 1.5em;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #fff, color-mix(in srgb, var(--dock-accent) 60%, #fff));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pk-holidays-weekend-days .nova-w-small {
+  font-size: 0.66em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.pk-holidays-weekend-text {
+  flex: 1;
+}
+.pk-holidays-weekend-glyph {
+  color: #4ade80;
+}
+
+/* ---------------------------------------------------------------------------
+ * Feiertage: card
+ * ------------------------------------------------------------------------- */
+
+.pk-holidays-weekend-holidays-card {
+  gap: 11px;
+}
+.nova-dock .nova-w-head .pk-holidays-weekend-gear {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-head .pk-holidays-weekend-gear[aria-pressed="true"] {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.pk-holidays-weekend-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0 0;
+  text-align: center;
+}
+.pk-holidays-weekend-kicker {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-hero[data-today] .pk-holidays-weekend-kicker {
+  color: #4ade80;
+}
+.pk-holidays-weekend-hero > b {
+  font-size: 40px;
+  font-weight: 750;
+  line-height: 1.06;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #fff, color-mix(in srgb, var(--dock-accent) 70%, #fff));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pk-holidays-weekend-hero[data-today] > b {
+  font-size: 28px;
+  letter-spacing: -0.02em;
+  background: none;
+  color: var(--dock-text);
+  text-shadow: 0 0 24px rgb(74 222 128 / 0.3);
+}
+.pk-holidays-weekend-hero-name {
+  font-size: 14px;
+  font-weight: 650;
+}
+.pk-holidays-weekend-hero-sub {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-holidays-weekend-item {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-holidays-weekend-item-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.pk-holidays-weekend-item-date b {
+  font-size: 15px;
+  font-weight: 750;
+}
+.pk-holidays-weekend-item-date span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dock-accent);
+}
+.pk-holidays-weekend-item-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.pk-holidays-weekend-item-name b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-holidays-weekend-item-name span {
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-item-name span[data-bridge] {
+  color: #fbbf24;
+}
+.pk-holidays-weekend-item-name span[data-lost] {
+  color: #f87171;
+}
+.pk-holidays-weekend-item-in {
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-item[data-today] {
+  background: color-mix(in srgb, #4ade80 16%, transparent);
+}
+.pk-holidays-weekend-item[data-today] .pk-holidays-weekend-item-in {
+  color: #4ade80;
+}
+.pk-holidays-weekend-states {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.pk-holidays-weekend-states .nova-w-chips button {
+  min-width: 38px;
+  padding: 0 7px;
+}
+.pk-holidays-weekend-statename {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+/* ---------------------------------------------------------------------------
+ * Bis zum Wochenende: tile
+ * ------------------------------------------------------------------------- */
+
+.pk-holidays-weekend-num {
+  font-size: 0.8em;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-holidays-weekend-tilebar {
+  position: relative;
+  display: block;
+  height: 0.26em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+}
+.pk-holidays-weekend-tilebar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--dock-accent);
+}
+
+/* ---------------------------------------------------------------------------
+ * Bis zum Wochenende: card
+ * ------------------------------------------------------------------------- */
+
+.pk-holidays-weekend-weekend-card {
+  gap: 12px;
+}
+.pk-holidays-weekend-clock {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.pk-holidays-weekend-clock > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 0 6px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+.pk-holidays-weekend-clock b {
+  font-size: 26px;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #fff, color-mix(in srgb, var(--dock-accent) 70%, #fff));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pk-holidays-weekend-clock i {
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-weekend-card[data-phase="weekend"] .pk-holidays-weekend-kicker {
+  color: #4ade80;
+}
+.pk-holidays-weekend-week {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr) 1.7fr;
+  gap: 5px;
+}
+.pk-holidays-weekend-day {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 650;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-day[data-today] {
+  color: var(--dock-text);
+}
+.pk-holidays-weekend-day > i {
+  position: relative;
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.08);
+}
+.pk-holidays-weekend-day > i > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--dock-accent) 60%, #22d3ee), var(--dock-accent));
+  transition: width 900ms var(--dock-ease);
+}
+.pk-holidays-weekend-day[data-free] > i > i {
+  background: linear-gradient(90deg, #4ade80, #a3e635);
+}
+.pk-holidays-weekend-day[data-free][data-today] {
+  color: #4ade80;
+}
+.pk-holidays-weekend-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pk-holidays-weekend-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-holidays-weekend-time {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.pk-holidays-weekend-time input {
+  height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  color-scheme: dark;
+  user-select: text;
+}
+.pk-holidays-weekend-time input:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}

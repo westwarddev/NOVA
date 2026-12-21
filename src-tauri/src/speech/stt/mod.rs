@@ -1,9 +1,15 @@
 //! Offline speech recognition: Silero VAD finds the phrases, Parakeet turns
-//! each one into text as soon as it ends. Used when the user picks it (or
-//! "automatic" and it is fast enough here), and when Windows' recognizer
-//! isn't available.
+//! each one into text as soon as it ends. Used when the user picks it, by
+//! itself where it is fast enough, and whenever Windows' recognizer can't be
+//! used.
+//!
+//! Everything outside knows only `Transcriber`, `SpeechDetector` and the
+//! events of a turn (`dictation::Event`, whose `Hypothesis` may come as often
+//! as it likes): a recognizer that writes along while someone speaks fits in
+//! behind them.
 
 pub mod dictation;
+pub mod live;
 pub mod parakeet;
 pub mod vad;
 
@@ -16,7 +22,7 @@ use crate::storage::{self, Database};
 
 use super::helper::{RecognizerSpec, Session};
 use super::runtime::Device;
-use super::{bench, lock, state, SttPref};
+use super::{bench, hardware, lock, state, SttPref};
 
 /// Turns a phrase (16 kHz mono) into text.
 pub trait Transcriber: Send {
@@ -78,6 +84,12 @@ impl Recognizer {
         Self { asr: Box::new(asr), vad: Box::new(vad), device, session: None }
     }
 
+    /// Any two parts, for tests of what is built around them.
+    #[cfg(test)]
+    pub fn of(asr: impl Transcriber + 'static, vad: impl SpeechDetector + 'static) -> Self {
+        Self { asr: Box::new(asr), vad: Box::new(vad), device: Device::Cpu { threads: 1 }, session: None }
+    }
+
     pub fn remote(session: Session, device: Device) -> Self {
         let session = Arc::new(session);
         Self { asr: Box::new(Remote(session.clone())), vad: Box::new(Remote(session.clone())), device, session: Some(session) }
@@ -132,46 +144,127 @@ pub fn forget_deaf_turns<R: Runtime>(app: &AppHandle<R>) {
 
 /// Records how a Windows turn went (`deaf`: speech but no words; otherwise it
 /// understood words). Once it counts as not working, NOVA's offline recognizer
-/// takes over and is downloaded if needed. True from then on.
+/// takes over if it is there (and is offered otherwise). True from then on.
 pub fn note_windows_turn<R: Runtime>(app: &AppHandle<R>, deaf: bool) -> bool {
     let turns = if deaf { deaf_turns(app).saturating_add(1) } else { 0 };
     let _ = app.state::<Database>().with(|c| {
         storage::kv_set(c, DEAF_AT_KEY, &storage::now_millis().to_string())?;
         storage::kv_set(c, DEAF_TURNS_KEY, &turns.to_string())
     });
-    if turns < DEAF_LIMIT {
+    turns >= DEAF_LIMIT
+}
+
+/// Windows' recognizer heard speech lately without understanding one word.
+fn windows_deaf<R: Runtime>(app: &AppHandle<R>) -> bool {
+    if deaf_turns(app) < DEAF_LIMIT {
         return false;
     }
-    let missing = ["runtime", "parakeet"].into_iter().filter(|id| super::catalog::item(id).is_some_and(|item| !super::installed(app, item)));
-    for id in missing {
-        let (app, id) = (app.clone(), id.to_string());
-        tauri::async_runtime::spawn(async move {
-            let _ = super::speech_install(app, id).await;
-        });
+    let at = app.state::<Database>().with(|c| storage::kv_get(c, DEAF_AT_KEY)).ok().flatten().and_then(|v| v.parse().ok());
+    if deaf_counts(at, storage::now_millis()) {
+        return true;
     }
-    true
+    forget_deaf_turns(app);
+    false
+}
+
+/// Whether Windows can listen as far as NOVA can tell ahead of a turn: its
+/// online recognition is on, and it wasn't deaf lately.
+pub fn windows_listens<R: Runtime>(app: &AppHandle<R>) -> bool {
+    windows_switched_on() && !windows_deaf(app)
+}
+
+#[cfg(windows)]
+fn windows_switched_on() -> bool {
+    crate::wake::mic::dictation_allowed()
+}
+
+#[cfg(not(windows))]
+fn windows_switched_on() -> bool {
+    false
+}
+
+/// Everything that decides who listens, looked at before each turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Situation {
+    pub pref: SttPref,
+    pub mode: bench::Mode,
+    /// Parakeet and the runtime are downloaded.
+    pub downloaded: bool,
+    /// It keeps up with speech on this PC.
+    pub fast: bool,
+    /// It is in memory already, or there is room for it.
+    pub room: bool,
+    pub windows_listens: bool,
+}
+
+/// Who listens: NOVA's offline recognizer, or Windows. What can't work never
+/// gets the turn, whatever the preference says; otherwise the preference counts.
+pub fn listens_offline(now: &Situation) -> bool {
+    if !now.downloaded {
+        return false;
+    }
+    if !now.windows_listens {
+        return true;
+    }
+    match now.pref {
+        SttPref::Windows => false,
+        SttPref::Local => true,
+        SttPref::Auto => now.fast && now.room && now.mode != bench::Mode::Low,
+    }
+}
+
+/// Parakeet needs this much less time than the speech takes to feel immediate.
+const FAST_ENOUGH: f64 = 0.5;
+
+/// Whether the recognizer keeps up here: as measured, or else by what the
+/// processor and the memory are. Four real cores with AVX2 decode several times
+/// faster than people speak; the slow ones NOVA has seen were two-core laptops.
+pub fn keeps_up(measured: Option<f64>, hardware: &hardware::Report) -> bool {
+    match measured {
+        Some(rtf) => rtf <= FAST_ENOUGH,
+        None => hardware.avx2 && hardware.physical_cores >= 4 && hardware.memory_total >= 7 << 30,
+    }
+}
+
+/// How fast Parakeet ran here at best, if it was ever measured.
+pub fn measured<R: Runtime>(app: &AppHandle<R>) -> Option<f64> {
+    let bench = lock(&state(app).bench);
+    let cache = bench.as_ref()?;
+    [cache.cpu("parakeet"), cache.gpu("parakeet", None)].into_iter().flatten().map(|run| run.rtf).min_by(f64::total_cmp)
 }
 
 /// Whether this turn uses the offline recognizer.
 pub fn use_local<R: Runtime>(app: &AppHandle<R>) -> bool {
+    // First, because it is the cheapest to rule out.
     if !ready(app) {
         return false;
     }
-    if deaf_turns(app) >= DEAF_LIMIT {
-        let at = app.state::<Database>().with(|c| storage::kv_get(c, DEAF_AT_KEY)).ok().flatten().and_then(|v| v.parse().ok());
-        if deaf_counts(at, storage::now_millis()) {
-            return true;
-        }
-        forget_deaf_turns(app);
+    let prefs = super::prefs(app);
+    // Memory is looked up only when it decides. Once the recognizer is loaded it counts as
+    // fitting: the gigabyte it took must not send the next turn back to Windows.
+    let room = prefs.stt != SttPref::Auto || state(app).helpers.recognizer.running() || free_memory() >= 1536 << 20;
+    listens_offline(&Situation { pref: prefs.stt, mode: prefs.mode, downloaded: true, fast: keeps_up(measured(app), super::hardware(app)), room, windows_listens: windows_listens(app) })
+}
+
+/// Whether "Hey NOVA" is spotted offline: on "auto" by NOVA's own recognizer as soon as it is
+/// there and this PC keeps up. Windows' phrase list needs less memory, but on some PCs it runs
+/// without ever hearing anything and without reporting a problem (2026-12-21: "Hey NOVA" did
+/// nothing at all), and only NOVA's own hears what is said right after the call.
+pub fn spots_offline<R: Runtime>(app: &AppHandle<R>, windows_failed: bool) -> bool {
+    if !ready(app) {
+        return false;
     }
-    match super::prefs(app).stt {
-        SttPref::Windows => false,
+    let prefs = super::prefs(app);
+    let good = || prefs.mode != bench::Mode::Low && keeps_up(measured(app), super::hardware(app));
+    windows_failed || calls_offline(prefs.stt, good) || windows_deaf(app)
+}
+
+/// Whether the setting alone puts "Hey NOVA" on NOVA's own recognizer. `good`: it runs well here.
+fn calls_offline(pref: SttPref, good: impl FnOnce() -> bool) -> bool {
+    match pref {
         SttPref::Local => true,
-        SttPref::Auto => {
-            let fast = lock(&state(app).bench).as_ref().and_then(|c| c.cpu("parakeet").or_else(|| c.gpu("parakeet", None)).map(|r| r.rtf)).is_some_and(|rtf| rtf <= 0.5);
-            let memory = free_memory() >= 1536 << 20;
-            fast && memory && super::prefs(app).mode != bench::Mode::Low
-        }
+        SttPref::Windows => false,
+        SttPref::Auto => good(),
     }
 }
 
@@ -182,8 +275,8 @@ fn free_memory() -> u64 {
 }
 
 fn open<R: Runtime>(app: &AppHandle<R>) -> Result<Recognizer, String> {
-    let runtime = super::runtime_dir_for(app).ok_or("The speech runtime isn't downloaded")?;
-    let dir = super::recognizer_dir(app).ok_or("The offline recognizer isn't downloaded")?;
+    let runtime = super::runtime_dir_for(app).ok_or("Die Sprach-Laufzeit ist nicht geladen")?;
+    let dir = super::recognizer_dir(app).ok_or("Die Offline-Erkennung ist nicht geladen")?;
     let (device, _) = super::plan(app, "parakeet");
     let spec = RecognizerSpec { runtime, dir, device: device.clone() };
     let helper = &state(app).helpers.recognizer;
@@ -204,6 +297,8 @@ pub fn take<R: Runtime>(app: &AppHandle<R>) -> Result<Recognizer, String> {
         }
     }
     drop(slot);
+    // Whoever asked may have given up by the time it is loaded: the idle check is there for that.
+    super::ensure_unloader(app);
     open(app)
 }
 
@@ -250,10 +345,84 @@ pub fn warm<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// "Parakeet · CPU · 2 threads" while it is loaded.
+/// "Parakeet · CPU · 2 Threads" while it is loaded.
 pub fn active_label<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     if !state(app).helpers.recognizer.running() {
         return None;
     }
     lock(&state(app).stt).as_ref().map(|l| format!("Parakeet · {}", l.device.label()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::speech::bench::Mode;
+
+    /// A quick PC with both recognizers working and nothing chosen.
+    const BOTH: Situation = Situation { pref: SttPref::Auto, mode: Mode::Auto, downloaded: true, fast: true, room: true, windows_listens: true };
+
+    #[test]
+    fn auto_takes_the_offline_recognizer_where_it_keeps_up() {
+        assert!(listens_offline(&BOTH));
+        assert!(!listens_offline(&Situation { fast: false, ..BOTH }));
+        assert!(!listens_offline(&Situation { room: false, ..BOTH }));
+        assert!(!listens_offline(&Situation { mode: Mode::Low, ..BOTH }));
+        assert!(!listens_offline(&Situation { downloaded: false, ..BOTH }));
+    }
+
+    #[test]
+    fn an_explicit_choice_counts_while_both_work() {
+        assert!(!listens_offline(&Situation { pref: SttPref::Windows, ..BOTH }));
+        assert!(listens_offline(&Situation { pref: SttPref::Local, fast: false, room: false, mode: Mode::Low, ..BOTH }));
+    }
+
+    #[test]
+    fn hey_nova_is_heard_by_novas_own_recognizer_where_it_runs_well() {
+        assert!(calls_offline(SttPref::Auto, || true) && !calls_offline(SttPref::Auto, || false));
+        assert!(calls_offline(SttPref::Local, || false));
+        // Windows chosen by hand stays Windows (until it fails: see `spots_offline`).
+        assert!(!calls_offline(SttPref::Windows, || true));
+    }
+
+    #[test]
+    fn whoever_can_listen_does() {
+        // Windows' switch is off (or it was deaf): offline in the same turn, also on a slow
+        // PC and for someone who once chose Windows. Slow words beat no words.
+        for pref in [SttPref::Auto, SttPref::Windows, SttPref::Local] {
+            assert!(listens_offline(&Situation { pref, fast: false, room: false, windows_listens: false, ..BOTH }), "{pref:?}");
+            // Nothing downloaded: Windows gets the turn and says itself what is wrong.
+            assert!(!listens_offline(&Situation { pref, downloaded: false, windows_listens: false, ..BOTH }), "{pref:?}");
+        }
+    }
+
+    #[test]
+    fn an_unmeasured_pc_is_judged_by_its_processor() {
+        let pc = |cores: usize, avx2: bool, gigabytes: u64| hardware::Report {
+            cpu: "CPU".into(),
+            physical_cores: cores,
+            logical_cores: cores * 2,
+            avx2,
+            avx512: false,
+            memory_total: gigabytes << 30,
+            memory_available: 4 << 30,
+            adapters: Vec::new(),
+            cuda: false,
+            rocm: false,
+            vulkan: false,
+        };
+        assert!(keeps_up(None, &pc(6, true, 16)));
+        assert!(!keeps_up(None, &pc(2, true, 8)), "a two-core laptop");
+        assert!(!keeps_up(None, &pc(8, false, 16)), "no AVX2");
+        assert!(!keeps_up(None, &pc(4, true, 4)), "little memory");
+        // What was measured beats the guess, both ways.
+        assert!(keeps_up(Some(0.3), &pc(2, true, 8)));
+        assert!(!keeps_up(Some(0.8), &pc(8, true, 32)));
+    }
+
+    #[test]
+    fn a_deaf_windows_gets_another_chance_a_day_later() {
+        assert!(deaf_counts(Some(1_000), 1_000 + DEAF_FORGOTTEN_AFTER_MS - 1));
+        assert!(!deaf_counts(Some(1_000), 1_000 + DEAF_FORGOTTEN_AFTER_MS));
+        assert!(!deaf_counts(None, 1_000));
+    }
 }

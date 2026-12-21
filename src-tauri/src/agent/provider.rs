@@ -75,6 +75,8 @@ pub struct Request<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [ToolSpec],
     pub effort: Effort,
+    /// The model may search the web on the provider's side (where it can).
+    pub web: bool,
 }
 
 /// The models Anthropic's `output_config.effort` applies to.
@@ -202,7 +204,7 @@ fn anthropic_body(request: &Request<'_>) -> Value {
             .tools
             .iter()
             .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema, "eager_input_streaming": true }))
-            .chain(anthropic_supports_web_search(request.model).then(|| json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": MAX_WEB_SEARCHES })))
+            .chain((request.web && anthropic_supports_web_search(request.model)).then(|| json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": MAX_WEB_SEARCHES })))
             .collect();
     }
     if anthropic_supports_effort(request.model) {
@@ -546,6 +548,13 @@ impl Accumulator {
         Ok(shown)
     }
 
+    /// The input of a call of `tool` that is just being written, if it is the first call of this
+    /// answer: nothing else has to happen before it.
+    pub fn writing(&self, tool: &str) -> Option<&str> {
+        let first = self.blocks.iter().position(|block| block["type"] == "tool_use")?;
+        (self.blocks[first]["name"] == tool).then(|| self.partial_json.get(&first).map(String::as_str))?
+    }
+
     fn anthropic(&mut self, value: &Value) -> Option<String> {
         match value["type"].as_str()? {
             "message_start" => {
@@ -683,7 +692,7 @@ impl Accumulator {
 
     fn gemini(&mut self, value: &Value) -> Result<Option<String>, String> {
         if let Some(reason) = value["promptFeedback"]["blockReason"].as_str() {
-            return Err(format!("Gemini blocked this request ({reason})"));
+            return Err(format!("Gemini hat diese Bitte blockiert ({reason})"));
         }
         if let Some(model) = value["modelVersion"].as_str() {
             self.model = Some(model.to_string());
@@ -834,7 +843,9 @@ pub fn estimate_cost_micros(provider: Provider, model: &str, usage: Usage) -> Op
     Some(cost.round() as i64)
 }
 
-pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+/// When nobody picked one, also with the developer key: the fast one (Luca, 2026-12-17:
+/// "erstmal soll es mit Haiku laufen"). Opus and Sonnet stay a choice in the settings.
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-5-5";
 
 #[cfg(test)]
 mod tests {
@@ -972,7 +983,7 @@ mod tests {
         let tools = [ToolSpec { name: "search_files", description: "Search", schema: json!({ "type": "object", "properties": {} }) }];
         let history = sample_history();
         for provider in Provider::ALL {
-            let request = build(&Request { provider, key: "secret-key-1", model: "claude-opus-5-5", system: "Be NOVA", messages: &history, tools: &tools, effort: Effort::Low })
+            let request = build(&Request { provider, key: "secret-key-1", model: "claude-opus-5-5", system: "Be NOVA", messages: &history, tools: &tools, effort: Effort::Low, web: true })
                 .build()
                 .unwrap();
             assert!(!request.url().as_str().contains("secret-key-1"));
@@ -1006,7 +1017,7 @@ mod tests {
         let tools = [ToolSpec { name: "search_files", description: "Search", schema: json!({ "type": "object", "properties": {} }) }];
         let mut history = sample_history();
         history.push(Message { role: Role::Assistant, parts: vec![Part::Text("Zwei Dateien.".into())], native: None });
-        let request = Request { provider: Provider::Anthropic, key: "k", model: "claude-haiku-5-5", system: "Be NOVA", messages: &history, tools: &tools, effort: Effort::Medium };
+        let request = Request { provider: Provider::Anthropic, key: "k", model: "claude-haiku-5-5", system: "Be NOVA", messages: &history, tools: &tools, effort: Effort::Medium, web: true };
         let prewarm = build_prewarm(&request).unwrap().build().unwrap();
         let body: Value = serde_json::from_slice(prewarm.body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(body["max_tokens"], 0);
@@ -1032,7 +1043,7 @@ mod tests {
             Message::user(vec![Part::Text("c".into())]),
         ];
         let body_of = |provider| {
-            let request = build(&Request { provider, key: "k", model: "claude-haiku-5-5", system: "s", messages: &history, tools: &[], effort: Effort::Medium }).build().unwrap();
+            let request = build(&Request { provider, key: "k", model: "claude-haiku-5-5", system: "s", messages: &history, tools: &[], effort: Effort::Medium, web: true }).build().unwrap();
             let beta = request.headers().get("anthropic-beta").map(|h| h.to_str().unwrap().to_string());
             (serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap(), beta)
         };
@@ -1046,7 +1057,7 @@ mod tests {
 
     #[test]
     fn older_anthropic_models_get_no_effort_or_fallbacks() {
-        let request = build(&Request { provider: Provider::Anthropic, key: "k", model: "claude-haiku-4-5", system: "s", messages: &[], tools: &[], effort: Effort::High })
+        let request = build(&Request { provider: Provider::Anthropic, key: "k", model: "claude-haiku-4-5", system: "s", messages: &[], tools: &[], effort: Effort::High, web: true })
             .build()
             .unwrap();
         let body: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
@@ -1091,7 +1102,7 @@ mod tests {
     #[test]
     fn offers_web_search_only_on_anthropic_models_that_have_it() {
         let tools = [ToolSpec { name: "t", description: "d", schema: json!({ "type": "object" }) }];
-        let body = |model: &str| anthropic_body(&Request { provider: Provider::Anthropic, key: "k", model, system: "s", messages: &[], tools: &tools, effort: Effort::Medium });
+        let body = |model: &str| anthropic_body(&Request { provider: Provider::Anthropic, key: "k", model, system: "s", messages: &[], tools: &tools, effort: Effort::Medium, web: true });
         assert_eq!(body("claude-haiku-5-5")["tools"][1]["type"], "web_search_20250305");
         assert!(body("claude-3-haiku")["tools"].as_array().unwrap().len() == 1);
     }

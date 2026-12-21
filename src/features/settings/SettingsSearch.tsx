@@ -1,6 +1,8 @@
-import { CornerDownLeft, type LucideIcon, Search, X } from "lucide-react";
+import { CornerDownLeft, Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { IconTile } from "@/components/icons";
 import { cn } from "@/lib/cn";
+import { SECTION_LOOKS } from "./sections";
 
 export interface SearchResult {
   label: string;
@@ -11,8 +13,8 @@ interface SettingsSearchProps {
   query: string;
   onQuery: (query: string) => void;
   results: readonly SearchResult[];
-  /** What a result's section is called, and its icon. */
-  sectionOf: (id: string) => { label: string; icon: LucideIcon } | undefined;
+  /** What a result's section is called. */
+  sectionOf: (id: string) => { label: string } | undefined;
   onOpen: (section: string, setting: string) => void;
   /** The wide field on the Settings home; without it, the narrow one beside the sections. */
   large?: boolean;
@@ -81,7 +83,7 @@ export function SettingsSearch({ query, onQuery, results, sectionOf, onOpen, lar
       <ul id={listId} role="listbox" aria-label="Gefundene Einstellungen" hidden={!searching} className={cn(large ? "glass rounded-widget p-1.5" : "space-y-0.5")}>
         {results.map((result, index) => {
           const section = sectionOf(result.section);
-          const Icon = section?.icon;
+          const look = SECTION_LOOKS[result.section];
           const current = index === active;
           return (
             <li
@@ -93,11 +95,7 @@ export function SettingsSearch({ query, onQuery, results, sectionOf, onOpen, lar
               onClick={() => onOpen(result.section, result.label)}
               className={cn("flex cursor-default items-center gap-3 transition-colors", large ? "rounded-[16px] px-3 py-2" : "rounded-control px-2.5 py-1.5", current ? "bg-white/[0.07]" : "hover:bg-white/[0.04]")}
             >
-              {large && Icon && (
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.04] text-accent-text">
-                  <Icon size={15} aria-hidden />
-                </span>
-              )}
+              {large && look && <IconTile {...look} size={30} />}
               <span className="min-w-0 flex-1">
                 <span className={cn("block truncate font-medium text-fg", large ? "text-[13.5px]" : "text-[12.5px]")}>{result.label}</span>
                 <span className={cn("block truncate text-fg-subtle", large ? "text-[12px]" : "text-[11px]")}>{section?.label}</span>

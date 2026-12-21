@@ -1,11 +1,12 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { Download, RefreshCw, Rocket } from "lucide-react";
+import { RefreshCw, Rocket } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect } from "react";
+import { IconTile, UpdateIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { notify } from "@/features/notifications/store";
 import { trackEvent, useConsentPrompt } from "@/features/telemetry/api";
-import { useTourPending } from "@/features/tour/store";
+import { useTourHoldsUpdate } from "@/features/tour/store";
 import { formatBytes } from "@/lib/format";
 import { isDesktop } from "@/lib/native";
 import { useSettings } from "@/stores/settings";
@@ -26,8 +27,9 @@ export function useStartupUpdates(): void {
       const settings = useSettings.getState();
       if (settings.lastSeenVersion && settings.lastSeenVersion !== version) {
         trackEvent("update", version, 1);
-        if (!announceUpdate(settings.lastSeenVersion, version)) {
-          notify(`NOVA was updated to ${version}`, { kind: "success", body: `You were on ${settings.lastSeenVersion}. Enjoy the new version!` });
+        // The setup's short variant says it itself.
+        if (!announceUpdate(settings.lastSeenVersion, version) && !settings.updateTour) {
+          notify(`NOVA ist jetzt auf Version ${version}`, { kind: "success", body: `Vorher war es ${settings.lastSeenVersion}. Viel Spaß mit der neuen Version!` });
         }
       }
       if (settings.lastSeenVersion !== version) settings.setLastSeenVersion(version);
@@ -43,7 +45,7 @@ export function UpdateBanner() {
   const { status, info, countdown, postponed, downloaded, total, error, installFailed, install, postpone, tick } = useUpdates();
   // The consent popup and the tour come first: no restart while someone is still in them.
   const consentOpen = useConsentPrompt((s) => s.open);
-  const tourPending = useTourPending();
+  const tourPending = useTourHoldsUpdate();
   const waiting = consentOpen || tourPending;
   const visible = !waiting && !postponed && info !== null && (status === "available" || status === "downloading" || status === "installing" || (status === "error" && installFailed));
 
@@ -61,49 +63,47 @@ export function UpdateBanner() {
         <motion.section
           role="status"
           aria-live="polite"
-          aria-label="Software update"
+          aria-label="Update für NOVA"
           initial={{ opacity: 0, y: 24, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 24, scale: 0.97 }}
           transition={{ type: "spring", stiffness: 380, damping: 32 }}
           className="glass-strong fixed bottom-6 left-1/2 z-[55] flex w-[min(560px,calc(100vw-48px))] -translate-x-1/2 items-center gap-4 rounded-[24px] p-4 pl-5"
         >
-          <span className="accent-gradient flex size-11 shrink-0 items-center justify-center rounded-[14px] text-on-accent shadow-[0_8px_20px_-8px_var(--nova-accent-glow)]">
-            {status === "available" ? <Rocket size={20} aria-hidden /> : <Download size={20} aria-hidden />}
-          </span>
+          <IconTile icon={status === "available" ? Rocket : UpdateIcon} size={42} />
           <div className="min-w-0 flex-1">
             {status === "available" && (
               <>
-                <p className="text-[14px] font-semibold text-fg">NOVA {info.version} is ready</p>
+                <p className="text-[14px] font-semibold text-fg">NOVA {info.version} ist da</p>
                 <p className="mt-0.5 text-[12.5px] text-fg-muted">
                   {countdown !== null
-                    ? `Installing in ${countdown} s — NOVA closes and reopens by itself.`
-                    : `You have ${info.currentVersion}. Installing restarts NOVA briefly.`}
+                    ? `Wird in ${countdown} s installiert. NOVA schließt sich und öffnet sich von selbst wieder.`
+                    : `Du hast ${info.currentVersion}. Beim Installieren startet NOVA kurz neu.`}
                 </p>
                 {info.notes && <p className="mt-1 line-clamp-1 text-[12px] text-fg-subtle">{info.notes.split("\n")[0]}</p>}
               </>
             )}
             {status === "downloading" && (
               <>
-                <p className="text-[14px] font-semibold text-fg">Downloading NOVA {info.version}…</p>
+                <p className="text-[14px] font-semibold text-fg">NOVA {info.version} wird geladen …</p>
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.1]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
                   <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${percent ?? 15}%` }} />
                 </div>
                 <p className="mt-1 text-[11.5px] text-fg-subtle tabular-nums">
                   {formatBytes(downloaded)}
-                  {total ? ` of ${formatBytes(total)}` : ""} · signature is verified before installing
+                  {total ? ` von ${formatBytes(total)}` : ""} · vor dem Installieren wird die Signatur geprüft
                 </p>
               </>
             )}
             {status === "installing" && (
               <>
-                <p className="text-[14px] font-semibold text-fg">Installing NOVA {info.version}</p>
-                <p className="mt-0.5 text-[12.5px] text-fg-muted">NOVA closes now and opens again in a moment.</p>
+                <p className="text-[14px] font-semibold text-fg">NOVA {info.version} wird installiert</p>
+                <p className="mt-0.5 text-[12.5px] text-fg-muted">NOVA schließt sich jetzt und öffnet sich gleich wieder.</p>
               </>
             )}
             {status === "error" && (
               <>
-                <p className="text-[14px] font-semibold text-danger">The update couldn't be installed</p>
+                <p className="text-[14px] font-semibold text-danger">Das Update ließ sich nicht installieren</p>
                 <p className="mt-0.5 line-clamp-2 text-[12px] text-fg-muted">{error}</p>
               </>
             )}
@@ -111,16 +111,16 @@ export function UpdateBanner() {
           {status === "available" && (
             <div className="flex shrink-0 gap-1.5">
               <Button size="sm" variant="ghost" onClick={postpone}>
-                Later
+                Später
               </Button>
               <Button size="sm" variant="primary" onClick={() => void install()}>
-                Update now
+                Jetzt aktualisieren
               </Button>
             </div>
           )}
           {status === "error" && (
             <Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} onClick={() => void useUpdates.getState().check({ automatic: false })}>
-              Retry
+              Nochmal versuchen
             </Button>
           )}
         </motion.section>

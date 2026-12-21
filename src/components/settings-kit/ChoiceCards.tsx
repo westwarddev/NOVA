@@ -19,29 +19,32 @@ interface ChoiceCardsProps<T extends string | number> {
   /** Cards per row. */
   columns?: 2 | 3 | 4 | 5 | 6;
   disabled?: boolean;
+  /** Choosing another card throws the present one away (a picture, colours of one's own): then the arrow keys only go to the cards, Enter or Space choose. */
+  focusOnly?: boolean;
 }
 
 const COLUMNS = { 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-4", 5: "grid-cols-5", 6: "grid-cols-6" } as const;
 
 /** Large cards to choose one of, each with a small preview. Arrow keys move the choice, as in any radio group. */
-export function ChoiceCards<T extends string | number>({ label, value, options, onChange, columns = 3, disabled = false }: ChoiceCardsProps<T>) {
+export function ChoiceCards<T extends string | number>({ label, value, options, onChange, columns = 3, disabled = false, focusOnly = false }: ChoiceCardsProps<T>) {
   const ringId = useId();
   const group = useRef<HTMLDivElement>(null);
   const selectedIndex = options.findIndex((option) => option.value === value);
 
   const onKeyDown = (event: KeyboardEvent, index: number) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
     event.preventDefault();
     const next = (index + step + options.length) % options.length;
     const option = options[next];
     if (!option) return;
-    onChange(option.value);
+    if (!focusOnly) onChange(option.value);
     group.current?.querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus();
   };
 
   return (
-    <div ref={group} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={cn("grid gap-2.5", COLUMNS[columns], disabled && "pointer-events-none opacity-45")}>
+    <div ref={group} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} data-arrows={focusOnly ? "focus" : undefined} className={cn("grid gap-2.5", COLUMNS[columns], disabled && "pointer-events-none opacity-45")}>
       {options.map((option, index) => {
         const selected = index === selectedIndex;
         return (

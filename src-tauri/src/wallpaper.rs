@@ -21,7 +21,7 @@ pub struct WallpaperInfo {
 }
 
 #[cfg(windows)]
-fn wallpaper_path() -> Option<PathBuf> {
+pub(crate) fn wallpaper_path() -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETDESKWALLPAPER};
@@ -52,13 +52,13 @@ fn wallpaper_path() -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn wallpaper_path() -> Option<PathBuf> {
+pub(crate) fn wallpaper_path() -> Option<PathBuf> {
     None
 }
 
 fn info() -> Result<Option<WallpaperInfo>, String> {
     let Some(path) = wallpaper_path() else { return Ok(None) };
-    let meta = std::fs::metadata(&path).map_err(|e| format!("Unable to read wallpaper details: {e}"))?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("Das Hintergrundbild ließ sich nicht lesen: {e}"))?;
     Ok(Some(WallpaperInfo {
         file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         modified_ms: meta
@@ -79,12 +79,12 @@ pub async fn wallpaper_info() -> Result<Option<WallpaperInfo>, String> {
 #[tauri::command]
 pub async fn wallpaper_image() -> Result<tauri::ipc::Response, String> {
     let bytes = tauri::async_runtime::spawn_blocking(|| -> Result<Vec<u8>, String> {
-        let path = wallpaper_path().ok_or("No wallpaper image is set")?;
+        let path = wallpaper_path().ok_or("Es ist kein Hintergrundbild eingestellt")?;
         let len = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
         if len > MAX_WALLPAPER_BYTES {
-            return Err(format!("Wallpaper is too large to analyze ({} MB)", len / 1024 / 1024));
+            return Err(format!("Das Hintergrundbild ist zu groß ({} MB)", len / 1024 / 1024));
         }
-        std::fs::read(&path).map_err(|e| format!("Unable to read wallpaper: {e}"))
+        std::fs::read(&path).map_err(|e| format!("Das Hintergrundbild ließ sich nicht lesen: {e}"))
     })
     .await
     .map_err(|e| e.to_string())??;

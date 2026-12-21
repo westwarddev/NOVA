@@ -1,0 +1,251 @@
+/* Kalenderwoche und Zeitstempel. */
+
+.pk-weeknum-unixtime-weektile {
+  --w-color: #7dd3fc;
+}
+.pk-weeknum-unixtime-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.06em;
+  min-width: 0;
+}
+.pk-weeknum-unixtime-kw {
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--w-color);
+}
+.pk-weeknum-unixtime-kwnum {
+  font-size: 1.75em;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-weeknum-unixtime-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2em;
+  min-width: 0;
+}
+.pk-weeknum-unixtime-days {
+  display: flex;
+  gap: 0.28em;
+}
+.pk-weeknum-unixtime-days i {
+  width: 0.52em;
+  height: 0.52em;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.16);
+}
+.pk-weeknum-unixtime-days i[data-past] {
+  background: color-mix(in srgb, var(--w-color) 55%, transparent);
+}
+.pk-weeknum-unixtime-days i[data-today] {
+  background: var(--w-color);
+  box-shadow: 0 0 0.5em var(--w-color);
+}
+
+/* Karte Kalenderwoche */
+.pk-weeknum-unixtime-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pk-weeknum-unixtime-hero > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+.pk-weeknum-unixtime-hero b {
+  font-size: 56px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #fff, color-mix(in srgb, var(--w-color, var(--dock-accent)) 70%, #fff));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pk-weeknum-unixtime-hero span {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-weeknum-unixtime-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.pk-weeknum-unixtime-grid > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0;
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-weeknum-unixtime-grid > span b {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+}
+.pk-weeknum-unixtime-grid > span[data-weekend] b {
+  color: color-mix(in srgb, var(--dock-text) 60%, transparent);
+}
+.pk-weeknum-unixtime-grid > span[data-today] {
+  color: #0b0d12;
+  background: #7dd3fc;
+}
+.pk-weeknum-unixtime-grid > span[data-today] b {
+  color: #0b0d12;
+}
+.pk-weeknum-unixtime-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-weeknum-unixtime-facts > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-weeknum-unixtime-facts > span b {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Zeitstempel */
+.pk-weeknum-unixtime-unixtile {
+  --w-color: #a5b4fc;
+}
+.pk-weeknum-unixtime-digits {
+  font-size: 0.92em;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-weeknum-unixtime-digits-big {
+  font-size: 1.2em;
+  white-space: nowrap;
+}
+.pk-weeknum-unixtime-tag {
+  font-size: 0.7em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--w-color);
+}
+.pk-weeknum-unixtime-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.06);
+}
+.pk-weeknum-unixtime-live b {
+  flex: 1;
+  min-width: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-weeknum-unixtime-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.pk-weeknum-unixtime-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--dock-muted);
+}
+.pk-weeknum-unixtime-box input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  color-scheme: dark;
+  user-select: text;
+}
+.pk-weeknum-unixtime-box input:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-weeknum-unixtime-box input[aria-invalid="true"] {
+  border-color: #f87171;
+}
+.pk-weeknum-unixtime-out {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.pk-weeknum-unixtime-out > span {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.pk-weeknum-unixtime-out > span small {
+  display: block;
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-weeknum-unixtime-out > span b {
+  font-weight: 600;
+  user-select: text;
+}
+.pk-weeknum-unixtime-copy {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.09) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.pk-weeknum-unixtime-copy:hover {
+  background: rgb(255 255 255 / 0.16) !important;
+}
+.pk-weeknum-unixtime-copy:active {
+  transform: scale(0.92);
+}
+.pk-weeknum-unixtime-copy[data-done] {
+  color: #0b0d12;
+  background: #86efac !important;
+}

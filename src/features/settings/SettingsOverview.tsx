@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
-import { ArrowRight, Check, CloudDownload, Ear, FolderSearch, History, type LucideIcon, Palette, Play, Sparkles, Volume2 } from "lucide-react";
+import { ArrowRight, Check, Ear, History, type LucideIcon, Play, Volume2 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useId, useState } from "react";
+import { FinderIcon, IconTile, NovaGlyph, StyleIcon, UpdateIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { ACCENT_PRESETS, deriveAccentTokens } from "@/design/accent";
@@ -12,10 +13,12 @@ import { configureWake, type WakePrefs, wakeStatus } from "@/features/nova-assis
 import { notifyError } from "@/features/notifications/store";
 import { useUpdates } from "@/features/updates/store";
 import { cn } from "@/lib/cn";
+import { decimalDe } from "@/lib/format";
 import { isDesktop } from "@/lib/native";
 import { useSettings } from "@/stores/settings";
 import { accentName } from "./AccentSettings";
 import { ago, recordChange, useRecentSettings } from "./recent";
+import { SECTION_LOOKS } from "./sections";
 import { FIELD } from "./SettingsLayout";
 import type { SettingsGroup, SettingsSectionInfo } from "./SettingsPage";
 
@@ -141,13 +144,11 @@ function RecentChanges({ sections, onOpen }: { sections: readonly SettingsSectio
       ) : (
         <ul className="mt-3 grid grid-cols-2 gap-1.5">
           {recent.map(({ section, label, at }) => {
-            const Icon = section.icon;
+            const look = SECTION_LOOKS[section.id];
             return (
               <li key={`${section.id}:${label}`} className="min-w-0">
                 <button type="button" onClick={() => onOpen(section.id, label)} className="group flex w-full items-center gap-2.5 rounded-[14px] border border-line bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-white/[0.05]">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-white/[0.05] text-accent-text">
-                    <Icon size={13} aria-hidden />
-                  </span>
+                  {look && <IconTile {...look} size={26} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[12.5px] font-medium text-fg">{label}</span>
                     <span className="block truncate text-[11.5px] text-fg-subtle">
@@ -173,16 +174,14 @@ function Categories({ groups, onOpen }: { groups: readonly SettingsGroup[]; onOp
         <div key={group.label}>
           <h3 className="px-0.5 pb-2 text-[10.5px] font-semibold tracking-[0.08em] text-fg-subtle uppercase">{group.label}</h3>
           <ul className="grid grid-cols-3 gap-2">
-            {group.sections.map(({ id, label, icon: Icon, hint }) => (
+            {group.sections.map(({ id, label, hint }) => (
               <li key={id} className="min-w-0">
                 <button
                   type="button"
                   onClick={() => onOpen(id)}
                   className="group flex h-full w-full items-start gap-2.5 rounded-[16px] border border-line bg-white/[0.02] p-3 text-left transition-[border-color,background-color,transform] duration-200 ease-nova hover:-translate-y-px hover:border-line-strong hover:bg-white/[0.05] active:translate-y-0 active:scale-[0.99]"
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.04] text-accent-text transition-colors group-hover:border-accent/40">
-                    <Icon size={15} aria-hidden />
-                  </span>
+                  {SECTION_LOOKS[id] && <IconTile {...SECTION_LOOKS[id]} size={30} className="mt-px" />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-fg">{label}</span>
                     <span className="block text-[11.5px] leading-snug text-fg-subtle">{hint}</span>
@@ -294,12 +293,12 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
                   step={0.1}
                   value={rate}
                   disabled={!prefs}
-                  aria-valuetext={`${rate.toFixed(1)}-fach`}
+                  aria-valuetext={`${decimalDe(rate)}-fach`}
                   onChange={(event) => updateAgent({ speechRate: Number(event.target.value) })}
                   className="nova-range min-w-0 flex-1"
                   style={{ "--range-fill": `${((rate - 0.5) / 1.5) * 100}%` } as CSSProperties}
                 />
-                <span className="w-8 text-right text-fg tabular-nums">{rate.toFixed(1)}×</span>
+                <span className="w-8 text-right text-fg tabular-nums">{decimalDe(rate)}×</span>
               </label>
               <SwitchLine label="Jede Antwort vorlesen" setting="Antworten vorlesen" section="assistant-brain" checked={prefs?.speakReplies ?? false} disabled={!prefs} onChange={(speakReplies) => updateAgent({ speakReplies })} />
             </Tile>
@@ -310,7 +309,7 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
               <SwitchLine label="Auch in Spielen" setting="Auch in Spielen" section="wake" checked={wake?.prefs.inGames ?? true} disabled={!wake} onChange={(on) => setWake({ inGames: on })} />
             </Tile>
 
-            <Tile title="NOVA AI" icon={Sparkles} more={() => onOpen("assistant-brain")}>
+            <Tile title="NOVA AI" icon={NovaGlyph} more={() => onOpen("assistant-brain")}>
               <button type="button" onClick={() => onOpen("ai")} className="rounded-[10px] bg-white/[0.04] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.07]">
                 <span className="block truncate text-[12.5px] font-medium text-fg">{agent?.activeProvider ?? "Keine KI verbunden"}</span>
                 <span className="block truncate text-[11.5px] text-fg-subtle">{agent?.activeModel ?? "Ohne Schlüssel versteht NOVA nur einfache Befehle"}</span>
@@ -329,7 +328,7 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
               </div>
             </Tile>
 
-            <Tile title="Deine Dateien" icon={FolderSearch} more={() => onOpen("finder")}>
+            <Tile title="Deine Dateien" icon={FinderIcon} more={() => onOpen("finder")}>
               <p className="text-[12.5px] text-fg-muted" aria-live="polite">
                 {finder?.progress.running
                   ? `Wird indiziert … ${finder.progress.scanned.toLocaleString("de-DE")} geprüft`
@@ -347,7 +346,7 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
               </div>
             </Tile>
 
-            <Tile title="Aussehen" icon={Palette} more={() => onOpen("appearance")}>
+            <Tile title="Aussehen" icon={StyleIcon} more={() => onOpen("appearance")}>
               <div data-setting="Akzentfarbe" data-setting-section="appearance" role="radiogroup" aria-label="Akzentfarbe" className="flex flex-wrap gap-2">
                 {ACCENT_PRESETS.map((preset) => {
                   const selected = accent.kind === "preset" && accent.id === preset.id;
@@ -372,7 +371,7 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
               <SwitchLine label="Glas-Effekte" setting="Transparenz" section="appearance" checked={transparency} onChange={setTransparency} />
             </Tile>
 
-            <Tile title="Updates" icon={CloudDownload} more={() => onOpen("updates")}>
+            <Tile title="Updates" icon={UpdateIcon} more={() => onOpen("updates")}>
               <p className="text-[12.5px] text-fg-muted" aria-live="polite">
                 Version <span className="font-medium text-fg tabular-nums">{version ?? __NOVA_VERSION__}</span>
                 {update.status === "available" && update.info ? ` · ${update.info.version} ist da` : update.status === "upToDate" ? " · aktuell" : ""}

@@ -2,8 +2,9 @@
 //! and playing Minecraft on request. The agent's tools (`agent/tools.rs`: show_on_screen,
 //! mouse, game_control) call into here; this module keeps the rules in one place:
 //!
-//! - Nothing happens unnoticed: while NOVA has the mouse and keyboard, a banner over the
-//!   screen says so, the pointer glides visibly, and the marker shows where it clicks.
+//! - Nothing happens unnoticed: while NOVA works the PC, the mouse pointer is NOVA's own
+//!   (`pointer`) and glides visibly. Outside NOVA Live a banner says so as well and a marker
+//!   shows where it clicks; in Live the user asked for quiet hands, and the island tells.
 //! - The user can always take back control: moving the mouse, clicking or pressing a key
 //!   stops NOVA at once and cancels the request (`input`), and so does "Stopp".
 //! - Control ends with the request: keys are let go, markers and banner disappear.
@@ -12,10 +13,13 @@
 //!   and only for a limited time per request.
 
 pub mod bridge;
+pub mod draw;
 pub mod hud;
 pub mod input;
 pub mod minecraft;
 pub mod overlay;
+pub mod pointer;
+pub mod view;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -181,8 +185,10 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Wires "the user took back control" to cancelling NOVA's request. Called once at start.
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
+    pointer::init(app);
     let handle = app.clone();
     input::on_user_takes_over(move || {
+        pointer::hide();
         crate::agent::cancel_run(&handle);
         overlay::clear(&handle);
     });
@@ -200,6 +206,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
 /// A new request: nothing from the last one is still stopping it.
 pub fn turn_started() {
     input::reset();
+    view::forget();
 }
 
 /// The request is over: control goes back to the user.
@@ -219,16 +226,19 @@ pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
     }
     input::release_all();
     input::end_takeover();
+    pointer::hide();
     *lock(&GAME_SINCE) = None;
     hud::answer_keys(app, false);
     hud::done(app);
     overlay::clear(app);
+    crate::nova_live::work_done(app);
 }
 
 /// "Stopp" in the panel or by voice.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
-    input::stop("Stopped by the user. Don't go on unless they ask again.");
+    input::stop("Von dir gestoppt. NOVA macht erst weiter, wenn du es sagst.");
     input::end_takeover();
+    pointer::hide();
     overlay::clear(app);
 }
 
@@ -236,12 +246,22 @@ fn take_over<R: Runtime>(app: &AppHandle<R>) {
     if !input::in_takeover() {
         input::begin_takeover();
     }
-    overlay::banner(app, Some(BANNER.into()));
+    let live = crate::nova_live::on();
+    input::set_quick(live);
+    if !live {
+        overlay::banner(app, Some(BANNER.into()));
+    }
+}
+
+/// NOVA types, presses or clicks something now: the pointer shows it until the request ends.
+pub fn at_work<R: Runtime>(app: &AppHandle<R>) {
+    pointer::show(app);
 }
 
 /// NOVA asks the user something (a confirmation card): mouse and keyboard are theirs
 /// while they answer. The next mouse or game action takes over again.
 pub fn pause_takeover<R: Runtime>(app: &AppHandle<R>) {
+    pointer::hide();
     if input::in_takeover() {
         input::end_takeover();
         overlay::banner(app, None);
@@ -261,48 +281,70 @@ pub struct Point {
 /// From x/y in the last screenshot, or an element of a window (exact, via UI Automation).
 pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String> {
     if let Some(element) = input["element"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
-        let window = input["window"].as_str().ok_or("With element, also give window (from list_windows)")?;
+        let window = input["window"].as_str().ok_or("Zu element gehört auch window (aus list_windows)")?;
         let target = pc::pick_window(&pc::windows(), window)?;
         let kind = input["kind"].as_str().map(str::to_string);
         let index = input["index"].as_u64().unwrap_or(0) as usize;
         let (kind, name, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(&target, element, kind.as_deref(), index))?;
         let radius = (width.max(height) / 2 + 10).clamp(16, 140);
-        return Ok(Point { x: left + width / 2, y: top + height / 2, radius, what: format!("“{name}” ({kind}) in {}", target.label) });
+        return Ok(Point { x: left + width / 2, y: top + height / 2, radius, what: format!("„{name}“ ({kind}) in {}", target.label) });
     }
     let (Some(x), Some(y)) = (input[x_key].as_f64(), input[y_key].as_f64()) else {
-        return Err(format!("Give {x_key} and {y_key} (pixels in your last screenshot) or element and window"));
+        return Err(format!("Es fehlen {x_key} und {y_key} (Pixel im letzten Screenshot) oder element und window"));
     };
-    let geometry = crate::capture::last_geometry().ok_or("Take a screenshot with look_at_screen first: x and y are pixels in it.")?;
-    let (sx, sy) = geometry.to_screen(x, y).ok_or_else(|| format!("({x:.0}, {y:.0}) is outside your last screenshot ({}×{} px)", geometry.image_width, geometry.image_height))?;
+    let geometry = crate::capture::last_geometry().ok_or("Erst ein Screenshot mit look_at_screen: x und y sind Pixel darin.")?;
+    let (sx, sy) = geometry.to_screen(x, y).ok_or_else(|| format!("({x:.0}, {y:.0}) liegt außerhalb des letzten Screenshots ({} × {} px)", geometry.image_width, geometry.image_height))?;
     let radius = (input["radius"].as_f64().unwrap_or(26.0).clamp(10.0, 160.0) * geometry.scale()).round() as i32;
-    Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) in the last screenshot") })
+    Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) im letzten Screenshot") })
 }
 
 /// The window under a point may take NOVA's clicks: not the Registry Editor or Windows'
 /// management consoles, not a game with anti-cheat, not NOVA itself. Terminals since 1.13.4,
 /// but no right or middle click there: that pastes the clipboard and runs it, unseen.
 pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
-    let Some((hwnd, pid)) = input::window_at(point.x, point.y) else { return Ok("the screen".into()) };
-    if pid == std::process::id() {
-        return Err("That spot is NOVA's own window. NOVA doesn't click itself; the user does that.".into());
+    may_click_at(point.x, point.y, action, &pc::windows())
+}
+
+fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo]) -> Result<String, String> {
+    let Some((mut hwnd, mut pid)) = input::window_at(x, y) else { return Ok("Bildschirm".into()) };
+    let ours = |pid: u32| pid == std::process::id();
+    // The island lets the mouse through while NOVA has it (island.rs), so what is behind it counts.
+    if ours(pid) && crate::capture::title_of(hwnd).as_deref() == Some(crate::island::TITLE) {
+        let Some(behind) = input::window_behind(hwnd, x, y) else { return Ok("Bildschirm".into()) };
+        (hwnd, pid) = behind;
     }
-    let windows = pc::windows();
-    let Some(info) = windows.iter().find(|w| w.hwnd == hwnd) else { return Ok("the desktop".into()) };
+    if ours(pid) {
+        // The dock is there instead of the taskbar, so NOVA may start things from it. Nothing
+        // in it says yes to one of NOVA's own questions.
+        if action == MouseAction::Click && crate::capture::title_of(hwnd).as_deref() == Some(crate::dock::TITLE) {
+            return Ok(pc::DESKTOP.into());
+        }
+        return Err("Dort ist NOVAs eigenes Fenster. Sich selbst klickt NOVA nicht an; das machst du.".into());
+    }
+    // Not in the list: the desktop, the taskbar or an open menu. The guard needs its program.
+    let Some(info) = windows.iter().find(|w| w.hwnd == hwnd) else {
+        let process = pc::app_of_window(hwnd);
+        return Ok(if process == "explorer" || process.is_empty() { pc::DESKTOP.into() } else { format!("Menü ({process})") });
+    };
     let label = format!("{} ({})", info.title, info.process);
     if !pc::accepts_input(&label) {
-        return Err(format!("NOVA doesn't click into {label}: that changes Windows itself."));
+        return Err(format!("In {label} klickt NOVA nicht: Das verändert Windows selbst."));
     }
     if pc::is_terminal(&label) && matches!(action, MouseAction::RightClick | MouseAction::MiddleClick) {
-        return Err(format!("NOVA doesn't right- or middle-click into {label}: in a terminal that pastes the clipboard and runs it. Type the command with send_input instead."));
+        return Err(format!("In {label} macht NOVA keinen Rechts- oder Mittelklick: Im Terminal fügt das die Zwischenablage ein und führt sie aus. Befehle tippt NOVA dort mit send_input."));
     }
     if pc::is_guarded_game(&label) {
-        return Err(format!("NOVA doesn't use the mouse in {label}: anti-cheat can treat that as cheating and ban the account."));
+        return Err(format!("In {label} benutzt NOVA die Maus nicht: Der Schutz gegen Schummeln kann das als Betrug werten und das Konto sperren."));
     }
     Ok(label)
 }
 
-/// Shows where NOVA will click while the user decides (cleared when the request ends).
+/// Shows where NOVA will click while the user decides (cleared when the request ends). Not in
+/// NOVA Live: nobody is asked there, and the marks were in the way (Luca, 2026-12-21).
 pub fn preview<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str) {
+    if crate::nova_live::on() {
+        return;
+    }
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: None, kind: MarkKind::Click, anchor: overlay::anchor_at(point.x, point.y) }, false);
 }
 
@@ -340,7 +382,8 @@ pub fn zoom(point: &Point) -> Result<String, String> {
 /// What a tool hands back: text for the model and maybe a picture.
 pub struct Done {
     pub text: String,
-    pub image: Option<String>,
+    /// Its kind ("image/jpeg") and the picture in base64.
+    pub image: Option<(String, String)>,
 }
 
 /// Visual guidance: marks the spot and, with `wait`, waits for the user's own click there.
@@ -352,7 +395,7 @@ pub fn guide<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str, step: O
     if !wait {
         return Ok(Done {
             text: format!("Marker shown at {} with the label “{label}”. The attached close-up shows the marked spot (red ring): if it isn't on the right thing, call show_on_screen again with corrected x/y. When it is right, call it with wait: true to wait for the user's click.", point.what),
-            image: zoom(point).ok(),
+            image: zoom(point).ok().map(|png| ("image/png".into(), png)),
         });
     }
     let waited = input::wait_for_click(point.x, point.y, point.radius + point.radius / 3 + 8, timeout);
@@ -393,15 +436,16 @@ impl MouseAction {
         })
     }
 
+    /// For the user, in front of what it hits: "Klicken: Speichern".
     pub fn verb(self) -> &'static str {
         match self {
-            MouseAction::Click => "Click",
-            MouseAction::DoubleClick => "Double-click",
-            MouseAction::RightClick => "Right-click",
-            MouseAction::MiddleClick => "Middle-click",
-            MouseAction::Move => "Move the mouse to",
-            MouseAction::Drag => "Drag",
-            MouseAction::Scroll => "Scroll at",
+            MouseAction::Click => "Klicken",
+            MouseAction::DoubleClick => "Doppelklicken",
+            MouseAction::RightClick => "Rechtsklicken",
+            MouseAction::MiddleClick => "Mittelklicken",
+            MouseAction::Move => "Maus bewegen",
+            MouseAction::Drag => "Ziehen",
+            MouseAction::Scroll => "Scrollen",
         }
     }
 }
@@ -413,7 +457,13 @@ pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point,
         may_click(to, action)?;
     }
     take_over(app);
-    overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: None, step: None, kind: MarkKind::Click, anchor: None }, false);
+    let live = crate::nova_live::on();
+    let clicks = !matches!(action, MouseAction::Move | MouseAction::Drag | MouseAction::Scroll);
+    let (spot, hit) = if live && clicks { aimed((point.x, point.y)) } else { ((point.x, point.y), None) };
+    let point = &Point { x: spot.0, y: spot.1, what: hit.unwrap_or_else(|| point.what.clone()), ..point.clone() };
+    if !live {
+        overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: None, step: None, kind: MarkKind::Click, anchor: None }, false);
+    }
     let result = match action {
         MouseAction::Click => input::click(point.x, point.y, input::Button::Left, 1),
         MouseAction::DoubleClick => input::click(point.x, point.y, input::Button::Left, 2),
@@ -422,36 +472,263 @@ pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point,
         MouseAction::Move => input::move_to(point.x, point.y, Duration::from_millis(300)),
         MouseAction::Drag => match to {
             Some(to) => input::drag((point.x, point.y), (to.x, to.y)),
-            None => Err("drag needs to_x and to_y (or to_element)".into()),
+            None => Err("drag braucht to_x und to_y (oder to_element)".into()),
         },
         MouseAction::Scroll => input::scroll(point.x, point.y, amount.clamp(-30, 30), false),
     };
-    overlay::clear_marks(app);
+    if !live {
+        overlay::clear_marks(app);
+    }
     result?;
-    // The app reacts before the model looks again.
-    std::thread::sleep(Duration::from_millis(250));
+    // The app reacts before the model looks again. (In Live the picture that follows waits.)
+    std::thread::sleep(Duration::from_millis(if live { 40 } else { 250 }));
     let done = match action {
         MouseAction::Drag => format!("Dragged from {} to {}.", point.what, to.map_or("?", |t| t.what.as_str())),
         MouseAction::Scroll => format!("Scrolled {} notch(es) {} at {}.", amount.abs(), if amount >= 0 { "up" } else { "down" }, point.what),
-        other => format!("{} done at {}.", other.verb(), point.what),
+        other => format!("Done ({}): {}.", other.verb(), point.what),
     };
-    Ok(Done { text: format!("{done} Use look_at_screen to see what happened before the next step."), image: None })
+    let next = if live { "" } else { " Use look_at_screen to see what happened before the next step." };
+    Ok(Done { text: format!("{done}{next}"), image: None })
+}
+
+/// Steps one `mouse` call may bring along.
+pub const MOST_STEPS: usize = 40;
+/// Corners one stroke may have.
+const MOST_POINTS: usize = 200;
+
+/// One step of several in a single `mouse` call, in screen pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MouseStep {
+    pub action: MouseAction,
+    /// Where it goes; more than one point only when it drags.
+    pub points: Vec<(i32, i32)>,
+    pub amount: i32,
+    /// The window it lands in, for the guard.
+    pub window: String,
+    /// Named instead of shown: looked for when its turn comes, since the step before may have
+    /// opened it (a menu, a window). `points` is where it was when planned, if it was there.
+    pub on: Option<On>,
+}
+
+/// A control by its name, in that window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct On {
+    pub target: pc::Target,
+    pub name: String,
+}
+
+/// `steps` of the `mouse` tool: x and y are pixels of the last screenshot, like a single step's.
+pub fn plan(steps: &[Value]) -> Result<Vec<MouseStep>, String> {
+    if steps.is_empty() || steps.len() > MOST_STEPS {
+        return Err(format!("steps: 1 bis {MOST_STEPS} Schritte"));
+    }
+    let windows = pc::windows();
+    let geometry = crate::capture::last_geometry();
+    let mut named_before = false;
+    steps.iter().enumerate().map(|(i, step)| {
+        let named = named_step(step, &windows);
+        named_before |= matches!(named, Some(Ok(_))) || step["action"].as_str().is_none_or(|action| action != "move");
+        match named {
+            // Not there yet is fine once an earlier step may have opened it.
+            Some(found) => found.and_then(|step| if step.points.is_empty() && i == 0 { Err(missing(step.on.as_ref())) } else { Ok(step) }),
+            None => geometry.ok_or_else(|| "Erst ein Screenshot mit look_at_screen: x und y sind Pixel darin.".to_string()).and_then(|geometry| read_step(step, &geometry)),
+        }.and_then(|step| {
+        if step.points.is_empty() {
+            return Ok(step);
+        }
+        // SECURITY: the same rules as for one click, for where it starts and where it lets go.
+        let window = may_click_at(step.points[0].0, step.points[0].1, step.action, &windows)?;
+        if let Some(end) = step.points[1..].last() {
+            may_click_at(end.0, end.1, step.action, &windows)?;
+        }
+        Ok(MouseStep { window, ..step })
+    }).map_err(|problem| format!("Schritt {}: {problem}", i + 1))}).collect()
+}
+
+fn missing(on: Option<&On>) -> String {
+    on.map_or_else(String::new, |on| format!("„{}“ gibt es in {} gerade nicht. Nimm x und y aus dem letzten Bild.", on.name, on.target.label))
+}
+
+/// A step that names what it clicks (`element`), in the window in front or in `window`.
+fn named_step(step: &Value, windows: &[pc::WindowInfo]) -> Option<Result<MouseStep, String>> {
+    let name = step["element"].as_str().map(str::trim).filter(|name| !name.is_empty())?;
+    let read = || -> Result<MouseStep, String> {
+        let action = MouseAction::parse(step["action"].as_str().unwrap_or("click")).ok_or("action: click, double_click, right_click, middle_click, move, drag oder scroll")?;
+        if action == MouseAction::Drag {
+            return Err("drag braucht x und y (und to_x, to_y oder path)".into());
+        }
+        let target = match step["window"].as_str().map(str::trim).filter(|w| !w.is_empty()) {
+            Some(window) => pc::pick_window(windows, window)?,
+            None => windows.iter().find(|w| w.foreground).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) }).ok_or("Vorne ist kein Fenster.")?,
+        };
+        let on = On { name: name.to_string(), target };
+        Ok(MouseStep { action, points: find(&on).into_iter().map(|(spot, _)| spot).collect(), amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: on.target.label.clone(), on: Some(on) })
+    };
+    Some(read())
+}
+
+/// How long NOVA asks an app for one control, and how long it waits until one appears.
+const ASKS: Duration = Duration::from_millis(1500);
+const APPEARS: Duration = Duration::from_millis(2200);
+
+/// Where a named control is now, and what it is.
+fn find(on: &On) -> Option<((i32, i32), String)> {
+    let controls = crate::shell::with_com(false, || Ok(pc::controls(&on.target, ASKS)?.into_iter().map(|c| (c.kind, c.name, c.rect)).collect::<Vec<_>>())).ok()?;
+    let at = closest(controls.iter().map(|(kind, name, rect)| (*kind, name.as_str(), *rect)), &on.name)?;
+    let (kind, name, (x, y, w, h)) = &controls[at];
+    Some(((x + w / 2, y + h / 2), format!("{kind} „{name}“")))
+}
+
+/// The control a name means: the same words, then one that begins with them, then one that has
+/// them somewhere. What can be clicked goes first, and the smaller of two.
+fn closest<'a>(controls: impl Iterator<Item = (&'static str, &'a str, (i32, i32, i32, i32))>, name: &str) -> Option<usize> {
+    let wanted = name.trim().to_lowercase();
+    let fits = |name: &str| {
+        let name = name.trim().to_lowercase();
+        if name == wanted { Some(0) } else if name.starts_with(&wanted) { Some(1) } else { name.contains(&wanted).then_some(2) }
+    };
+    controls.enumerate().filter(|(_, (_, _, rect))| rect.2 > 0 && rect.3 > 0).filter_map(|(i, (kind, name, rect))| Some(((fits(name)?, !pc::can_be_clicked(kind), i64::from(rect.2) * i64::from(rect.3)), i))).min().map(|(_, i)| i)
+}
+
+fn read_step(step: &Value, geometry: &crate::capture::Geometry) -> Result<MouseStep, String> {
+    let action = MouseAction::parse(step["action"].as_str().unwrap_or("click")).ok_or("action: click, double_click, right_click, middle_click, move, drag oder scroll")?;
+    let on_screen = |x: Option<f64>, y: Option<f64>| {
+        let (Some(x), Some(y)) = (x, y) else { return Err("x und y fehlen".to_string()) };
+        geometry.to_screen(x, y).ok_or_else(|| format!("({x:.0}, {y:.0}) liegt außerhalb des letzten Screenshots ({} × {} px)", geometry.image_width, geometry.image_height))
+    };
+    // [[x, y], …] or, as some models write it, [x, y, x, y, …].
+    let path: Vec<Value> = step["path"].as_array().cloned().unwrap_or_default();
+    let mut points = Vec::new();
+    if path.first().is_some_and(Value::is_number) {
+        for pair in path.chunks(2) {
+            points.push(on_screen(pair[0].as_f64(), pair.get(1).and_then(Value::as_f64))?);
+        }
+    } else {
+        for point in &path {
+            let (x, y) = if point.is_array() { (&point[0], &point[1]) } else { (&point["x"], &point["y"]) };
+            points.push(on_screen(x.as_f64(), y.as_f64())?);
+        }
+    }
+    if points.is_empty() {
+        points.push(on_screen(step["x"].as_f64(), step["y"].as_f64())?);
+        if action == MouseAction::Drag {
+            points.push(on_screen(step["to_x"].as_f64(), step["to_y"].as_f64()).map_err(|e| if e.starts_with("x und") { "drag braucht to_x und to_y oder path".to_string() } else { e })?);
+        }
+    }
+    if points.len() > MOST_POINTS {
+        return Err(format!("path: höchstens {MOST_POINTS} Punkte"));
+    }
+    if action == MouseAction::Drag {
+        if points.len() < 2 {
+            return Err("path braucht mindestens zwei Punkte".into());
+        }
+    } else {
+        points.truncate(1);
+    }
+    Ok(MouseStep { action, points, amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: String::new(), on: None })
+}
+
+/// Works through the steps of one `mouse` call. A step that no longer may click where it would
+/// land (a window came up meanwhile) ends it there.
+pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Result<Done, String> {
+    take_over(app);
+    let live = crate::nova_live::on();
+    let mut done = 0;
+    let mut result = Ok(());
+    let mut hits: Vec<String> = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let (x, y) = match landing(step, i > 0, live) {
+            Ok((spot, hit)) => {
+                hits.extend(hit.map(|hit| format!("{}: {hit}", i + 1)));
+                spot
+            }
+            Err(problem) => {
+                result = Err(problem);
+                break;
+            }
+        };
+        result = may_click(&Point { x, y, radius: 0, what: String::new() }, step.action).and_then(|_| match step.action {
+            MouseAction::Click => input::click(x, y, input::Button::Left, 1),
+            MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
+            MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
+            MouseAction::MiddleClick => input::click(x, y, input::Button::Middle, 1),
+            MouseAction::Move => input::move_to(x, y, Duration::from_millis(120)),
+            MouseAction::Drag => input::stroke(&step.points),
+            MouseAction::Scroll => input::scroll(x, y, step.amount, false),
+        });
+        if result.is_err() {
+            break;
+        }
+        done += 1;
+        // A menu opens, a tool is picked: the next step finds it there.
+        input::pause(Duration::from_millis(if step.action == MouseAction::Drag { 25 } else { 70 }))?;
+    }
+    match result {
+        Err(problem) if done == 0 || input::stopped() => Err(problem),
+        Err(problem) => Ok(Done { text: format!("Did {done} of {} steps, then stopped: {problem}{}", steps.len(), hit_words(&hits)), image: None }),
+        Ok(()) => Ok(Done { text: format!("All {done} steps done.{}", hit_words(&hits)), image: None }),
+    }
+}
+
+/// What the clicks landed on, so the AI notices a wrong one at once.
+fn hit_words(hits: &[String]) -> String {
+    if hits.is_empty() { String::new() } else { format!(" The clicks hit: {}.", hits.join("; ")) }
+}
+
+/// Where a step really goes, and in NOVA Live what is there: a control by its name wherever it
+/// is by now, and a click that only just misses one lands on it.
+fn landing(step: &MouseStep, moved: bool, live: bool) -> Result<((i32, i32), Option<String>), String> {
+    if let Some(on) = &step.on {
+        if let (Some(spot), false) = (step.points.first(), moved) {
+            return Ok((*spot, None));
+        }
+        let until = Instant::now() + APPEARS;
+        loop {
+            input::check()?;
+            if let Some((spot, _)) = find(on) {
+                return Ok((spot, None));
+            }
+            if Instant::now() > until {
+                return Err(missing(Some(on)));
+            }
+            input::pause(Duration::from_millis(90))?;
+        }
+    }
+    let spot = *step.points.first().ok_or("x und y fehlen")?;
+    if !live || matches!(step.action, MouseAction::Move | MouseAction::Drag | MouseAction::Scroll) {
+        return Ok((spot, None));
+    }
+    Ok(aimed(spot))
+}
+
+/// What a click at `spot` hits; just beside a control, that one is meant.
+fn aimed(spot: (i32, i32)) -> ((i32, i32), Option<String>) {
+    let there = crate::shell::with_com(false, || Ok(pc::control_at(spot.0, spot.1, Duration::from_millis(400)).map(|c| (c.kind, c.name, c.rect)))).ok().flatten();
+    match there {
+        // A big one (a list, a page's text field) is no aim, only the ground under it.
+        Some((kind, name, _)) if !name.trim().is_empty() => (spot, Some(format!("{kind} „{}“", name.chars().take(60).collect::<String>()))),
+        Some(_) => (spot, None),
+        None => match view::meant(spot.0, spot.1) {
+            Some((middle, what)) => (middle, Some(what)),
+            None => (spot, None),
+        },
+    }
 }
 
 /// Plays Minecraft: runs the steps, then (by default) returns a fresh picture of the game.
 pub fn game<R: Runtime>(app: &AppHandle<R>, steps: &[minecraft::Step], want_view: bool) -> Result<Done, String> {
     let prefs = prefs(app);
     if !prefs.games {
-        return Err("Game control is off. The user can allow it under Settings → Steuerung → Spiele steuern. Tell them that.".into());
+        return Err("Die Spielsteuerung ist aus. Erlauben kannst du sie unter Einstellungen → Steuerung → Spiele steuern.".into());
     }
     let started = *lock(&GAME_SINCE).get_or_insert_with(Instant::now);
     let limit = Duration::from_secs(prefs.game_minutes.clamp(1, 60) as u64 * 60);
     if started.elapsed() > limit {
-        return Err(format!("NOVA has controlled the game for {} minutes in this request, the limit the user set. Stop and say what you managed; they can ask again to go on.", prefs.game_minutes));
+        return Err(format!("NOVA hat das Spiel jetzt {} Minuten gesteuert, mehr erlaubst du pro Bitte nicht. Bitte einfach noch mal, dann geht es weiter.", prefs.game_minutes));
     }
     let (hwnd, title, front) = minecraft::find_window()?;
     if !front && !steps.is_empty() {
-        let info = pc::windows().into_iter().find(|w| w.hwnd == hwnd).ok_or("Minecraft was closed")?;
+        let info = pc::windows().into_iter().find(|w| w.hwnd == hwnd).ok_or("Minecraft wurde geschlossen")?;
         pc::window_action(&pc::Target { hwnd, pid: info.pid, label: format!("{title} (javaw)") }, pc::WindowVerb::Focus)?;
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -476,7 +753,7 @@ pub fn game<R: Runtime>(app: &AppHandle<R>, steps: &[minecraft::Step], want_view
         std::thread::sleep(Duration::from_millis(150));
         let shot = minecraft::view(app, hwnd)?;
         text.push_str(&format!(" Game picture attached ({}×{} px; aim takes x and y in it; the crosshair is the center).", shot.width, shot.height));
-        Some(shot.png_base64)
+        Some((shot.mime.into(), shot.data))
     } else {
         None
     };
@@ -510,13 +787,13 @@ const WATCH_PER_CALL: Duration = Duration::from_secs(4 * 60);
 
 fn require_allowed<R: Runtime>(app: &AppHandle<R>, state: &Value) -> Result<(), String> {
     if state["inWorld"].as_bool() != Some(true) {
-        return Err("The player isn't in a Minecraft world right now.".into());
+        return Err("Du bist gerade in keiner Minecraft-Welt.".into());
     }
     let server = state["server"].as_str().unwrap_or("unknown");
     if server_allowed(&prefs(app), server) {
         Ok(())
     } else {
-        Err(format!("NOVA doesn't move the player with Baritone on the server “{server}”: on other people's servers bots are usually forbidden and anti-cheat bans for them. Ask the user whether this is their own server or one where bots are allowed; only if they clearly say so, they allow it under Settings → Steuerung → Minecraft. Reading (status, find_trees) works anyway."))
+        Err(format!("Auf dem Server „{server}“ bewegt NOVA dich nicht mit Baritone: Auf fremden Servern sind Bots meistens verboten, und du könntest gesperrt werden. Ist es dein eigener Server, oder sind Bots dort erlaubt? Dann gib ihn unter Einstellungen → Steuerung → Minecraft frei. Nachsehen (status, find_trees) geht trotzdem."))
     }
 }
 
@@ -558,9 +835,9 @@ fn watch_job(connection: &bridge::Connection, started: Instant, limit: Duration)
     loop {
         if input::pause(Duration::from_millis(1000)).is_err() {
             stop_job(connection);
-            return Err(input::check().err().unwrap_or_else(|| "Stopped.".into()));
+            return Err(input::check().err().unwrap_or_else(|| "Gestoppt.".into()));
         }
-        let state = bridge::call(connection, "state", serde_json::json!({})).map_err(|e| format!("Lost NOVA Bridge: {e}"))?;
+        let state = bridge::call(connection, "state", serde_json::json!({})).map_err(|e| format!("Die Verbindung zur NOVA Bridge ist weg: {e}"))?;
         let job = &state["job"];
         let health = state["health"].as_f64().unwrap_or(20.0);
         if state["dead"].as_bool() == Some(true) || health <= 6.0 || start_health - health >= 8.0 {
@@ -592,7 +869,7 @@ fn watch_job(connection: &bridge::Connection, started: Instant, limit: Duration)
 pub fn minecraft_task<R: Runtime>(app: &AppHandle<R>, task: &McTask) -> Result<String, String> {
     let prefs = prefs(app);
     if !prefs.games {
-        return Err("Game control is off. The user can allow it under Settings → Steuerung → Spiele steuern. Tell them that.".into());
+        return Err("Die Spielsteuerung ist aus. Erlauben kannst du sie unter Einstellungen → Steuerung → Spiele steuern.".into());
     }
     let connection = bridge::connect()?;
     if *task == McTask::Stop {
@@ -610,11 +887,11 @@ pub fn minecraft_task<R: Runtime>(app: &AppHandle<R>, task: &McTask) -> Result<S
             let made = |value: &Value| value["made"].as_object().map(|m| m.iter().map(|(k, v)| format!("{v} {}", k.trim_start_matches("minecraft:"))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
             return match answer {
                 Ok(value) => {
-                    let text = format!("Crafted: {}.", made(&value));
+                    let text = format!("Gecraftet: {}.", made(&value));
                     hud::say(app, &text, false);
                     Ok(text)
                 }
-                Err(error) => Err(format!("Crafting {item} stopped: {error}")),
+                Err(error) => Err(format!("{item} ließ sich nicht craften: {error}")),
             };
         }
         McTask::FindTrees { radius } => {
@@ -625,41 +902,41 @@ pub fn minecraft_task<R: Runtime>(app: &AppHandle<R>, task: &McTask) -> Result<S
     }
     require_allowed(app, &state)?;
     if state["baritone"]["installed"].as_bool() != Some(true) {
-        return Err("Baritone isn't installed in this Minecraft profile. The user can install it with NOVA Bridge under Settings → Steuerung (then restart Minecraft).".into());
+        return Err("In diesem Minecraft-Profil fehlt Baritone. Einrichten kannst du es mit NOVA Bridge unter Einstellungen → Steuerung (danach Minecraft neu starten).".into());
     }
     let started = *lock(&GAME_SINCE).get_or_insert_with(Instant::now);
     let limit = Duration::from_secs(prefs.game_minutes.clamp(1, 60) as u64 * 60);
     if started.elapsed() > limit {
-        return Err(format!("NOVA has controlled the game for {} minutes in this request, the limit the user set. Say how far it got; they can ask again to go on.", prefs.game_minutes));
+        return Err(format!("NOVA hat das Spiel jetzt {} Minuten gesteuert, mehr erlaubst du pro Bitte nicht. Bitte einfach noch mal, dann geht es weiter.", prefs.game_minutes));
     }
     focus_game(&connection);
     let begun = match task {
         McTask::ChopTrees { radius, max_trees } => {
             let answer = bridge::call(&connection, "chop", serde_json::json!({ "radius": radius, "maxTrees": max_trees }))?;
             let ids = answer["ids"].as_array().map(|i| i.iter().filter_map(Value::as_str).map(|s| s.trim_start_matches("minecraft:")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-            format!("Felling {} tree(s) with {} logs ({ids}).", answer["trees"], answer["logs"])
+            format!("Fällt Bäume: {} mit {} Stämmen ({ids}).", answer["trees"], answer["logs"])
         }
         McTask::Mine { blocks, count } => {
             bridge::call(&connection, "mine", serde_json::json!({ "blocks": blocks, "count": count }))?;
-            format!("Mining {count} of {}.", blocks.join(", "))
+            format!("Baut {count} × {} ab.", blocks.join(", "))
         }
         McTask::Goto { x, y, z } => {
             bridge::call(&connection, "goto", serde_json::json!({ "x": x, "y": y, "z": z }))?;
-            format!("Going to x {x}{} z {z}.", y.map(|y| format!(" y {y}")).unwrap_or_default())
+            format!("Geht nach x {x}{} z {z}.", y.map(|y| format!(" y {y}")).unwrap_or_default())
         }
         McTask::Follow { player } => {
             bridge::call(&connection, "follow", serde_json::json!({ "player": player }))?;
-            format!("Following {player}.")
+            format!("Folgt {player}.")
         }
         McTask::Farm { radius } => {
             bridge::call(&connection, "farm", serde_json::json!({ "radius": radius }))?;
-            format!("Farming within {radius} blocks.")
+            format!("Erntet die Felder im Umkreis von {radius} Blöcken.")
         }
         McTask::Wait => {
             if state["job"].is_null() {
                 return Ok(format!("No job is running. {}", bridge::describe_state(&state)));
             }
-            "Watching the running job.".to_string()
+            "Sieht dem laufenden Auftrag zu.".to_string()
         }
         McTask::Status | McTask::FindTrees { .. } | McTask::Craft { .. } | McTask::Stop => unreachable!("handled above"),
     };
@@ -882,6 +1159,42 @@ mod tests {
     }
 
     #[test]
+    fn steps_land_where_the_picture_shows_them() {
+        // A second display left of the main one, seen at half its size.
+        let geometry = crate::capture::Geometry { x: -2560, y: 0, width: 2560, height: 1440, image_width: 1280, image_height: 720 };
+        let read = |step: Value| read_step(&step, &geometry);
+        let click = read(serde_json::json!({ "x": 10, "y": 20 })).unwrap();
+        assert_eq!((click.action, click.points), (MouseAction::Click, vec![(-2540, 40)]));
+        assert_eq!(read(serde_json::json!({ "action": "drag", "x": 0, "y": 0, "to_x": 100, "to_y": 50 })).unwrap().points, vec![(-2560, 0), (-2360, 100)]);
+        // A curve, in every way the AI writes one.
+        let curve = vec![(-2560, 0), (-2540, 20), (-2520, 0)];
+        for path in [serde_json::json!([[0, 0], [10, 10], [20, 0]]), serde_json::json!([0, 0, 10, 10, 20, 0]), serde_json::json!([{ "x": 0, "y": 0 }, { "x": 10, "y": 10 }, { "x": 20, "y": 0 }])] {
+            assert_eq!(read(serde_json::json!({ "action": "drag", "path": path })).unwrap().points, curve);
+        }
+        assert_eq!(read(serde_json::json!({ "action": "scroll", "x": 1, "y": 1, "amount": 900 })).unwrap().amount, 30);
+        for wrong in [
+            serde_json::json!({ "action": "tap", "x": 1, "y": 1 }),
+            serde_json::json!({ "x": 1 }),
+            serde_json::json!({ "x": 1281, "y": 1 }),
+            serde_json::json!({ "action": "drag", "x": 1, "y": 1 }),
+            serde_json::json!({ "action": "drag", "path": [0, 0, 10] }),
+            serde_json::json!({ "action": "drag", "path": vec![[1, 1]; MOST_POINTS + 1] }),
+        ] {
+            assert!(read(wrong.clone()).is_err(), "{wrong}");
+        }
+        assert!(plan(&[]).is_err());
+        assert!(plan(&vec![serde_json::json!({ "x": 1, "y": 1 }); MOST_STEPS + 1]).is_err());
+    }
+
+    #[test]
+    fn a_name_finds_its_control() {
+        let controls = [("text", "Speichern", (0, 0, 60, 20)), ("menu", "Speichern unter", (0, 30, 100, 20)), ("button", "Speichern", (0, 60, 80, 30)), ("button", "Alles speichern", (0, 90, 80, 30)), ("button", "Abbrechen", (0, 120, 0, 0))];
+        let find = |name| closest(controls.iter().copied(), name);
+        assert_eq!((find("speichern"), find("Speichern u"), find("alles"), find(" SPEICHERN UNTER ")), (Some(2), Some(1), Some(3), Some(1)));
+        assert_eq!((find("Abbrechen"), find("Drucken")), (None, None), "not on view, not there");
+    }
+
+    #[test]
     fn the_marker_is_drawn_into_the_close_up() {
         let (w, h) = (40, 40);
         let mut rgba = vec![0u8; (w * h * 4) as usize];
@@ -897,6 +1210,6 @@ mod tests {
     #[test]
     fn points_need_a_screenshot_or_an_element() {
         let error = resolve(&serde_json::json!({}), "x", "y").unwrap_err();
-        assert!(error.contains("x and y"));
+        assert!(error.contains("x und y"));
     }
 }

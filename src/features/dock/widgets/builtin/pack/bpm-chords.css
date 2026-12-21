@@ -1,0 +1,344 @@
+/* BPM-Tapper und Gitarrengriffe. Klassen mit pk-bpm-chords-, Knöpfe mit .nova-dock davor (dock.css setzt sie zurück). */
+
+/* ---------------------------------------------------------------------------
+ * BPM-Tapper
+ * ------------------------------------------------------------------------- */
+
+.pk-bpm-chords-card {
+  --w-color: #fb923c;
+  gap: 11px;
+}
+.pk-bpm-chords-read {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1;
+}
+.pk-bpm-chords-read b {
+  font-size: 54px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-bpm-chords-read sup {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--dock-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pk-bpm-chords-read span {
+  margin-left: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--dock-muted);
+}
+.nova-dock .pk-bpm-chords-pad {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  width: 136px;
+  height: 136px;
+  margin: 0 auto;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--w-color) 38%, transparent), color-mix(in srgb, var(--w-color) 12%, transparent) 72%) !important;
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--w-color) 70%, transparent),
+    0 8px 22px color-mix(in srgb, var(--w-color) 22%, transparent);
+  user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform 140ms var(--dock-spring),
+    box-shadow 200ms ease;
+}
+.nova-dock .pk-bpm-chords-pad:hover {
+  box-shadow:
+    inset 0 0 0 2px var(--w-color),
+    0 10px 26px color-mix(in srgb, var(--w-color) 32%, transparent);
+}
+.nova-dock .pk-bpm-chords-pad:active {
+  transform: scale(0.95);
+}
+.nova-dock .pk-bpm-chords-pad:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: 3px;
+}
+.pk-bpm-chords-pad b {
+  font-size: 15px;
+  font-weight: 700;
+}
+.pk-bpm-chords-pad small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-bpm-chords-pad svg {
+  color: var(--w-color);
+}
+.pk-bpm-chords-ripple {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--w-color);
+  pointer-events: none;
+  animation: pk-bpm-chords-ripple 460ms ease-out forwards;
+}
+@keyframes pk-bpm-chords-ripple {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+.pk-bpm-chords-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 10px;
+}
+.pk-bpm-chords-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.16);
+  transition:
+    background-color 160ms ease,
+    transform 200ms var(--dock-spring);
+}
+.pk-bpm-chords-dots i[data-on] {
+  background: var(--w-color);
+  transform: scale(1.25);
+}
+.pk-bpm-chords-beat {
+  width: 9px;
+  height: 9px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--w-color);
+  opacity: 0.25;
+}
+.pk-bpm-chords-beat[data-live] {
+  animation: pk-bpm-chords-beat var(--beat, 0.5s) ease-out infinite;
+}
+@keyframes pk-bpm-chords-beat {
+  from {
+    opacity: 1;
+    transform: scale(1.3);
+  }
+  to {
+    opacity: 0.25;
+    transform: scale(1);
+  }
+}
+.pk-bpm-chords-facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.pk-bpm-chords-facts div {
+  display: grid;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: 11px;
+  text-align: center;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-bpm-chords-facts b {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.pk-bpm-chords-facts small {
+  font-size: 10.5px;
+  color: var(--dock-muted);
+}
+.pk-bpm-chords-steady {
+  min-height: 15px;
+  margin: 0;
+  font-size: 11.5px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-bpm-chords-steady[data-tone="good"] {
+  color: #86efac;
+}
+.pk-bpm-chords-steady[data-tone="wobbly"] {
+  color: #fcd34d;
+}
+.pk-bpm-chords-actions {
+  justify-content: center;
+}
+
+/* ---------------------------------------------------------------------------
+ * Gitarrengriffe
+ * ------------------------------------------------------------------------- */
+
+.pk-bpm-chords-chords-card {
+  --w-color: #f0abfc;
+}
+.pk-bpm-chords-roots {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+.nova-dock .pk-bpm-chords-roots button {
+  height: 28px;
+  border-radius: 9px;
+  font-size: 12.5px !important;
+  font-weight: 650;
+  color: var(--dock-muted) !important;
+  background: rgb(255 255 255 / 0.06) !important;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-bpm-chords-roots button:hover {
+  color: var(--dock-text) !important;
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .pk-bpm-chords-roots button:active {
+  transform: scale(0.93);
+}
+.nova-dock .pk-bpm-chords-roots button[aria-pressed="true"] {
+  color: #0b0d12 !important;
+  background: var(--w-color) !important;
+}
+.pk-bpm-chords-stage {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-bpm-chords-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.pk-bpm-chords-info b {
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.pk-bpm-chords-info span {
+  font-size: 12.5px;
+  color: var(--dock-muted);
+}
+.pk-bpm-chords-info small {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--dock-muted);
+}
+.pk-bpm-chords-info small em {
+  font-style: normal;
+  color: var(--dock-text);
+}
+.nova-dock .pk-bpm-chords-star {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+  background: transparent !important;
+  transition:
+    color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-bpm-chords-star:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .pk-bpm-chords-star:active {
+  transform: scale(0.88);
+}
+.nova-dock .pk-bpm-chords-star[aria-pressed="true"] {
+  color: #fcd34d;
+}
+
+/* The chord picture */
+.pk-bpm-chords-diagram {
+  display: block;
+  width: auto;
+  flex: none;
+  overflow: visible;
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-string {
+  stroke: rgb(255 255 255 / 0.3);
+  stroke-width: 1.1;
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-fret {
+  stroke: rgb(255 255 255 / 0.2);
+  stroke-width: 1;
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-nut {
+  stroke: rgb(255 255 255 / 0.85);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-dot {
+  fill: rgb(255 255 255 / 0.92);
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-dot[data-root] {
+  fill: var(--w-color, var(--dock-accent));
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-barre {
+  fill: rgb(255 255 255 / 0.55);
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-mark {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.65);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.pk-bpm-chords-diagram .pk-bpm-chords-fr {
+  font-size: 11px;
+  font-weight: 700;
+  fill: var(--dock-muted);
+}
+
+/* Tiles */
+.pk-bpm-chords-tile-root {
+  display: grid;
+  justify-items: center;
+  gap: 0.1em;
+  line-height: 1;
+}
+.pk-bpm-chords-tile-root b {
+  font-size: 1.75em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.pk-bpm-chords-tile-root span {
+  font-size: 0.82em;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-bpm-chords-tile-bpm {
+  font-size: 1.12em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pk-bpm-chords-tile-fill {
+  gap: 0.7em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-bpm-chords-ripple,
+  .pk-bpm-chords-beat[data-live] {
+    animation: none;
+  }
+}

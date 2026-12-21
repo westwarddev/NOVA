@@ -63,7 +63,7 @@ export const useUpdates = create<UpdateState>()((set, get) => ({
     const source = effectiveUpdateSource();
     if (!isDesktop()) return;
     if (!source) {
-      set({ status: "error", error: "Set an update source in Settings → Updates first." });
+      set({ status: "error", error: "Trag zuerst unter Einstellungen → Updates eine Quelle für Updates ein." });
       return;
     }
     if (get().status === "checking" || get().status === "downloading" || get().status === "installing") return;

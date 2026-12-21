@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-configure"
+description = "Enables the dock_configure command without any pre-configured scope."
+commands.allow = ["dock_configure"]
+
+[[permission]]
+identifier = "deny-dock-configure"
+description = "Denies the dock_configure command without any pre-configured scope."
+commands.deny = ["dock_configure"]

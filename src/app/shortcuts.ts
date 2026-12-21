@@ -6,9 +6,9 @@ export interface Shortcut {
 
 /** Global keyboard shortcuts; displayed in Settings and the command palette. */
 export const SHORTCUTS: readonly Shortcut[] = [
-  { id: "palette", keys: ["Ctrl", "K"], description: "Open the command palette" },
-  { id: "sidebar", keys: ["Ctrl", "B"], description: "Collapse or expand the sidebar" },
-  { id: "settings", keys: ["Ctrl", ","], description: "Open Settings" },
+  { id: "palette", keys: ["Strg", "K"], description: "Befehlspalette öffnen" },
+  { id: "sidebar", keys: ["Strg", "B"], description: "Seitenleiste ein- oder ausklappen" },
+  { id: "settings", keys: ["Strg", ","], description: "Einstellungen öffnen" },
 ];
 
 export function shortcutKeys(id: Shortcut["id"]): readonly string[] {

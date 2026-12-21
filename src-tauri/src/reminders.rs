@@ -71,8 +71,8 @@ fn clock(time: &str, use_24_hours: bool) -> String {
 fn body(task: &Task, use_24_hours: bool) -> String {
     let at = clock(task.due_time.as_deref().unwrap_or_default(), use_24_hours);
     match task.notes.lines().next().filter(|line| !line.is_empty()) {
-        Some(note) => format!("Due at {at} — {note}"),
-        None => format!("Due at {at}"),
+        Some(note) => format!("Fällig um {at} · {note}"),
+        None => format!("Fällig um {at}"),
     }
 }
 
@@ -207,9 +207,9 @@ mod tests {
     fn words_match_the_pages() {
         let mut call = task("t1", Some("2026-11-11"), Some("14:05"));
         assert_eq!(key(&call), "t1@2026-11-11T14:05");
-        assert_eq!(body(&call, true), "Due at 14:05");
+        assert_eq!(body(&call, true), "Fällig um 14:05");
         call.notes = "Ask about the invoice\nand the delivery".into();
-        assert_eq!(body(&call, false), "Due at 2:05 PM — Ask about the invoice");
+        assert_eq!(body(&call, false), "Fällig um 2:05 PM · Ask about the invoice");
         assert_eq!(clock("00:07", false), "12:07 AM");
         assert_eq!(clock("12:00", false), "12:00 PM");
         assert_eq!(clock("23:59", false), "11:59 PM");

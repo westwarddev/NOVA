@@ -1,0 +1,199 @@
+/* Kaminfeuer and Lavalampe: stills in the bar, motion only inside an open card ([data-live]). */
+
+.pk-fireplace-lavalamp-tile {
+  gap: 0.35em;
+}
+.pk-fireplace-lavalamp-tile .pk-fireplace-lavalamp-fire {
+  flex: none;
+  width: 3.7em;
+  height: auto;
+}
+.pk-fireplace-lavalamp-tile .pk-fireplace-lavalamp-lamp {
+  flex: none;
+  width: auto;
+  height: 3.55em;
+}
+.nova-dock-widget[data-size="s"] .pk-fireplace-lavalamp-tile .pk-fireplace-lavalamp-fire {
+  width: 3.85em;
+}
+.nova-dock-widget[data-size="m"] .pk-fireplace-lavalamp-tile .pk-fireplace-lavalamp-fire {
+  width: 2.9em;
+}
+.nova-dock[data-vertical] .pk-fireplace-lavalamp-tile .pk-fireplace-lavalamp-fire {
+  width: 3.85em;
+}
+
+/* Cards */
+.pk-fireplace-lavalamp-card {
+  gap: 11px;
+}
+.pk-fireplace-lavalamp-status {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-fireplace-lavalamp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pk-fireplace-lavalamp-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+
+/* Fire scene */
+.pk-fireplace-lavalamp-fire-scene {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  overflow: hidden;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 50% 100%, rgb(251 146 60 / 0.3), transparent 70%),
+    linear-gradient(180deg, #221510, #120a07);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.pk-fireplace-lavalamp-fire-scene[data-out] {
+  background:
+    radial-gradient(ellipse at 50% 100%, rgb(251 146 60 / 0.12), transparent 70%),
+    linear-gradient(180deg, #1c1310, #100a08);
+}
+.pk-fireplace-lavalamp-fire-scene .pk-fireplace-lavalamp-fire {
+  width: min(100%, 250px);
+  height: auto;
+}
+.pk-fireplace-lavalamp-fire .pk-fireplace-lavalamp-tongue {
+  transform-origin: 0 0;
+}
+.pk-fireplace-lavalamp-fire[data-live] .pk-fireplace-lavalamp-tongue {
+  animation: pk-fireplace-lavalamp-flicker calc(var(--t) * 1s) ease-in-out infinite;
+  animation-delay: calc(var(--d) * 1s);
+}
+.pk-fireplace-lavalamp-fire[data-live] .pk-fireplace-lavalamp-glow {
+  animation: pk-fireplace-lavalamp-pulse 3.1s ease-in-out infinite;
+}
+.pk-fireplace-lavalamp-fire[data-live] .pk-fireplace-lavalamp-ember {
+  animation: pk-fireplace-lavalamp-pulse 2.3s ease-in-out infinite;
+}
+.pk-fireplace-lavalamp-fire[data-out][data-live] .pk-fireplace-lavalamp-ember {
+  animation-duration: 5s;
+}
+.pk-fireplace-lavalamp-spark {
+  opacity: 0;
+  animation: pk-fireplace-lavalamp-rise calc(var(--t) * 1s) ease-out infinite;
+  animation-delay: calc(var(--d) * 1s);
+}
+
+@keyframes pk-fireplace-lavalamp-flicker {
+  0%,
+  100% {
+    transform: scale(1, 1) rotate(0deg);
+  }
+  22% {
+    transform: scale(0.93, 1.08) rotate(-2.2deg);
+  }
+  48% {
+    transform: scale(1.06, 0.93) rotate(1.6deg);
+  }
+  74% {
+    transform: scale(0.97, 1.05) rotate(-1deg);
+  }
+}
+@keyframes pk-fireplace-lavalamp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  35% {
+    opacity: 0.78;
+  }
+  65% {
+    opacity: 0.94;
+  }
+}
+@keyframes pk-fireplace-lavalamp-rise {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  12% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -50px);
+  }
+}
+
+/* Lamp scene */
+.pk-fireplace-lavalamp-lamp-row {
+  display: flex;
+  gap: 14px;
+  align-items: stretch;
+}
+.pk-fireplace-lavalamp-lamp-scene {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 124px;
+  padding: 10px 6px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1f1a2e, #100d19);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.pk-fireplace-lavalamp-lamp-scene .pk-fireplace-lavalamp-lamp {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.pk-fireplace-lavalamp-lamp-side {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pk-fireplace-lavalamp-lamp[data-on="false"] {
+  filter: saturate(0.35) brightness(0.6);
+}
+.pk-fireplace-lavalamp-lamp[data-on="false"] .pk-fireplace-lavalamp-lamp-glow {
+  opacity: 0;
+}
+.pk-fireplace-lavalamp-lamp[data-live][data-on="true"] .pk-fireplace-lavalamp-blob {
+  animation: pk-fireplace-lavalamp-wax calc(var(--dur) * var(--k) * 1s) ease-in-out infinite;
+  animation-delay: calc(var(--delay) * var(--k) * 1s);
+}
+.pk-fireplace-lavalamp-lamp[data-live][data-on="true"] .pk-fireplace-lavalamp-lamp-glow {
+  animation: pk-fireplace-lavalamp-pulse 6s ease-in-out infinite;
+}
+.pk-fireplace-lavalamp-blob {
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+@keyframes pk-fireplace-lavalamp-wax {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1, 1);
+  }
+  30% {
+    transform: translate(calc(var(--sway) * 1px), calc(var(--rise) * 0.55px)) scale(0.92, 1.12);
+  }
+  60% {
+    transform: translate(calc(var(--sway) * -1px), calc(var(--rise) * 1px)) scale(1.1, 0.92);
+  }
+  82% {
+    transform: translate(calc(var(--sway) * 0.4px), calc(var(--rise) * 0.3px)) scale(1, 1.05);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-fireplace-lavalamp-fire[data-live] *,
+  .pk-fireplace-lavalamp-lamp[data-live] * {
+    animation: none !important;
+  }
+}

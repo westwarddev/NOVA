@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-layer-bounds"
+description = "Enables the desktop_layer_bounds command without any pre-configured scope."
+commands.allow = ["desktop_layer_bounds"]
+
+[[permission]]
+identifier = "deny-desktop-layer-bounds"
+description = "Denies the desktop_layer_bounds command without any pre-configured scope."
+commands.deny = ["desktop_layer_bounds"]

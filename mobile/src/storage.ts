@@ -10,6 +10,7 @@ import { b64, unb64 } from "@nova/companion-protocol/crypto";
 import { emptyState, type PhoneState } from "@nova/companion-protocol/state";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
+import { type DesignFacts, restoreFacts } from "./design/design";
 import { restoreRemote, type SavedRemote } from "./remote-logic";
 
 const PC_KEY = "nova.pc";
@@ -19,6 +20,8 @@ const APPROVAL_KEY = "nova.approvalKey";
 const REMOTE_KEY = "nova.remote";
 /** This phone's approval mode, from the PC's last `mode.config`. */
 const MODE_KEY = "nova.mode";
+/** How NOVA looks on the PC, from its last `design.config`. */
+const DESIGN_KEY = "nova.design";
 
 export interface PairedPc {
   pcId: string;
@@ -141,8 +144,28 @@ export async function saveMode(mode: ApprovalMode | null): Promise<void> {
   }
 }
 
+/** The PC's design as it was last, so the app looks like the PC while that is off. */
+export async function loadDesign(): Promise<DesignFacts | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(DESIGN_KEY);
+    return raw ? restoreFacts(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `null` removes it: a new pairing starts without the old PC's design. */
+export async function saveDesign(design: DesignFacts | null): Promise<void> {
+  try {
+    if (design) await SecureStore.setItemAsync(DESIGN_KEY, JSON.stringify(design));
+    else await SecureStore.deleteItemAsync(DESIGN_KEY);
+  } catch {
+    // The PC sends it again on the next connect.
+  }
+}
+
 export async function forgetPc(): Promise<void> {
-  await Promise.all([PC_KEY, DEVICE_SECRET, APPROVAL_KEY, REMOTE_KEY, MODE_KEY].map((key) => SecureStore.deleteItemAsync(key)));
+  await Promise.all([PC_KEY, DEVICE_SECRET, APPROVAL_KEY, REMOTE_KEY, MODE_KEY, DESIGN_KEY].map((key) => SecureStore.deleteItemAsync(key)));
   await saveState({ ...emptyState, hiddenTasks: [] });
 }
 

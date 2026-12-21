@@ -15,13 +15,13 @@ export function NetworkWidget() {
   const network = snapshot.data?.network;
 
   return (
-    <WidgetFrame title="Network" icon={Network} live={snapshot.isSuccess}>
+    <WidgetFrame title="Netzwerk" icon={Network} live={snapshot.isSuccess}>
       {snapshot.error ? (
-        <StatusMessage error={snapshot.error} subject="network data" onRetry={() => void snapshot.refetch()} />
+        <StatusMessage error={snapshot.error} subject="die Netzwerkdaten" onRetry={() => void snapshot.refetch()} />
       ) : snapshot.isPending ? (
         <Skeleton className="h-full" />
       ) : !network ? (
-        <p className="flex h-full items-center justify-center text-[13px] text-fg-muted">Network statistics aren't available.</p>
+        <p className="flex h-full items-center justify-center text-[13px] text-fg-muted">Netzwerkdaten gibt es gerade nicht.</p>
       ) : (
         <div className="flex h-full flex-col">
           <div className="grid grid-cols-2 gap-3">
@@ -29,7 +29,7 @@ export function NetworkWidget() {
             <Rate icon={ArrowUp} label="Upload" value={formatBitRate(network.txPerSec)} />
           </div>
           {showChart ? (
-            <div className="mt-3 min-h-0 flex-1" aria-label="Network throughput over this session">
+            <div className="mt-3 min-h-0 flex-1" aria-label="Download und Upload in dieser Sitzung">
               <MetricChart
                 samples={samples}
                 series={[
@@ -44,7 +44,7 @@ export function NetworkWidget() {
             <div className="flex-1" />
           )}
           <p className="mt-2 text-[11px] text-fg-subtle tabular-nums">
-            Since boot: ↓ {formatBytes(network.totalRx)} · ↑ {formatBytes(network.totalTx)}
+            Seit dem Start: ↓ {formatBytes(network.totalRx)} · ↑ {formatBytes(network.totalTx)}
           </p>
         </div>
       )}

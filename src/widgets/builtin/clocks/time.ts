@@ -1,23 +1,24 @@
 import type { CSSProperties } from "react";
 import type { SelectConfigField } from "../../types";
 
-export type ClockStyle = "digital" | "minimal" | "glass" | "stacked" | "analog" | "flip" | "words";
+export type ClockStyle = "digital" | "minimal" | "glass" | "stacked" | "dots" | "analog" | "flip" | "words";
 export type ClockFont = "classic" | "thin" | "bold" | "rounded" | "serif" | "condensed" | "mono";
 
 /** Shared `style` option; "digital" keeps existing layouts unchanged. */
 export const CLOCK_STYLE_FIELD: SelectConfigField = {
   type: "select",
   key: "style",
-  label: "Style",
+  label: "Stil",
   default: "digital",
   options: [
     { value: "digital", label: "Digital" },
-    { value: "minimal", label: "Minimal" },
-    { value: "glass", label: "Glass" },
-    { value: "stacked", label: "Stacked" },
+    { value: "minimal", label: "Schlicht" },
+    { value: "glass", label: "Glas" },
+    { value: "stacked", label: "Gestapelt" },
+    { value: "dots", label: "Punkte" },
     { value: "analog", label: "Analog" },
-    { value: "flip", label: "Flip" },
-    { value: "words", label: "Words" },
+    { value: "flip", label: "Klappzahlen" },
+    { value: "words", label: "Worte" },
   ],
 };
 
@@ -25,15 +26,15 @@ export const CLOCK_STYLE_FIELD: SelectConfigField = {
 export const CLOCK_FONT_FIELD: SelectConfigField = {
   type: "select",
   key: "font",
-  label: "Typeface",
+  label: "Schrift",
   default: "classic",
   options: [
-    { value: "classic", label: "Classic" },
-    { value: "thin", label: "Thin" },
-    { value: "bold", label: "Bold" },
-    { value: "rounded", label: "Rounded" },
-    { value: "serif", label: "Serif" },
-    { value: "condensed", label: "Condensed" },
+    { value: "classic", label: "Klassisch" },
+    { value: "thin", label: "Dünn" },
+    { value: "bold", label: "Fett" },
+    { value: "rounded", label: "Rund" },
+    { value: "serif", label: "Serifen" },
+    { value: "condensed", label: "Schmal" },
     { value: "mono", label: "Mono" },
   ],
 };

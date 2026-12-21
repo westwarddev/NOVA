@@ -142,8 +142,8 @@ fn link_url(host: &str, port: u16, id: &str, secret: &[u8; 32]) -> String {
 
 /// A new one-time link: 10 minutes, used once.
 pub fn create_link<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<String, String> {
-    let port = crate::companion::listening_port(app).ok_or("The phone connection is off, and NOVA Stream runs on it. Turn it on at the PC on the Phone page (NOVA Companion), then ask again.")?;
-    let host = crate::companion::mdns_address().ok_or("This PC has no address in the home network right now, so a phone can't reach it.")?;
+    let port = crate::companion::listening_port(app).ok_or("Die Verbindung zum Handy ist aus, und NOVA Stream läuft darüber. Schalte sie am PC auf der Seite „Handy“ ein (NOVA Companion, Schalter „Verbindung“) und versuch es dann noch mal.")?;
+    let host = crate::companion::mdns_address().ok_or("Dieser PC hat gerade keine Adresse im Heimnetz, darum kann ihn kein Handy erreichen.")?;
     Ok(add_link(name, &host.to_string(), port))
 }
 
@@ -172,14 +172,14 @@ pub fn stop_viewing() -> bool {
 
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> String {
     let devices = config(app).devices;
-    let watching = lock(&ACTIVE).as_ref().map(|a| format!("{} watches right now (for {} min).", a.name, a.since.elapsed().as_secs() / 60));
+    let watching = lock(&ACTIVE).as_ref().map(|a| format!("{} sieht gerade zu (seit {} min).", a.name, a.since.elapsed().as_secs() / 60));
     let names = devices.iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(", ");
     let port = crate::companion::listening_port(app);
     format!(
         "{} {} {}",
-        watching.unwrap_or_else(|| "Nobody watches right now.".into()),
-        if devices.is_empty() { "No browser has access yet.".to_string() } else { format!("Browsers with access: {names}.") },
-        if port.is_some() { "The phone connection is on, so the stream can be opened." } else { "The phone connection is off, so the stream can't be opened." }
+        watching.unwrap_or_else(|| "Gerade sieht niemand zu.".into()),
+        if devices.is_empty() { "Noch hat kein Browser Zugang.".to_string() } else { format!("Browser mit Zugang: {names}.") },
+        if port.is_some() { "Die Verbindung zum Handy ist an, der Stream lässt sich öffnen." } else { "Die Verbindung zum Handy ist aus, darum lässt sich der Stream nicht öffnen." }
     )
 }
 

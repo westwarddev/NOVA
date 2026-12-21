@@ -17,7 +17,7 @@ use sysinfo::{
 
 type CommandResult<T> = Result<T, String>;
 
-const UNSUPPORTED: &str = "System metrics are not supported on this platform";
+const UNSUPPORTED: &str = "Auf diesem System gibt es keine Messwerte";
 
 struct Monitor {
     sys: System,
@@ -60,7 +60,7 @@ impl SystemMonitor {
     }
 
     fn with_monitor<T>(&self, f: impl FnOnce(&mut Monitor) -> T) -> CommandResult<T> {
-        let mut guard = self.inner.lock().map_err(|_| "System monitor is unavailable".to_string())?;
+        let mut guard = self.inner.lock().map_err(|_| "Die Systemanzeige ist gerade nicht erreichbar".to_string())?;
         let monitor = guard.as_mut().ok_or_else(|| UNSUPPORTED.to_string())?;
         Ok(f(monitor))
     }
@@ -230,7 +230,7 @@ fn collect_snapshot(monitor: &mut Monitor) -> SystemSnapshot {
             (&*gpus)
                 .into_iter()
                 .map(|gpu| GpuSample {
-                    name: gpu.model().unwrap_or("Graphics adapter").trim().to_string(),
+                    name: gpu.model().unwrap_or("Grafikkarte").trim().to_string(),
                     vendor: gpu.vendor().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
                     usage: gpu.usage().filter(|u| u.is_finite()).map(|u| u.clamp(0.0, 100.0)),
                     memory_used: gpu.used_memory(),
@@ -302,7 +302,7 @@ fn collect_processes(monitor: &mut Monitor) -> ProcessList {
 }
 
 fn collect_volumes() -> CommandResult<Vec<StorageVolume>> {
-    let disks = Disks::new_with_refreshed_list().map_err(|e| format!("Unable to read storage volumes: {e}"))?;
+    let disks = Disks::new_with_refreshed_list().map_err(|e| format!("Die Laufwerke ließen sich nicht lesen: {e}"))?;
     let mut volumes: Vec<StorageVolume> = (&disks)
         .into_iter()
         .map(|disk| StorageVolume {
@@ -403,7 +403,7 @@ pub async fn system_temperatures() -> CommandResult<Vec<TemperatureSensor>> {
 pub async fn storage_volumes() -> CommandResult<Vec<StorageVolume>> {
     tauri::async_runtime::spawn_blocking(collect_volumes)
         .await
-        .map_err(|e| format!("Storage scan failed: {e}"))?
+        .map_err(|e| format!("Die Laufwerke ließen sich nicht lesen: {e}"))?
 }
 
 #[cfg(test)]

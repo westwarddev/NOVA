@@ -12,9 +12,9 @@ export function MemoryWidget() {
   const snapshot = useSystemSnapshot();
 
   return (
-    <WidgetFrame title="Memory" icon={MemoryStick} live={snapshot.isSuccess}>
+    <WidgetFrame title="Arbeitsspeicher" icon={MemoryStick} live={snapshot.isSuccess}>
       {snapshot.error ? (
-        <StatusMessage error={snapshot.error} subject="memory data" onRetry={() => void snapshot.refetch()} />
+        <StatusMessage error={snapshot.error} subject="die Speicherdaten" onRetry={() => void snapshot.refetch()} />
       ) : snapshot.isPending ? (
         <div className="flex h-full items-center gap-5">
           <Skeleton className="size-[120px] rounded-full" />
@@ -41,19 +41,19 @@ function MemoryDetails({ used, total, swapUsed, swapTotal }: { used: number; tot
   return (
     <div className="flex h-full flex-col justify-center gap-5">
       <div className="flex justify-center">
-        <RingGauge percent={percent} label="Memory in use" size={124} thickness={10}>
-          <span className="text-[26px] leading-none font-semibold text-fg tabular-nums">{Math.round(percent)}%</span>
-          <span className="mt-1 text-[11px] text-fg-subtle">in use</span>
+        <RingGauge percent={percent} label="Arbeitsspeicher belegt" size={124} thickness={10}>
+          <span className="text-[26px] leading-none font-semibold text-fg tabular-nums">{Math.round(percent)} %</span>
+          <span className="mt-1 text-[11px] text-fg-subtle">belegt</span>
         </RingGauge>
       </div>
       <dl className="grid grid-cols-3 gap-2 text-center">
-        <Stat label="Used" value={formatBytes(used)} />
-        <Stat label="Free" value={formatBytes(Math.max(0, total - used))} />
-        <Stat label="Total" value={formatBytes(total)} />
+        <Stat label="Belegt" value={formatBytes(used)} />
+        <Stat label="Frei" value={formatBytes(Math.max(0, total - used))} />
+        <Stat label="Gesamt" value={formatBytes(total)} />
       </dl>
       {swapTotal > 0 && (
         <p className="text-center text-[11px] text-fg-subtle tabular-nums">
-          Page file {formatBytes(swapUsed)} of {formatBytes(swapTotal)}
+          Auslagerungsdatei {formatBytes(swapUsed)} von {formatBytes(swapTotal)}
         </p>
       )}
     </div>

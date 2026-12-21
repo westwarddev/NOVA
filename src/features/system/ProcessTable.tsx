@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusMessage } from "@/components/ui/StatusMessage";
 import { cn } from "@/lib/cn";
-import { formatBytes } from "@/lib/format";
+import { decimalDe, formatBytes } from "@/lib/format";
 import { type ProcessEntry, useProcesses } from "./api";
 
 type SortKey = "name" | "cpu" | "memory";
@@ -33,14 +33,14 @@ export function ProcessTable() {
   const toggleSort = (key: SortKey) =>
     setSort((current) => (current.key === key ? { key, descending: !current.descending } : { key, descending: key !== "name" }));
 
-  if (error) return <StatusMessage error={error} subject="process data" onRetry={() => void refetch()} />;
+  if (error) return <StatusMessage error={error} subject="die Prozesse" onRetry={() => void refetch()} />;
 
   return (
     <div className="flex h-full flex-col">
       <div className="mb-3 flex items-center gap-2">
         <label className="flex h-9 flex-1 items-center gap-2 rounded-control border border-line bg-black/20 px-3 focus-within:border-line-strong">
           <Search size={15} className="text-fg-subtle" aria-hidden />
-          <span className="sr-only">Filter processes</span>
+          <span className="sr-only">Prozesse filtern</span>
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -50,14 +50,14 @@ export function ProcessTable() {
                 setQuery("");
               }
             }}
-            placeholder="Filter by name or PID"
+            placeholder="Nach Name oder PID filtern"
             className="h-full flex-1 bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle"
           />
         </label>
         <Button size="sm" variant="secondary" icon={paused ? <Play size={14} /> : <Pause size={14} />} onClick={() => setPaused((p) => !p)}
-          title={paused ? "Resume live updates" : "Freeze the list so rows stop moving"}
+          title={paused ? "Wieder live aktualisieren" : "Liste anhalten, damit sich nichts mehr bewegt"}
         >
-          {paused ? "Resume" : "Pause"}
+          {paused ? "Weiter" : "Anhalten"}
         </Button>
       </div>
       {isPending ? (
@@ -72,12 +72,12 @@ export function ProcessTable() {
             <table className="w-full text-[13px]">
               <thead className="sticky top-0 bg-canvas-raised/95 text-[12px] text-fg-subtle">
                 <tr>
-                  <SortHeader label="Process" sortKey="name" sort={sort} onSort={toggleSort} className="text-left" />
+                  <SortHeader label="Prozess" sortKey="name" sort={sort} onSort={toggleSort} className="text-left" />
                   <th scope="col" className="px-3 py-2 text-right font-medium">
                     PID
                   </th>
                   <SortHeader label="CPU" sortKey="cpu" sort={sort} onSort={toggleSort} className="text-right" />
-                  <SortHeader label="Memory" sortKey="memory" sort={sort} onSort={toggleSort} className="text-right" />
+                  <SortHeader label="Arbeitsspeicher" sortKey="memory" sort={sort} onSort={toggleSort} className="text-right" />
                 </tr>
               </thead>
               <tbody>
@@ -87,23 +87,24 @@ export function ProcessTable() {
                       {p.name}
                     </td>
                     <td className="px-3 py-1.5 text-right text-fg-subtle tabular-nums">{p.pid}</td>
-                    <td className="px-3 py-1.5 text-right text-fg tabular-nums">{data?.measuring ? "…" : `${p.cpu.toFixed(1)}%`}</td>
+                    <td className="px-3 py-1.5 text-right text-fg tabular-nums">{data?.measuring ? "…" : `${decimalDe(p.cpu)} %`}</td>
                     <td className="px-3 py-1.5 text-right text-fg-muted tabular-nums">{formatBytes(p.memory)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             {visible.length === 0 && (
-              <p className="py-8 text-center text-[13px] text-fg-muted">{query.trim() ? `No processes match “${query.trim()}”.` : "No processes reported yet."}</p>
+              <p className="py-8 text-center text-[13px] text-fg-muted">{query.trim() ? `Kein Prozess passt zu „${query.trim()}“.` : "Noch keine Prozesse gemeldet."}</p>
             )}
           </div>
           <div className="mt-2 flex items-center justify-between text-[12px] text-fg-subtle">
             <span className="tabular-nums">
-              {rows.length} processes{paused ? " · paused" : ""}
+              {rows.length.toLocaleString("de-DE")} {rows.length === 1 ? "Prozess" : "Prozesse"}
+              {paused ? " · angehalten" : ""}
             </span>
             {rows.length > VISIBLE_ROWS && (
               <Button size="sm" variant="ghost" onClick={() => setShowAll((s) => !s)} className="h-7">
-                {showAll ? `Show top ${VISIBLE_ROWS}` : `Show all ${rows.length}`}
+                {showAll ? `Nur die ersten ${VISIBLE_ROWS}` : `Alle ${rows.length} zeigen`}
               </Button>
             )}
           </div>

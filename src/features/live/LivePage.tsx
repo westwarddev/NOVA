@@ -14,11 +14,11 @@ import { placeLabel } from "./api";
 import { FeedManager, NewsList, PlacePicker, WeatherCard } from "./LiveWidgets";
 
 const CARDS = [
-  { id: "weather", label: "Weather", icon: CloudSun },
-  { id: "news", label: "News", icon: Newspaper },
-  { id: "clocks", label: "World clocks", icon: Clock },
-  { id: "progress", label: "Progress", icon: Hourglass },
-  { id: "agenda", label: "Agenda", icon: CalendarClock },
+  { id: "weather", label: "Wetter", icon: CloudSun },
+  { id: "news", label: "Nachrichten", icon: Newspaper },
+  { id: "clocks", label: "Weltuhren", icon: Clock },
+  { id: "progress", label: "Fortschritt", icon: Hourglass },
+  { id: "agenda", label: "Aufgaben", icon: CalendarClock },
 ] as const;
 type CardId = (typeof CARDS)[number]["id"];
 
@@ -47,8 +47,8 @@ export default function LivePage() {
 
   return (
     <Page>
-      <PageHeader title="Live Information" description="Weather, headlines and time — from sources you choose. Nothing is fetched until you set it up." />
-      <div role="group" aria-label="Visible cards" className="mb-5 flex flex-wrap gap-1.5">
+      <PageHeader title="Live-Infos" description="Wetter, Nachrichten und Uhrzeiten aus Quellen, die du aussuchst. NOVA holt erst etwas, wenn du es eingerichtet hast." />
+      <div role="group" aria-label="Sichtbare Karten" className="mb-5 flex flex-wrap gap-1.5">
         {CARDS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -109,13 +109,13 @@ function WeatherPanel() {
 
   return (
     <WidgetFrame
-      title="Weather"
+      title="Wetter"
       icon={CloudSun}
       actions={
         place ? (
           <>
             <SegmentedControl
-              label="Temperature unit"
+              label="Einheit der Temperatur"
               value={fahrenheit ? "f" : "c"}
               options={[
                 { value: "c", label: "°C" },
@@ -124,7 +124,7 @@ function WeatherPanel() {
               onChange={(v) => setFahrenheit(v === "f")}
             />
             <Button size="sm" variant="ghost" icon={<MapPin size={13} />} onClick={() => setChanging((c) => !c)} className="h-7">
-              {changing ? "Cancel" : "Change"}
+              {changing ? "Abbrechen" : "Ort ändern"}
             </Button>
           </>
         ) : undefined
@@ -132,7 +132,7 @@ function WeatherPanel() {
     >
       {changing && place ? (
         <div>
-          <p className="mb-3 text-[13px] text-fg-muted">Currently showing {placeLabel(place)}.</p>
+          <p className="mb-3 text-[13px] text-fg-muted">Gerade siehst du {placeLabel(place)}.</p>
           <PlacePicker onPicked={() => setChanging(false)} />
           <Button
             size="sm"
@@ -143,7 +143,7 @@ function WeatherPanel() {
               setChanging(false);
             }}
           >
-            Turn off weather
+            Wetter ausschalten
           </Button>
         </div>
       ) : (
@@ -158,17 +158,17 @@ function NewsPanel() {
   const feeds = useSettings((s) => s.newsFeeds);
   return (
     <WidgetFrame
-      title="Headlines"
+      title="Schlagzeilen"
       icon={Newspaper}
       actions={
         <Button size="sm" variant="ghost" icon={<Settings2 size={13} />} onClick={() => setManaging((m) => !m)} className="h-7">
-          {managing ? "Done" : "Feeds"}
+          {managing ? "Fertig" : "Quellen"}
         </Button>
       }
     >
       {managing || feeds.length === 0 ? (
         <div>
-          <p className="mb-3 text-[13px] text-fg-muted">Add RSS or Atom feeds from sites you trust. NOVA fetches them directly; no news service sits in between.</p>
+          <p className="mb-3 text-[13px] text-fg-muted">Leg RSS- oder Atom-Feeds von Seiten an, denen du vertraust. NOVA holt sie direkt dort ab, ohne Nachrichtendienst dazwischen.</p>
           <FeedManager />
         </div>
       ) : (

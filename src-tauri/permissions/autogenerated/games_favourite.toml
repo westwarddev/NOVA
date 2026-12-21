@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-games-favourite"
+description = "Enables the games_favourite command without any pre-configured scope."
+commands.allow = ["games_favourite"]
+
+[[permission]]
+identifier = "deny-games-favourite"
+description = "Denies the games_favourite command without any pre-configured scope."
+commands.deny = ["games_favourite"]

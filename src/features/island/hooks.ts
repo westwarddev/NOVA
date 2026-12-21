@@ -165,3 +165,17 @@ export function useNow(active: boolean, ms = 1000): number {
   }, [active, ms]);
   return now;
 }
+
+/** `wanted`, but turning true only once it has held for `ms`; turning false at once. */
+export function useSettled(wanted: boolean, ms: number): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!wanted) {
+      setSettled(false);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(true), ms);
+    return () => clearTimeout(timer);
+  }, [wanted, ms]);
+  return wanted && settled;
+}

@@ -1,0 +1,479 @@
+/* Windows' taskbar in miniature (TaskbarMini). Everything is in em, so a card's small
+   picture is the same drawing with a smaller font size. */
+
+.wtb-screen {
+  --wtb-round: 14px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  height: 19em;
+  border-radius: var(--wtb-round);
+  background-position: center;
+  background-size: cover;
+  font-size: 8px;
+  line-height: 1;
+  user-select: none;
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.1),
+    0 18px 36px -22px rgb(0 0 0 / 0.9);
+}
+.wtb-screen[data-thumbnail] {
+  --wtb-round: 0px;
+  height: 14.8em;
+  border-radius: 0;
+  font-size: 4.2px;
+  box-shadow: none;
+}
+
+.wtb-bar {
+  --wtb-fill: 32 32 34;
+  --wtb-ink: #fff;
+  --wtb-raise: rgb(255 255 255 / 0.13);
+  --wtb-thick: 3em;
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  color: var(--wtb-ink);
+  background: rgb(var(--wtb-fill));
+  transition:
+    background-color 260ms ease,
+    color 260ms ease,
+    translate 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.wtb-bar[data-clear] {
+  background: rgb(var(--wtb-fill) / 0.74);
+  backdrop-filter: blur(10px) saturate(1.5);
+}
+.wtb-bar[data-colour="light"] {
+  --wtb-fill: 243 243 246;
+  --wtb-ink: #1b1b1f;
+  --wtb-raise: rgb(255 255 255 / 0.85);
+}
+.wtb-bar[data-colour="accent"],
+.wtb-second-bar[data-colour="accent"] {
+  background: color-mix(in srgb, var(--wtb-accent) 74%, #000);
+}
+.wtb-bar[data-colour="accent"][data-clear] {
+  background: color-mix(in srgb, color-mix(in srgb, var(--wtb-accent) 74%, #000) 86%, transparent);
+}
+.wtb-bar[data-small] {
+  --wtb-thick: 2.3em;
+}
+
+/* Each card would blur its own wallpaper; at this size the tint alone looks the same. */
+.wtb-screen[data-thumbnail] .wtb-bar {
+  backdrop-filter: none;
+}
+
+.wtb-bar:is([data-edge="bottom"], [data-edge="top"]) {
+  left: 0;
+  right: 0;
+  height: var(--wtb-thick);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+}
+/* The blur behind the bar ignores the screen's round corners, so the bar has them too. */
+.wtb-bar[data-edge="bottom"] {
+  bottom: 0;
+  border-radius: 0 0 var(--wtb-round) var(--wtb-round);
+}
+.wtb-bar[data-edge="top"] {
+  top: 0;
+  border-radius: var(--wtb-round) var(--wtb-round) 0 0;
+  border-top: 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+}
+.wtb-bar:is([data-edge="left"], [data-edge="right"]) {
+  top: 0;
+  bottom: 0;
+  width: var(--wtb-thick);
+  /* The screen is lower than it is wide: a little smaller, so some apps fit here too. */
+  font-size: 0.74em;
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.wtb-bar[data-edge="left"] {
+  left: 0;
+  border-radius: var(--wtb-round) 0 0 var(--wtb-round);
+  border-right: 1px solid rgb(255 255 255 / 0.1);
+}
+.wtb-bar[data-edge="right"] {
+  right: 0;
+  border-radius: 0 var(--wtb-round) var(--wtb-round) 0;
+  border-left: 1px solid rgb(255 255 255 / 0.1);
+}
+/* At the start: no room is kept in front, everything moves up. */
+.wtb-bar[data-align="left"]:is([data-edge="bottom"], [data-edge="top"]) {
+  grid-template-columns: 0 auto minmax(0, 1fr);
+}
+.wtb-bar[data-align="left"]:is([data-edge="left"], [data-edge="right"]) {
+  grid-template-rows: 0 auto minmax(0, 1fr);
+}
+
+/* Hidden by itself: a hair of it stays; pointing at the picture brings it out. */
+.wtb-bar[data-edge="bottom"][data-tucked] {
+  translate: 0 calc(100% - 2px);
+}
+.wtb-screen:not(:hover) .wtb-bar[data-tucked] {
+  backdrop-filter: none;
+}
+.wtb-screen:hover .wtb-bar[data-tucked] {
+  translate: 0 0;
+}
+
+.wtb-zone {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  gap: 0.15em;
+  padding: 0 0.3em;
+}
+.wtb-zone[data-zone="tray"] {
+  justify-content: flex-end;
+}
+.wtb-bar:is([data-edge="left"], [data-edge="right"]) .wtb-zone {
+  flex-direction: column;
+  padding: 0.3em 0;
+}
+
+.wtb-piece {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 0.45em;
+  min-width: 2.3em;
+  height: 2.3em;
+  border-radius: 0.5em;
+}
+.wtb-bar[data-small] .wtb-piece {
+  min-width: 1.9em;
+  height: 1.9em;
+}
+.wtb-piece > svg {
+  flex-shrink: 0;
+  width: 1.35em;
+  height: 1.35em;
+  stroke-width: 2;
+}
+.wtb-text {
+  font-size: 1em;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.wtb-sun {
+  color: #ffc94d;
+}
+.wtb-bar[data-colour="light"] .wtb-sun {
+  color: #e39a1c;
+}
+
+.wtb-start {
+  display: grid;
+  grid-template-columns: repeat(2, 0.66em);
+  gap: 0.12em;
+}
+.wtb-start i {
+  height: 0.66em;
+  border-radius: 0.08em;
+  background: linear-gradient(150deg, #6cd0ff, #1a86e0);
+}
+.wtb-bar[data-small] .wtb-start {
+  scale: 0.84;
+}
+
+.wtb-search:not([data-kind="icon"]) {
+  justify-content: flex-start;
+  width: 6.3em;
+  height: 2em;
+  padding-left: 0.6em;
+  border-radius: 1em;
+  background: var(--wtb-raise);
+  box-shadow: inset 0 0 0 1px rgb(127 127 140 / 0.18);
+}
+.wtb-search[data-kind="box"] {
+  width: 7.2em;
+}
+.wtb-bar[data-small] .wtb-search:not([data-kind="icon"]) {
+  height: 1.6em;
+}
+
+.wtb-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 1.65em;
+  height: 1.65em;
+  transition:
+    width 220ms ease,
+    height 220ms ease;
+}
+.wtb-icon[data-small] {
+  width: 1.2em;
+  height: 1.2em;
+}
+.wtb-icon > :is(img, span, b) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.wtb-icon > b {
+  display: grid;
+  place-items: center;
+  border-radius: 24%;
+  background: rgb(127 127 140 / 0.35);
+  font-size: 0.9em;
+}
+.wtb-icon > em {
+  position: absolute;
+  right: -0.55em;
+  bottom: -0.4em;
+  display: grid;
+  place-items: center;
+  width: 1.55em;
+  height: 1.55em;
+  border-radius: 50%;
+  background: #e5484d;
+  color: #fff;
+  font-size: 0.65em;
+  font-style: normal;
+  font-weight: 700;
+}
+.wtb-app[data-active] {
+  background: var(--wtb-raise);
+}
+.wtb-app[data-running]::after {
+  content: "";
+  position: absolute;
+  bottom: 0.08em;
+  left: 50%;
+  width: 0.6em;
+  height: 0.22em;
+  border-radius: 1em;
+  background: currentColor;
+  opacity: 0.55;
+  translate: -50% 0;
+}
+.wtb-app[data-active]::after {
+  width: 1.2em;
+  background: color-mix(in srgb, var(--wtb-accent) 70%, #fff);
+  opacity: 1;
+}
+.wtb-app[data-named] {
+  justify-content: flex-start;
+  width: 5.8em;
+  padding: 0 0.45em;
+  background: var(--wtb-raise);
+}
+.wtb-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  font-size: 0.95em;
+  line-height: 1.3;
+}
+.wtb-app[data-flash] {
+  animation: wtb-flash 0.9s ease-in-out infinite alternate;
+}
+@keyframes wtb-flash {
+  from {
+    background: rgb(255 140 60 / 0.12);
+  }
+  to {
+    background: rgb(255 120 50 / 0.72);
+  }
+}
+
+.wtb-tray {
+  gap: 0.35em;
+  padding: 0 0.3em;
+}
+.wtb-tray > svg {
+  width: 1.15em;
+  height: 1.15em;
+}
+.wtb-clock {
+  display: grid;
+  justify-items: end;
+  gap: 0.22em;
+  margin-left: 0.15em;
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Words too small to read, in a card's picture: a line stands for them. */
+.wtb-line {
+  width: 2.2em;
+  height: 0.75em;
+  border-radius: 1em;
+  background: currentColor;
+  opacity: 0.6;
+}
+.wtb-tray > .wtb-line {
+  width: 3.4em;
+  height: 0.95em;
+}
+.wtb-screen[data-thumbnail] .wtb-search[data-kind="box"] {
+  width: 4.4em;
+}
+.wtb-screen[data-thumbnail] .wtb-app[data-named] {
+  width: 4.7em;
+}
+.wtb-bar:is([data-edge="left"], [data-edge="right"]) .wtb-tray {
+  flex-direction: column;
+  height: auto;
+  padding: 0.3em 0 0.8em;
+}
+.wtb-bar:is([data-edge="left"], [data-edge="right"]) .wtb-clock {
+  justify-items: center;
+  margin: 0.2em 0 0;
+  font-size: 0.72em;
+}
+.wtb-bar[data-small]:is([data-edge="left"], [data-edge="right"]) .wtb-clock {
+  font-size: 0.58em;
+}
+.wtb-bar:is([data-edge="left"], [data-edge="right"]) .wtb-tray > .wtb-line {
+  width: 1.8em;
+}
+
+/* The other display: a small one in the corner, out of the bar's way. */
+.wtb-second {
+  position: absolute;
+  top: 1.25em;
+  right: 1.25em;
+  overflow: hidden;
+  width: 8.6em;
+  height: 5em;
+  border-radius: 0.7em;
+  background: rgb(10 12 20 / 0.42);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.22),
+    0 0.6em 1.6em -0.6em rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(6px);
+}
+.wtb-screen:has(.wtb-bar:is([data-edge="right"], [data-edge="top"])) .wtb-second {
+  top: auto;
+  bottom: 1.25em;
+  right: auto;
+  left: 1.25em;
+}
+.wtb-second > b {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgb(255 255 255 / 0.7);
+  font-size: 1.5em;
+  font-weight: 600;
+}
+.wtb-second-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+  background: rgb(32 32 34);
+}
+.wtb-second-bar[data-colour="light"] {
+  background: rgb(243 243 246);
+}
+.wtb-second-bar[data-edge="bottom"] {
+  inset: auto 0 0;
+  height: 0.95em;
+}
+.wtb-second-bar[data-edge="top"] {
+  inset: 0 0 auto;
+  height: 0.95em;
+}
+.wtb-second-bar[data-edge="left"] {
+  inset: 0 auto 0 0;
+  width: 0.95em;
+  flex-direction: column;
+}
+.wtb-second-bar[data-edge="right"] {
+  inset: 0 0 0 auto;
+  width: 0.95em;
+  flex-direction: column;
+}
+.wtb-second-bar i {
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 0.12em;
+  background: color-mix(in srgb, var(--wtb-accent) 60%, #9bb4d0);
+}
+.wtb-second-bar:is([data-edge="bottom"], [data-edge="top"]) i[data-wide] {
+  width: 1.1em;
+}
+
+/* A right click on an app, for "Task beenden". */
+.wtb-menu {
+  position: absolute;
+  bottom: 3.6em;
+  left: 50%;
+  z-index: 2;
+  display: grid;
+  gap: 0.1em;
+  width: 13em;
+  margin-left: -6.5em;
+  padding: 0.5em;
+  border-radius: 0.9em;
+  background: rgb(38 38 42 / 0.94);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.12),
+    0 1.2em 2.4em -0.8em rgb(0 0 0 / 0.8);
+  color: #fff;
+}
+.wtb-menu[data-edge="top"] {
+  top: 3.6em;
+  bottom: auto;
+}
+.wtb-menu > span {
+  padding: 0.5em 0.6em;
+  border-radius: 0.5em;
+}
+.wtb-menu > span:first-child {
+  opacity: 0.6;
+}
+.wtb-menu > [data-new] {
+  background: color-mix(in srgb, var(--wtb-accent) 55%, transparent);
+}
+
+/* The colour cards: a piece of the bar in that colour. */
+.wtb-swatch {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #3b6ea5, #6a46a8);
+}
+.wtb-swatch > span {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 20px;
+}
+.wtb-swatch i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  background: currentColor;
+  opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wtb-bar,
+  .wtb-icon {
+    transition: none;
+  }
+  .wtb-app[data-flash] {
+    animation: none;
+    background: rgb(255 120 50 / 0.6);
+  }
+}

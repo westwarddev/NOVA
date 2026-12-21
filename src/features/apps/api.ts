@@ -32,9 +32,9 @@ export function useRescanApps() {
     mutationFn: () => callNative<AppEntry[]>("apps_list", { refresh: true }),
     onSuccess: (apps) => {
       client.setQueryData(appKeys.list, apps);
-      notify(`Found ${apps.length} apps`, { kind: "success" });
+      notify(`${apps.length} Apps gefunden`, { kind: "success" });
     },
-    onError: (error) => notifyError("Couldn't scan apps", error),
+    onError: (error) => notifyError("Die Suche nach Apps hat nicht geklappt", error),
   });
 }
 
@@ -105,8 +105,8 @@ export function useLaunchApp() {
   return useMutation({
     mutationFn: (app: AppEntry) => callNative<void>("app_launch", { id: app.id }),
     onMutate: (app) => useAppPreferences.getState().recordLaunch(app.id),
-    onSuccess: (_, app) => notify(`Opening ${app.name}`, { kind: "success" }),
-    onError: (error, app) => notifyError(`Couldn't open ${app.name}`, error),
+    onSuccess: (_, app) => notify(`${app.name} startet`, { kind: "success" }),
+    onError: (error, app) => notifyError(`${app.name} ließ sich nicht starten`, error),
   });
 }
 
@@ -116,9 +116,9 @@ export function useAddShortcut() {
     mutationFn: ({ name, path }: { name: string; path: string }) => callNative<AppEntry>("app_shortcut_add", { name, path }),
     onSuccess: (app) => {
       client.setQueryData<AppEntry[]>(appKeys.list, (list) => [...(list ?? []), app]);
-      notify(`${app.name} added to your apps`, { kind: "success" });
+      notify(`${app.name} steht jetzt bei deinen Apps`, { kind: "success" });
     },
-    onError: (error) => notifyError("Couldn't add the app", error),
+    onError: (error) => notifyError("Die App ließ sich nicht hinzufügen", error),
   });
 }
 
@@ -130,7 +130,7 @@ export function useRemoveShortcut() {
       client.setQueryData<AppEntry[]>(appKeys.list, (list) => (list ?? []).filter((a) => a.id !== app.id));
       useAppPreferences.getState().forget(app.id);
     },
-    onError: (error) => notifyError("Couldn't remove the app", error),
+    onError: (error) => notifyError("Die App ließ sich nicht entfernen", error),
   });
 }
 

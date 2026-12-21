@@ -113,7 +113,10 @@ pub fn reply<R: Runtime>(app: &AppHandle<R>, text: &str) {
 pub fn ask<R: Runtime>(app: &AppHandle<R>, title: &str) {
     let line = question(title);
     say(app, &line, true);
-    say(app, &line, false);
+    // NOVA's overlay shows the question whole: nobody presses F9 for half a sentence.
+    if crate::assistant::in_game(app) {
+        super::overlay::status(app, Some(line));
+    }
     answer_keys(app, true);
 }
 

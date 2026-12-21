@@ -14,6 +14,16 @@ type CommandResult<T> = Result<T, String>;
 
 /// Longest image edge sent to vision models; larger screenshots are scaled down.
 pub const MAX_EDGE: u32 = 1568;
+/// In NOVA Live, where every round counts: a third fewer tokens to read, still sharp enough
+/// for buttons and menus.
+const LIVE_EDGE: u32 = 1280;
+/// Good enough for small text in the picture, about a tenth of a PNG to send.
+const QUALITY: u8 = 80;
+
+/// The size of the pictures the model gets right now.
+pub fn model_edge() -> u32 {
+    if crate::nova_live::on() { LIVE_EDGE } else { MAX_EDGE }
+}
 
 /// The window the user was in before opening NOVA AI (raw HWND, 0 = none).
 static PREVIOUS_WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -51,7 +61,10 @@ pub struct Targets {
 #[derive(Debug, Clone)]
 pub struct Screenshot {
     pub label: String,
-    pub png_base64: String,
+    /// "image/jpeg" for the model, "image/png" for the phone.
+    pub mime: &'static str,
+    /// The picture itself, in base64.
+    pub data: String,
     pub width: u32,
     pub height: u32,
     /// Where the picture sits on the virtual desktop (1.13): image pixels back to screen pixels.
@@ -103,14 +116,22 @@ fn remember(geometry: Geometry) {
     *LAST_SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(geometry);
 }
 
-/// Averages blocks of pixels so the longest edge is at most `max_edge`.
-pub fn downscale(rgba: &[u8], width: u32, height: u32, max_edge: u32) -> (Vec<u8>, u32, u32) {
+/// The size a picture of `width` × `height` gets when its longest edge may be `max_edge`.
+fn fitted(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
     let longest = width.max(height);
-    if longest <= max_edge || width == 0 || height == 0 {
-        return (rgba.to_vec(), width, height);
+    if longest <= max_edge {
+        return (width, height);
     }
     let scale = max_edge as f64 / longest as f64;
-    let (dw, dh) = (((width as f64 * scale).round() as u32).max(1), ((height as f64 * scale).round() as u32).max(1));
+    (((width as f64 * scale).round() as u32).max(1), ((height as f64 * scale).round() as u32).max(1))
+}
+
+/// Averages blocks of pixels so the longest edge is at most `max_edge`.
+pub fn downscale(rgba: &[u8], width: u32, height: u32, max_edge: u32) -> (Vec<u8>, u32, u32) {
+    let (dw, dh) = fitted(width, height, max_edge);
+    if (dw, dh) == (width, height) || width == 0 || height == 0 {
+        return (rgba.to_vec(), width, height);
+    }
     let mut out = vec![0u8; (dw * dh * 4) as usize];
     for dy in 0..dh {
         let y0 = (dy as u64 * height as u64 / dh as u64) as u32;
@@ -143,8 +164,8 @@ mod win {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, SRCCOPY,
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HALFTONE, HDC, SRCCOPY,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -191,10 +212,40 @@ mod win {
         Some(((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
     }
 
+    pub fn own_window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
+        let title = HSTRING::from(title);
+        let mut after = None;
+        // SAFETY: plain queries; the title outlives them.
+        unsafe {
+            for _ in 0..8 {
+                let window = FindWindowExW(None, after, PCWSTR::null(), &title).ok()?;
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                if pid == std::process::id() && IsWindowVisible(window).as_bool() {
+                    let mut rect = RECT::default();
+                    GetWindowRect(window, &mut rect).ok()?;
+                    return Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top));
+                }
+                after = Some(window);
+            }
+        }
+        None
+    }
+
     pub fn exclude_from_capture(windows: &[isize], exclude: bool) {
         for &raw in windows {
             // SAFETY: changes only how NOVA's own windows appear in captures.
             let _ = unsafe { SetWindowDisplayAffinity(hwnd(raw), if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
+        }
+    }
+
+    /// Waits until Windows has drawn the desktop anew (twice: the frame being drawn now may not know yet).
+    pub fn next_frame() {
+        for _ in 0..2 {
+            // SAFETY: only waits for the desktop's next frame.
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
         }
     }
 
@@ -216,7 +267,7 @@ mod win {
         // SAFETY: the buffer holds exactly width × height 32-bit pixels.
         let lines = unsafe { GetDIBits(dc, bitmap, 0, height as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS) };
         if lines != height {
-            return Err("Windows didn't return the screenshot pixels".into());
+            return Err("Windows hat kein Bild geliefert".into());
         }
         Ok(pixels)
     }
@@ -233,7 +284,7 @@ mod win {
     /// Copies a rectangle of the desktop (physical pixels).
     pub fn capture_rect(x: i32, y: i32, width: i32, height: i32) -> Result<Vec<u8>, String> {
         if width <= 0 || height <= 0 {
-            return Err("That display has no size".into());
+            return Err("Dieser Bildschirm hat keine Größe".into());
         }
         // SAFETY: every GDI object created here is released before returning.
         unsafe {
@@ -242,7 +293,35 @@ mod win {
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             let previous = SelectObject(memory, bitmap.into());
             let copied = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
-            let pixels = copied.map_err(|e| format!("Couldn't copy the screen: {e}")).and_then(|_| read_bitmap(memory, bitmap, width, height));
+            let pixels = copied.map_err(|e| format!("Der Bildschirm ließ sich nicht aufnehmen: {e}")).and_then(|_| read_bitmap(memory, bitmap, width, height));
+            SelectObject(memory, previous);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+            pixels.map(to_rgba)
+        }
+    }
+
+    /// A rectangle of the desktop, already scaled to `dw` × `dh` by Windows: far fewer pixels
+    /// to fetch and pack than the whole screen.
+    pub fn capture_scaled(x: i32, y: i32, width: i32, height: i32, dw: i32, dh: i32) -> Result<Vec<u8>, String> {
+        if (dw, dh) == (width, height) {
+            return capture_rect(x, y, width, height);
+        }
+        if width <= 0 || height <= 0 || dw <= 0 || dh <= 0 {
+            return Err("Dieser Bildschirm hat keine Größe".into());
+        }
+        // SAFETY: every GDI object created here is released before returning.
+        unsafe {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, dw, dh);
+            let previous = SelectObject(memory, bitmap.into());
+            SetStretchBltMode(memory, HALFTONE);
+            // Asked for by Windows after choosing HALFTONE.
+            let _ = SetBrushOrgEx(memory, 0, 0, None);
+            let copied = StretchBlt(memory, 0, 0, dw, dh, Some(screen), x, y, width, height, SRCCOPY).as_bool();
+            let pixels = if copied { read_bitmap(memory, bitmap, dw, dh) } else { Err("Der Bildschirm ließ sich nicht aufnehmen".into()) };
             SelectObject(memory, previous);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(memory);
@@ -257,10 +336,10 @@ mod win {
         // SAFETY: GDI objects are released before returning; out pointers are valid.
         unsafe {
             if !IsWindow(Some(window)).as_bool() {
-                return Err("That window was closed".into());
+                return Err("Das Fenster wurde geschlossen".into());
             }
             if IsIconic(window).as_bool() {
-                return Err("That window is minimized. Restore it and try again.".into());
+                return Err("Das Fenster ist minimiert. Hol es hervor und versuch es noch mal.".into());
             }
             let mut outer = RECT::default();
             GetWindowRect(window, &mut outer).map_err(|e| e.to_string())?;
@@ -269,7 +348,7 @@ mod win {
             let _ = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut frame as *mut RECT).cast(), size_of::<RECT>() as u32);
             let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
             if width <= 0 || height <= 0 {
-                return Err("That window has no size".into());
+                return Err("Das Fenster hat keine Größe".into());
             }
             let screen = GetDC(None);
             let memory = CreateCompatibleDC(Some(screen));
@@ -277,7 +356,7 @@ mod win {
             let previous = SelectObject(memory, bitmap.into());
             // PW_RENDERFULLCONTENT: includes DirectComposition content such as browsers.
             let printed = PrintWindow(window, memory, PRINT_WINDOW_FLAGS(2)).as_bool();
-            let pixels = if printed { read_bitmap(memory, bitmap, width, height) } else { Err("Windows couldn't render that window".into()) };
+            let pixels = if printed { read_bitmap(memory, bitmap, width, height) } else { Err("Windows konnte das Fenster nicht abbilden".into()) };
             SelectObject(memory, previous);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(memory);
@@ -297,7 +376,7 @@ mod win {
 }
 
 /// Remembers the last window of another app that had focus, so "this window"
-/// means the one the user was in, even after clicking the dot. Event-driven
+/// means the one the user was in, even after clicking the island. Event-driven
 /// (no polling); must be called on a thread with a message loop (setup).
 #[cfg(windows)]
 pub fn watch_foreground() {
@@ -309,7 +388,6 @@ pub fn watch_foreground() {
         if window.0.is_null() {
             return;
         }
-        crate::assistant::on_foreground(window.0 as isize);
         let mut pid = 0u32;
         // SAFETY: queries the owner of a window handle Windows just reported.
         unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
@@ -330,7 +408,18 @@ pub fn watch_foreground() {
 #[cfg(not(windows))]
 pub fn watch_foreground() {}
 
-fn previous_window() -> Option<isize> {
+/// The title of any window, NOVA's own included.
+pub fn title_of(window: isize) -> Option<String> {
+    #[cfg(windows)]
+    return win::window_title(window);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+pub fn previous_window() -> Option<isize> {
     let raw = PREVIOUS_WINDOW.load(Ordering::SeqCst);
     (raw != 0).then_some(raw)
 }
@@ -362,9 +451,9 @@ fn displays<R: Runtime>(app: &AppHandle<R>) -> Vec<Display> {
         .unwrap_or_default()
 }
 
-/// The display showing the user's previous window, else the dot, else the primary display.
-fn current_display<R: Runtime>(app: &AppHandle<R>, all: &[Display]) -> usize {
-    let point = {
+/// The display showing the user's previous window, else the primary display.
+fn current_display(all: &[Display]) -> usize {
+    let point: Option<(i32, i32)> = {
         #[cfg(windows)]
         {
             previous_window().and_then(win::window_center)
@@ -373,12 +462,7 @@ fn current_display<R: Runtime>(app: &AppHandle<R>, all: &[Display]) -> usize {
         {
             None
         }
-    }
-    .or_else(|| {
-        let dot = app.get_webview_window(crate::assistant::DOT_LABEL)?;
-        let (pos, size) = (dot.outer_position().ok()?, dot.outer_size().ok()?);
-        Some((pos.x + size.width as i32 / 2, pos.y + size.height as i32 / 2))
-    });
+    };
     point
         .and_then(|(x, y)| all.iter().position(|d| x >= d.x && x < d.x + d.width as i32 && y >= d.y && y < d.y + d.height as i32))
         .or_else(|| all.iter().position(|d| d.primary))
@@ -387,13 +471,13 @@ fn current_display<R: Runtime>(app: &AppHandle<R>, all: &[Display]) -> usize {
 
 pub fn targets<R: Runtime>(app: &AppHandle<R>) -> Targets {
     let all = displays(app);
-    let current = current_display(app, &all);
+    let current = current_display(&all);
     let screens = all
         .iter()
         .enumerate()
         .map(|(index, d)| ScreenInfo {
             index,
-            label: if all.len() == 1 { "Your screen".into() } else { format!("Display {}{}", index + 1, if d.primary { " (main)" } else { "" }) },
+            label: if all.len() == 1 { "Dein Bildschirm".into() } else { format!("Bildschirm {}{}", index + 1, if d.primary { " (Haupt)" } else { "" }) },
             primary: d.primary,
             width: d.width,
             height: d.height,
@@ -435,7 +519,7 @@ fn bounds(all: &[Display]) -> Option<(i32, i32, i32, i32)> {
     Some((left, top, right - left, bottom - top))
 }
 
-/// "Display 1 (main) left, Display 2 right": where each display is in an "all displays" picture.
+/// "Bildschirm 1 (Haupt) links, Bildschirm 2 rechts": where each display is in an "all displays" picture.
 fn arrangement(all: &[Display]) -> String {
     let Some((left, top, width, height)) = bounds(all) else { return String::new() };
     all.iter()
@@ -443,9 +527,9 @@ fn arrangement(all: &[Display]) -> String {
         .map(|(i, d)| {
             let cx = (d.x - left) as f64 + d.width as f64 / 2.0;
             let cy = (d.y - top) as f64 + d.height as f64 / 2.0;
-            let column = if cx < width as f64 / 3.0 { "left" } else if cx > width as f64 * 2.0 / 3.0 { "right" } else { "middle" };
-            let row = if all.len() > 1 && height as f64 > d.height as f64 * 1.5 { if cy < height as f64 / 2.0 { " top" } else { " bottom" } } else { "" };
-            format!("Display {}{} {column}{row}", i + 1, if d.primary { " (main)" } else { "" })
+            let column = if cx < width as f64 / 3.0 { "links" } else if cx > width as f64 * 2.0 / 3.0 { "rechts" } else { "Mitte" };
+            let row = if all.len() > 1 && height as f64 > d.height as f64 * 1.5 { if cy < height as f64 / 2.0 { " oben" } else { " unten" } } else { "" };
+            format!("Bildschirm {}{} {column}{row}", i + 1, if d.primary { " (Haupt)" } else { "" })
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -454,11 +538,11 @@ fn arrangement(all: &[Display]) -> String {
 /// The screen the user is looking at.
 pub fn current_target<R: Runtime>(app: &AppHandle<R>) -> Target {
     let all = displays(app);
-    Target::Screen { index: current_display(app, &all) }
+    Target::Screen { index: current_display(&all) }
 }
 
 fn own_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<isize> {
-    [crate::assistant::DOT_LABEL, crate::assistant::PANEL_LABEL]
+    [crate::assistant::PANEL_LABEL]
         .iter()
         .filter_map(|label| app.get_webview_window(label))
         .filter_map(|w| w.hwnd().ok())
@@ -469,48 +553,43 @@ fn own_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<isize> {
 /// Takes the screenshot. Blocking (a few hundred milliseconds); call off the UI thread.
 #[cfg(windows)]
 pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult<Screenshot> {
-    let (rgba, width, height, label, x, y) = match target {
+    match target {
         Target::Screen { index } => {
             let all = displays(app);
-            let display = *all.get(*index).ok_or("That display isn't connected anymore")?;
-            let own = own_windows(app);
-            win::exclude_from_capture(&own, true);
-            let pixels = win::capture_rect(display.x, display.y, display.width as i32, display.height as i32);
-            win::exclude_from_capture(&own, false);
-            let label = if all.len() == 1 { "Your screen".to_string() } else { format!("Display {}", index + 1) };
-            (pixels?, display.width, display.height, label, display.x, display.y)
+            let display = *all.get(*index).ok_or("Dieser Bildschirm ist nicht mehr angeschlossen")?;
+            let label = if all.len() == 1 { "Dein Bildschirm".to_string() } else { format!("Bildschirm {}", index + 1) };
+            capture_area(app, display.x, display.y, display.width as i32, display.height as i32, &label, model_edge())
         }
         Target::All => {
             let all = displays(app);
-            let (x, y, width, height) = bounds(&all).ok_or("No display is connected")?;
-            let own = own_windows(app);
-            win::exclude_from_capture(&own, true);
-            let pixels = win::capture_rect(x, y, width, height);
-            win::exclude_from_capture(&own, false);
-            let label = if all.len() == 1 { "Your screen".to_string() } else { format!("All {} displays ({})", all.len(), arrangement(&all)) };
-            (pixels?, width as u32, height as u32, label, x, y)
+            let (x, y, width, height) = bounds(&all).ok_or("Kein Bildschirm angeschlossen")?;
+            let label = if all.len() == 1 { "Dein Bildschirm".to_string() } else { format!("Alle {} Bildschirme ({})", all.len(), arrangement(&all)) };
+            // Several displays share it, so never the small one.
+            capture_area(app, x, y, width, height, &label, MAX_EDGE)
         }
         Target::Window => {
-            let raw = previous_window().ok_or("NOVA doesn't know which window you were using. Click it and open NOVA AI again.")?;
-            let title = win::window_title(raw).unwrap_or_else(|| "Window".into());
+            let raw = previous_window().ok_or("NOVA weiß nicht, welches Fenster du benutzt hast. Klick es an und öffne NOVA AI noch mal.")?;
+            let title = win::window_title(raw).unwrap_or_else(|| "Fenster".into());
             let (pixels, width, height, x, y) = win::capture_window(raw)?;
-            (pixels, width, height, title, x, y)
+            let (scaled, w, h) = downscale(&pixels, width, height, model_edge());
+            for_the_model(&scaled, title, Geometry { x, y, width, height, image_width: w, image_height: h })
         }
-    };
-    finish(rgba, width, height, label, x, y, MAX_EDGE, true)
+    }
 }
 
-/// Scales, encodes and remembers where the picture is on screen.
 #[cfg(windows)]
-/// `remember`: the model sees this picture, so its x/y map back through it.
-fn finish(rgba: Vec<u8>, width: u32, height: u32, label: String, x: i32, y: i32, max_edge: u32, remember_it: bool) -> CommandResult<Screenshot> {
-    let (scaled, w, h) = downscale(&rgba, width, height, max_edge);
-    let png = crate::shell::encode_png(w, h, &scaled)?;
-    let geometry = Geometry { x, y, width, height, image_width: w, image_height: h };
-    if remember_it {
-        remember(geometry);
-    }
-    Ok(Screenshot { label, png_base64: base64::engine::general_purpose::STANDARD.encode(png), width: w, height: h, geometry })
+fn pack(rgba: &[u8], width: u32, height: u32) -> CommandResult<Vec<u8>> {
+    crate::discord_shot::pack(rgba, width, height, QUALITY, jpeg_encoder::SamplingFactor::F_2_2)
+}
+
+/// Packs a picture for the model and remembers where it is on the screen: the model's x and y
+/// map back through it.
+#[cfg(windows)]
+fn for_the_model(rgba: &[u8], label: String, geometry: Geometry) -> CommandResult<Screenshot> {
+    let (width, height) = (geometry.image_width, geometry.image_height);
+    let jpeg = pack(rgba, width, height)?;
+    remember(geometry);
+    Ok(Screenshot { label, mime: "image/jpeg", data: base64::engine::general_purpose::STANDARD.encode(jpeg), width, height, geometry })
 }
 
 /// A rectangle of the screen as the user sees it (1.13: a game's picture, which
@@ -518,15 +597,52 @@ fn finish(rgba: Vec<u8>, width: u32, height: u32, label: String, x: i32, y: i32,
 #[cfg(windows)]
 pub fn capture_area<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width: i32, height: i32, label: &str, max_edge: u32) -> CommandResult<Screenshot> {
     let own = own_windows(app);
+    let (width, height) = (width.max(0) as u32, height.max(0) as u32);
+    let (image_width, image_height) = fitted(width, height, max_edge);
     win::exclude_from_capture(&own, true);
-    let pixels = win::capture_rect(x, y, width, height);
+    let pixels = win::capture_scaled(x, y, width as i32, height as i32, image_width as i32, image_height as i32);
     win::exclude_from_capture(&own, false);
-    finish(pixels?, width.max(0) as u32, height.max(0) as u32, label.to_string(), x, y, max_edge, true)
+    for_the_model(&pixels?, label.to_string(), Geometry { x, y, width, height, image_width, image_height })
 }
 
 #[cfg(not(windows))]
 pub fn capture_area<R: Runtime>(_app: &AppHandle<R>, _x: i32, _y: i32, _width: i32, _height: i32, _label: &str, _max_edge: u32) -> CommandResult<Screenshot> {
-    Err("Screenshots require Windows".into())
+    Err("Screenshots gehen nur unter Windows".into())
+}
+
+/// A piece of the screen, scaled down by Windows: to tell whether something changed.
+#[cfg(windows)]
+pub fn small(x: i32, y: i32, width: i32, height: i32, to_width: i32, to_height: i32) -> CommandResult<Vec<u8>> {
+    win::capture_scaled(x, y, width, height, to_width, to_height)
+}
+
+#[cfg(not(windows))]
+pub fn small(_x: i32, _y: i32, _width: i32, _height: i32, _to_width: i32, _to_height: i32) -> CommandResult<Vec<u8>> {
+    Err("Screenshots gehen nur unter Windows".into())
+}
+
+/// Where one of NOVA's own windows is, by its title: left, top, width, height. None: not on view.
+pub fn own_window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(windows)]
+    return win::own_window_rect(title);
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        None
+    }
+}
+
+/// A piece of the screen for the model, exactly `image_width` × `image_height`: a drawing in the
+/// coordinates it was drawn in.
+#[cfg(windows)]
+pub fn capture_as(x: i32, y: i32, width: i32, height: i32, image_width: u32, image_height: u32, label: &str) -> CommandResult<Screenshot> {
+    let pixels = win::capture_scaled(x, y, width, height, image_width as i32, image_height as i32)?;
+    for_the_model(&pixels, label.to_string(), Geometry { x, y, width: width.max(0) as u32, height: height.max(0) as u32, image_width, image_height })
+}
+
+#[cfg(not(windows))]
+pub fn capture_as(_x: i32, _y: i32, _width: i32, _height: i32, _image_width: u32, _image_height: u32, _label: &str) -> CommandResult<Screenshot> {
+    Err("Screenshots gehen nur unter Windows".into())
 }
 
 /// A display for the user's eyes (the phone), not the model's: the model's last picture
@@ -537,12 +653,72 @@ pub fn capture_for_person<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width:
     win::exclude_from_capture(&own, true);
     let pixels = win::capture_rect(x, y, width, height);
     win::exclude_from_capture(&own, false);
-    finish(pixels?, width.max(0) as u32, height.max(0) as u32, String::new(), x, y, max_edge, false)
+    let (width, height) = (width.max(0) as u32, height.max(0) as u32);
+    let (scaled, w, h) = downscale(&pixels?, width, height, max_edge);
+    let png = crate::shell::encode_png(w, h, &scaled)?;
+    let geometry = Geometry { x, y, width, height, image_width: w, image_height: h };
+    Ok(Screenshot { label: String::new(), mime: "image/png", data: base64::engine::general_purpose::STANDARD.encode(png), width: w, height: h, geometry })
 }
 
 #[cfg(not(windows))]
 pub fn capture_for_person<R: Runtime>(_app: &AppHandle<R>, _x: i32, _y: i32, _width: i32, _height: i32, _max_edge: u32) -> CommandResult<Screenshot> {
-    Err("Screenshots require Windows".into())
+    Err("Screenshots gehen nur unter Windows".into())
+}
+
+/// Every pixel of what a person wants to send on (discord_shot.rs), not the model's size.
+pub struct Pixels {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// The window's title, for a window.
+    pub title: Option<String>,
+}
+
+/// Nothing but black: what `PrintWindow` gives for many games (OpenGL, DirectX).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn all_black(rgba: &[u8]) -> bool {
+    rgba.chunks_exact(4).step_by(61).all(|px| px[0] <= 2 && px[1] <= 2 && px[2] <= 2)
+}
+
+/// A picture for the user to look at and then send on. The model's last picture stays the one
+/// its x and y refer to. `hide`: NOVA's windows (labels) left out beside the panel.
+#[cfg(windows)]
+pub fn pixels_for_person<R: Runtime>(app: &AppHandle<R>, target: &Target, hide: &[&str]) -> CommandResult<Pixels> {
+    let mut own = own_windows(app);
+    own.extend(hide.iter().filter_map(|label| app.get_webview_window(label)).filter_map(|w| w.hwnd().ok()).map(|h| h.0 as isize));
+    let screen = |x: i32, y: i32, width: i32, height: i32| {
+        win::exclude_from_capture(&own, true);
+        // The windows go from the picture with the next frame Windows draws.
+        win::next_frame();
+        let pixels = win::capture_rect(x, y, width, height);
+        win::exclude_from_capture(&own, false);
+        pixels.map_err(|_| "Windows hat den Bildschirm nicht herausgegeben. Versuch es nochmal.".to_string())
+    };
+    let all = displays(app);
+    match target {
+        Target::Screen { index } => {
+            let d = *all.get(*index).ok_or("Dieser Bildschirm ist nicht mehr angeschlossen.")?;
+            Ok(Pixels { rgba: screen(d.x, d.y, d.width as i32, d.height as i32)?, width: d.width, height: d.height, title: None })
+        }
+        Target::All => {
+            let (x, y, width, height) = bounds(&all).ok_or("Kein Bildschirm angeschlossen.")?;
+            Ok(Pixels { rgba: screen(x, y, width, height)?, width: width as u32, height: height as u32, title: None })
+        }
+        Target::Window => {
+            let raw = previous_window().ok_or("NOVA weiß nicht, welches Fenster du meinst. Klick es einmal an und versuch es nochmal.")?;
+            let title = win::window_title(raw);
+            let (mut rgba, width, height, x, y) = win::capture_window(raw).map_err(|_| "Das Fenster ließ sich nicht aufnehmen. Ist es minimiert oder schon zu?")?;
+            if all_black(&rgba) {
+                rgba = screen(x, y, width as i32, height as i32)?;
+            }
+            Ok(Pixels { rgba, width, height, title })
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pixels_for_person<R: Runtime>(_app: &AppHandle<R>, _target: &Target, _hide: &[&str]) -> CommandResult<Pixels> {
+    Err("Screenshots brauchen Windows.".into())
 }
 
 /// Full-resolution pixels (RGBA) of a small screen area, for the zoomed check of a marker.
@@ -553,12 +729,12 @@ pub fn grab(x: i32, y: i32, width: i32, height: i32) -> CommandResult<Vec<u8>> {
 
 #[cfg(not(windows))]
 pub fn grab(_x: i32, _y: i32, _width: i32, _height: i32) -> CommandResult<Vec<u8>> {
-    Err("Screenshots require Windows".into())
+    Err("Screenshots gehen nur unter Windows".into())
 }
 
 #[cfg(not(windows))]
 pub fn capture<R: Runtime>(_app: &AppHandle<R>, _target: &Target) -> CommandResult<Screenshot> {
-    Err("Screenshots require Windows".into())
+    Err("Screenshots gehen nur unter Windows".into())
 }
 
 #[cfg(test)]
@@ -585,12 +761,47 @@ mod tests {
     }
 
     #[test]
+    fn a_games_black_window_picture_is_noticed() {
+        assert!(all_black(&[0, 0, 0, 255].repeat(5000)));
+        let mut lit = [0, 0, 0, 255].repeat(5000);
+        lit[0] = 40;
+        assert!(!all_black(&lit));
+    }
+
+    #[test]
     fn keeps_aspect_ratio_of_wide_screens() {
         let rgba = vec![128u8; 3840 * 2160 * 4];
         let (out, w, h) = downscale(&rgba, 3840, 2160, MAX_EDGE);
         assert_eq!((w, h), (1568, 882));
         assert_eq!(out.len(), (w * h * 4) as usize);
         assert!(out.iter().all(|&v| v == 128));
+        assert_eq!((fitted(3840, 2160, 1280), fitted(1280, 720, 1280), fitted(5000, 1, 1280)), ((1280, 720), (1280, 720), (1280, 1)));
+    }
+
+    /// How long a picture for the model takes on this PC, and whether both ways show the same:
+    /// `cargo test --lib picture_for_the_model -- --ignored --nocapture`. Keeps nothing.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn picture_for_the_model_is_quick() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        // SAFETY: plain metrics.
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let (dw, dh) = fitted(w as u32, h as u32, LIVE_EDGE);
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let small = win::capture_scaled(0, 0, w, h, dw as i32, dh as i32).unwrap();
+            let grabbed = started.elapsed();
+            let jpeg = pack(&small, dw, dh).unwrap();
+            println!("{w}x{h} -> {dw}x{dh}: grabbed in {:.0} ms, packed in {:.0} ms, {} KB", grabbed.as_secs_f64() * 1000.0, (started.elapsed() - grabbed).as_secs_f64() * 1000.0, jpeg.len() / 1024);
+            let started = std::time::Instant::now();
+            let whole = win::capture_rect(0, 0, w, h).unwrap();
+            let (slow, ..) = downscale(&whole, w as u32, h as u32, LIVE_EDGE);
+            let png = crate::shell::encode_png(dw, dh, &slow).unwrap();
+            println!("   as before: {:.0} ms, {} KB", started.elapsed().as_secs_f64() * 1000.0, png.len() / 1024);
+            let off = small.iter().zip(&slow).filter(|(a, b)| a.abs_diff(**b) > 48).count();
+            println!("   pixels that differ clearly: {:.2} %", off as f64 * 100.0 / small.len() as f64);
+        }
     }
 
     #[test]
@@ -598,10 +809,10 @@ mod tests {
         let d = |x, y, primary| Display { x, y, width: 1920, height: 1080, primary };
         let three = [d(0, 0, true), d(1920, 0, false), d(-1920, 0, false)];
         assert_eq!(bounds(&three), Some((-1920, 0, 5760, 1080)));
-        assert_eq!(arrangement(&three), "Display 1 (main) middle, Display 2 right, Display 3 left");
+        assert_eq!(arrangement(&three), "Bildschirm 1 (Haupt) Mitte, Bildschirm 2 rechts, Bildschirm 3 links");
         let stacked = [d(0, 0, true), d(0, -1080, false)];
         assert_eq!(bounds(&stacked), Some((0, -1080, 1920, 2160)));
-        assert!(arrangement(&stacked).contains("Display 2 middle top"));
+        assert!(arrangement(&stacked).contains("Bildschirm 2 Mitte oben"));
         assert_eq!(bounds(&[]), None);
     }
 

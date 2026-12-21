@@ -80,7 +80,7 @@ export function sourceAppName(id: string): string {
   for (const [pattern, name] of KNOWN_SOURCES) if (pattern.test(id)) return name;
   const base = id.split("!")[0]!.split("_")[0]!.split(/[\\/]/).pop() ?? id;
   const cleaned = base.replace(/\.exe$/i, "").split(".").pop() ?? base;
-  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : "Unknown player";
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : "Unbekannte App";
 }
 
 export function useMediaState(enabled = true) {
@@ -109,7 +109,7 @@ export function useMediaControl() {
   return useMutation({
     mutationFn: (action: MediaAction) => callNative<void>("media_control", { action }),
     onSettled: () => setTimeout(() => void client.invalidateQueries({ queryKey: mediaKeys.state }), 250),
-    onError: (error) => notifyError("The player didn't respond", error),
+    onError: (error) => notifyError("Der Player hat nicht reagiert", error),
   });
 }
 
@@ -118,7 +118,7 @@ export function useSeek() {
   return useMutation({
     mutationFn: (positionMs: number) => callNative<void>("media_seek", { positionMs: Math.round(positionMs) }),
     onSettled: () => setTimeout(() => void client.invalidateQueries({ queryKey: mediaKeys.state }), 250),
-    onError: (error) => notifyError("The player didn't jump there", error),
+    onError: (error) => notifyError("Der Player ist nicht dorthin gesprungen", error),
   });
 }
 
@@ -139,7 +139,7 @@ export function useSetVolume() {
     mutationFn: (change: { level?: number; muted?: boolean }) => callNative<VolumeState>("media_volume_set", change),
     onMutate: (change) => client.setQueryData<VolumeState>(mediaKeys.volume, (state) => (state ? { ...state, ...change } : state)),
     onSuccess: (state) => client.setQueryData(mediaKeys.volume, state),
-    onError: (error) => notifyError("Couldn't change the volume", error),
+    onError: (error) => notifyError("Die Lautstärke ließ sich nicht ändern", error),
   });
 }
 
@@ -158,7 +158,7 @@ export function useSetMixer() {
     scope: { id: "media-mixer" },
     mutationFn: (change: { name: string; level?: number; muted?: boolean }) => callNative<void>("media_mixer_set", change),
     onMutate: (change) => client.setQueryData<AudioApp[]>(mediaKeys.mixer, (apps) => apps?.map((app) => (app.name === change.name ? { ...app, ...change } : app))),
-    onError: (error) => notifyError("Couldn't change the volume", error),
+    onError: (error) => notifyError("Die Lautstärke ließ sich nicht ändern", error),
   });
 }
 
@@ -171,7 +171,7 @@ export function useSetOutput() {
   return useMutation({
     mutationFn: (id: string) => callNative<void>("media_output_set", { id }),
     onSettled: () => void client.invalidateQueries({ queryKey: mediaKeys.outputs }),
-    onError: (error) => notifyError("Couldn't switch the output", error),
+    onError: (error) => notifyError("Der Ton ließ sich nicht umschalten", error),
   });
 }
 
@@ -217,14 +217,14 @@ export function useSetSleepTimer() {
   return useMutation({
     mutationFn: (minutes: number) => callNative<SleepTimer | null>("media_sleep", { minutes }),
     onSuccess: (timer) => client.setQueryData(mediaKeys.sleep, timer),
-    onError: (error) => notifyError("Couldn't set the sleep timer", error),
+    onError: (error) => notifyError("Der Einschlaf-Timer ließ sich nicht stellen", error),
   });
 }
 
 export function usePlaySomething() {
   return useMutation({
     mutationFn: ({ service, query }: { service: "youtube" | "spotify"; query: string }) => callNative<string>("media_play", { service, query }),
-    onError: (error) => notifyError("That didn't start", error),
+    onError: (error) => notifyError("Das ließ sich nicht abspielen", error),
   });
 }
 
@@ -244,7 +244,7 @@ export function useClearPlayed() {
   return useMutation({
     mutationFn: () => callNative<void>("media_played_clear"),
     onSuccess: () => client.setQueryData(mediaKeys.played, []),
-    onError: (error) => notifyError("Couldn't clear the list", error),
+    onError: (error) => notifyError("Die Liste ließ sich nicht leeren", error),
   });
 }
 

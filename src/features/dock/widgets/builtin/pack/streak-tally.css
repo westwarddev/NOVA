@@ -1,0 +1,306 @@
+/* Serien-Zähler und Strichliste */
+
+.pk-streak-tally-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1em;
+  min-width: 0;
+  max-width: 100%;
+}
+.pk-streak-tally-center b {
+  line-height: 1;
+}
+.pk-streak-tally-tag {
+  max-width: 5em;
+  overflow: hidden;
+  font-size: 0.62em;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-streak-tally-mid {
+  flex: 1;
+  align-items: center;
+  text-align: center;
+}
+.nova-dock .pk-streak-tally-round {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.3em;
+  height: 2.3em;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-streak-tally-round:hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.nova-dock .pk-streak-tally-round:active {
+  transform: scale(0.9);
+}
+.nova-dock .pk-streak-tally-plus {
+  color: #0b0d12;
+  background: var(--dock-accent) !important;
+}
+.nova-dock .pk-streak-tally-plus:hover {
+  filter: brightness(1.12);
+}
+.pk-streak-tally-check[data-done] .pk-streak-tally-round {
+  color: #1c1007;
+  background: #fb923c !important;
+}
+
+/* Cards */
+.pk-streak-tally-card {
+  --w-color: #fb923c;
+}
+.pk-streak-tally-best {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.pk-streak-tally-best svg {
+  color: #fbbf24;
+}
+.pk-streak-tally-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+}
+.pk-streak-tally-hero-text {
+  display: grid;
+  justify-items: center;
+  line-height: 1;
+}
+.pk-streak-tally-hero-text b {
+  font-size: 1.9em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-streak-tally-hero-text small {
+  margin-top: 2px;
+  font-size: 0.78em;
+  color: var(--dock-muted);
+}
+.pk-streak-tally-hero-side {
+  flex: 1;
+  gap: 4px;
+}
+.pk-streak-tally-hero-side .nova-w-mid {
+  font-size: 14px;
+}
+.pk-streak-tally-hero-side .nova-w-small {
+  font-size: 12px;
+}
+.pk-streak-tally-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.nova-dock .pk-streak-tally-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-streak-tally-day:hover {
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .pk-streak-tally-day:active {
+  transform: scale(0.92);
+}
+.pk-streak-tally-day small {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+.nova-dock .pk-streak-tally-day[data-on] {
+  color: #1c1007;
+  background: linear-gradient(180deg, #fdba74, #fb923c) !important;
+}
+.pk-streak-tally-day[data-today] {
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.55);
+}
+.nova-dock .pk-streak-tally-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1c1007;
+  background: linear-gradient(180deg, #fdba74, #fb923c) !important;
+  transition:
+    filter 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-streak-tally-main:hover {
+  filter: brightness(1.08);
+}
+.nova-dock .pk-streak-tally-main:active {
+  transform: scale(0.97);
+}
+.nova-dock .pk-streak-tally-main[data-done] {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.09) !important;
+}
+.pk-streak-tally-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.nova-dock .pk-streak-tally-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  align-self: flex-start;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06) !important;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.nova-dock .pk-streak-tally-reset:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .pk-streak-tally-reset[data-armed] {
+  color: #fff;
+  background: #dc2626 !important;
+}
+
+/* Strichliste */
+.pk-streak-tally-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-streak-tally-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-streak-tally-row[data-pinned] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 55%, transparent);
+}
+.nova-dock .pk-streak-tally-pin,
+.nova-dock .pk-streak-tally-del {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.nova-dock .pk-streak-tally-pin:hover,
+.nova-dock .pk-streak-tally-del:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .pk-streak-tally-pin[aria-pressed="true"] {
+  color: var(--dock-accent);
+}
+.nova-dock .pk-streak-tally-del[data-armed] {
+  color: #fff;
+  background: #dc2626 !important;
+}
+.pk-streak-tally-rename {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dock-text);
+  background: transparent;
+  outline: none;
+  user-select: text;
+}
+.pk-streak-tally-rename:hover {
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-streak-tally-rename:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+  background: rgb(255 255 255 / 0.06);
+}
+.nova-dock .pk-streak-tally-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring),
+    opacity 140ms ease;
+}
+.nova-dock .pk-streak-tally-step:hover {
+  background: rgb(255 255 255 / 0.18) !important;
+}
+.nova-dock .pk-streak-tally-step:active {
+  transform: scale(0.9);
+}
+.nova-dock .pk-streak-tally-step:disabled {
+  opacity: 0.3;
+  transform: none;
+}
+.nova-dock .pk-streak-tally-step-plus {
+  color: #0b0d12;
+  background: var(--dock-accent) !important;
+}
+.nova-dock .pk-streak-tally-step-plus:hover {
+  filter: brightness(1.12);
+}
+.pk-streak-tally-n {
+  min-width: 2.2ch;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-summarize-unread"
+description = "Enables the mail_summarize_unread command without any pre-configured scope."
+commands.allow = ["mail_summarize_unread"]
+
+[[permission]]
+identifier = "deny-mail-summarize-unread"
+description = "Denies the mail_summarize_unread command without any pre-configured scope."
+commands.deny = ["mail_summarize_unread"]

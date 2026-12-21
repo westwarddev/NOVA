@@ -1,16 +1,17 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, ScrollView, View } from "react-native";
+import { ActivityIndicator, AppState, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePower } from "../src/power";
 import { countdownText, durationText, hasRelay, isPending, pathText, phaseText, powerButtons, type RemotePhase, remoteNotice } from "../src/remote-logic";
 import { useCompanion } from "../src/store";
-import { radius, space, themed, type TintName, useTheme } from "../src/theme";
-import { Badge, Button, Card, EmptyState, goBack, IconButton, IconTile, Screen, ScreenHeader, SectionHeader, Sheet, Text, useNow } from "../src/ui";
+import { CHROME_FONT_SCALE, space, themed, useTheme } from "../src/theme";
+import { Badge, BigNumber, Button, Card, EmptyState, goBack, Icon, IconButton, type IconName, IconTile, Press, Screen, ScreenHeader, Sheet, Text, useNow } from "../src/ui";
 
 type Asked = "wake" | "shutdown" | "restart";
 
-const TINT: Record<RemotePhase, TintName> = { checking: "violet", online: "green", offline: "slate", waking: "amber", stopping: "amber", restarting: "amber", failed: "red" };
+/** How a state reads at the top of the screen; what it means exactly says the note below. */
+const HEADLINE: Record<RemotePhase, string> = { checking: "Ich schaue nach …", online: "Dein PC ist an.", offline: "Dein PC ist offline.", waking: "Ich warte auf deinen PC\u00a0…", stopping: "Dein PC fährt herunter.", restarting: "Dein PC startet neu.", failed: "Verbindung fehlgeschlagen." };
 
 const QUESTION: Record<Asked, { title: string; confirm: string }> = {
   wake: { title: "PC starten?", confirm: "PC starten" },
@@ -18,16 +19,18 @@ const QUESTION: Record<Asked, { title: string; confirm: string }> = {
   restart: { title: "PC neu starten?", confirm: "Neu starten" },
 };
 
-/** A small figure under the state: "Läuft seit · 3 Std. 12 Min.". */
-function Fact({ label, value }: { label: string; value: string }) {
+/** One of the two ways to end what runs on the PC: equal in size, red only where something ends for good. */
+function Ending({ icon, label, danger, disabled, busy, onPress }: { icon: IconName; label: string; danger?: boolean; disabled: boolean; busy: boolean; onPress: () => void }) {
   const styles = useStyles();
+  const { colors } = useTheme();
+  const ink = danger ? colors.tints.red.fg : colors.text;
   return (
-    <View style={styles.fact} accessible accessibilityLabel={`${label}: ${value}`}>
-      <Text variant="footnote">{label}</Text>
-      <Text variant="bodyStrong" numberOfLines={1}>
-        {value}
+    <Press label={label} onPress={onPress} disabled={disabled || busy} state={{ busy }} containerStyle={styles.fill} style={styles.ending}>
+      {busy ? <ActivityIndicator color={ink} /> : <Icon name={icon} size={24} color={ink} />}
+      <Text variant="bodyStrong" maxFontSizeMultiplier={CHROME_FONT_SCALE} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: ink }}>
+        {label}
       </Text>
-    </View>
+    </Press>
   );
 }
 
@@ -87,7 +90,7 @@ export default function RemoteScreen() {
     return (
       <Screen>
         <View style={[styles.page, { paddingTop: insets.top + space.lg }]}>
-          <ScreenHeader title="PC-Fernsteuerung" left={<IconButton icon="back" label="Zurück" onPress={goBack} />} />
+          <ScreenHeader title="Fernsteuerung" left={<IconButton icon="back" label="Zurück" onPress={goBack} />} />
           <EmptyState icon="power" title="Noch kein PC gekoppelt" text="Kopple zuerst deinen PC, dann kannst du ihn von hier starten und herunterfahren." action={{ label: "Koppeln", onPress: () => router.replace("/pair") }} />
         </View>
       </Screen>
@@ -114,10 +117,15 @@ export default function RemoteScreen() {
     else if (action) void run(action);
   };
 
-  const facts: { label: string; value: string }[] = [];
-  if (up && view.bootedAt !== null) facts.push({ label: "Läuft seit", value: durationText(now - view.bootedAt) });
-  if (stopping && view.until !== null && view.until > now) facts.push({ label: view.phase === "restarting" ? "Neustart in" : "Aus in", value: countdownText(view.until, now) });
-  if (view.phase === "waking" && view.since !== null) facts.push({ label: "Wartet seit", value: countdownText(now, view.since) });
+  // The one number that matters in this state.
+  const figure =
+    stopping && view.until !== null && view.until > now
+      ? { label: view.phase === "restarting" ? "bis zum Neustart" : "bis er ausgeht", value: countdownText(view.until, now), big: true }
+      : view.phase === "waking" && view.since !== null
+        ? { label: "wartet auf seine Antwort", value: countdownText(now, view.since), big: true }
+        : up && view.bootedAt !== null
+          ? { label: "läuft seit", value: durationText(now - view.bootedAt), big: false }
+          : null;
 
   const helperNote =
     (view.phase === "offline" || view.phase === "failed" || view.phase === "waking") && hasRelay(remote) && helper
@@ -131,26 +139,22 @@ export default function RemoteScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={[styles.page, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xxl }]}>
-        <ScreenHeader title="PC-Fernsteuerung" left={<IconButton icon="back" label="Zurück" onPress={goBack} />} />
+        <ScreenHeader title="Fernsteuerung" left={<IconButton icon="back" label="Zurück" onPress={goBack} />} />
 
-        <Card accent style={styles.status}>
+        <Card style={styles.status}>
           <View style={styles.statusTop}>
-            <IconTile name="power" tint={TINT[view.phase]} size={52} />
-            <View style={styles.fill}>
-              <Text variant="title" accessibilityLiveRegion="polite">
-                {phaseText(view.phase)}
-              </Text>
-              <Text variant="footnote" numberOfLines={2}>
-                {pcName}
-              </Text>
-            </View>
+            <Text variant="callout" numberOfLines={1} style={styles.name}>
+              {pcName}
+            </Text>
+            {path && view.phase !== "checking" && <Badge label={path} dot={view.path === "lan" ? colors.success : colors.accentText} />}
           </View>
-          {path && view.phase !== "checking" && <Badge label={path} dot={view.path === "lan" ? colors.success : colors.accent} />}
-          {facts.length > 0 && (
-            <View style={styles.facts}>
-              {facts.map((fact) => (
-                <Fact key={fact.label} label={fact.label} value={fact.value} />
-              ))}
+          <Text variant="display" accessibilityLiveRegion="polite" accessibilityLabel={phaseText(view.phase)}>
+            {HEADLINE[view.phase]}
+          </Text>
+          {figure && (
+            <View accessible accessibilityLabel={`${figure.label}: ${figure.value}`}>
+              {figure.big ? <BigNumber value={figure.value} size={64} /> : null}
+              <Text variant="callout">{figure.big ? figure.label : `${figure.label} ${figure.value}`}</Text>
             </View>
           )}
           {view.note ? (
@@ -186,19 +190,36 @@ export default function RemoteScreen() {
           </Card>
         ) : null}
 
-        <SectionHeader title="Steuern" />
         <View style={styles.actions}>
-          {stopping && <Button label="Abbrechen" kind="secondary" icon="x" disabled={!buttons.abort} busy={busy === "abort"} onPress={() => void run("abort")} />}
-          <Button label="PC starten" icon="power" disabled={!buttons.wake} busy={busy === "wake"} onPress={() => ask("wake")} />
-          <Button label="Herunterfahren" kind="danger" icon="power" disabled={!buttons.shutdown} busy={busy === "shutdown"} onPress={() => ask("shutdown")} />
-          <Button label="Neu starten" kind="secondary" icon="refresh" disabled={!buttons.restart} busy={busy === "restart"} onPress={() => ask("restart")} />
+          {stopping ? (
+            <Button label="Abbrechen" icon="x" disabled={!buttons.abort} busy={busy === "abort"} onPress={() => void run("abort")} />
+          ) : view.phase !== "online" ? (
+            <Button label="PC starten" icon="power" disabled={!buttons.wake} busy={busy === "wake"} onPress={() => ask("wake")} />
+          ) : (
+            <View style={styles.endings}>
+              <Ending label="Herunterfahren" icon="power" danger disabled={!buttons.shutdown} busy={busy === "shutdown"} onPress={() => ask("shutdown")} />
+              <Ending label="Neu starten" icon="refresh" disabled={!buttons.restart} busy={busy === "restart"} onPress={() => ask("restart")} />
+            </View>
+          )}
           <Button label="Status aktualisieren" kind="ghost" icon="refresh" disabled={!buttons.refresh || refreshing} busy={refreshing} onPress={() => void refresh()} />
         </View>
 
         <View style={styles.notes}>
-          {fingerprint && <Text variant="footnote">Herunterfahren und Neustart bestätigst du mit deinem Fingerabdruck.</Text>}
-          <Text variant="footnote">„PC starten“ schickt ein Weck-Signal (Wake-on-LAN). Ob dein PC wirklich startet, zeigt erst seine Antwort.</Text>
-          {isPending(view.phase) && <Text variant="footnote">Die App schaut alle 5 Sekunden nach, solange dieser Bildschirm offen ist.</Text>}
+          {fingerprint && view.phase === "online" && (
+            <Text variant="footnote" center>
+              Beides bestätigst du mit deinem Fingerabdruck.
+            </Text>
+          )}
+          {!up && (
+            <Text variant="footnote" center>
+              „PC starten“ schickt ein Weck-Signal (Wake-on-LAN). Ob dein PC wirklich startet, zeigt erst seine Antwort.
+            </Text>
+          )}
+          {isPending(view.phase) && (
+            <Text variant="footnote" center>
+              Die App schaut alle 5 Sekunden nach, solange dieser Bildschirm offen ist.
+            </Text>
+          )}
         </View>
       </ScrollView>
 
@@ -219,7 +240,7 @@ export default function RemoteScreen() {
           <>
             <Text variant="callout">Alle Programme werden geschlossen, auch mit ungespeicherter Arbeit. Am PC kann man es noch abbrechen.</Text>
             {fingerprint && (
-              <View style={[styles.warn, { backgroundColor: colors.tints.violet.bg }]}>
+              <View style={[styles.warn, { backgroundColor: colors.tints.neutral.bg }]}>
                 <Text variant="footnote">Danach fragt dein Handy nach deinem Fingerabdruck.</Text>
               </View>
             )}
@@ -230,17 +251,18 @@ export default function RemoteScreen() {
   );
 }
 
-const useStyles = themed(({ colors }) => ({
+const useStyles = themed(({ colors, radius }) => ({
   fill: { flex: 1 },
   page: { paddingHorizontal: space.page, gap: space.md },
   status: { gap: space.md, padding: space.xl },
-  statusTop: { flexDirection: "row", alignItems: "center", gap: space.md + 2 },
-  facts: { flexDirection: "row", gap: space.sm },
-  fact: { flex: 1, gap: 1, borderRadius: 16, paddingHorizontal: space.md, paddingVertical: 10, backgroundColor: colors.surfaceStrong },
+  statusTop: { flexDirection: "row", alignItems: "center", gap: space.md },
+  name: { flex: 1 },
   block: { gap: space.sm },
   hintRow: { flexDirection: "row", gap: space.sm },
   row: { flexDirection: "row", alignItems: "center", gap: space.md + 2 },
-  actions: { gap: space.sm + 2 },
-  notes: { gap: space.xs, paddingHorizontal: space.xs },
+  actions: { gap: space.sm + 2, marginTop: space.xs },
+  endings: { flexDirection: "row", gap: space.md },
+  ending: { minHeight: 104, justifyContent: "space-between", padding: space.md + 2, borderRadius: radius.xl, backgroundColor: colors.surface, backgroundImage: colors.sheen, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop, alignItems: "flex-start" },
+  notes: { gap: space.xs, paddingHorizontal: space.sm },
   warn: { borderRadius: radius.md, padding: space.md },
 }));

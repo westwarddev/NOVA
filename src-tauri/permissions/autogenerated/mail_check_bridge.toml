@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-check-bridge"
+description = "Enables the mail_check_bridge command without any pre-configured scope."
+commands.allow = ["mail_check_bridge"]
+
+[[permission]]
+identifier = "deny-mail-check-bridge"
+description = "Denies the mail_check_bridge command without any pre-configured scope."
+commands.deny = ["mail_check_bridge"]

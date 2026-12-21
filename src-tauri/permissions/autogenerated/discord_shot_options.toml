@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discord-shot-options"
+description = "Enables the discord_shot_options command without any pre-configured scope."
+commands.allow = ["discord_shot_options"]
+
+[[permission]]
+identifier = "deny-discord-shot-options"
+description = "Denies the discord_shot_options command without any pre-configured scope."
+commands.deny = ["discord_shot_options"]

@@ -48,7 +48,7 @@ pub struct AppUsage {
 }
 
 fn sample() -> Result<(Vec<AppUsage>, f32), String> {
-    let mut sys = System::new().map_err(|e| format!("Process information isn't available: {e}"))?;
+    let mut sys = System::new().map_err(|e| format!("Windows verrät gerade nicht, was läuft: {e}"))?;
     sys.refresh_cpu_list(CpuRefreshKind::nothing());
     let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_disk_usage();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
@@ -121,8 +121,8 @@ pub fn task_manager(overview: &serde_json::Value, volumes: &[String]) -> Result<
     lines.push(String::new());
     lines.push(top_lists(&apps));
     lines.push("\nPer-program GPU use isn't available. Sizes on disk: use installed_programs.".into());
-    let busiest = apps.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu)).map_or_else(String::new, |a| format!(" · most CPU: {} ({:.0} %)", a.name, a.cpu));
-    Ok((lines.join("\n"), format!("{} programs running{busiest}", apps.len()), system_card(overview, &apps)))
+    let busiest = apps.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu)).map_or_else(String::new, |a| format!(" · am meisten Prozessor: {} ({:.0} %)", a.name, a.cpu));
+    Ok((lines.join("\n"), format!("{}{busiest}", super::tools::many(apps.len(), "1 Programm läuft", "Programme laufen")), system_card(overview, &apps)))
 }
 
 /// What the panel draws for a look at the PC: its load, and the programs behind it.
@@ -138,7 +138,7 @@ pub fn system_card(overview: &serde_json::Value, apps: &[AppUsage]) -> serde_jso
 pub fn pick_processes(all: &[(u32, String)], wanted: &str) -> Result<(String, Vec<u32>), String> {
     let wanted = wanted.trim();
     if let Ok(pid) = wanted.parse::<u32>() {
-        let (_, name) = all.iter().find(|(p, _)| *p == pid).ok_or_else(|| format!("No process has the id {pid}. Check task_manager."))?;
+        let (_, name) = all.iter().find(|(p, _)| *p == pid).ok_or_else(|| format!("Einen Prozess mit der Nummer {pid} gibt es nicht."))?;
         return Ok((name.clone(), vec![pid]));
     }
     let wanted = stem(wanted);
@@ -151,9 +151,9 @@ pub fn pick_processes(all: &[(u32, String)], wanted: &str) -> Result<(String, Ve
     similar.sort_unstable();
     similar.dedup();
     match similar.as_slice() {
-        [] => Err(format!("No running program is called “{wanted}”. Check task_manager.")),
+        [] => Err(format!("Kein laufendes Programm heißt „{wanted}“.")),
         [one] => Ok((one.to_string(), matching(one))),
-        many => Err(format!("Several programs match “{wanted}”: {}. Ask which one.", many.join(", "))),
+        many => Err(format!("Mehrere Programme passen zu „{wanted}“: {}. Welches ist gemeint?", many.join(", "))),
     }
 }
 
@@ -163,7 +163,7 @@ pub fn is_protected(name: &str) -> bool {
 
 /// Running processes as (id, program name), without NOVA itself.
 pub fn processes() -> Result<Vec<(u32, String)>, String> {
-    let mut sys = System::new().map_err(|e| format!("Process information isn't available: {e}"))?;
+    let mut sys = System::new().map_err(|e| format!("Windows verrät gerade nicht, was läuft: {e}"))?;
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
     let own = std::process::id();
     Ok(sys.processes().values().map(|p| (p.pid().as_u32(), stem(&p.name().to_string_lossy()))).filter(|(pid, _)| *pid != own && *pid != 0).collect())
@@ -176,7 +176,7 @@ pub fn end_processes(name: &str, pids: &[u32], force: bool) -> Result<String, St
     let alive = |pids: &[u32]| -> Result<Vec<u32>, String> { Ok(processes()?.into_iter().filter(|(p, n)| n == name && pids.contains(p)).map(|(p, _)| p).collect()) };
     let targets = alive(pids)?;
     if targets.is_empty() {
-        return Ok(format!("{name} isn't running anymore."));
+        return Ok(format!("{name} läuft nicht mehr."));
     }
     let asked = if force { 0 } else { win::close_windows_of(&targets) };
     if asked > 0 {
@@ -186,11 +186,11 @@ pub fn end_processes(name: &str, pids: &[u32], force: bool) -> Result<String, St
         }
         let left = alive(&targets)?;
         return Ok(if left.is_empty() {
-            format!("{name} closed.")
+            format!("{name} ist geschlossen.")
         } else if win::windows().iter().any(|w| left.contains(&w.pid) || left.contains(&w.app_pid)) {
-            format!("{name} was asked to close but is still open; it may be asking about unsaved work. Tell the user, and offer to force it only if they want that.")
+            format!("{name} sollte sich schließen, ist aber noch offen; vielleicht fragt es, ob etwas gespeichert werden soll. Sofort beenden geht auch, aber nur, wenn du das willst.")
         } else {
-            format!("{name}'s windows are closed; {} background process(es) keep running. Forcing would end them too.", left.len())
+            format!("Die Fenster von {name} sind zu; im Hintergrund {}. Sofort beenden würde auch das schließen.", super::tools::many(left.len(), "läuft noch 1 Prozess", "Prozesse laufen noch"))
         });
     }
     let mut sys = System::new().map_err(|e| e.to_string())?;
@@ -204,8 +204,8 @@ pub fn end_processes(name: &str, pids: &[u32], force: bool) -> Result<String, St
     std::thread::sleep(Duration::from_millis(300));
     let left = alive(&targets)?.len();
     match (left, denied) {
-        (0, _) => Ok(format!("{name} ended ({} process(es)).", targets.len())),
-        _ => Err(format!("{left} of {} {name} process(es) keep running. Windows didn't allow ending them; they probably run with administrator rights.", targets.len())),
+        (0, _) => Ok(format!("{name} ist beendet ({}).", super::tools::many(targets.len(), "1 Prozess", "Prozesse"))),
+        _ => Err(format!("{left} von {} Prozessen von {name} laufen weiter. Windows hat das Beenden nicht erlaubt; wahrscheinlich laufen sie mit Administratorrechten.", targets.len())),
     }
 }
 
@@ -226,6 +226,16 @@ pub struct WindowInfo {
     pub hung: bool,
     pub minimized: bool,
     pub foreground: bool,
+}
+
+/// The windows a person sees (top of the screen first), without NOVA's own.
+pub fn open_windows() -> Vec<WindowInfo> {
+    win::windows()
+}
+
+/// The program a window belongs to, like `WindowInfo::process` (a Store app's, not its frame's).
+pub fn app_of_window(hwnd: isize) -> String {
+    win::app_of(hwnd)
 }
 
 /// A window a tool call means, re-checked before anything is done to it.
@@ -252,7 +262,7 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
         Some(window) => Some(window),
         None => window_by_title(windows, &wanted)?,
     };
-    let window = found.ok_or_else(|| format!("No open window matches “{wanted}”. Check list_windows; if the app isn't running, start it with open_app."))?;
+    let window = found.ok_or_else(|| format!("Kein offenes Fenster passt zu „{wanted}“. Läuft die App nicht, startet open_app sie."))?;
     let name: String = window.title.chars().take(60).collect();
     Ok(Target { hwnd: window.hwnd, pid: window.pid, label: format!("{name} ({})", window.process) })
 }
@@ -271,7 +281,7 @@ fn window_by_title<'a>(windows: &'a [WindowInfo], wanted: &str) -> Result<Option
     let Some(first) = found.first() else { return Ok(None) };
     if found.iter().any(|w| w.process != first.process) {
         let names = found.iter().take(4).map(|w| format!("#{} {} ({})", w.hwnd, w.title.chars().take(50).collect::<String>(), w.process)).collect::<Vec<_>>().join("; ");
-        return Err(format!("Several windows fit “{wanted}”: {names}. Use the id of the right one, or ask which."));
+        return Err(format!("Mehrere Fenster passen zu „{wanted}“: {names}. Welches ist gemeint (id)?"));
     }
     Ok(Some(first))
 }
@@ -284,6 +294,12 @@ pub fn accepts_input(process_label: &str) -> bool {
     !is_process(process_label, NO_INPUT)
 }
 
+/// A window where Enter only ever starts a new line, and never sends anything.
+fn is_editor(label: &str) -> bool {
+    let label = label.to_lowercase();
+    ["(notepad)", "(winword)", "(wordpad)", "(notepad++)", "(soffice.bin)"].iter().any(|app| label.ends_with(app))
+}
+
 /// A terminal or command line: Enter runs what was typed.
 pub fn is_terminal(process_label: &str) -> bool {
     is_process(process_label, TERMINALS)
@@ -292,6 +308,50 @@ pub fn is_terminal(process_label: &str) -> bool {
 /// File Explorer, whose address bar runs what is typed into it.
 pub fn is_explorer(process_label: &str) -> bool {
     is_process(process_label, &["explorer"])
+}
+
+/// Programs with a command line somewhere inside: an editor's terminal, the Start menu's search.
+pub fn may_hold_a_command_line(process_label: &str) -> bool {
+    const HOLDERS: &[&str] = &[
+        "explorer", "searchhost", "startmenuexperiencehost", "code", "code - insiders", "vscodium", "cursor", "windsurf", "zed", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "clion64", "rustrover64", "goland64", "phpstorm64",
+        "studio64", "sublime_text", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
+        // Assistants that can run commands themselves.
+        "claude", "codex", "chatgpt", "copilot",
+    ];
+    is_terminal(process_label) || is_process(process_label, HOLDERS)
+}
+
+/// The label of the desktop, the taskbar and Explorer's menus (control::may_click).
+pub const DESKTOP: &str = "Desktop (explorer)";
+
+/// Where a single click already opens something.
+pub fn opens_on_click(process_label: &str) -> bool {
+    process_label == DESKTOP || is_process(process_label, &["searchhost", "startmenuexperiencehost"])
+}
+
+/// Programs with a command line for text inside, whose keys are shortcuts all the same.
+pub fn has_a_console(process_label: &str) -> bool {
+    is_process(process_label, &["blender", "robloxstudiobeta", "unity", "unrealeditor", "godot"])
+}
+
+/// File Explorer and the Start menu: pressing an entry opens it.
+pub fn opens_files(process_label: &str) -> bool {
+    is_process(process_label, &["explorer", "searchhost", "startmenuexperiencehost"])
+}
+
+/// Browsers, chats and mail programs: what is typed there can reach other people, and what
+/// stands there others wrote.
+pub fn talks_to_others(process_label: &str) -> bool {
+    const TALKS: &[&str] = &[
+        "chromium", "librewolf", "waterfox", "zen", "thorium", "floorp", "duckduckgo", "browser", "iexplore", "discord", "discordptb", "discordcanary", "vesktop", "whatsapp", "whatsapp.root", "telegram", "signal", "teams", "ms-teams", "slack", "element",
+        "skype", "messenger", "viber", "threema", "zoom", "steamwebhelper", "steam", "teamspeak", "ts3client_win64", "olk", "outlook", "hxoutlook", "thunderbird", "betterbird", "proton mail", "mailspring", "em client", "mailclient",
+    ];
+    is_process(process_label, BROWSERS) || is_process(process_label, TALKS)
+}
+
+/// Windows that show what someone else may have written.
+pub fn shows_strangers(process_label: &str) -> bool {
+    talks_to_others(process_label) || is_process(process_label, &["acrobat", "acrord32", "foxitpdfreader", "sumatrapdf", "winword", "excel", "powerpnt", "soffice.bin"])
 }
 
 /// A terminal window's title is its front tab's. `title` (now) still names the tab in
@@ -338,6 +398,21 @@ pub struct Combo {
     pub extended: bool,
 }
 
+impl Combo {
+    /// Whether it writes, sends, pastes or deletes something, unlike moving around or a shortcut.
+    pub fn types(&self) -> bool {
+        let (ctrl, alt) = (self.modifiers.contains(&0x11), self.modifiers.contains(&0x12));
+        match self.key {
+            // Enter, Insert (pastes with Shift), Delete.
+            0x0D | 0x2D | 0x2E => true,
+            0x56 if ctrl => true,
+            // Letters, digits and the number pad. Ctrl and Alt together are AltGr: "@", "|".
+            0x30..=0x39 | 0x41..=0x5A | 0x60..=0x6F => ctrl == alt,
+            _ => false,
+        }
+    }
+}
+
 /// "ctrl+shift+w", "enter", "f5". The Windows key is refused: with it, keys
 /// would reach Windows itself (Run, Start) instead of the chosen window.
 pub fn parse_combo(raw: &str) -> Result<Combo, String> {
@@ -348,12 +423,12 @@ pub fn parse_combo(raw: &str) -> Result<Combo, String> {
             "ctrl" | "control" | "strg" => modifiers.push(0x11),
             "shift" => modifiers.push(0x10),
             "alt" => modifiers.push(0x12),
-            "win" | "windows" | "meta" | "cmd" | "super" => return Err("The Windows key can't be used: keys only go to the chosen window".into()),
-            _ if key.is_some() => return Err(format!("“{raw}” has more than one main key")),
-            name => key = Some(key_code(name).ok_or_else(|| format!("“{name}” isn't a key NOVA knows"))?),
+            "win" | "windows" | "meta" | "cmd" | "super" => return Err("Die Windows-Taste geht nicht: Tasten kommen nur im gewählten Fenster an".into()),
+            _ if key.is_some() => return Err(format!("„{raw}“ hat mehr als eine Haupttaste")),
+            name => key = Some(key_code(name).ok_or_else(|| format!("Die Taste „{name}“ kennt NOVA nicht"))?),
         }
     }
-    let (key, extended) = key.ok_or_else(|| format!("“{raw}” has no main key"))?;
+    let (key, extended) = key.ok_or_else(|| format!("In „{raw}“ fehlt die Haupttaste"))?;
     Ok(Combo { modifiers, key, extended })
 }
 
@@ -424,7 +499,7 @@ const LONGEST_PAGE: usize = 14_000;
 
 /// The browser window in front of the other browser windows.
 pub fn browser_window(all: &[WindowInfo]) -> Result<Target, String> {
-    let window = all.iter().find(|w| BROWSERS.contains(&w.process.as_str())).ok_or("No browser window is open. Open the page first with open_website.")?;
+    let window = all.iter().find(|w| BROWSERS.contains(&w.process.as_str())).ok_or("Es ist kein Browser-Fenster offen. Öffne die Seite erst mit open_website.")?;
     pick_window(all, &window.hwnd.to_string())
 }
 
@@ -441,7 +516,7 @@ const PAGE_NO_TYPING: &[&str] = &["passwort", "password", "kreditkarte", "credit
 pub fn refused_on_page(name: &str, typing: bool) -> Option<String> {
     let lower = format!("{} ", name.to_lowercase());
     let hands_off = if typing { PAGE_NO_TYPING } else { PAGE_HANDS_OFF };
-    hands_off.iter().any(|word| lower.contains(word)).then(|| format!("“{name}” is left to the user: NOVA doesn't buy, log in, sign up or send anything on web pages. Tell them it's their click."))
+    hands_off.iter().any(|word| lower.contains(word)).then(|| format!("„{name}“ bleibt deine Sache: Auf Webseiten kauft NOVA nichts, meldet dich nirgends an und schickt nichts ab. Den Klick machst du selbst."))
 }
 
 /// A web page for the model: its address, then what's on it. Everything in it is information.
@@ -466,31 +541,42 @@ pub fn page_lines(elements: &[(String, String, Option<String>)]) -> String {
     }
 }
 
-pub use win::{act_on, element_bounds, installed_programs, page_elements, press_combo, read_window, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows};
+pub use win::{act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+
+/// The kinds of control a click does something with.
+pub fn can_be_clicked(kind: &str) -> bool {
+    matches!(kind, "button" | "checkbox" | "dropdown" | "input" | "link" | "item" | "menu" | "radio" | "slider" | "tab" | "tree" | "cell")
+}
+
+/// How a web page names its search field (NOVA Live types into it).
+const SEARCH_FIELD_NAMES: &[&str] = &["such", "search", "find", "durchsuch"];
 
 #[cfg(windows)]
 mod win {
     use std::time::{Duration, Instant};
 
-    use windows::core::{w, BOOL, BSTR, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, WPARAM};
+    use windows::core::{w, Interface, BOOL, BSTR, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
-        UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+        CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationRangeValuePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+        IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ToggleState_On, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
+        UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId, UIA_RangeValuePatternId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-        PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, GA_ROOT, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE,
+        BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+        PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, GWL_EXSTYLE, GW_HWNDNEXT, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE,
         WS_EX_TOOLWINDOW,
     };
 
     use super::{Combo, Target, WindowInfo, WindowVerb, MAX_ELEMENTS};
 
+    /// So many controls are looked at in one window.
+    const MOST_CONTROLS: i32 = 1500;
     /// Web pages are long; `page_lines` cuts what goes to the model.
     const MAX_PAGE_ELEMENTS: usize = 1500;
 
@@ -536,6 +622,17 @@ mod win {
         // SAFETY: the callback only writes into `found`, which outlives the call.
         let _ = unsafe { EnumChildWindows(Some(window), Some(other_process), LPARAM(&mut found as *mut (u32, u32) as isize)) };
         found.1
+    }
+
+    pub fn app_of(window: isize) -> String {
+        let mut pid = 0u32;
+        // SAFETY: a plain query; a window that has gone away leaves `pid` at 0.
+        unsafe { GetWindowThreadProcessId(handle(window), Some(&mut pid)) };
+        if pid == 0 {
+            return String::new();
+        }
+        // SAFETY: as in `windows`: the frame's children are only looked at.
+        process_name(unsafe { app_inside_frame(handle(window), pid) })
     }
 
     /// The windows a person sees (top of the screen first), without NOVA's own.
@@ -604,12 +701,21 @@ mod win {
             GetWindowThreadProcessId(window, Some(&mut pid));
             IsWindow(Some(window)).as_bool() && pid == target.pid
         };
-        if same { Ok(window) } else { Err(format!("{} was closed in the meantime", target.label)) }
+        if same { Ok(window) } else { Err(format!("{} wurde inzwischen geschlossen", target.label)) }
     }
 
     fn is_foreground(window: HWND) -> bool {
         // SAFETY: plain queries.
         unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) == window }
+    }
+
+    /// Shows, restores or minimizes a window. An app that doesn't answer is only told to:
+    /// ShowWindow waits for it, for as long as it hangs.
+    fn show(window: HWND, how: SHOW_WINDOW_CMD) {
+        // SAFETY: plain calls on a handle that was just checked.
+        unsafe {
+            let _ = if IsHungAppWindow(window).as_bool() { ShowWindowAsync(window, how) } else { ShowWindow(window, how) };
+        }
     }
 
     /// Brings the window to the front; Windows only allows this while attached
@@ -622,25 +728,72 @@ mod win {
         // SAFETY: the thread input is detached again right after; handles are only queried.
         unsafe {
             if IsIconic(window).as_bool() {
-                let _ = ShowWindow(window, SW_RESTORE);
+                show(window, SW_RESTORE);
             }
+        }
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(1600) {
+            ask_for_front(window);
+            let asked = Instant::now();
+            while asked.elapsed() < Duration::from_millis(320) {
+                if is_foreground(window) {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Err("Windows hat NOVA das Fenster nicht nach vorn holen lassen, darum wurde nichts getippt. Klick es einmal an.".into())
+    }
+
+    /// Puts text where the cursor is in one piece, if that is one of Windows' own text fields (its
+    /// editor, forms of older programs). They take it as one step to undo, and no character gets
+    /// lost on the way as with keys. False: it isn't one, or it didn't take it.
+    fn insert(window: HWND, text: &str) -> bool {
+        const EM_REPLACESEL: u32 = 0x00C2;
+        let wide: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let mut class = [0u16; 64];
+        // SAFETY: queries into buffers of the right size; Windows copies the text over to the other
+        // program for this message, and it outlives the call, which waits at most three seconds.
+        unsafe {
+            if GetGUIThreadInfo(GetWindowThreadProcessId(window, None), &mut info).is_err() || info.hwndFocus.is_invalid() {
+                return false;
+            }
+            let length = GetClassNameW(info.hwndFocus, &mut class).max(0) as usize;
+            if !takes_text(&String::from_utf16_lossy(&class[..length])) {
+                return false;
+            }
+            SendMessageTimeoutW(info.hwndFocus, EM_REPLACESEL, WPARAM(1), LPARAM(wide.as_ptr() as isize), SMTO_ABORTIFHUNG, 3000, None).0 != 0
+        }
+    }
+
+    /// Window classes of Windows' own text fields.
+    pub(super) fn takes_text(class: &str) -> bool {
+        let class = class.to_lowercase();
+        class == "edit" || class.starts_with("richedit")
+    }
+
+    fn ask_for_front(window: HWND) {
+        // Windows lets the program bring something up that gave the last input, so NOVA gives one:
+        // a mouse move by nothing.
+        let nothing = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwExtraInfo: crate::control::input::NOVA_INPUT, ..Default::default() } } };
+        let _ = send(&[nothing]);
+        // SAFETY: the thread input is detached again right after; handles are only queried.
+        unsafe {
+            // Nothing here may wait for an app that doesn't answer: not BringWindowToTop for the
+            // window itself, nor sharing the input of a window in front that hangs.
             let current = GetCurrentThreadId();
-            let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-            let attached = front != 0 && front != current && AttachThreadInput(current, front, true).as_bool();
-            let _ = BringWindowToTop(window);
+            let before = GetForegroundWindow();
+            let front = GetWindowThreadProcessId(before, None);
+            let attached = front != 0 && front != current && !IsHungAppWindow(before).as_bool() && AttachThreadInput(current, front, true).as_bool();
+            if !IsHungAppWindow(window).as_bool() {
+                let _ = BringWindowToTop(window);
+            }
             let _ = SetForegroundWindow(window);
             if attached {
                 let _ = AttachThreadInput(current, front, false);
             }
         }
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_millis(800) {
-            if is_foreground(window) {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        Err("Windows didn't let NOVA bring that window to the front, so nothing was typed. Ask the user to click it once.".into())
     }
 
     pub fn window_action(target: &Target, verb: WindowVerb) -> Result<(), String> {
@@ -649,15 +802,9 @@ mod win {
         unsafe {
             match verb {
                 WindowVerb::Focus => return bring_to_front(window),
-                WindowVerb::Minimize => {
-                    let _ = ShowWindow(window, SW_MINIMIZE);
-                }
-                WindowVerb::Maximize => {
-                    let _ = ShowWindow(window, SW_MAXIMIZE);
-                }
-                WindowVerb::Restore => {
-                    let _ = ShowWindow(window, SW_RESTORE);
-                }
+                WindowVerb::Minimize => show(window, SW_MINIMIZE),
+                WindowVerb::Maximize => show(window, SW_MAXIMIZE),
+                WindowVerb::Restore => show(window, SW_RESTORE),
                 WindowVerb::Close => PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(|e| e.to_string())?,
                 WindowVerb::MoveTo { x, y, width, height } => {
                     let maximized = IsZoomed(window).as_bool();
@@ -668,7 +815,7 @@ mod win {
                     GetWindowRect(window, &mut rect).map_err(|e| e.to_string())?;
                     // Its size where it fits, centered on the other display.
                     let (w, h) = ((rect.right - rect.left).min(width), (rect.bottom - rect.top).min(height));
-                    SetWindowPos(window, None, x + (width - w) / 2, y + (height - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE).map_err(|e| format!("Windows didn't move the window: {e}"))?;
+                    SetWindowPos(window, None, x + (width - w) / 2, y + (height - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE).map_err(|e| format!("Windows hat das Fenster nicht bewegt: {e}"))?;
                     if maximized {
                         let _ = ShowWindow(window, SW_MAXIMIZE);
                     }
@@ -678,14 +825,15 @@ mod win {
         Ok(())
     }
 
+    /// Marked as NOVA's: its own typing must not look like the user taking back control.
     fn key(code: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(code), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
+        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(code), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: crate::control::input::NOVA_INPUT } } }
     }
 
     fn send(events: &[INPUT]) -> Result<(), String> {
         // SAFETY: the slice is valid for the call and the size matches INPUT.
         let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
-        if sent as usize == events.len() { Ok(()) } else { Err("Windows blocked the keys. The app probably runs with administrator rights.".into()) }
+        if sent as usize == events.len() { Ok(()) } else { Err("Windows hat die Tasten nicht durchgelassen. Wahrscheinlich läuft die App mit Administratorrechten.".into()) }
     }
 
     fn combo_events(combo: &Combo) -> Vec<INPUT> {
@@ -729,10 +877,10 @@ mod win {
                     return Ok(sent);
                 }
                 if !is_foreground(window) {
-                    return Err(format!("Stopped after {sent} key press(es): another window came to the front"));
+                    return Err(format!("Nach {sent} Tasten angehalten: Ein anderes Fenster kam nach vorn"));
                 }
                 if other_tab() {
-                    return Err(format!("Stopped after {sent} key press(es): another tab came to the front in {}", target.label));
+                    return Err(format!("Nach {sent} Tasten angehalten: In {} kam ein anderer Tab nach vorn", target.label));
                 }
                 send(&combo_events(combo))?;
                 sent += 1;
@@ -741,16 +889,33 @@ mod win {
         }
         if let Some(text) = text {
             if !is_foreground(window) {
-                return Err("Stopped before typing: another window came to the front".into());
+                return Err("Vor dem Tippen angehalten: Ein anderes Fenster kam nach vorn".into());
             }
             if other_tab() {
-                return Err(format!("Stopped before typing: another tab is in front in {}", target.label));
+                return Err(format!("Vor dem Tippen angehalten: In {} ist ein anderer Tab vorn", target.label));
             }
-            let events: Vec<INPUT> = text
-                .encode_utf16()
-                .flat_map(|unit| [key(0, unit, KEYEVENTF_UNICODE), key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
-                .collect();
-            send(&events)?;
+            let typed = |part: &str| -> Vec<INPUT> { part.encode_utf16().flat_map(|unit| [key(0, unit, KEYEVENTF_UNICODE), key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]).collect() };
+            if terminal {
+                send(&typed(text))?;
+            } else if !insert(window, text) {
+                // One after the other: some apps ask for a character only when they get to it, and
+                // after a burst every one of them is the last ("rrrrr").
+                let text = text.replace("\r\n", "\n");
+                let writes = super::is_editor(&target.label);
+                for (i, c) in text.chars().enumerate() {
+                    if i % 16 == 15 && !is_foreground(window) {
+                        return Err(format!("Nach {i} Zeichen angehalten: Ein anderes Fenster kam nach vorn"));
+                    }
+                    if c == '\n' && writes {
+                        const VK_RETURN: u16 = 0x0D;
+                        send(&[key(VK_RETURN, 0, KEYBD_EVENT_FLAGS(0)), key(VK_RETURN, 0, KEYEVENTF_KEYUP)])?;
+                        std::thread::sleep(Duration::from_millis(25));
+                    } else {
+                        send(&typed(c.encode_utf8(&mut [0; 4])))?;
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                }
+            }
             // Whatever comes next (reading it back, more keys) comes after the app has taken this in.
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -759,7 +924,7 @@ mod win {
 
     fn automation() -> Result<IUIAutomation, String> {
         // SAFETY: standard COM activation; the caller initialized COM.
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.map_err(|e| format!("Windows UI Automation isn't available: {e}"))
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.map_err(|e| format!("Windows lässt NOVA gerade nicht in andere Fenster sehen: {e}"))
     }
 
     fn kind_name(id: i32) -> Option<&'static str> {
@@ -787,7 +952,7 @@ mod win {
     fn elements(target: &Target) -> Result<Vec<(String, String, Option<String>, IUIAutomationElement)>, String> {
         let window = check(target)?;
         let automation = automation()?;
-        let fail = |e: windows::core::Error| format!("Couldn't read {}: {e}", target.label);
+        let fail = |e: windows::core::Error| format!("{} ließ sich nicht lesen: {e}", target.label);
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
             let root = automation.ElementFromHandle(window).map_err(fail)?;
@@ -807,6 +972,162 @@ mod win {
                 }
             }
             Ok(found)
+        }
+    }
+
+    /// One control a person sees in a window: what it is, where it is, and how to work it
+    /// without the mouse. (`elements` asks each one by itself; these come all at once.)
+    pub struct Control {
+        /// As in `kind_name`; empty for frames, pictures and the like.
+        pub kind: &'static str,
+        pub name: String,
+        /// The program's own name for it, the same in every language.
+        pub id: String,
+        /// Left, top, width, height in screen pixels.
+        pub rect: (i32, i32, i32, i32),
+        element: IUIAutomationElement,
+    }
+
+    impl Control {
+        /// Presses it, whatever kind it is.
+        pub fn press(&self) -> Result<(), String> {
+            let fail = |e: windows::core::Error| format!("„{}“ ließ sich nicht drücken: {e}", self.name);
+            // SAFETY: COM calls on interfaces owned here.
+            unsafe {
+                if let Ok(pattern) = self.element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                    return pattern.Invoke().map_err(fail);
+                }
+                if let Ok(pattern) = self.element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                    return pattern.Select().map_err(fail);
+                }
+                let pattern = self.element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).map_err(fail)?;
+                pattern.Toggle().map_err(fail)
+            }
+        }
+
+        /// A tool or an option: chosen afterwards, whatever it was before.
+        pub fn switch_on(&self) -> Result<(), String> {
+            let fail = |e: windows::core::Error| format!("„{}“ ließ sich nicht wählen: {e}", self.name);
+            // SAFETY: COM calls on interfaces owned here.
+            unsafe {
+                if let Ok(pattern) = self.element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                    return if pattern.CurrentToggleState().is_ok_and(|state| state == ToggleState_On) { Ok(()) } else { pattern.Toggle().map_err(fail) };
+                }
+                if let Ok(pattern) = self.element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                    return if pattern.CurrentIsSelected().is_ok_and(|on| on.as_bool()) { Ok(()) } else { pattern.Select().map_err(fail) };
+                }
+            }
+            self.press()
+        }
+
+        /// Moves a slider, as far as it goes.
+        pub fn set(&self, value: f64) -> Result<(), String> {
+            let fail = |e: windows::core::Error| format!("„{}“ ließ sich nicht verstellen: {e}", self.name);
+            // SAFETY: COM calls on interfaces owned here.
+            unsafe {
+                let pattern = self.element.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId).map_err(fail)?;
+                let (low, high) = (pattern.CurrentMinimum().map_err(fail)?, pattern.CurrentMaximum().map_err(fail)?);
+                pattern.SetValue(value.clamp(low, high.max(low))).map_err(fail)
+            }
+        }
+    }
+
+    /// UI Automation that doesn't wait forever for an app that hangs.
+    fn patient(patience: Duration) -> Result<IUIAutomation, String> {
+        // SAFETY: standard COM activation; the caller initialized COM.
+        let automation: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }.map_err(|e| format!("Windows lässt NOVA gerade nicht in andere Fenster sehen: {e}"))?;
+        if let Ok(newer) = automation.cast::<IUIAutomation2>() {
+            // SAFETY: two plain settings of this object.
+            unsafe {
+                let _ = newer.SetConnectionTimeout(patience.as_millis() as u32);
+                let _ = newer.SetTransactionTimeout(patience.as_millis() as u32);
+            }
+        }
+        Ok(automation)
+    }
+
+    /// What the program shows above that window: an open menu or list is a window of its own.
+    fn popups(window: HWND, pid: u32) -> Vec<HWND> {
+        let mut found = Vec::new();
+        // SAFETY: plain queries; a window that goes away meanwhile ends the walk.
+        unsafe {
+            let mut next = GetTopWindow(None).ok();
+            for _ in 0..400 {
+                let Some(above) = next.filter(|above| *above != window && !above.0.is_null()) else { break };
+                let (mut owner, mut rect) = (0u32, windows::Win32::Foundation::RECT::default());
+                GetWindowThreadProcessId(above, Some(&mut owner));
+                if owner == pid && IsWindowVisible(above).as_bool() && GetWindowRect(above, &mut rect).is_ok() && rect.right - rect.left > 20 && rect.bottom - rect.top > 12 && !cloaked(above) {
+                    found.push(above);
+                }
+                next = GetWindow(above, GW_HWNDNEXT).ok();
+            }
+        }
+        found.truncate(4);
+        found
+    }
+
+    fn cloaked(window: HWND) -> bool {
+        let mut hidden = 0u32;
+        // SAFETY: the buffer matches the size passed.
+        unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut hidden).cast(), 4).is_ok() && hidden != 0 }
+    }
+
+    /// Everything on view in the window and its open menus, in one go and in the order the
+    /// program has it.
+    pub fn controls(target: &Target, patience: Duration) -> Result<Vec<Control>, String> {
+        let window = check(target)?;
+        let automation = patient(patience)?;
+        let fail = |e: windows::core::Error| format!("{} ließ sich nicht lesen: {e}", target.label);
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let wanted = automation.CreateCacheRequest().map_err(fail)?;
+            for property in [UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId] {
+                wanted.AddProperty(property).map_err(fail)?;
+            }
+            let on_view = automation.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &windows::Win32::System::Variant::VARIANT::from(false)).map_err(fail)?;
+            let mut found = Vec::new();
+            for root in popups(window, target.pid).into_iter().chain([window]) {
+                let all = match automation.ElementFromHandle(root).and_then(|root| root.FindAllBuildCache(TreeScope_Descendants, &on_view, &wanted)) {
+                    Ok(all) => all,
+                    Err(problem) if root == window => return Err(fail(problem)),
+                    Err(_) => continue,
+                };
+                for index in 0..all.Length().map_err(fail)?.min(MOST_CONTROLS) {
+                    let Ok(element) = all.GetElement(index) else { continue };
+                    if element.CachedIsEnabled().is_ok_and(|on| !on.as_bool()) {
+                        continue;
+                    }
+                    let Ok(rect) = element.CachedBoundingRectangle() else { continue };
+                    found.push(Control {
+                        kind: element.CachedControlType().ok().and_then(|id| kind_name(id.0)).unwrap_or_default(),
+                        name: element.CachedName().map(|n| n.to_string().chars().take(160).collect()).unwrap_or_default(),
+                        id: element.CachedAutomationId().map(|n| n.to_string()).unwrap_or_default(),
+                        rect: (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top),
+                        element,
+                    });
+                }
+            }
+            Ok(found)
+        }
+    }
+
+    /// What a click at a point of the screen would hit: the button, not the picture on it.
+    pub fn control_at(x: i32, y: i32, patience: Duration) -> Option<Control> {
+        let automation = patient(patience).ok()?;
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let mut element = automation.ElementFromPoint(POINT { x, y }).ok()?;
+            let up = automation.ControlViewWalker().ok()?;
+            for _ in 0..5 {
+                let kind = element.CurrentControlType().ok().and_then(|id| kind_name(id.0)).unwrap_or_default();
+                if super::can_be_clicked(kind) {
+                    let rect = element.CurrentBoundingRectangle().ok()?;
+                    let name = element.CurrentName().map(|n| n.to_string().chars().take(160).collect()).unwrap_or_default();
+                    return Some(Control { kind, name, id: String::new(), rect: (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top), element });
+                }
+                element = up.GetParentElement(&element).ok()?;
+            }
+            None
         }
     }
 
@@ -838,7 +1159,7 @@ mod win {
     fn page_found(target: &Target) -> Result<Vec<(String, String, Option<String>, IUIAutomationElement)>, String> {
         let window = check(target)?;
         let automation = automation()?;
-        let fail = |e: windows::core::Error| format!("Couldn't read {}: {e}", target.label);
+        let fail = |e: windows::core::Error| format!("{} ließ sich nicht lesen: {e}", target.label);
         // Browsers only build this for others once someone has asked.
         let asked = Instant::now();
         let document = loop {
@@ -846,7 +1167,7 @@ mod win {
                 break document;
             }
             if asked.elapsed() > Duration::from_secs(5) {
-                return Err("The browser shows no web page NOVA can read.".into());
+                return Err("Der Browser zeigt keine Seite, die NOVA lesen kann.".into());
             }
             std::thread::sleep(Duration::from_millis(300));
         };
@@ -898,7 +1219,7 @@ mod win {
         let fits = |exact: bool| found.iter().filter(|(k, n, ..)| k != "document" && kind.is_none_or(|kind| kind == k) && if exact { n.to_lowercase() == lower } else { n.to_lowercase().contains(&lower) }).collect::<Vec<_>>();
         let exact = fits(true);
         let candidates = if exact.is_empty() { fits(false) } else { exact };
-        let (_, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("The page has no “{name}”. Use browser_read to see what's there."))?;
+        let (_, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("Auf der Seite gibt es kein „{name}“. Was da ist, zeigt browser_read."))?;
         if let Some(why) = super::refused_on_page(name_found, text.is_some()) {
             return Err(why);
         }
@@ -906,27 +1227,103 @@ mod win {
         unsafe {
             if let Some(text) = text {
                 if element.CurrentIsPassword().is_ok_and(|secret| secret.as_bool()) {
-                    return Err("That's a password field. It's left to the user.".into());
+                    return Err("Das ist ein Passwortfeld. Das füllst du selbst aus.".into());
                 }
-                let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("“{name_found}” can't take text"))?;
-                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("Couldn't fill “{name_found}”: {e}"))?;
+                let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("In „{name_found}“ lässt sich nichts eintragen"))?;
+                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("„{name_found}“ ließ sich nicht ausfüllen: {e}"))?;
                 if submit {
                     send_input(target, &[], 1, None)?;
                     let _ = element.SetFocus();
                     send_input(target, &[super::parse_combo("enter")?], 1, None)?;
-                    return Ok(format!("Filled “{name_found}” and sent it"));
+                    return Ok(format!("„{name_found}“ ausgefüllt und abgeschickt"));
                 }
-                return Ok(format!("Filled “{name_found}”"));
+                return Ok(format!("„{name_found}“ ausgefüllt"));
             }
             if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                pattern.Invoke().map_err(|e| format!("Couldn't press “{name_found}”: {e}"))?;
+                pattern.Invoke().map_err(|e| format!("„{name_found}“ ließ sich nicht drücken: {e}"))?;
             } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
-                pattern.Toggle().map_err(|e| format!("Couldn't switch “{name_found}”: {e}"))?;
+                pattern.Toggle().map_err(|e| format!("„{name_found}“ ließ sich nicht umschalten: {e}"))?;
             } else {
-                return Err(format!("“{name_found}” can't be pressed from outside."));
+                return Err(format!("„{name_found}“ lässt sich von außen nicht drücken."));
             }
         }
-        Ok(format!("Pressed “{name_found}”"))
+        Ok(format!("„{name_found}“ gedrückt"))
+    }
+
+    /// The page's search field, found once and filled again and again while
+    /// NOVA Live types along. Only a field named like a search: a login form's
+    /// first field is never one.
+    pub struct SearchField {
+        element: IUIAutomationElement,
+        pub name: String,
+    }
+
+    pub fn search_field(target: &Target) -> Result<SearchField, String> {
+        let found = page_found(target)?;
+        let searchy = |name: &str| {
+            let name = name.to_lowercase();
+            super::SEARCH_FIELD_NAMES.iter().any(|word| name.contains(word))
+        };
+        let (_, name, _, element) = found
+            .into_iter()
+            .find(|(kind, name, ..)| matches!(kind.as_str(), "input" | "dropdown") && searchy(name))
+            .ok_or("Auf der Seite gibt es kein Suchfeld.")?;
+        if let Some(why) = super::refused_on_page(&name, true) {
+            return Err(why);
+        }
+        // SAFETY: COM query on an interface owned here.
+        if unsafe { element.CurrentIsPassword() }.is_ok_and(|secret| secret.as_bool()) {
+            return Err("Das ist ein Passwortfeld. Das füllst du selbst aus.".into());
+        }
+        Ok(SearchField { element, name })
+    }
+
+    impl SearchField {
+        /// Writes the words into the field; `submit` sends them with Enter.
+        pub fn fill(&self, target: &Target, text: &str, submit: bool) -> Result<(), String> {
+            check(target)?;
+            // SAFETY: COM calls on interfaces owned here.
+            unsafe {
+                let pattern = self.element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("In „{}“ lässt sich nichts eintragen", self.name))?;
+                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("„{}“ ließ sich nicht ausfüllen: {e}", self.name))?;
+                if submit {
+                    let _ = self.element.SetFocus();
+                    send_input(target, &[super::parse_combo("enter")?], 1, None)?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Scrolls the page without touching the mouse: through the page's own scroll
+    /// control (`how`: 1 a screen down, -1 up, 2 to the end, -2 to the top, 0 only
+    /// finds out whether the page offers it).
+    pub fn scroll_page(target: &Target, how: i32) -> Result<(), String> {
+        let window = check(target)?;
+        let automation = automation()?;
+        // Browsers only build the page for others once someone has asked (as in page_found).
+        let asked = Instant::now();
+        let document = loop {
+            if let Some(document) = page_root(&automation, window).ok().flatten() {
+                break document;
+            }
+            if asked.elapsed() > Duration::from_millis(1_500) {
+                return Err("Der Browser zeigt keine Seite, die NOVA scrollen kann.".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let pattern = document.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId).map_err(|_| "Die Seite lässt sich von außen nicht scrollen.".to_string())?;
+            match how {
+                0 => Ok(()),
+                2 => pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, 100.0),
+                -2 => pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, 0.0),
+                1 => pattern.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement),
+                _ => pattern.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeDecrement),
+            }
+            .map_err(|e| format!("Die Seite ließ sich nicht scrollen: {e}"))
+        }
     }
 
     /// What starts with Windows, by the names Windows lists it under.
@@ -972,14 +1369,14 @@ mod win {
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
             if let Some(text) = text {
-                let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("“{name}” can't take text"))?;
-                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("Couldn't fill “{name}”: {e}"))?;
+                let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("In „{name}“ lässt sich nichts eintragen"))?;
+                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("„{name}“ ließ sich nicht ausfüllen: {e}"))?;
             } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                pattern.Invoke().map_err(|e| format!("Couldn't press “{name}”: {e}"))?;
+                pattern.Invoke().map_err(|e| format!("„{name}“ ließ sich nicht drücken: {e}"))?;
             } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
-                pattern.Toggle().map_err(|e| format!("Couldn't switch “{name}”: {e}"))?;
+                pattern.Toggle().map_err(|e| format!("„{name}“ ließ sich nicht umschalten: {e}"))?;
             } else {
-                return Err(format!("“{name}” can't be pressed from outside"));
+                return Err(format!("„{name}“ lässt sich von außen nicht drücken"));
             }
         }
         Ok(Some(name.clone()))
@@ -998,12 +1395,12 @@ mod win {
         };
         let exact = fits(true);
         let candidates = if exact.is_empty() { fits(false) } else { exact };
-        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("No element “{name}” in {}. Use read_window to see what's there, or look_at_screen and give x and y.", target.label))?;
+        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("„{name}“ gibt es in {} nicht. Was da ist, zeigt read_window; oder look_at_screen und dann x und y.", target.label))?;
         // SAFETY: COM call on an interface owned here.
-        let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows didn't say where “{name_found}” is: {e}"))?;
+        let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows sagt nicht, wo „{name_found}“ ist: {e}"))?;
         let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
         if width <= 0 || height <= 0 {
-            return Err(format!("“{name_found}” isn't visible right now (scrolled away or collapsed)."));
+            return Err(format!("„{name_found}“ ist gerade nicht zu sehen (weggescrollt oder zugeklappt)."));
         }
         Ok((kind_found.clone(), name_found.clone(), rect.left, rect.top, width, height))
     }
@@ -1020,25 +1417,25 @@ mod win {
         };
         let exact = fits(true);
         let candidates = if exact.is_empty() { fits(false) } else { exact };
-        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("No element “{name}” in {}. Use read_window to see what's there.", target.label))?;
+        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("„{name}“ gibt es in {} nicht. Was da ist, zeigt read_window.", target.label))?;
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
             if let Some(text) = text {
-                let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("“{name_found}” can't take text. Try send_input."))?;
-                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("Couldn't fill “{name_found}”: {e}"))?;
-                return Ok(format!("Filled “{name_found}”"));
+                let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).map_err(|_| format!("In „{name_found}“ lässt sich nichts eintragen. Vielleicht geht es mit send_input."))?;
+                pattern.SetValue(&BSTR::from(text)).map_err(|e| format!("„{name_found}“ ließ sich nicht ausfüllen: {e}"))?;
+                return Ok(format!("„{name_found}“ ausgefüllt"));
             }
             if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                pattern.Invoke().map_err(|e| format!("Couldn't press “{name_found}”: {e}"))?;
+                pattern.Invoke().map_err(|e| format!("„{name_found}“ ließ sich nicht drücken: {e}"))?;
             } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
-                pattern.Select().map_err(|e| format!("Couldn't select “{name_found}”: {e}"))?;
+                pattern.Select().map_err(|e| format!("„{name_found}“ ließ sich nicht auswählen: {e}"))?;
             } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
-                pattern.Toggle().map_err(|e| format!("Couldn't switch “{name_found}”: {e}"))?;
+                pattern.Toggle().map_err(|e| format!("„{name_found}“ ließ sich nicht umschalten: {e}"))?;
             } else {
-                return Err(format!("“{name_found}” ({kind_found}) can't be pressed from outside. Try send_input."));
+                return Err(format!("„{name_found}“ ({kind_found}) lässt sich von außen nicht drücken. Vielleicht geht es mit send_input."));
             }
         }
-        Ok(format!("Used “{name_found}”"))
+        Ok(format!("„{name_found}“ benutzt"))
     }
 
     fn read_string(key: HKEY, name: PCWSTR) -> Option<String> {
@@ -1112,8 +1509,9 @@ mod win {
 #[cfg(not(windows))]
 mod win {
     use super::{Combo, Target, WindowInfo, WindowVerb};
-    const NO: &str = "This requires Windows";
+    const NO: &str = "Das geht nur unter Windows";
     pub fn windows() -> Vec<WindowInfo> { Vec::new() }
+    pub fn app_of(_: isize) -> String { String::new() }
     pub fn steam_folder() -> Option<std::path::PathBuf> { None }
     pub fn close_windows_of(_: &[u32]) -> usize { 0 }
     pub fn window_action(_: &Target, _: WindowVerb) -> Result<(), String> { Err(NO.into()) }
@@ -1128,6 +1526,27 @@ mod win {
     pub fn installed_programs() -> Vec<(String, u64, Option<String>)> { Vec::new() }
     pub fn page_elements(_: &Target) -> Result<Vec<(String, String, Option<String>)>, String> { Err(NO.into()) }
     pub fn use_page_element(_: &Target, _: &str, _: Option<&str>, _: usize, _: Option<&str>, _: bool) -> Result<String, String> { Err(NO.into()) }
+    pub struct SearchField {
+        pub name: String,
+    }
+    impl SearchField {
+        pub fn fill(&self, _: &Target, _: &str, _: bool) -> Result<(), String> { Err(NO.into()) }
+    }
+    pub fn search_field(_: &Target) -> Result<SearchField, String> { Err(NO.into()) }
+    pub fn scroll_page(_: &Target, _: i32) -> Result<(), String> { Err(NO.into()) }
+    pub struct Control {
+        pub kind: &'static str,
+        pub name: String,
+        pub id: String,
+        pub rect: (i32, i32, i32, i32),
+    }
+    impl Control {
+        pub fn press(&self) -> Result<(), String> { Err(NO.into()) }
+        pub fn switch_on(&self) -> Result<(), String> { Err(NO.into()) }
+        pub fn set(&self, _: f64) -> Result<(), String> { Err(NO.into()) }
+    }
+    pub fn controls(_: &Target, _: std::time::Duration) -> Result<Vec<Control>, String> { Err(NO.into()) }
+    pub fn control_at(_: i32, _: i32, _: std::time::Duration) -> Option<Control> { None }
     pub fn startup_programs() -> Vec<String> { Vec::new() }
 }
 
@@ -1145,7 +1564,7 @@ mod tests {
         assert_eq!(pick_processes(&all, "Opera.exe").unwrap(), ("opera".to_string(), vec![1, 2]));
         assert_eq!(pick_processes(&all, "4").unwrap(), ("code".to_string(), vec![4]));
         assert_eq!(pick_processes(&all, "cod").unwrap().0, "code");
-        assert!(pick_processes(&all, "oper").unwrap_err().contains("Several"));
+        assert!(pick_processes(&all, "oper").unwrap_err().contains("Mehrere Programme"));
         assert!(pick_processes(&all, "nothing").is_err());
         assert!(pick_processes(&all, "99").is_err());
     }
@@ -1221,7 +1640,7 @@ mod tests {
         assert_eq!(parse_combo("f5").unwrap().key, 0x74);
         assert_eq!(parse_combo("f24").unwrap().key, 0x87);
         assert!(parse_combo("delete").unwrap().extended);
-        assert!(parse_combo("win+r").unwrap_err().contains("Windows key"));
+        assert!(parse_combo("win+r").unwrap_err().contains("Windows-Taste"));
         assert!(parse_combo("ctrl").is_err());
         assert!(parse_combo("a+b").is_err());
         assert!(parse_combo("explode").is_err());
@@ -1319,7 +1738,7 @@ mod tests {
 
         let mut background = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        assert!(end_processes("ping", &[background.id()], false).unwrap().contains("ended"));
+        assert!(end_processes("ping", &[background.id()], false).unwrap().contains("beendet"));
         assert!(background.wait().is_ok());
     }
 
@@ -1329,6 +1748,34 @@ mod tests {
     /// hold the user's own tabs. Takes over the keyboard for a moment, so only by hand:
     /// `cargo test -- --ignored types_into_a_real_terminal`.
     #[cfg(windows)]
+    /// Opens a file of its own in Windows' editor, types into it, saves it, closes its tab. Keys go
+    /// out only while that tab is the one in front.
+    #[test]
+    #[ignore = "types into a real editor window"]
+    fn types_into_a_real_editor() {
+        let name = format!("nova-test-{}", std::process::id());
+        let file = std::env::temp_dir().join(format!("{name}.txt"));
+        std::fs::write(&file, "").unwrap();
+        std::process::Command::new("notepad.exe").arg(&file).spawn().unwrap();
+        let ours = || windows().into_iter().find(|w| w.process.eq_ignore_ascii_case("notepad") && w.title.contains(&name));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while ours().is_none() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let target = || ours().map(|w| Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) }).expect("the test's own tab is in front");
+        let text = "Einkaufsliste\n- Milch\n- Brot\n- Eier\nGrüße: äöüß € 47 × 13 = 611\nHallo Kaffee, Butter und Schlagsahne";
+        let since = std::time::Instant::now();
+        crate::shell::with_com(false, || send_input(&target(), &[], 1, Some(text))).unwrap();
+        println!("typed {} characters in {:?}", text.chars().count(), since.elapsed());
+        send_input(&target(), &[parse_combo("ctrl+s").unwrap()], 1, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let saved = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n").replace('\r', "\n");
+        send_input(&target(), &[parse_combo("ctrl+w").unwrap()], 1, None).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(saved, text);
+    }
+
     #[test]
     #[ignore]
     fn types_into_a_real_terminal() {

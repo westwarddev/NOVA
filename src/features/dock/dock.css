@@ -1,0 +1,1186 @@
+/* NOVA 2.0's dock (DockView). The same bar in its own window and on the Design Studio's
+ * stage, so these rules lean on nothing but their own variables.
+ *
+ * It lies along an edge: at the bottom (a row) or at the left or right (a column,
+ * data-vertical). What grows, hops or opens moves away from that edge. */
+
+.nova-dock {
+  --dock-accent: var(--color-accent, #9dc1ff);
+  --dock-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dock-spring: cubic-bezier(0.32, 1.25, 0.42, 1);
+  --dock-text: rgb(255 255 255 / 0.93);
+  --dock-muted: rgb(255 255 255 / 0.56);
+  --dock-faint: rgb(255 255 255 / 0.36);
+  --dock-hover: rgb(255 255 255 / 0.1);
+  --dock-pad: 8px;
+  --dock-label: 0px;
+  /* Where popups come from: the bar's side (below them at the bottom, beside them at a side). */
+  --pop-dx: 0px;
+  --pop-dy: 8px;
+  --dock-opacity: 1;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dock-gap);
+  box-sizing: border-box;
+  height: calc(var(--dock-icon) + var(--dock-pad) * 2 + var(--dock-label));
+  padding: 0 var(--dock-pad);
+  border-radius: var(--dock-radius);
+  border: 1px solid var(--dock-rim);
+  box-shadow: var(--dock-shadow);
+  color: var(--dock-text);
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.2;
+  user-select: none;
+  isolation: isolate;
+  transition:
+    border-radius 420ms var(--dock-spring),
+    height 420ms var(--dock-spring),
+    width 420ms var(--dock-spring),
+    border-color 300ms ease,
+    box-shadow 300ms ease;
+}
+.nova-dock *,
+.nova-dock *::before,
+.nova-dock *::after {
+  box-sizing: border-box;
+}
+.nova-dock button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: default;
+}
+
+/* The pane behind everything: its material, its tint, how solid it is. */
+.nova-dock-pane,
+.nova-dock-tint {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.nova-dock-pane {
+  background: var(--dock-bg);
+  opacity: var(--dock-opacity);
+  transition:
+    background 300ms ease,
+    opacity 300ms ease;
+}
+.nova-dock-tint {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dock-tint) calc(var(--dock-tint-amount) * 1.25), transparent), color-mix(in srgb, var(--dock-tint) var(--dock-tint-amount), transparent));
+  opacity: var(--dock-opacity);
+}
+
+/* ---------------------------------------------------------------------------
+ * Materials
+ * ------------------------------------------------------------------------- */
+
+/* Dark fog over what lies behind: the wallpaper tints it, never colors it. */
+.nova-dock[data-material="glass"] {
+  --dock-bg: linear-gradient(180deg, rgb(32 36 44 / 0.6), rgb(11 13 17 / 0.74));
+  --dock-fill: rgb(20 23 29 / 0.7);
+  --dock-rim: rgb(255 255 255 / 0.13);
+  --dock-shade: 0 18px 44px rgb(0 0 0 / 0.42), 0 3px 10px rgb(0 0 0 / 0.3);
+  --dock-gleam: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(22px) saturate(140%);
+}
+/* A lighter, matt pane, like frosted glass in the evening. The wallpaper is pulled to a middle grey
+ * first (contrast, then brightness), so white reads on it whatever picture lies behind. */
+.nova-dock[data-material="frost"] {
+  --dock-matt: contrast(0.6) brightness(0.48);
+  --dock-bg: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.08));
+  --dock-fill: rgb(255 255 255 / 0.12);
+  --dock-rim: rgb(255 255 255 / 0.3);
+  --dock-shade: 0 18px 44px rgb(0 0 0 / 0.3);
+  --dock-gleam: inset 0 1px 0 rgb(255 255 255 / 0.4);
+  --dock-hover: rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(30px) saturate(170%) var(--dock-matt);
+}
+/* Solid black: on the edge, it runs on into the screen's bezel. */
+.nova-dock[data-material="black"] {
+  --dock-bg: #000;
+  --dock-fill: #000;
+  --dock-rim: rgb(255 255 255 / 0.07);
+  --dock-shade: 0 16px 40px rgb(0 0 0 / 0.55);
+  --dock-gleam: inset 0 0 0 transparent;
+}
+
+/* The shadow under the bar: none, soft (each material's own) or strong. */
+.nova-dock {
+  --dock-shadow: var(--dock-shade), var(--dock-gleam);
+}
+.nova-dock[data-shadow="none"] {
+  --dock-shadow: var(--dock-gleam);
+}
+.nova-dock[data-shadow="strong"] {
+  --dock-shadow: 0 26px 60px rgb(0 0 0 / 0.62), 0 6px 18px rgb(0 0 0 / 0.45), var(--dock-gleam);
+}
+
+/* A rim of light in the accent colour. */
+.nova-dock[data-rim] {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--dock-accent) 25%, transparent),
+    0 0 18px color-mix(in srgb, var(--dock-accent) 45%, transparent),
+    var(--dock-shadow);
+}
+
+/* ---------------------------------------------------------------------------
+ * On the edge: square at the screen's edge, two concave corners flow into it
+ * ------------------------------------------------------------------------- */
+
+.nova-dock[data-form="edge"] {
+  --dock-bg: var(--dock-fill);
+  --dock-shade: 0 -10px 30px -12px rgb(0 0 0 / 0.5);
+  border-radius: var(--dock-radius) var(--dock-radius) 0 0;
+}
+.nova-dock[data-form="edge"][data-position="bottom"] {
+  border-bottom-color: transparent;
+}
+/* The ears wear what the bar wears: its fill and its tint (no seam at the corners). */
+.nova-dock-ear {
+  --ear: 12px;
+  --ear-tint: color-mix(in srgb, var(--dock-tint, transparent) var(--dock-tint-amount, 0%), transparent);
+  position: absolute;
+  width: var(--ear);
+  height: var(--ear);
+  background: linear-gradient(var(--ear-tint), var(--ear-tint)), var(--dock-fill);
+  opacity: var(--dock-opacity);
+  backdrop-filter: inherit;
+  pointer-events: none;
+}
+/* At the bottom: left and right of the bar, on the edge. */
+.nova-dock-ear[data-side="start"] {
+  bottom: -1px;
+  right: calc(100% - 0.5px);
+  -webkit-mask: radial-gradient(circle at 0 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+  mask: radial-gradient(circle at 0 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+}
+.nova-dock-ear[data-side="end"] {
+  bottom: -1px;
+  left: calc(100% - 0.5px);
+  -webkit-mask: radial-gradient(circle at 100% 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+  mask: radial-gradient(circle at 100% 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+}
+
+/* ---------------------------------------------------------------------------
+ * Start, search, clock
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-cell {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--dock-icon);
+  height: var(--dock-icon);
+  border-radius: calc(var(--dock-radius) * 0.6);
+  transition: background-color 160ms ease;
+}
+.nova-dock-cell:hover {
+  background: var(--dock-hover);
+}
+.nova-dock-start > * {
+  transition: transform 300ms var(--dock-spring);
+}
+.nova-dock-start:hover > * {
+  transform: scale(1.08) rotate(-4deg);
+}
+.nova-dock-start:active > * {
+  transform: scale(0.92);
+}
+
+.nova-dock-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  width: calc(var(--dock-icon) * 5.2);
+  height: calc(var(--dock-icon) * 0.94);
+  padding: 0 10px 0 12px;
+  border-radius: calc(var(--dock-radius) * 0.6) !important;
+  background: rgb(255 255 255 / 0.06) !important;
+  border: 1px solid rgb(255 255 255 / 0.08) !important;
+  color: var(--dock-muted) !important;
+  white-space: nowrap;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+.nova-dock-search:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+  border-color: rgb(255 255 255 / 0.15) !important;
+}
+.nova-dock-search span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Where widgets can be dropped before and after the apps: no line and no room (its gap is given back). */
+.nova-dock-mark {
+  flex: none;
+  width: 0;
+  height: var(--dock-icon);
+  margin-right: calc(var(--dock-gap) * -1);
+}
+
+.nova-dock-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 0 6px 0 2px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.nova-dock-clock b {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.nova-dock-clock span {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+
+/* ---------------------------------------------------------------------------
+ * Apps: they grow towards the pointer, the nearest most
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-apps,
+.nova-dock-shelf {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--dock-gap);
+  height: calc(var(--dock-icon) + var(--dock-label));
+}
+.nova-dock-app {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  align-content: end;
+  flex: none;
+  width: var(--dock-cell);
+  height: calc(var(--dock-icon) + var(--dock-label));
+  transform: translateX(var(--shift, 0px));
+  transition: transform 220ms var(--dock-ease);
+}
+.nova-dock-icon {
+  display: grid;
+  place-items: center;
+  width: var(--dock-icon);
+  height: var(--dock-icon);
+  transform-origin: 50% 100%;
+  transform: translateY(calc(var(--lift, 0px) * -1)) scale(var(--grow, 1));
+  filter: var(--icon-shade, brightness(1)) var(--icon-tone, brightness(1)) var(--icon-press, brightness(1));
+  transition:
+    transform 260ms var(--dock-ease),
+    filter 260ms ease;
+  will-change: transform;
+}
+.nova-dock[data-icon-shadow] .nova-dock-icon {
+  --icon-shade: drop-shadow(0 4px 7px rgb(0 0 0 / 0.38));
+}
+.nova-dock-apps[data-tracking] .nova-dock-icon {
+  transition:
+    transform 70ms linear,
+    filter 260ms ease;
+}
+.nova-dock-icon > img,
+.nova-dock-icon > svg,
+.nova-dock-icon > span {
+  width: 100%;
+  height: 100%;
+  -webkit-user-drag: none;
+}
+/* A faint reflection on the bar's floor. */
+.nova-dock[data-reflection][data-position="bottom"] .nova-dock-icon > img {
+  -webkit-box-reflect: below 1px linear-gradient(transparent 62%, rgb(0 0 0 / 0.28));
+}
+/* Grey until the pointer comes (or the app is in front). */
+.nova-dock[data-monochrome] .nova-dock-icon {
+  --icon-tone: grayscale(1) brightness(1.05);
+}
+.nova-dock[data-monochrome] .nova-dock-apps[data-tracking] .nova-dock-icon,
+.nova-dock[data-monochrome] .nova-dock-shelf .nova-dock-app:hover .nova-dock-icon,
+.nova-dock[data-monochrome] .nova-dock-app[data-active] .nova-dock-icon {
+  --icon-tone: brightness(1);
+}
+.nova-dock-app:active .nova-dock-icon {
+  --icon-press: brightness(0.8);
+}
+.nova-dock-app[data-hopping] .nova-dock-icon {
+  animation: nova-dock-hop 560ms var(--dock-ease);
+}
+/* From wherever the pointer made it grow: away from the edge a little, a touch bigger, and back. */
+@keyframes nova-dock-hop {
+  35% {
+    transform: translateY(calc(var(--lift, 0px) * -1 - var(--dock-icon) * 0.32)) scale(calc(var(--grow, 1) * 1.08));
+  }
+}
+.nova-dock-label {
+  display: block;
+  width: calc(var(--dock-cell) + var(--dock-gap));
+  height: var(--dock-label);
+  overflow: hidden;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: var(--dock-label);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dock-muted);
+}
+
+/* What marks an open app. */
+.nova-dock-app::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  /* In the middle of the room under the icon, clear of the bar's edge. */
+  bottom: calc(var(--dock-pad) / -2 - 2px);
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 99px;
+  background: var(--dock-accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--dock-accent) 90%, transparent);
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 300ms ease,
+    transform 400ms var(--dock-spring),
+    width 300ms var(--dock-spring),
+    margin 300ms var(--dock-spring);
+}
+.nova-dock-app[data-running]::after {
+  opacity: 1;
+  transform: none;
+}
+.nova-dock-app[data-active]::after {
+  background: #fff;
+}
+/* An app asks for attention (a window flashed: a new message, a finished download), as the
+ * taskbar shows it in orange: a warm, breathing mark under the icon and two hops, until it
+ * comes to the front. */
+.nova-dock .nova-dock-app[data-attention]::after {
+  opacity: 1;
+  transform: none;
+  width: 14px;
+  margin-left: -7px;
+  background: #ffb454;
+  box-shadow: 0 0 10px rgb(255 180 84 / 0.9);
+  animation: nova-dock-attention 1.8s ease-in-out infinite;
+}
+.nova-dock-app[data-attention]:not([data-hopping]) .nova-dock-icon {
+  animation: nova-dock-hop 620ms var(--dock-ease) 2;
+}
+.nova-dock[data-position="left"] .nova-dock-app[data-attention]:not([data-hopping]) .nova-dock-icon {
+  animation-name: nova-dock-hop-right;
+}
+.nova-dock[data-position="right"] .nova-dock-app[data-attention]:not([data-hopping]) .nova-dock-icon {
+  animation-name: nova-dock-hop-left;
+}
+@keyframes nova-dock-attention {
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 4px rgb(255 180 84 / 0.5);
+  }
+}
+.nova-dock[data-indicator="line"] .nova-dock-app::after {
+  bottom: calc(var(--dock-pad) / -2 - 1.5px);
+  width: 14px;
+  height: 3px;
+  margin-left: -7px;
+}
+.nova-dock[data-indicator="line"] .nova-dock-app[data-active]::after {
+  width: 22px;
+  margin-left: -11px;
+  background: var(--dock-accent);
+}
+.nova-dock[data-indicator="glow"] .nova-dock-app::after {
+  bottom: -2px;
+  width: calc(var(--dock-icon) * 1.1);
+  height: calc(var(--dock-icon) * 0.5);
+  margin-left: calc(var(--dock-icon) * -0.55);
+  background: radial-gradient(50% 60% at 50% 100%, color-mix(in srgb, var(--dock-accent) 55%, transparent), transparent);
+  box-shadow: none;
+  z-index: -1;
+}
+.nova-dock[data-indicator="none"] .nova-dock-app::after {
+  display: none;
+}
+
+/* The name, the menu and the popovers open away from the edge. */
+.nova-dock-tip {
+  position: absolute;
+  z-index: 6;
+  left: var(--at);
+  bottom: calc(100% + var(--dock-icon) * 0.5 + 12px);
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--dock-text);
+  background: rgb(15 17 21 / 0.92);
+  border: 1px solid rgb(255 255 255 / 0.13);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  animation: nova-dock-tip 160ms var(--dock-ease) both;
+}
+@keyframes nova-dock-tip {
+  from {
+    opacity: 0;
+    translate: calc(var(--nudge-x, 0px) + var(--pop-dx) * 0.7) calc(var(--nudge-y, 0px) + var(--pop-dy) * 0.7);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Real glass on the desktop: the wallpaper behind the bar, blurred, under the fog
+ * ------------------------------------------------------------------------- */
+
+.nova-dock[data-wall] {
+  --dock-bg: transparent;
+  backdrop-filter: none;
+}
+.nova-dock-glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  opacity: var(--dock-opacity);
+  pointer-events: none;
+}
+/* The picture reaches past the edges, so the blur has something to blur there too. */
+.nova-dock-wall {
+  position: absolute;
+  inset: -28px;
+  background-repeat: no-repeat;
+  filter: blur(18px) saturate(1.35);
+  transform: scale(1.02);
+}
+.nova-dock-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.nova-dock[data-material="glass"] .nova-dock-glass::after {
+  background:
+    radial-gradient(120% 140% at 50% -40%, rgb(255 255 255 / 0.09), transparent 60%),
+    linear-gradient(180deg, rgb(27 31 37 / 0.58), rgb(10 12 16 / 0.72));
+}
+.nova-dock[data-material="frost"] .nova-dock-wall {
+  filter: blur(18px) saturate(1.7) var(--dock-matt);
+}
+.nova-dock[data-material="frost"] .nova-dock-glass::after {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.08));
+}
+
+/* On the desktop with windows behind it (making way, or shown above the taskbar): Windows can't
+ * blur behind a window, so the pane is dense enough to read on anything. */
+.nova-dock[data-solid][data-material="glass"] {
+  --dock-bg: linear-gradient(180deg, rgb(31 35 42), rgb(13 15 19));
+  --dock-fill: rgb(20 23 28);
+  backdrop-filter: none;
+}
+.nova-dock[data-solid][data-material="frost"] {
+  --dock-bg: linear-gradient(180deg, rgb(98 104 116), rgb(70 75 86));
+  --dock-fill: rgb(78 84 95);
+  backdrop-filter: none;
+}
+.nova-dock[data-form="edge"][data-solid] {
+  --dock-bg: var(--dock-fill);
+}
+
+/* ---------------------------------------------------------------------------
+ * NOVA in the Start button: it glows while NOVA listens, thinks or speaks
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-start {
+  position: relative;
+}
+.nova-dock-start::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 300ms ease;
+  pointer-events: none;
+}
+.nova-dock[data-nova] .nova-dock-start::before {
+  opacity: 1;
+  background: radial-gradient(circle, color-mix(in srgb, var(--dock-accent) 55%, transparent), transparent 70%);
+  transform: scale(calc(1 + var(--nova-level, 0) * 0.5));
+  transition:
+    transform 90ms linear,
+    opacity 300ms ease;
+}
+.nova-dock[data-nova="listening"] .nova-dock-start {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #5eead4 75%, transparent);
+}
+.nova-dock[data-nova="thinking"] .nova-dock-start::before {
+  animation: nova-dock-think 1.4s linear infinite;
+  background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--dock-accent) 70%, transparent), transparent 60%);
+}
+@keyframes nova-dock-think {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* The real dock's arrival: it comes out of its edge. */
+.nova-dock-arrive {
+  animation: nova-dock-arrive 620ms var(--dock-spring, cubic-bezier(0.32, 1.25, 0.42, 1)) both;
+}
+@keyframes nova-dock-arrive {
+  from {
+    opacity: 0;
+    translate: var(--arrive-from, 0 70%);
+  }
+}
+.nova-dock[data-position="left"] {
+  --arrive-from: -70% 0;
+}
+.nova-dock[data-position="right"] {
+  --arrive-from: 70% 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Dragging pinned apps: the others step aside; away from the edge takes one off
+ * ------------------------------------------------------------------------- */
+
+.nova-dock[data-settling] .nova-dock-app {
+  transition: none;
+}
+.nova-dock-app[data-dragged] {
+  z-index: 3;
+  transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
+  transition: none;
+}
+.nova-dock .nova-dock-app[data-dragged] .nova-dock-icon {
+  transform: scale(1.12);
+  --icon-shade: drop-shadow(0 10px 16px rgb(0 0 0 / 0.45));
+}
+.nova-dock-app[data-dragged]::after {
+  opacity: 0;
+}
+.nova-dock .nova-dock-app[data-lifting] .nova-dock-icon {
+  opacity: 0.55;
+  transform: scale(0.9);
+  transition:
+    opacity 160ms ease,
+    transform 200ms var(--dock-spring);
+}
+.nova-dock-lift {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff;
+  background: rgb(220 38 38 / 0.85);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  animation: nova-dock-tip 160ms var(--dock-ease) both;
+}
+.nova-dock[data-dragging] .nova-dock-tip {
+  display: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Menus (an app, the bar, the recycle bin), the downloads and the volume popover
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-menu,
+.nova-dock-pop,
+.nova-dock-stack {
+  position: absolute;
+  z-index: 7;
+  padding: 5px;
+  border-radius: 14px;
+  color: var(--dock-text);
+  background: rgb(18 20 26 / 0.96);
+  border: 1px solid rgb(255 255 255 / 0.12);
+  box-shadow:
+    0 18px 40px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  animation: nova-dock-pop 200ms var(--dock-spring) both;
+}
+/* Popups grow out of the bar: from its side, a little smaller, already where keepInside put
+ * them (the nudge is part of the start, so nothing slides sideways). */
+@keyframes nova-dock-pop {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: calc(var(--nudge-x, 0px) + var(--pop-dx)) calc(var(--nudge-y, 0px) + var(--pop-dy));
+  }
+}
+.nova-dock-menu,
+.nova-dock-stack {
+  left: var(--at);
+  bottom: calc(100% + 14px);
+  transform: translateX(-50%);
+}
+/* Near the ends of the window: moved back inside it (keepInside measures). */
+.nova-dock-menu,
+.nova-dock-stack,
+.nova-dock-pop,
+.nova-dock-tip {
+  translate: var(--nudge-x, 0px) var(--nudge-y, 0px);
+}
+.nova-dock-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+}
+.nova-dock-menu-title {
+  padding: 6px 10px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dock-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nova-dock-menu button {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  text-align: left;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background-color 120ms ease;
+}
+.nova-dock-menu button:hover,
+.nova-dock-menu button:focus-visible {
+  background: rgb(255 255 255 / 0.09);
+  outline: none;
+}
+.nova-dock-menu button[data-tone="danger"] {
+  color: #fca5a5;
+}
+
+/* The newest downloads, a small grid that opens over their icon. */
+.nova-dock-stack {
+  width: 236px;
+  padding: 10px;
+}
+.nova-dock-stack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.nova-dock-stack-head button {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dock-accent);
+}
+.nova-dock-stack-grid {
+  display: grid;
+  /* Long file names must not push the columns apart: they shorten instead. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.nova-dock-stack-grid button {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 4px 6px;
+  border-radius: 10px;
+  transition: background-color 120ms ease;
+}
+.nova-dock-stack-grid button:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-dock-stack-grid img,
+.nova-dock-stack-grid .nova-dock-file {
+  width: 34px;
+  height: 34px;
+}
+.nova-dock-stack-grid span {
+  width: 100%;
+  overflow: hidden;
+  font-size: 10.5px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dock-muted);
+}
+.nova-dock-stack-empty {
+  padding: 14px 4px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+
+/* ---------------------------------------------------------------------------
+ * Modules: the shelf (downloads, recycle bin), music, weather
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-module {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 24%;
+  color: rgb(255 255 255 / 0.92);
+}
+.nova-dock-module[data-kind="downloads"] {
+  background: linear-gradient(160deg, #5fb4ff, #2a6fd6);
+}
+.nova-dock-module[data-kind="trash"] {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.08));
+  border: 1px solid rgb(255 255 255 / 0.16);
+}
+.nova-dock-module svg {
+  width: 54%;
+  height: 54%;
+}
+
+.nova-dock-music {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  max-width: calc(var(--dock-icon) * 5);
+  height: calc(var(--dock-icon) * 0.94);
+  padding: 0 4px 0 calc(var(--dock-icon) * 0.12);
+  border-radius: calc(var(--dock-radius) * 0.6);
+  background: rgb(255 255 255 / 0.05);
+}
+.nova-dock-cover {
+  flex: none;
+  width: calc(var(--dock-icon) * 0.72);
+  height: calc(var(--dock-icon) * 0.72);
+  border-radius: 7px;
+  object-fit: cover;
+  background: linear-gradient(160deg, #5ee6a0, #139a5a);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.35);
+}
+.nova-dock-music[data-playing] .nova-dock-cover {
+  animation: nova-dock-breathe 2.6s ease-in-out infinite;
+}
+@keyframes nova-dock-breathe {
+  50% {
+    scale: 1.05;
+  }
+}
+.nova-dock-music-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  line-height: 1.15;
+}
+.nova-dock-music-text b,
+.nova-dock-music-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nova-dock-music-text b {
+  font-size: 12px;
+  font-weight: 600;
+}
+.nova-dock-music-text span {
+  font-size: 10.5px;
+  color: var(--dock-muted);
+}
+
+.nova-dock-weather {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: calc(var(--dock-icon) * 0.94);
+  padding: 0 8px;
+  border-radius: calc(var(--dock-radius) * 0.6);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease;
+}
+.nova-dock-weather:hover {
+  background: var(--dock-hover);
+}
+.nova-dock-weather svg {
+  width: 18px;
+  height: 18px;
+  color: #ffd166;
+}
+
+/* ---------------------------------------------------------------------------
+ * The system corner: network, volume, battery
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.nova-dock-sys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: calc(var(--dock-icon) * 0.72);
+  height: calc(var(--dock-icon) * 0.72);
+  padding: 0 4px;
+  border-radius: calc(var(--dock-radius) * 0.45);
+  color: var(--dock-text);
+  transition: background-color 140ms ease;
+}
+.nova-dock-sys:hover,
+.nova-dock-sys[data-open] {
+  background: var(--dock-hover);
+}
+.nova-dock-battery span {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.nova-dock-status-tip {
+  --at: 50%;
+}
+.nova-dock-pop {
+  right: -6px;
+  bottom: calc(100% + 14px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.nova-dock-pop output {
+  width: 38px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.nova-dock-pop input[type="range"] {
+  --fill: 50%;
+  appearance: none;
+  width: 150px;
+  height: 6px;
+  margin: 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--dock-accent) var(--fill), rgb(255 255 255 / 0.16) var(--fill));
+  outline: none;
+}
+.nova-dock-pop input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  transition: transform 160ms var(--dock-spring);
+}
+.nova-dock-pop input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+/* ---------------------------------------------------------------------------
+ * At the left or right edge: a column, everything turned towards the screen
+ * ------------------------------------------------------------------------- */
+
+.nova-dock[data-vertical] {
+  flex-direction: column;
+  width: calc(var(--dock-icon) + var(--dock-pad) * 2);
+  height: auto;
+  padding: var(--dock-pad) 0;
+}
+.nova-dock[data-vertical] .nova-dock-mark {
+  width: var(--dock-icon);
+  height: 0;
+  margin: 0 0 calc(var(--dock-gap) * -1);
+}
+.nova-dock[data-vertical] .nova-dock-apps,
+.nova-dock[data-vertical] .nova-dock-shelf {
+  flex-direction: column;
+  align-items: center;
+  width: var(--dock-icon);
+  height: auto;
+}
+.nova-dock[data-vertical] .nova-dock-app {
+  width: var(--dock-icon);
+  height: calc(var(--dock-cell) + var(--dock-label));
+  place-items: center;
+  transform: translateY(var(--shift, 0px));
+}
+.nova-dock[data-vertical] .nova-dock-app[data-dragged] {
+  transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
+}
+.nova-dock[data-vertical] .nova-dock-label {
+  width: var(--dock-icon);
+}
+.nova-dock[data-vertical] .nova-dock-clock {
+  align-items: center;
+  padding: 4px 0;
+}
+.nova-dock[data-vertical] .nova-dock-clock b {
+  font-size: min(12px, calc(var(--dock-icon) * 0.3));
+}
+.nova-dock[data-vertical] .nova-dock-clock i {
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.nova-dock[data-vertical] .nova-dock-battery {
+  flex-direction: column;
+  gap: 1px;
+  height: auto;
+  min-width: 0;
+  padding: 4px 2px;
+}
+.nova-dock[data-vertical] .nova-dock-battery span {
+  font-size: 9.5px;
+}
+.nova-dock[data-vertical] .nova-dock-clock span {
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+}
+.nova-dock[data-vertical] .nova-dock-status {
+  flex-direction: column;
+}
+.nova-dock[data-vertical] .nova-dock-weather {
+  flex-direction: column;
+  gap: 2px;
+  height: auto;
+  padding: 5px 0;
+  font-size: 11px;
+}
+.nova-dock[data-vertical] .nova-dock-music {
+  padding: 0;
+  background: none;
+}
+
+/* Left: grows, hops and opens to the right; right: to the left. */
+.nova-dock[data-position="left"] .nova-dock-icon {
+  transform-origin: 0% 50%;
+  transform: translateX(var(--lift, 0px)) scale(var(--grow, 1));
+}
+.nova-dock[data-position="right"] .nova-dock-icon {
+  transform-origin: 100% 50%;
+  transform: translateX(calc(var(--lift, 0px) * -1)) scale(var(--grow, 1));
+}
+.nova-dock[data-position="left"] .nova-dock-app[data-hopping] .nova-dock-icon {
+  animation-name: nova-dock-hop-right;
+}
+.nova-dock[data-position="right"] .nova-dock-app[data-hopping] .nova-dock-icon {
+  animation-name: nova-dock-hop-left;
+}
+@keyframes nova-dock-hop-right {
+  35% {
+    transform: translateX(calc(var(--lift, 0px) + var(--dock-icon) * 0.32)) scale(calc(var(--grow, 1) * 1.08));
+  }
+}
+@keyframes nova-dock-hop-left {
+  35% {
+    transform: translateX(calc(var(--lift, 0px) * -1 - var(--dock-icon) * 0.32)) scale(calc(var(--grow, 1) * 1.08));
+  }
+}
+.nova-dock[data-vertical] .nova-dock-app::after {
+  top: 50%;
+  bottom: auto;
+  margin: -2px 0 0;
+}
+.nova-dock[data-position="left"] .nova-dock-app::after {
+  left: calc(var(--dock-pad) / -2 - 2px);
+}
+.nova-dock[data-position="right"] .nova-dock-app::after {
+  left: auto;
+  right: calc(var(--dock-pad) / -2 - 2px);
+}
+.nova-dock[data-vertical][data-indicator="line"] .nova-dock-app::after {
+  width: 3px;
+  height: 14px;
+  margin: -7px 0 0;
+}
+.nova-dock[data-vertical][data-indicator="line"] .nova-dock-app[data-active]::after {
+  height: 22px;
+  margin: -11px 0 0;
+}
+.nova-dock[data-vertical][data-indicator="glow"] .nova-dock-app::after {
+  width: calc(var(--dock-icon) * 0.5);
+  height: calc(var(--dock-icon) * 1.1);
+  margin: calc(var(--dock-icon) * -0.55) 0 0;
+}
+.nova-dock[data-position="left"][data-indicator="glow"] .nova-dock-app::after {
+  background: radial-gradient(60% 50% at 0% 50%, color-mix(in srgb, var(--dock-accent) 55%, transparent), transparent);
+}
+.nova-dock[data-position="right"][data-indicator="glow"] .nova-dock-app::after {
+  background: radial-gradient(60% 50% at 100% 50%, color-mix(in srgb, var(--dock-accent) 55%, transparent), transparent);
+}
+
+.nova-dock[data-position="left"] :is(.nova-dock-tip, .nova-dock-menu, .nova-dock-stack) {
+  left: calc(100% + var(--dock-icon) * 0.5 + 12px);
+  top: var(--at);
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.nova-dock[data-position="right"] :is(.nova-dock-tip, .nova-dock-menu, .nova-dock-stack) {
+  left: auto;
+  right: calc(100% + var(--dock-icon) * 0.5 + 12px);
+  top: var(--at);
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.nova-dock[data-position="left"] .nova-dock-pop {
+  left: calc(100% + 14px);
+  right: auto;
+  bottom: -6px;
+}
+.nova-dock[data-position="right"] .nova-dock-pop {
+  right: calc(100% + 14px);
+  bottom: -6px;
+}
+.nova-dock[data-position="left"] .nova-dock-lift {
+  left: calc(100% + 6px);
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.nova-dock[data-position="right"] .nova-dock-lift {
+  left: auto;
+  right: calc(100% + 6px);
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* On the edge, at the side: square against it, the ears above and below. */
+.nova-dock[data-form="edge"][data-position="left"] {
+  --dock-shade: 10px 0 30px -12px rgb(0 0 0 / 0.5);
+  border-left-color: transparent;
+  border-radius: 0 var(--dock-radius) var(--dock-radius) 0;
+}
+.nova-dock[data-form="edge"][data-position="right"] {
+  --dock-shade: -10px 0 30px -12px rgb(0 0 0 / 0.5);
+  border-right-color: transparent;
+  border-radius: var(--dock-radius) 0 0 var(--dock-radius);
+}
+.nova-dock[data-position="left"] .nova-dock-ear[data-side="start"] {
+  left: -1px;
+  right: auto;
+  bottom: calc(100% - 0.5px);
+  -webkit-mask: radial-gradient(circle at 100% 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+  mask: radial-gradient(circle at 100% 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+}
+.nova-dock[data-position="left"] .nova-dock-ear[data-side="end"] {
+  left: -1px;
+  top: calc(100% - 0.5px);
+  bottom: auto;
+  -webkit-mask: radial-gradient(circle at 100% 100%, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+  mask: radial-gradient(circle at 100% 100%, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+}
+.nova-dock[data-position="right"] .nova-dock-ear[data-side="start"] {
+  right: -1px;
+  left: auto;
+  bottom: calc(100% - 0.5px);
+  -webkit-mask: radial-gradient(circle at 0 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+  mask: radial-gradient(circle at 0 0, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+}
+.nova-dock[data-position="right"] .nova-dock-ear[data-side="end"] {
+  right: -1px;
+  left: auto;
+  top: calc(100% - 0.5px);
+  bottom: auto;
+  -webkit-mask: radial-gradient(circle at 0 100%, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+  mask: radial-gradient(circle at 0 100%, transparent calc(var(--ear) - 0.6px), #000 var(--ear));
+}
+
+.nova-dock[data-position="left"] {
+  --pop-dx: -8px;
+  --pop-dy: 0px;
+}
+.nova-dock[data-position="right"] {
+  --pop-dx: 8px;
+  --pop-dy: 0px;
+}
+/* Popups grow from the bar's side of them. */
+.nova-dock :is(.nova-dock-menu, .nova-dock-stack, .nova-dock-card, .nova-dock-drawer) {
+  transform-origin: 50% 100%;
+}
+.nova-dock[data-position="left"] :is(.nova-dock-menu, .nova-dock-stack, .nova-dock-card, .nova-dock-drawer) {
+  transform-origin: 0% 50%;
+}
+.nova-dock[data-position="right"] :is(.nova-dock-menu, .nova-dock-stack, .nova-dock-card, .nova-dock-drawer) {
+  transform-origin: 100% 50%;
+}
+
+/* "Desktop anzeigen", as at the corner of Windows' taskbar: a thin strip at the bar's end. */
+.nova-dock .nova-dock-desktop {
+  align-self: stretch;
+  flex: none;
+  width: 8px;
+  margin: 12px calc(var(--dock-pad) * -0.5) 12px 0;
+  border-radius: 0 6px 6px 0;
+  transition: background-color 160ms ease;
+}
+.nova-dock .nova-dock-desktop:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+.nova-dock[data-vertical] .nova-dock-desktop {
+  width: auto;
+  height: 8px;
+  margin: 0 12px calc(var(--dock-pad) * -0.5);
+  border-radius: 0 0 6px 6px;
+}
+
+/* A closed popup fades back into the bar (Leaving.tsx keeps it for LEAVE_MS). */
+.nova-dock-leaving {
+  display: contents;
+}
+.nova-dock-leaving[data-leaving] > * {
+  /* Under whatever opens in its place (the search where a card was, the settings where the menu
+   * was): the new one is never covered by the one fading out. */
+  z-index: 5;
+  pointer-events: none;
+  animation: nova-dock-leave 150ms cubic-bezier(0.4, 0, 1, 1) both !important;
+}
+@keyframes nova-dock-leave {
+  to {
+    opacity: 0;
+    scale: 0.96;
+    translate: calc(var(--nudge-x, 0px) + var(--pop-dx) * 0.6) calc(var(--nudge-y, 0px) + var(--pop-dy) * 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-dock,
+  :root:not([data-motion="full"]) .nova-dock * {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+  /* A spinning ring or a breathing cover at 1 ms would flicker: steady instead. */
+  :root:not([data-motion="full"]) .nova-dock[data-nova="thinking"] .nova-dock-start::before,
+  :root:not([data-motion="full"]) .nova-dock-music[data-playing] .nova-dock-cover {
+    animation: none !important;
+  }
+}

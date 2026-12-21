@@ -7,8 +7,10 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { notifyError } from "@/features/notifications/store";
 import { FIELD, SettingsNotice, SettingsSection } from "@/features/settings/SettingsLayout";
 import { cn } from "@/lib/cn";
+import { decimalDe } from "@/lib/format";
 import { isDesktop } from "@/lib/native";
 import { agentStatus, configureAgent } from "./api";
+import { ElevenLabsCard } from "./ElevenLabsCard";
 import { OnlineVoiceList, VoiceRow } from "./OnlineVoiceSettings";
 import { type BackendPref, type BenchRun, deviceLabel, formatBytes, type SpeechItem, type SpeechMode, type SpeechStatus, type SttPref, useSpeech } from "./speech/api";
 import type { AgentPrefs, AgentStatus } from "./types";
@@ -30,9 +32,9 @@ const MODE_HELP: Record<SpeechMode, string> = {
 };
 
 const RECOGNITION = [
-  { value: "windows", label: "Windows" },
-  { value: "local", label: "Offline" },
   { value: "auto", label: "Automatisch" },
+  { value: "local", label: "Offline" },
+  { value: "windows", label: "Windows" },
 ] as const satisfies readonly { value: SttPref; label: string }[];
 
 const AGENT_KEY = ["assistant", "agent"] as const;
@@ -48,7 +50,8 @@ function useAgentVoice() {
     onError: (error) => notifyError("Die Stimme ließ sich nicht ändern", error),
   });
   const prefs = query.data?.prefs;
-  return { prefs, choose: (voice: string) => prefs && save.mutate({ ...prefs, voice }) };
+  const update = (patch: Partial<AgentPrefs>) => prefs && save.mutate({ ...prefs, ...patch });
+  return { prefs, update, choose: (voice: string) => update({ voice }) };
 }
 
 /** Plays a voice's sample; a second click on the same voice stops it. */
@@ -167,6 +170,8 @@ export function SpeechSettings() {
         {!runtimeReady && <p className="pt-3 text-[12px] leading-relaxed text-fg-subtle">Ohne die Sprach-Laufzeit laufen Piper-Stimmen mit piper.exe auf dem Prozessor. Martin (Kokoro) braucht die Laufzeit.</p>}
       </SettingCard>
 
+      <ElevenLabsCard prefs={agent.prefs} update={agent.update} playing={audition.playing} onListen={audition.listen} />
+
       <OnlineVoiceList current={agent.prefs?.voice ?? ""} playing={audition.playing} onChoose={agent.choose} onListen={audition.listen} />
 
       {recognizer && (
@@ -175,7 +180,7 @@ export function SpeechSettings() {
             label="Spracherkennung"
             description={
               <>
-                „Windows“ nutzt dessen Online-Diktat. „Offline“ nutzt NVIDIA Parakeet auf diesem PC ({formatBytes(recognizer.size)}, {recognizer.license}), braucht die Sprach-Laufzeit und springt auch ein, wenn Windows nicht zuhören kann. {installLabel(recognizer)}
+                „Automatisch“ hört offline zu, wenn das geladen ist, sonst mit Windows. Offline bleibt deine Stimme auf diesem PC (NVIDIA Parakeet, {formatBytes(recognizer.size)}, {recognizer.license}, braucht die Sprach-Laufzeit). „Windows“ nutzt dessen Online-Diktat. Kann einer nicht zuhören, springt der andere ein. {installLabel(recognizer)}
               </>
             }
           >
@@ -285,9 +290,9 @@ function SpeedNote({ status, item }: { status: SpeechStatus; item: string }) {
   const rtf = bestSpeed(status, item);
   if (rtf === null) return null;
   return rtf > SLOW ? (
-    <span className="text-warning"> · auf diesem PC zu langsam ({rtf.toFixed(2)} s pro Sekunde Sprache)</span>
+    <span className="text-warning"> · auf diesem PC zu langsam ({decimalDe(rtf, 2)} s pro Sekunde Sprache)</span>
   ) : (
-    <span> · hier {(1 / rtf).toFixed(1)}× schneller als Echtzeit</span>
+    <span> · hier {decimalDe(1 / rtf)}× schneller als Echtzeit</span>
   );
 }
 
@@ -334,9 +339,9 @@ function BenchTable({ runs, items }: { runs: BenchRun[]; items: SpeechItem[] }) 
             <td className="py-1">{deviceLabel(run.device)}</td>
             {run.ok ? (
               <>
-                <td className="py-1 text-right tabular-nums">{(run.loadMs / 1000).toFixed(1)} s</td>
+                <td className="py-1 text-right tabular-nums">{decimalDe(run.loadMs / 1000)} s</td>
                 <td className="py-1 text-right tabular-nums">{run.firstMs} ms</td>
-                <td className="py-1 text-right text-fg tabular-nums">{run.rtf.toFixed(2)}</td>
+                <td className="py-1 text-right text-fg tabular-nums">{decimalDe(run.rtf, 2)}</td>
                 <td className="py-1 text-right tabular-nums">{run.peakMb} MB</td>
               </>
             ) : (

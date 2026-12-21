@@ -2,7 +2,7 @@ import { type ReactNode, useEffect } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { motion, radius, space, themed } from "../theme";
+import { space, themed, useTheme } from "../theme";
 import { Text } from "./Text";
 
 export interface SheetProps {
@@ -22,6 +22,7 @@ export interface SheetProps {
  */
 export function Sheet({ visible, onClose, title, children, footer }: SheetProps) {
   const styles = useStyles();
+  const { motion } = useTheme();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const rise = useSharedValue(0);
@@ -30,7 +31,7 @@ export function Sheet({ visible, onClose, title, children, footer }: SheetProps)
     if (!visible) return;
     rise.value = reduced ? 0 : 28;
     rise.value = withTiming(0, { duration: motion.base });
-  }, [visible, reduced, rise]);
+  }, [visible, reduced, rise, motion]);
 
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: rise.value }] }));
 
@@ -55,12 +56,12 @@ export function Sheet({ visible, onClose, title, children, footer }: SheetProps)
   );
 }
 
-const useStyles = themed(({ colors, elevation }) => ({
+const useStyles = themed(({ colors, elevation, radius }) => ({
   root: { flex: 1, justifyContent: "flex-end" },
   scrim: { flex: 1, backgroundColor: colors.scrim },
-  panel: { backgroundColor: colors.raised, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderBottomWidth: 0, borderColor: colors.border, borderTopColor: colors.borderTop, paddingHorizontal: space.page, paddingTop: space.sm + 2, gap: space.md, maxHeight: "88%", ...elevation.floating },
-  handle: { alignSelf: "center", width: 40, height: 4, borderRadius: radius.pill, backgroundColor: colors.surfaceHigh, marginBottom: space.xs },
+  panel: { backgroundColor: colors.raised, backgroundImage: colors.sheen, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, borderWidth: 1, borderBottomWidth: 0, borderColor: colors.border, borderTopColor: colors.borderTop, paddingHorizontal: space.page + 2, paddingTop: space.sm + 2, gap: space.md, maxHeight: "88%", ...elevation.floating },
+  handle: { alignSelf: "center", width: 36, height: 4, borderRadius: radius.pill, backgroundColor: colors.surfaceHigh, marginBottom: space.sm },
   scroll: { flexGrow: 0 },
-  content: { gap: space.md, paddingBottom: space.xs },
-  footer: { gap: space.sm + 2 },
+  content: { gap: space.md, paddingBottom: space.sm },
+  footer: { gap: space.sm },
 }));

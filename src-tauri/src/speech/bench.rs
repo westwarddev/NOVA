@@ -100,6 +100,11 @@ pub fn key(hardware: &Report, items: &[String]) -> String {
 /// graphics card with NOVA's windows and the desktop).
 pub const GPU_ADVANTAGE: f64 = 0.8;
 
+/// "0,16": seconds of work per second of speech, as Germans write it.
+fn seconds(rtf: f64) -> String {
+    format!("{rtf:.2}").replace('.', ",")
+}
+
 /// Where `item` runs, and why.
 pub fn choose(mode: Mode, backend: BackendPref, adapter: Option<u32>, cache: Option<&Cache>, item: &str, hardware: &Report, directml_blocked: Option<&str>) -> (Device, String) {
     let measured_cpu = cache.and_then(|c| c.cpu(item));
@@ -113,32 +118,32 @@ pub fn choose(mode: Mode, backend: BackendPref, adapter: Option<u32>, cache: Opt
     };
     let cpu = Device::Cpu { threads };
     if mode == Mode::Low {
-        return (cpu, "Low resource mode: processor only, one thread".into());
+        return (cpu, "Sparsam: nur der Prozessor, ein Thread".into());
     }
     if backend == BackendPref::Cpu {
-        return (cpu, "Processor chosen in Settings".into());
+        return (cpu, "Prozessor, in den Einstellungen gewählt".into());
     }
     if let Some(why) = directml_blocked {
-        return (cpu, format!("DirectML is off: {why}"));
+        return (cpu, format!("Die Grafikkarte ist aus: {why}"));
     }
     let gpu = cache.and_then(|c| c.gpu(item, if backend == BackendPref::DirectMl { adapter } else { None }));
     let Some(gpu) = gpu else {
         let why = match cache {
-            None => "Not measured yet: processor until then",
-            Some(c) if c.runs.iter().any(|r| r.device.is_gpu() && r.item == item) => "DirectML didn't work for this model on this PC",
-            Some(_) => "No graphics card that runs this model",
+            None => "Noch nicht gemessen, bis dahin der Prozessor",
+            Some(c) if c.runs.iter().any(|r| r.device.is_gpu() && r.item == item) => "Auf der Grafikkarte dieses PCs läuft dieses Modell nicht",
+            Some(_) => "Keine Grafikkarte, auf der dieses Modell läuft",
         };
         return (cpu, why.into());
     };
     if backend == BackendPref::DirectMl {
-        return (gpu.device.clone(), "Graphics card chosen in Settings".into());
+        return (gpu.device.clone(), "Grafikkarte, in den Einstellungen gewählt".into());
     }
-    let Some(cpu_run) = measured_cpu else { return (gpu.device.clone(), "Graphics card (processor not measured)".into()) };
+    let Some(cpu_run) = measured_cpu else { return (gpu.device.clone(), "Grafikkarte (Prozessor nicht gemessen)".into()) };
     let limit = if mode == Mode::Max { 1.0 } else { GPU_ADVANTAGE };
     if gpu.rtf <= cpu_run.rtf * limit {
-        (gpu.device.clone(), format!("Graphics card is faster ({:.2} vs {:.2} s per second of speech)", gpu.rtf, cpu_run.rtf))
+        (gpu.device.clone(), format!("Die Grafikkarte ist schneller ({} statt {} s pro Sekunde Sprache)", seconds(gpu.rtf), seconds(cpu_run.rtf)))
     } else {
-        (cpu, format!("Processor is faster here ({:.2} vs {:.2} s per second of speech)", cpu_run.rtf, gpu.rtf))
+        (cpu, format!("Der Prozessor ist hier schneller ({} statt {} s pro Sekunde Sprache)", seconds(cpu_run.rtf), seconds(gpu.rtf)))
     }
 }
 

@@ -316,7 +316,7 @@ static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// The relay's answers in the words of this page; an old relay knows no remote control yet.
 fn relay_error(why: String) -> String {
     if why == "There's nothing here." {
-        "Dein Relay kennt die Fernsteuerung noch nicht. Es braucht das Update aus server/relay (neu deployen).".into()
+        "Dein Relay kennt die Fernsteuerung noch nicht. Es braucht das Update aus server/relay (neu aufspielen).".into()
     } else {
         why
     }

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { callNative } from "@/lib/native";
 import { useSettings } from "@/stores/settings";
 import { extractPalette } from "./palette";
@@ -59,13 +59,13 @@ export function useWallpaperPalette(enabled = true): WallpaperPaletteResult {
 }
 
 /** Re-encodes the wallpaper at a small size: the backdrop is blurred anyway, and small images composite cheaply. */
-async function renderBackdrop(): Promise<string> {
+async function renderBackdrop(): Promise<Blob> {
   const bytes = await callNative<ArrayBuffer>("wallpaper_image");
   const bitmap = await createImageBitmap(new Blob([bytes]), { resizeWidth: 960, resizeHeight: 540, resizeQuality: "medium" });
   try {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-    return URL.createObjectURL(await canvas.convertToBlob({ type: "image/jpeg", quality: 0.82 }));
+    return await canvas.convertToBlob({ type: "image/jpeg", quality: 0.82 });
   } finally {
     bitmap.close();
   }
@@ -88,12 +88,19 @@ export function useWallpaperBackdrop(enabled: boolean): string | null {
     gcTime: 60_000,
     retry: false,
   });
-  const url = enabled ? (image.data ?? null) : null;
-  useEffect(() => {
-    if (!image.data) return;
-    const created = image.data;
-    return () => URL.revokeObjectURL(created);
-  }, [image.data]);
+  // The picture is shared, its URL isn't: each place that shows it makes its own and frees only
+  // that one. A shared URL was gone for everybody as soon as one of them closed.
+  const picture = enabled ? image.data : undefined;
+  const [url, setUrl] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (!picture) return;
+    const created = URL.createObjectURL(picture);
+    setUrl(created);
+    return () => {
+      URL.revokeObjectURL(created);
+      setUrl(null);
+    };
+  }, [picture]);
   return url;
 }
 

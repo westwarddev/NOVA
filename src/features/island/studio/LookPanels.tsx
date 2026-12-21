@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/Switch";
 import { cn } from "@/lib/cn";
 import { DEFAULT_ISLAND_PREFS, DEFAULT_LOOK, DEFAULT_MOTION, type IslandBorder, type IslandLook, type IslandMotionStyle, type IslandPrefs, type IslandTheme, LIMITS, type MonitorInfo } from "../types";
 import { MiniPill } from "./MiniPill";
+import { TuckNeverList } from "./TuckNever";
 import type { UpdatePrefs } from "./useStudioPrefs";
 
 interface PanelProps {
@@ -72,14 +73,19 @@ export function MaterialCard({ prefs, update }: PanelProps) {
   const set = <K extends keyof Material>(key: K, value: Material[K]) =>
     update((now) => ({ ...now, theme: "custom", look: { ...now.look, ...materialOf(now), [key]: value } }), `material.${key}`);
   return (
-    <SettingCard title="Material" description="Ein fertiges Design, oder dein eigenes aus Farbe, Deckkraft, Rand und Schatten." icon={Blend}>
+    <SettingCard
+      title="Material"
+      description={prefs.edge ? "Am Bildschirmrand ist die Island schwarz. Wählst du ein anderes Design, schwebt sie wieder frei darunter." : "Ein fertiges Design, oder dein eigenes aus Farbe, Deckkraft, Rand und Schatten."}
+      icon={Blend}
+    >
       <div data-setting="Design" className="pb-3.5">
         <ChoiceCards
           label="Design der Island"
           columns={4}
-          value={prefs.theme}
+          value={prefs.edge ? "black" : prefs.theme}
           options={THEMES.map((theme) => ({ ...theme, preview: <MiniPill width={84} look={{ ...prefs, theme: theme.value, look: theme.value === "custom" ? { ...prefs.look, ...materialOf(prefs) } : prefs.look }} /> }))}
-          onChange={(theme) => update((now) => (theme === "custom" ? { ...now, theme, look: { ...now.look, ...materialOf(now) } } : { ...now, theme }), "theme")}
+          // Another design than black takes the island off the edge, where it would not show.
+          onChange={(theme) => update((now) => ({ ...now, theme, edge: now.edge && theme === "black", look: theme === "custom" ? { ...now.look, ...materialOf(now) } : now.look }), "theme")}
         />
       </div>
       <SettingLine label="Hintergrundfarbe" stacked>
@@ -147,24 +153,6 @@ export function MotionCard({ prefs, update }: PanelProps) {
 // Behavior
 // ---------------------------------------------------------------------------
 
-type DotPlace = "beside" | "inside" | "hidden";
-
-const DOT_PLACES = [
-  { value: "beside", label: "Neben der Island" },
-  { value: "inside", label: "In der Island" },
-  { value: "hidden", label: "Aus" },
-] as const satisfies readonly { value: DotPlace; label: string }[];
-
-function dotPlace(prefs: IslandPrefs): DotPlace {
-  return prefs.mode === "dotAndIsland" ? "beside" : prefs.dotInIsland ? "inside" : "hidden";
-}
-
-const DOT_HINT: Record<DotPlace, string> = {
-  beside: "Der Punkt bleibt, wo er ist; die Island kommt dazu.",
-  inside: "Der Punkt sitzt in der Island: ein Klick darauf öffnet NOVA AI. Sein Platz auf dem Desktop bleibt frei.",
-  hidden: "Nur die Island. Strg+Alt+N, „Hey NOVA“ und ein Klick auf die leere Island öffnen NOVA AI weiterhin.",
-};
-
 /** The connected displays as they stand to each other; a click moves the island there. */
 function MonitorMap({ monitors, value, onChange }: { monitors: readonly MonitorInfo[]; value: string | null; onChange: (monitor: string | null) => void }) {
   const left = Math.min(...monitors.map((m) => m.x));
@@ -175,7 +163,7 @@ function MonitorMap({ monitors, value, onChange }: { monitors: readonly MonitorI
   // Without a choice, or with a display that is gone, the island lives on the main one.
   const chosen = monitors.find((m) => m.name === value) ?? monitors.find((m) => m.primary) ?? monitors[0];
   return (
-    <div role="radiogroup" aria-label="Bildschirm der Island" className="relative mx-auto" style={{ width: width * scale, height: height * scale }}>
+    <div role="radiogroup" data-arrows="focus" aria-label="Bildschirm der Island" className="relative mx-auto" style={{ width: width * scale, height: height * scale }}>
       {monitors.map((monitor, index) => {
         const selected = monitor === chosen;
         return (
@@ -203,17 +191,20 @@ function MonitorMap({ monitors, value, onChange }: { monitors: readonly MonitorI
 }
 
 export function BehaviorCard({ prefs, update, monitors }: PanelProps & { monitors: readonly MonitorInfo[] }) {
-  const place = dotPlace(prefs);
-  const toggle = (key: "autoMinimize" | "hideInFullscreen" | "hidePreviews" | "showCallerNumber") => (value: boolean) => update((now) => ({ ...now, [key]: value }), key);
+  const toggle = (key: "dotInIsland" | "edge" | "tuck" | "autoMinimize" | "hideInFullscreen" | "hidePreviews" | "showCallerNumber") => (value: boolean) => update((now) => ({ ...now, [key]: value }), key);
   return (
     <SettingCard title="Verhalten" description="Wann die Island sich zeigt, schließt und was sie preisgibt." icon={SlidersHorizontal}>
-      <SettingLine label="NOVA-Punkt" description={DOT_HINT[place]} stacked>
-        <SegmentedControl
-          label="Wo der NOVA-Punkt sitzt"
-          value={place}
-          options={DOT_PLACES}
-          onChange={(next) => update((now) => (next === "beside" ? { ...now, mode: "dotAndIsland" } : { ...now, mode: "islandOnly", dotInIsland: next === "inside" }), "dot")}
-        />
+      <SettingLine label="Am Bildschirmrand" description="Die Island hängt schwarz an der Oberkante des Bildschirms, als wäre sie ein Teil davon. Aus: Sie schwebt knapp darunter, in dem Design, das oben gewählt ist.">
+        <Switch label="Am Bildschirmrand" checked={prefs.edge} onChange={toggle("edge")} />
+      </SettingLine>
+      <SettingLine label="Einfahren, wenn ein Fenster darunter liegt" description="Liegt ein maximiertes oder oben angedocktes Fenster unter der Island, etwa dein Browser, fährt sie in den Rand und schaut nur noch ein Stück heraus. Kleinere Fenster lassen sie draußen. Zeiger drauf, und sie kommt wieder. Bei NOVA, einem Anruf oder einer Benachrichtigung kommt sie von selbst.">
+        <Switch label="Einfahren, wenn ein Fenster darunter liegt" checked={prefs.tuck} disabled={!prefs.edge} onChange={toggle("tuck")} />
+      </SettingLine>
+      <SettingLine label="Nie einfahren bei" description="Bei diesen Apps bleibt die Island draußen, auch wenn ihr Fenster darunter liegt. Gut für alles, bei dem du die Musik oder NOVA im Blick behalten willst." stacked>
+        <TuckNeverList prefs={prefs} update={update} />
+      </SettingLine>
+      <SettingLine label="NOVA-Zeichen in der Island" description="NOVA wohnt in der Island. Ihr Zeichen dort ist der Weg zu ihr, wenn sonst nichts los ist: ein Klick, und sie hört zu. Ohne Zeichen geht es mit „Hey NOVA“, Strg+Alt+N oder einem Klick auf die leere Island.">
+        <Switch label="NOVA-Zeichen in der Island" checked={prefs.dotInIsland} onChange={toggle("dotInIsland")} />
       </SettingLine>
       <SettingLine label="Von selbst schließen" description="Eine geöffnete Island schließt sich, sobald der Zeiger sie eine Weile verlassen hat.">
         <Switch label="Von selbst schließen" checked={prefs.autoMinimize} onChange={toggle("autoMinimize")} />

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-extras-power"
+description = "Enables the dock_extras_power command without any pre-configured scope."
+commands.allow = ["dock_extras_power"]
+
+[[permission]]
+identifier = "deny-dock-extras-power"
+description = "Denies the dock_extras_power command without any pre-configured scope."
+commands.deny = ["dock_extras_power"]

@@ -32,58 +32,134 @@ export function useMaximized(): boolean {
   return maximized;
 }
 
-/** Windows-style caption buttons for the frameless main window. */
+/** Whether the main window has the focus, kept up to date. */
+function useWindowFocused(): boolean {
+  const [focused, setFocused] = useState(true);
+  const desktop = isDesktop();
+
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    getCurrentWindow()
+      .onFocusChanged(({ payload }) => !disposed && setFocused(payload))
+      .then(
+        (fn) => (disposed ? fn() : (unlisten = fn)),
+        () => {},
+      );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [desktop]);
+  return focused;
+}
+
+/** The frameless main window's own buttons, wired to the window. */
 export function WindowControls() {
   const maximized = useMaximized();
+  const focused = useWindowFocused();
   const desktop = isDesktop();
 
   if (!desktop) return null;
   const win = getCurrentWindow();
 
   return (
-    <div className="flex h-full items-stretch">
-      <CaptionButton label="Minimize" onClick={() => void win.minimize()}>
-        <path d="M0 5.5h10" />
-      </CaptionButton>
-      <CaptionButton label={maximized ? "Restore" : "Maximize"} onClick={() => void win.toggleMaximize()}>
+    <TrafficLights
+      maximized={maximized}
+      active={focused}
+      onMinimize={() => void win.minimize()}
+      onToggleMaximize={() => void win.toggleMaximize()}
+      onClose={() => {
+        // Let in-flight saves finish before the window goes away.
+        void Promise.allSettled([flushDashboardSaves(), noteDraft.flush()]).finally(() => void win.close());
+      }}
+    />
+  );
+}
+
+type Tone = "minimize" | "maximize" | "close";
+
+const TONES: Record<Tone, string> = {
+  minimize: "bg-window-minimize",
+  maximize: "bg-window-maximize",
+  close: "bg-window-close",
+};
+
+/** While another window has the focus the dots are gray; the pointer brings their colors back. */
+const RESTING_TONES: Record<Tone, string> = {
+  minimize: "bg-white/20 group-hover/lights:bg-window-minimize group-focus-within/lights:bg-window-minimize",
+  maximize: "bg-white/20 group-hover/lights:bg-window-maximize group-focus-within/lights:bg-window-maximize",
+  close: "bg-white/20 group-hover/lights:bg-window-close group-focus-within/lights:bg-window-close",
+};
+
+/**
+ * Three dots like on a Mac, in the places Windows users know: minimize, maximize and,
+ * at the far right, close. Their signs show while the pointer or the keyboard is on the group.
+ */
+export function TrafficLights({
+  maximized,
+  active = true,
+  onMinimize,
+  onToggleMaximize,
+  onClose,
+}: {
+  maximized: boolean;
+  /** Whether the window has the focus. */
+  active?: boolean;
+  onMinimize: () => void;
+  onToggleMaximize: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div data-active={active} className="group/lights flex h-full items-center gap-0.5 pr-4 pl-1">
+      <Light label="Minimieren" tone="minimize" active={active} onClick={onMinimize}>
+        <path d="M2.4 5h5.2" />
+      </Light>
+      <Light label={maximized ? "Wiederherstellen" : "Maximieren"} tone="maximize" active={active} onClick={onToggleMaximize}>
         {maximized ? (
-          <>
-            <path d="M2.5 2.5V0.5h7v7h-2" />
-            <rect x="0.5" y="2.5" width="7" height="7" />
-          </>
+          <path d="M4.5 1.9v2.6H1.9zM5.5 8.1V5.5h2.6z" fill="currentColor" stroke="none" />
         ) : (
-          <rect x="0.5" y="0.5" width="9" height="9" />
+          <path d="M2.3 5.7V2.3h3.4zM7.7 4.3v3.4H4.3z" fill="currentColor" stroke="none" />
         )}
-      </CaptionButton>
-      <CaptionButton
-        label="Close"
-        danger
-        onClick={() => {
-          // Let in-flight saves finish before the window goes away.
-          void Promise.allSettled([flushDashboardSaves(), noteDraft.flush()]).finally(() => void win.close());
-        }}
-      >
-        <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" />
-      </CaptionButton>
+      </Light>
+      <Light label="Schließen" tone="close" active={active} onClick={onClose}>
+        <path d="M3 3l4 4M7 3l-4 4" />
+      </Light>
     </div>
   );
 }
 
-function CaptionButton({ label, danger, onClick, children }: { label: string; danger?: boolean; onClick: () => void; children: ReactNode }) {
+function Light({ label, tone, active, onClick, children }: { label: string; tone: Tone; active: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={cn(
-        "flex w-[46px] items-center justify-center text-fg-muted transition-colors duration-150",
-        danger ? "hover:bg-[#e81123] hover:text-white" : "hover:bg-white/[0.07] hover:text-fg",
-      )}
+      className="grid size-[22px] place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/55"
     >
-      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1" shapeRendering="crispEdges" aria-hidden>
-        {children}
-      </svg>
+      <span
+        className={cn(
+          "grid size-[13px] place-items-center rounded-full text-black/60 transition-[filter,background-color] duration-150 active:brightness-75",
+          "shadow-[inset_0_0_0_0.5px_rgb(0_0_0/0.22),0_0.5px_1.5px_rgb(0_0_0/0.3)]",
+          active ? TONES[tone] : RESTING_TONES[tone],
+        )}
+      >
+        <svg
+          width="9"
+          height="9"
+          viewBox="0 0 10 10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          className="opacity-0 transition-opacity duration-150 group-focus-within/lights:opacity-100 group-hover/lights:opacity-100"
+          aria-hidden
+        >
+          {children}
+        </svg>
+      </span>
     </button>
   );
 }

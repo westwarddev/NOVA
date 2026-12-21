@@ -1,6 +1,8 @@
 import { ChevronDown, type LucideIcon, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
+import { IconTile } from "@/components/icons";
 import { cn } from "@/lib/cn";
+import { SECTION_LOOKS } from "./sections";
 
 /** Settings' search found something folded away. */
 export const REVEAL_SETTINGS_EVENT = "nova:reveal-settings";
@@ -15,6 +17,7 @@ interface SettingsSectionProps {
   id: string;
   title: string;
   description?: ReactNode;
+  /** For a section the list doesn't know; the others wear their symbol and colour from there. */
   icon: LucideIcon;
   /** Beside the title, e.g. the section's main switch or a reset button. */
   actions?: ReactNode;
@@ -25,13 +28,11 @@ interface SettingsSectionProps {
  * One page of Settings, built like Island Studio: a header that says what this is,
  * then a stage (where there is something to see) and the cards of the settings kit.
  */
-export function SettingsSection({ id, title, description, icon: Icon, actions, children }: SettingsSectionProps) {
+export function SettingsSection({ id, title, description, icon, actions, children }: SettingsSectionProps) {
   return (
     <section id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} className="space-y-4">
       <header className="glass flex items-center gap-3 rounded-widget px-5 py-4">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.04] text-accent-text">
-          <Icon size={17} aria-hidden />
-        </span>
+        <IconTile {...(SECTION_LOOKS[id] ?? { icon })} size={36} />
         <div className="min-w-0 flex-1">
           <h2 id={`settings-${id}-title`} className="text-[15px] font-semibold text-fg">
             {title}

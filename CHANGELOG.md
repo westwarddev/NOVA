@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.0.0 — 2026-12-21
+
+**Dein PC, dein Stil.** NOVA 2.0 gestaltet deinen Desktop, räumt auf und hört dir zu. Alles ist auf Deutsch, deine Daten und Einstellungen aus 1.x bleiben, und jede Änderung an Windows lässt sich wieder zurücknehmen.
+
+### Gestalten
+- **Sechs Designs**: NOVA 2.0, Nebelglas, Graphit, Kiln, Aurora und Klassisch kleiden das Fenster, das Dock und die Island auf einmal ein. Du kannst alles einzeln ändern und als eigenes Design speichern. *Gestalten → Stil*
+- **Sag, was du ändern willst**: Schreib „Mach alles gemütlicher“, und NOVA zeigt dir Vorschläge, die du vor dem Übernehmen ansehen kannst. Geht auch mit „Hey NOVA“. *Gestalten, Feld oben; braucht eine verbundene KI*
+- **Dock statt Taskleiste**: Programme, offene Fenster mit Vorschau, eine Suche für Programme, Dateien und Einstellungen und 174 Widgets von Spotify über Wetter bis zum Skizzenblock, darunter Helligkeit (auf Wunsch automatisch nach der Uhrzeit), Schnellaktionen, Privatsphäre, Temperaturen, Lautstärkemixer, Ping, Uhren, Rechner, Notizen, kleine Spiele und Pausen-Erinnerungen. Keine Trennstriche zwischen den Gruppen. Schaltest du es aus, ist die Windows-Taskleiste sofort wieder da. *Gestalten → Dock*
+- **Oder deine normale Taskleiste, nur schöner**: Ausrichtung, Symbole, Farbe und was darauf zu sehen ist, ganz ohne Dock. *Gestalten → Dock → Windows-Taskleiste*
+- **Dein Desktop**: sieben Uhren und viele Widgets hinter deinen Fenstern, Verknüpfungen als Glas-Symbole in sechs Looks (auch die, die Installer für alle Konten ablegen; dafür fragt Windows einmal nach Adminrechten), keine Pfeile mehr und farbige Ordner mit Zeichen. Mit einem Schieber vergleichst du vorher und nachher. *Gestalten → Desktop*
+- **Alle Fenster**: farbiger Rahmen um das Fenster, in dem du gerade bist, dazu Ecken und Titelleisten für fast alle Programme. *Gestalten → Fenster → Alle Programme*
+- **Sechs Startseiten**: Lounge, Konsole, Minimal, Kiln, Karussell und die Übersicht mit deinen Widgets. *Start → Design*
+- **Alles auf einmal da**: Nach dem Anmelden erscheinen Dock, Island und Desktop-Widgets im selben Moment, statt nacheinander. Die Windows-Taskleiste verschwindet erst, wenn das Dock steht.
+- **Alles zurück**: Jeder Bereich hat „Original“. Beim Deinstallieren setzt NOVA seine Änderungen an Windows ebenfalls zurück.
+
+### Sprechen
+- **NOVA lebt jetzt in der Island**: Sag „Hey NOVA“ oder klick die Island an. Du siehst, dass NOVA zuhört, nachdenkt und antwortet. Das alte kleine Fenster ist weg.
+- **Sagt, was fehlt**: Kein Mikrofon, keine Sprache, kein Schlüssel? NOVA erklärt es in einem Satz und bietet den passenden Knopf an, statt einen Fehlercode zu zeigen.
+- **Hören ohne Internet**: NOVA lädt auf Wunsch ihr eigenes Gehör (680 MB). Danach bleibt deine Stimme zum Erkennen auf dem PC.
+- **Uhrzeit und Datum ohne KI**: „Wie spät ist es?“ beantwortet NOVA auch ohne verbundenen Anbieter.
+- **NOVA Live**: Sag „Hey NOVA, live“, und NOVA hört dauerhaft zu, bis du „Stopp“ sagst. Sie antwortet nicht, sie macht: „Öffne Pinterest“, „Such nach einem Porsche“ (die Wörter stehen schon im Suchfeld, während du sprichst), „Runter“, „Neuer Tab“, „Lauter“. Alles andere geht an die KI, die im Live-Modus ohne Nachfrage handelt, auch mit Maus und Tastatur („Öffne Paint und mal ein Haus“). Der Mauszeiger wird dabei zu NOVAs eigenem. Übernehmen kannst du jederzeit: klicken, Esc, die Maus kräftig schütteln oder „Stopp“ sagen. Ein Stoß an die Maus oder Gespräche im Raum bringen NOVA nicht mehr aus dem Tritt, und ein neuer Wunsch wartet, bis der alte fertig ist. Nur Mails, Bilder für Discord und PowerShell-Befehle zeigt NOVA dir vorher. *Einstellungen → Mit NOVA sprechen; braucht die Offline-Erkennung*
+- **Live als Bubble**: Startet Live, löst sich die Island vom Rand und wird zu einer kleinen Glasblume, die mit deiner Stimme wächst. Darunter steht nur dann etwas, wenn es etwas zu sagen gibt: deine Worte, „Arbeitet“ oder was NOVA gemacht hat, daneben der Knopf zum Beenden. So bleibt es auch, während NOVA eine Aufgabe erledigt.
+- **Zeichnen in Paint**: „Zeichne ein Haus“: NOVA nimmt in Paint selbst Pinsel, Füllwerkzeug und Farben, prüft jeden Strich auf der Zeichenfläche und zeichnet misslungene neu. Sie fängt schon an, während die KI den Rest noch plant. „Mach das Dach blau“ oder „Nimm das zurück“ geht danach auch.
+- **Trifft und prüft sich selbst**: In Live weiß NOVA, wo im Fenster die Knöpfe und Felder sind, statt sie auf einem Bild zu schätzen. Nach jedem Schritt sieht sie nach, ob er etwas bewirkt hat, und nimmt zurück, was falsch war. „Stopp“ hält nur an, was NOVA gerade tut; „Live beenden“ beendet Live.
+- **„Öffne …“ ohne Wartezeit**: Seiten, Apps und die Suche auf einer genannten Seite („Such auf YouTube nach …“) öffnet NOVA sofort, ohne erst die KI zu fragen, auch wenn du „bitte“ sagst oder fragst („Kannst du den Store öffnen?“). Im Live-Modus schließt NOVA Fenster auf Zuruf („Schließ Paint“) und sucht direkt im Microsoft Store, im Explorer und in anderen Apps mit Suchfeld. Fragt Live doch die KI, geht das NOVA-Fenster dafür nicht mehr auf.
+- **Spricht Deutsch**: NOVA antwortet auf Deutsch, auch wenn die Erkennung ein kurzes Wort für Englisch hält. Eine andere Sprache spricht sie nur, wenn du darum bittest.
+
+### Aufräumen und Routinen
+- **Aufräumen**: doppelte Dateien finden, den Desktop in Ordner sortieren, Speicherfresser sehen, alte Downloads und Reste loswerden. Deine eigenen Dateien landen im Papierkorb, und das Sortieren kannst du rückgängig machen. *Aufräumen*
+- **Routinen zum Anklicken**: Baue Abläufe aus Schritten, von Hand, zu einer Uhrzeit, nach dem PC-Start oder wenn etwas passiert, zum Beispiel wenn ein Programm startet oder ein Download fertig ist. *Routinen*
+
+### Mail, Discord und Handy
+- **Mail**: Gmail, Proton (mit Bridge) und andere Postfächer an einem Ort. „Kurz gesagt“ fasst eine Mail zusammen, aus Stichworten wird ein Entwurf. Du siehst jede Mail ganz, bevor sie rausgeht, und kannst sie zehn Sekunden lang zurückholen. NOVA warnt vor falschen Absendern und Links und lädt keine Zählpixel. *Mehr → Mail*
+- **Screenshot an Discord**: aufnehmen, zuschneiden, Privates schwärzen, senden. Auch per Sprache: „Schick einen Screenshot an die Jungs“. *Mehr → Discord*
+- **Handy-App neu gestaltet**: Sie übernimmt auf Wunsch das Design vom PC. *NOVA Companion → Einstellungen → Design*
+
+### Sonst noch neu
+- **Einrichtung in zwei Minuten**: zum Aussuchen statt zum Lesen. Du kannst sie jederzeit wiederholen. *Einstellungen → Über NOVA*
+- **Neues Zeichen, neue Symbole** in allen Fenstern, im Dock und auf dem Handy.
+
+### Gut zu wissen
+- Dock, Desktop-Widgets, Glas-Symbole und Fenster-Look sind aus, bis du sie einschaltest.
+- Mac-Punkte in fremden Programmen und eine durchsichtige Windows-Taskleiste kann Windows nicht von selbst. NOVA zeigt dir, welche kostenlosen Programme das können, und installiert dafür nichts.
+- Nach dem Update fragt NOVA einmal, welchen Look du möchtest.
+
 ## 1.14.0 — 2026-12-07
 
 ### Added

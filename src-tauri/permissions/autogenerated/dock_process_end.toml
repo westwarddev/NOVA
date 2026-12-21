@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-process-end"
+description = "Enables the dock_process_end command without any pre-configured scope."
+commands.allow = ["dock_process_end"]
+
+[[permission]]
+identifier = "deny-dock-process-end"
+description = "Denies the dock_process_end command without any pre-configured scope."
+commands.deny = ["dock_process_end"]

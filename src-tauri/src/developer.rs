@@ -67,7 +67,7 @@ async fn github_post(url: &str, form: String) -> CommandResult<Value> {
         .await
         .map_err(crate::http::describe)?;
     let bytes = crate::http::read_limited(response, 64 * 1024).await?;
-    serde_json::from_slice(&bytes).map_err(|_| "GitHub sent an unexpected reply".to_string())
+    serde_json::from_slice(&bytes).map_err(|_| "GitHub hat etwas Unerwartetes geantwortet".to_string())
 }
 
 /// Trades the stored GitHub token for a short session. The server asks GitHub who it is.
@@ -88,12 +88,12 @@ async fn mint_session<R: Runtime>(app: &AppHandle<R>) -> CommandResult<bool> {
         return Ok(false);
     }
     if !(200..300).contains(&status) {
-        return Err(format!("The statistics service answered with HTTP {status}"));
+        return Err(format!("Der Statistik-Dienst antwortet mit HTTP {status}"));
     }
     let bytes = crate::http::read_limited(response, 4096).await?;
     let reply: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let (Some(token), Some(expires_at), Some(login)) = (reply["token"].as_str(), reply["expiresAt"].as_i64(), reply["login"].as_str()) else {
-        return Err("The statistics service sent an unexpected reply".into());
+        return Err("Der Statistik-Dienst hat etwas Unerwartetes geantwortet".into());
     };
     lock(&app.state::<DeveloperState>()).session = Some(Session { token: token.to_string(), expires_at, login: login.to_string() });
     Ok(true)
@@ -130,7 +130,7 @@ async fn admin_request<R: Runtime>(app: &AppHandle<R>, method: reqwest::Method, 
     }
     let bytes = crate::http::read_limited(response, MAX_REPLY).await?;
     if !(200..300).contains(&status) {
-        return Err(format!("The statistics service answered with HTTP {status}"));
+        return Err(format!("Der Statistik-Dienst antwortet mit HTTP {status}"));
     }
     Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
@@ -145,7 +145,7 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, method: &str, params: &Value) 
         "analytics.signIn" => {
             let reply = github_post("https://github.com/login/device/code", format!("client_id={GITHUB_CLIENT_ID}&scope=")).await?;
             let (Some(code), Some(user_code), Some(uri)) = (reply["device_code"].as_str(), reply["user_code"].as_str(), reply["verification_uri"].as_str()) else {
-                return Err(reply["error_description"].as_str().unwrap_or("GitHub didn't start the sign-in").to_string());
+                return Err(reply["error_description"].as_str().unwrap_or("GitHub hat die Anmeldung nicht gestartet").to_string());
             };
             let expires_in = reply["expires_in"].as_i64().unwrap_or(900);
             lock(&app.state::<DeveloperState>()).device = Some(DeviceCode { code: code.to_string(), expires_at: now_millis() + expires_in * 1000 });
@@ -189,13 +189,13 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, method: &str, params: &Value) 
         "analytics.get" => {
             let path = params["path"].as_str().ok_or("path is missing")?;
             if !allowed_path(path) {
-                return Err("That isn't something the dashboard can read".into());
+                return Err("Das kann die Übersicht nicht lesen".into());
             }
             let mut query = Vec::new();
             if let Some(values) = params["query"].as_object() {
                 for (key, value) in values {
                     if !allowed_query(key) {
-                        return Err(format!("Unknown filter {key}"));
+                        return Err(format!("Diesen Filter gibt es nicht: {key}"));
                     }
                     match value {
                         Value::String(text) => query.push((key.clone(), text.clone())),
@@ -213,7 +213,7 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, method: &str, params: &Value) 
         "analytics.deleteInstallation" => {
             let id = params["id"].as_str().ok_or("id is missing")?;
             if !crate::storage::is_identifier(id, 64) {
-                return Err("Unknown installation".into());
+                return Err("Diese Installation gibt es nicht".into());
             }
             admin_request(app, reqwest::Method::DELETE, &format!("installations/{id}"), &[], None).await
         }

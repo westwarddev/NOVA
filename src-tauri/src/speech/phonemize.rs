@@ -39,7 +39,7 @@ pub fn helper_path() -> Option<PathBuf> {
 }
 
 fn start(espeak: &Path) -> Result<Helper, String> {
-    let path = helper_path().ok_or("nova-phonemize.exe is missing")?;
+    let path = helper_path().ok_or("nova-phonemize.exe fehlt")?;
     let mut command = std::process::Command::new(&path);
     command.arg(espeak).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -47,9 +47,9 @@ fn start(espeak: &Path) -> Result<Helper, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = command.spawn().map_err(|e| format!("nova-phonemize couldn't start: {e}"))?;
-    let stdin = child.stdin.take().ok_or("nova-phonemize has no input")?;
-    let stdout = child.stdout.take().ok_or("nova-phonemize has no output")?;
+    let mut child = command.spawn().map_err(|e| format!("nova-phonemize ist nicht gestartet: {e}"))?;
+    let stdin = child.stdin.take().ok_or("nova-phonemize nimmt nichts an")?;
+    let stdout = child.stdout.take().ok_or("nova-phonemize gibt nichts aus")?;
     let (tx, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(stdout).lines() {
@@ -79,12 +79,12 @@ fn request(espeak: &Path, voice: &str, text: &str, decompose: bool) -> Result<Ve
     if fresh {
         *guard = Some(start(espeak)?);
     }
-    let helper = guard.as_mut().ok_or("nova-phonemize isn't running")?;
+    let helper = guard.as_mut().ok_or("nova-phonemize läuft nicht")?;
     let request = serde_json::json!({ "voice": voice, "text": text, "decompose": decompose }).to_string();
     let answer = writeln!(helper.stdin, "{request}")
         .and_then(|()| helper.stdin.flush())
         .map_err(|e| e.to_string())
-        .and_then(|()| helper.lines.recv_timeout(ANSWER_LIMIT).map_err(|_| "nova-phonemize didn't answer".to_string()));
+        .and_then(|()| helper.lines.recv_timeout(ANSWER_LIMIT).map_err(|_| "nova-phonemize antwortet nicht".to_string()));
     let line = match answer {
         Ok(line) => line,
         Err(error) => {

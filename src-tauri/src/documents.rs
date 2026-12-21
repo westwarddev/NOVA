@@ -45,7 +45,7 @@ pub fn pdf_page_png(path: &Path, page: u32) -> CommandResult<(Vec<u8>, u32)> {
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Storage::StorageFile;
     use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-    let fail = |e: windows::core::Error| format!("Windows couldn't read this PDF: {}", e.message());
+    let fail = |e: windows::core::Error| format!("Windows konnte dieses PDF nicht lesen: {}", e.message());
     crate::shell::with_com(false, || {
         let canonical = path.canonicalize().map_err(|e| e.to_string())?;
         let plain = canonical.to_string_lossy();
@@ -53,7 +53,7 @@ pub fn pdf_page_png(path: &Path, page: u32) -> CommandResult<(Vec<u8>, u32)> {
         let document = PdfDocument::LoadFromFileAsync(&file).map_err(fail)?.join().map_err(fail)?;
         let pages = document.PageCount().map_err(fail)?;
         if page == 0 || page > pages {
-            return Err(format!("This PDF has {pages} pages."));
+            return Err(format!("Dieses PDF hat {pages} Seiten."));
         }
         let drawn = document.GetPage(page - 1).map_err(fail)?;
         let stream = InMemoryRandomAccessStream::new().map_err(fail)?;
@@ -73,13 +73,13 @@ pub fn pdf_page_png(path: &Path, page: u32) -> CommandResult<(Vec<u8>, u32)> {
 
 #[cfg(not(windows))]
 pub fn pdf_page_png(_: &Path, _: u32) -> CommandResult<(Vec<u8>, u32)> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 /// The text of a Word document: a zip file with its text in one XML file.
 pub fn docx_text(bytes: &[u8]) -> CommandResult<String> {
     use std::io::Read;
-    const NOT_WORD: &str = "This doesn't look like a Word document";
+    const NOT_WORD: &str = "Das sieht nicht nach einem Word-Dokument aus";
     let u16_at = |at: usize| -> Option<usize> { Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize) };
     let u32_at = |at: usize| -> Option<usize> { Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize) };
     let end = bytes.windows(4).rposition(|four| four == b"PK\x05\x06").ok_or(NOT_WORD)?;
@@ -113,9 +113,9 @@ pub fn workspace() -> CommandResult<PathBuf> {
         .find(|f| f.id == "documents")
         .map(|f| PathBuf::from(f.path))
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")))
-        .ok_or("Couldn't find your Documents folder")?;
+        .ok_or("Dein Ordner „Dokumente“ ist nicht zu finden")?;
     let workspace = documents.join(WORKSPACE_NAME);
-    std::fs::create_dir_all(&workspace).map_err(|e| format!("Couldn't create {}: {e}", workspace.display()))?;
+    std::fs::create_dir_all(&workspace).map_err(|e| format!("{} ließ sich nicht anlegen: {e}", workspace.display()))?;
     Ok(workspace)
 }
 
@@ -131,7 +131,7 @@ pub fn safe_file_stem(title: &str) -> String {
     let mut stem: String = cleaned.trim_matches(|c: char| c == '.' || c == ' ').chars().take(80).collect();
     const RESERVED: &[&str] = &["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "lpt1", "lpt2", "lpt3"];
     if stem.is_empty() || RESERVED.contains(&stem.to_lowercase().as_str()) {
-        stem = "NOVA document".into();
+        stem = "NOVA-Dokument".into();
     }
     stem
 }
@@ -159,10 +159,10 @@ pub struct SavedDocument {
 pub fn create(title: &str, format: Format, markdown: &str, folder: Option<&Path>) -> CommandResult<SavedDocument> {
     let title = title.trim();
     if title.is_empty() {
-        return Err("The document needs a title".into());
+        return Err("Das Dokument braucht einen Titel".into());
     }
     if markdown.chars().count() > MAX_CONTENT_CHARS {
-        return Err("The document is too long".into());
+        return Err("Das Dokument ist zu lang".into());
     }
     let folder = match folder {
         Some(f) => f.to_path_buf(),
@@ -175,11 +175,11 @@ pub fn create(title: &str, format: Format, markdown: &str, folder: Option<&Path>
         Format::Html => to_html(title, markdown).into_bytes(),
         Format::Pdf => to_pdf(title, markdown),
     };
-    std::fs::write(&path, &bytes).map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
+    std::fs::write(&path, &bytes).map_err(|e| format!("{} ließ sich nicht speichern: {e}", path.display()))?;
     // Only a file that is really there counts as saved.
-    let size = std::fs::metadata(&path).map_err(|e| format!("The file wasn't saved: {e}"))?.len();
+    let size = std::fs::metadata(&path).map_err(|e| format!("Die Datei wurde nicht gespeichert: {e}"))?.len();
     if size != bytes.len() as u64 {
-        return Err("The file on disk doesn't match what was written".into());
+        return Err("Die gespeicherte Datei ist nicht vollständig".into());
     }
     Ok(SavedDocument {
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -434,7 +434,7 @@ fn to_html(title: &str, markdown: &str) -> String {
     }
     format!(
         r#"<!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -791,8 +791,8 @@ mod tests {
     #[test]
     fn makes_safe_file_names() {
         assert_eq!(safe_file_stem("Report: Q3/Q4 *final*?"), "Report Q3 Q4 final");
-        assert_eq!(safe_file_stem("..."), "NOVA document");
-        assert_eq!(safe_file_stem("CON"), "NOVA document");
+        assert_eq!(safe_file_stem("..."), "NOVA-Dokument");
+        assert_eq!(safe_file_stem("CON"), "NOVA-Dokument");
         assert_eq!(safe_file_stem(&"x".repeat(200)).len(), 80);
     }
 

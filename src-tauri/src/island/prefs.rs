@@ -217,6 +217,9 @@ pub struct IslandPreset {
 
 const MOST_PRESETS: usize = 12;
 const PRESET_NAME_CHARS: usize = 40;
+/// At most this many programs the island never slides in for, each named in so many chars.
+const MOST_TUCK_NEVER: usize = 40;
+const APP_NAME_CHARS: usize = 80;
 /// How far the island may be shifted from its anchor (logical px); the screen limits it further.
 pub const MOST_OFFSET: i32 = 600;
 
@@ -228,6 +231,14 @@ pub struct IslandPrefs {
     pub mode: IslandMode,
     /// "Island only": show the dot inside the island.
     pub dot_in_island: bool,
+    /// NOVA 2.0: the island hangs from the top edge of the screen, black, instead of
+    /// floating below it.
+    pub edge: bool,
+    /// With `edge`: it slides into the edge while a window lies under it and only peeks
+    /// out; the pointer on it, NOVA or a call bring it back.
+    pub tuck: bool,
+    /// Programs (name without ".exe", lower case) the island never slides in for.
+    pub tuck_never: Vec<String>,
     pub anchor: IslandAnchor,
     /// Shift along the top edge from the anchor (logical px, right is positive).
     pub offset: i32,
@@ -262,6 +273,9 @@ impl Default for IslandPrefs {
             theme: IslandTheme::default(),
             mode: IslandMode::default(),
             dot_in_island: true,
+            edge: true,
+            tuck: true,
+            tuck_never: Vec::new(),
             anchor: IslandAnchor::default(),
             offset: 0,
             monitor: None,
@@ -314,6 +328,14 @@ impl IslandPrefs {
         self.look = self.look.sanitized();
         self.motion = self.motion.sanitized();
         self.order = complete_order(&self.order);
+        let mut never: Vec<String> = Vec::new();
+        for app in std::mem::take(&mut self.tuck_never) {
+            let app = crate::agent::pc::stem(&clean(&app, APP_NAME_CHARS));
+            if !app.is_empty() && !never.contains(&app) && never.len() < MOST_TUCK_NEVER {
+                never.push(app);
+            }
+        }
+        self.tuck_never = never;
         let mut presets: Vec<IslandPreset> = Vec::new();
         for mut preset in std::mem::take(&mut self.presets) {
             preset.id = clean(&preset.id, 40);
@@ -357,6 +379,11 @@ pub fn parse(raw: &str) -> Option<IslandPrefs> {
         if let Some(scale) = scale {
             object.insert("look".into(), serde_json::json!({ "scale": scale }));
         }
+    }
+    // Before NOVA 2.0 the island always floated. On the edge it is always black, so a
+    // design of another color stays where it was: the user chose it.
+    if !object.contains_key("edge") && object.get("theme").and_then(|theme| theme.as_str()).is_some_and(|theme| theme != "black") {
+        object.insert("edge".into(), false.into());
     }
     let prefs = match serde_json::from_value::<IslandPrefs>(value.clone()) {
         Ok(prefs) => prefs,
@@ -407,6 +434,16 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_it_never_slides_in_for_are_kept_by_their_plain_name() {
+        let mut prefs = IslandPrefs::default();
+        prefs.tuck_never = vec![" Spotify.EXE ".into(), "spotify".into(), "".into(), "chrome".into()];
+        assert_eq!(prefs.sanitized().tuck_never, vec!["spotify".to_string(), "chrome".to_string()]);
+        let mut many = IslandPrefs::default();
+        many.tuck_never = (0..60).map(|i| format!("app{i}")).collect();
+        assert_eq!(many.sanitized().tuck_never.len(), MOST_TUCK_NEVER);
+    }
+
+    #[test]
     fn the_first_1_12_preferences_move_over_without_loss() {
         let old = r#"{"enabled":false,"theme":"glass","mode":"islandOnly","dotInIsland":false,"anchor":"right","monitor":"\\\\.\\DISPLAY2",
             "size":"large","autoMinimize":false,"minimizeAfter":10,"notificationSeconds":12,"hideInFullscreen":false,
@@ -425,6 +462,20 @@ mod tests {
         assert_eq!(parse(r#"{"size":"medium"}"#).unwrap().look.scale, 100);
         // A size from the old format never overrides a look that is already there.
         assert_eq!(parse(r#"{"size":"small","look":{"scale":120}}"#).unwrap().look.scale, 120);
+    }
+
+    #[test]
+    fn a_colored_island_from_before_nova_2_keeps_its_color_and_place() {
+        // On the edge it would be black: glass, white and the own color stay floating.
+        for theme in ["glass", "white", "custom"] {
+            assert!(!parse(&format!(r#"{{"theme":"{theme}"}}"#)).unwrap().edge, "{theme}");
+        }
+        // A black one moves to the edge, like a new one.
+        assert!(parse(r#"{"theme":"black"}"#).unwrap().edge);
+        assert!(parse(r#"{"enabled":true}"#).unwrap().edge);
+        // Whoever chose since keeps the choice.
+        assert!(parse(r#"{"theme":"glass","edge":true}"#).unwrap().edge);
+        assert!(!parse(r#"{"theme":"black","edge":false}"#).unwrap().edge);
     }
 
     #[test]

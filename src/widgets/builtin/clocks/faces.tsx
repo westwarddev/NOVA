@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { type ClockParts, handAngles, type WallClock } from "./time";
 import { wordClockLanguage, wordClockText } from "./words";
@@ -6,7 +6,7 @@ import { wordClockLanguage, wordClockText } from "./words";
 /** Thin and large, nothing but the time. Sized by the caller through `className`. */
 export function MinimalFace({ clock, showSeconds, className, font }: { clock: ClockParts; showSeconds: boolean; className?: string; font?: CSSProperties }) {
   return (
-    <p className="flex items-baseline whitespace-nowrap tabular-nums" aria-label={`Current time ${clock.time}`}>
+    <p className="flex items-baseline whitespace-nowrap tabular-nums" aria-label={`Es ist ${clock.time} Uhr`}>
       <span className={cn("leading-none font-extralight tracking-tight text-fg", className)} style={font}>
         {clock.time}
       </span>
@@ -29,7 +29,7 @@ export function AnalogFace({ wall, label, showSeconds, showNumbers = false, clas
 }) {
   const angles = handAngles(wall);
   return (
-    <svg viewBox="0 0 100 100" role="img" aria-label={`Current time ${label}`} className={cn("block aspect-square", className)}>
+    <svg viewBox="0 0 100 100" role="img" aria-label={`Es ist ${label} Uhr`} className={cn("block aspect-square", className)}>
       <circle cx="50" cy="50" r="48.5" strokeWidth="1" className="fill-white/[0.03] stroke-line-strong" />
       {Array.from({ length: 12 }, (_, i) => (
         <line
@@ -89,7 +89,7 @@ function FlipCard({ value, className }: { value: string; className: string }) {
 export function FlipFace({ clock, showSeconds, size }: { clock: ClockParts; showSeconds: boolean; size: keyof typeof FLIP_SIZES }) {
   const { card, small } = FLIP_SIZES[size];
   return (
-    <div role="img" aria-label={`Current time ${clock.time}`} className="flex items-end gap-1.5 tabular-nums">
+    <div role="img" aria-label={`Es ist ${clock.time} Uhr`} className="flex items-end gap-1.5 tabular-nums">
       <FlipCard value={clock.hour} className={card} />
       <FlipCard value={clock.minute} className={card} />
       {(showSeconds || clock.period) && (
@@ -108,7 +108,7 @@ export function FlipFace({ clock, showSeconds, size }: { clock: ClockParts; show
  */
 export function GlassFace({ clock, showSeconds, className, font }: { clock: ClockParts; showSeconds: boolean; className?: string; font?: CSSProperties }) {
   return (
-    <p className="flex items-baseline whitespace-nowrap tabular-nums" aria-label={`Current time ${clock.time}`}>
+    <p className="flex items-baseline whitespace-nowrap tabular-nums" aria-label={`Es ist ${clock.time} Uhr`}>
       <span className={cn("clock-glass leading-none font-semibold tracking-tight", className)} style={font}>
         {clock.time}
       </span>
@@ -121,14 +121,58 @@ export function GlassFace({ clock, showSeconds, className, font }: { clock: Cloc
 /** Hours over minutes, tall and tight; minutes in the accent color. */
 export function StackedFace({ clock, className, font }: { clock: ClockParts; className?: string; font?: CSSProperties }) {
   return (
-    <p className={cn("flex flex-col items-end leading-[0.84] font-bold tracking-tighter tabular-nums", className)} style={font} aria-label={`Current time ${clock.time}`}>
+    <p className={cn("flex flex-col items-end leading-[0.84] font-bold tracking-tighter tabular-nums", className)} style={font} aria-label={`Es ist ${clock.time} Uhr`}>
       <span className="text-fg">{clock.hour}</span>
       <span className="text-accent-text">{clock.minute}</span>
     </p>
   );
 }
 
-/** Word clock in the system's language, German or English. */
+/** Each sign as seven rows of dots, five wide (the colon one wide). */
+const DOT_SIGNS: Record<string, readonly string[]> = {
+  0: [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+  1: ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+  2: [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+  3: [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
+  4: ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+  5: ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+  6: ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."],
+  7: ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+  8: [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+  9: [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
+  ":": [".", ".", "#", ".", "#", ".", "."],
+};
+
+/**
+ * Numbers out of dots, like a display board: the lit dots in the text color, the others
+ * faintly there. `pitch` is the distance between two dots in pixels.
+ */
+export function DotsFace({ clock, pitch = 9, className }: { clock: ClockParts; pitch?: number; className?: string }) {
+  const radius = pitch * 0.34;
+  const dots: ReactNode[] = [];
+  let column = 0;
+  for (const sign of clock.time) {
+    const rows = DOT_SIGNS[sign];
+    if (!rows) continue;
+    rows.forEach((row, y) => {
+      [...row].forEach((cell, x) => {
+        dots.push(<circle key={`${column + x}-${y}`} cx={(column + x) * pitch + radius + 1} cy={y * pitch + radius + 1} r={radius} className={cell === "#" ? "fill-fg" : "fill-fg/[0.09]"} />);
+      });
+    });
+    column += (rows[0]?.length ?? 0) + 1;
+  }
+  const width = Math.max(0, column - 1) * pitch + 2;
+  return (
+    <p className={cn("flex items-end gap-2", className)} aria-label={`Es ist ${clock.time} Uhr`}>
+      <svg width={width} height={7 * pitch} viewBox={`0 0 ${width} ${7 * pitch}`} aria-hidden>
+        {dots}
+      </svg>
+      {clock.period && <span className="text-sm font-medium text-fg-subtle">{clock.period}</span>}
+    </p>
+  );
+}
+
+/** The time in words, as one would say it. */
 export function WordsFace({ wall, className }: { wall: WallClock; className?: string }) {
   return <p className={cn("leading-tight font-light tracking-tight text-fg", className)}>{wordClockText(wall.hours, wall.minutes, wordClockLanguage())}</p>;
 }

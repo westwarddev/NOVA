@@ -13,6 +13,8 @@ use super::Recognizer;
 pub enum Event {
     Listening,
     Level(f32),
+    /// Somebody began to speak (once a turn).
+    Speech,
     /// Everything understood so far.
     Hypothesis(String),
     Processing,
@@ -33,6 +35,14 @@ pub struct Turn {
     /// Waiting for the last phrase after the turn ended.
     pub final_wait_ms: u128,
     pub end_pause_ms: u128,
+}
+
+/// Why a turn came to nothing.
+#[derive(Debug)]
+pub enum Failure {
+    Microphone(crate::wake::mic::MicError),
+    /// The model or its process.
+    Recognizer(String),
 }
 
 /// Silence that ends a phrase (it is transcribed then).
@@ -77,7 +87,22 @@ impl Downsampler {
 
 /// Runs the turn on the calling thread (COM must be initialized there).
 #[cfg(windows)]
-pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnMut(Event), end_pause: &dyn Fn(&str) -> Duration) -> Result<Turn, String> {
+pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnMut(Event), end_pause: &dyn Fn(&str) -> Duration) -> Result<Turn, Failure> {
+    listen_to(&mut |stop, sink| capture(stop, sink), recognizer, stop, send, end_pause)
+}
+
+/// What a source hands over every few milliseconds: mono samples and their rate.
+pub type Sink<'a> = &'a mut dyn FnMut(&[f32], u32);
+
+/// The same for any source of audio: it calls the sink until the flag it gets is set.
+#[cfg(windows)]
+pub fn listen_to(
+    source: &mut dyn FnMut(&AtomicBool, Sink) -> Result<(), crate::wake::mic::MicError>,
+    recognizer: &mut Recognizer,
+    stop: &AtomicBool,
+    send: &mut dyn FnMut(Event),
+    end_pause: &dyn Fn(&str) -> Duration,
+) -> Result<Turn, Failure> {
     let Recognizer { asr, vad, .. } = recognizer;
     let (to_decoder, phrases) = std::sync::mpsc::channel::<(usize, Vec<f32>, u32)>();
     let (to_listener, results) = std::sync::mpsc::channel::<(usize, String, u128)>();
@@ -86,7 +111,7 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnM
     let capture_stop = AtomicBool::new(false);
     let decode_error = std::sync::OnceLock::<String>::new();
     let decode_error = &decode_error;
-    let outcome: Result<(), String> = std::thread::scope(|scope| {
+    let outcome: Result<(), Failure> = std::thread::scope(|scope| {
         // Transcribes each phrase as soon as it is complete.
         let decoder = scope.spawn(move || {
             for (index, audio, rate) in phrases {
@@ -123,7 +148,7 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnM
             texts.push(None);
             let _ = to_decoder.send((texts.len() - 1, std::mem::take(phrase), rate));
         };
-        let capture = capture(&capture_stop, |chunk, mic_rate| {
+        let captured = source(&capture_stop, &mut |chunk, mic_rate| {
             rate = mic_rate;
             if !announced {
                 announced = true;
@@ -155,6 +180,9 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnM
                 };
                 match segmenter.push(probability) {
                     Some(Edge::Start) => {
+                        if !turn.heard_speech {
+                            send(Event::Speech);
+                        }
                         turn.heard_speech = true;
                         turn.speech_ms.get_or_insert(started.elapsed().as_millis());
                         phrase_started = Some(Instant::now());
@@ -198,7 +226,9 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnM
                 capture_stop.store(true, Ordering::SeqCst);
             }
         });
-        send(Event::Processing);
+        if announced {
+            send(Event::Processing);
+        }
         // Whatever was still being said counts too.
         if phrase_started.is_some() {
             turn.phrases += 1;
@@ -217,14 +247,17 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnM
         turn.final_wait_ms = waiting.elapsed().as_millis();
         turn.text = join(&texts);
         turn.last_change_ms = last_change.map(|t| t.duration_since(started).as_millis());
+        // What was understood before something went wrong still counts: the user said it.
+        if !turn.text.is_empty() {
+            return Ok(());
+        }
         if let Some(error) = vad_error {
-            return Err(error);
+            return Err(Failure::Recognizer(error));
         }
-        // Only when it cost words; otherwise the turn went fine.
-        if let Some(error) = decode_error.get().filter(|_| turn.text.is_empty()) {
-            return Err(format!("NOVA's offline recognizer failed: {error}"));
+        if let Some(error) = decode_error.get() {
+            return Err(Failure::Recognizer(error.clone()));
         }
-        capture.map_err(|e| format!("The microphone couldn't be used ({e:?})"))
+        captured.map_err(Failure::Microphone)
     });
     outcome?;
     Ok(turn)
@@ -233,10 +266,9 @@ pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnM
 /// The microphone (with Windows' speech processing), or in debug builds a WAV
 /// file from `NOVA_DEV_STT_WAV` played in real time, for end-to-end tests.
 #[cfg(windows)]
-fn capture(stop: &AtomicBool, sink: impl FnMut(&[f32], u32)) -> Result<(), crate::wake::mic::MicError> {
+pub(crate) fn capture(stop: &AtomicBool, sink: Sink) -> Result<(), crate::wake::mic::MicError> {
     let test_file = if cfg!(debug_assertions) { std::env::var_os("NOVA_DEV_STT_WAV") } else { None };
     let Some(path) = test_file else { return crate::wake::mic::capture_with(stop, false, sink) };
-    let mut sink = sink;
     let pcm = std::fs::read(path)
         .ok()
         .and_then(|b| crate::speech::wav::from_wav(&b))
@@ -271,5 +303,201 @@ mod tests {
         assert!((15_990..=16_010).contains(&out.len()), "{}", out.len());
         assert!((out.last().unwrap() - 0.25).abs() < 0.01);
         assert_eq!(join(&[Some(" Öffne ".into()), None, Some("die Datei".into())]), "Öffne die Datei");
+    }
+
+    /// "Understands" every phrase as the same words, or fails.
+    struct Words(Result<&'static str, &'static str>);
+    impl super::super::Transcriber for Words {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, String> {
+            self.0.map(str::to_string).map_err(str::to_string)
+        }
+    }
+
+    /// Loud is speech.
+    struct Loud;
+    impl super::super::SpeechDetector for Loud {
+        fn probability(&mut self, frame: &[f32]) -> Result<f32, String> {
+            Ok(if frame.iter().any(|s| s.abs() > 0.1) { 0.95 } else { 0.01 })
+        }
+        fn reset(&mut self) {}
+    }
+
+    /// A microphone that hears `speech` ms of speech after 200 ms, then silence until it is
+    /// stopped, or until it fails with `lost` after `lost_after` ms.
+    #[cfg(windows)]
+    fn microphone(speech: u64, lost: Option<(u64, crate::wake::mic::MicError)>) -> impl FnMut(&AtomicBool, Sink) -> Result<(), crate::wake::mic::MicError> {
+        move |stop, sink| {
+            let mut at = 0;
+            while !stop.load(Ordering::Relaxed) {
+                if let Some((_, error)) = lost.as_ref().filter(|(after, _)| at >= *after) {
+                    return Err(error.clone());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                let loud = (200..200 + speech).contains(&at);
+                sink(&[if loud { 0.4 } else { 0.0 }; 320], 16_000);
+                at += 20;
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(windows)]
+    fn turn(words: Result<&'static str, &'static str>, mut source: impl FnMut(&AtomicBool, Sink) -> Result<(), crate::wake::mic::MicError>, stop: &AtomicBool) -> (Result<Turn, Failure>, Vec<&'static str>) {
+        let mut seen = Vec::new();
+        let mut recognizer = Recognizer::of(Words(words), Loud);
+        let mut send = |event: Event| {
+            let name = match event {
+                Event::Listening => "listening",
+                Event::Level(_) => "level",
+                Event::Speech => "speech",
+                Event::Hypothesis(_) => "hypothesis",
+                Event::Processing => "processing",
+            };
+            if seen.last() != Some(&name) && name != "level" {
+                seen.push(name);
+            }
+        };
+        let outcome = listen_to(&mut source, &mut recognizer, stop, &mut send, &crate::voice::end_pause);
+        (outcome, seen)
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_turn_ends_by_itself_after_the_words() {
+        let (outcome, seen) = turn(Ok("Wie spät ist es?"), microphone(600, None), &AtomicBool::new(false));
+        let said = outcome.unwrap();
+        assert_eq!((said.text.as_str(), said.phrases, said.heard_speech), ("Wie spät ist es?", 1, true));
+        assert_eq!(seen, ["listening", "speech", "hypothesis", "processing"]);
+        assert!(said.peak > 0.3);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_microphone_that_goes_away_keeps_the_words_said_so_far() {
+        use crate::wake::mic::MicError;
+        // Unplugged in the middle of the sentence: what was said is transcribed and counts.
+        let (outcome, _) = turn(Ok("Mach das Licht"), microphone(5_000, Some((900, MicError::Lost))), &AtomicBool::new(false));
+        assert_eq!(outcome.unwrap().text, "Mach das Licht");
+        // Before anything was said, the user hears about it.
+        let (outcome, _) = turn(Ok("nie gesagt"), microphone(0, Some((300, MicError::Lost))), &AtomicBool::new(false));
+        assert!(matches!(outcome, Err(Failure::Microphone(MicError::Lost))));
+        let (outcome, seen) = turn(Ok("nie gesagt"), |_, _| Err(MicError::Missing), &AtomicBool::new(false));
+        assert!(matches!(outcome, Err(Failure::Microphone(MicError::Missing))));
+        assert!(seen.is_empty(), "it never listened, so there is nothing to understand either: {seen:?}");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_recognizer_that_breaks_down_is_reported_and_a_stop_ends_the_turn() {
+        let (outcome, _) = turn(Err("the process ended"), microphone(400, None), &AtomicBool::new(true));
+        // Stopped before anything was said: nothing broke, there was just nothing to understand.
+        assert_eq!(outcome.unwrap().text, "");
+        let stop = AtomicBool::new(false);
+        let mut source = microphone(400, None);
+        let mut calls = 0;
+        let (outcome, _) = turn(
+            Err("the process ended"),
+            |halt, sink| {
+                source(halt, &mut |chunk, rate| {
+                    calls += 1;
+                    stop.store(calls > 60, Ordering::SeqCst);
+                    sink(chunk, rate);
+                })
+            },
+            &stop,
+        );
+        assert!(matches!(outcome, Err(Failure::Recognizer(error)) if error.contains("ended")));
+    }
+
+    /// The whole chain without a microphone: a German sentence spoken by NOVA's own voice
+    /// goes, in real time, through the VAD and Parakeet as a turn does. By hand:
+    /// `cargo test --lib -- --ignored hears_a_spoken_sentence --nocapture`. Reads the models
+    /// of the installed NOVA (or NOVA_SPEECH_DIR and NOVA_VOICE_DIR) and writes only to a
+    /// temporary folder; nothing is played.
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn hears_a_spoken_sentence() {
+        use crate::speech::{catalog, hardware, phonemize, piper, runtime, wav};
+        use std::path::{Path, PathBuf};
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("dev.nova.commandcenter");
+        let path = |name: &str, fallback: PathBuf| std::env::var_os(name).map(PathBuf::from).unwrap_or(fallback);
+        let (speech, voice) = (path("NOVA_SPEECH_DIR", local.join("speech")), path("NOVA_VOICE_DIR", local.join("voice")));
+        let contents = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name(), e.metadata().map(|m| m.len()).unwrap_or(0))).collect();
+            names.sort();
+            names
+        };
+        let before = (contents(&speech.join("parakeet")), contents(&voice));
+        // Opening a voice writes its optimized graph beside it: not into the installed NOVA.
+        let scratch = std::env::temp_dir().join(format!("nova-hearing-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        for file in ["thorsten.onnx", "thorsten.onnx.json"] {
+            std::fs::copy(voice.join(file), scratch.join(file)).unwrap();
+        }
+        let runtime = runtime::get(&speech.join(catalog::RUNTIME_FOLDER)).unwrap();
+        let threads = hardware::detect().physical_cores.min(4);
+        let device = runtime::Device::Cpu { threads };
+        let mut thorsten = piper::Piper::open(runtime, &scratch.join("thorsten.onnx"), &scratch.join("thorsten.onnx.json"), &device, None, &voice.join("piper")).unwrap();
+        let sentences = [
+            ("Wie wird das Wetter morgen in Berlin?", vec!["wetter", "morgen", "berlin"]),
+            ("Stell bitte einen Timer auf zehn Minuten und mach danach die Musik leiser.", vec!["timer", "minuten", "musik", "leise"]),
+            // Only looked at: half English, "Taskleiste" comes back wrong now and then
+            // ("Tast gleich zu") when a synthetic voice says it.
+            ("Mach meine Taskleiste blau.", vec!["blau"]),
+            ("Färb die Taskleiste bitte dunkel.", vec![]),
+        ];
+        let spoken: Vec<_> = sentences
+            .iter()
+            .enumerate()
+            .map(|(i, (text, _))| {
+                let file = scratch.join(format!("satz{i}.wav"));
+                std::fs::write(&file, wav::to_wav(&thorsten.synthesize(text, 1.0).unwrap())).unwrap();
+                wav::from_wav(&std::fs::read(&file).unwrap()).unwrap()
+            })
+            .collect();
+        drop(thorsten);
+        phonemize::stop();
+
+        let opened = Instant::now();
+        let asr = super::super::parakeet::Parakeet::open(runtime, &speech.join("parakeet"), &device).unwrap();
+        let vad = super::super::vad::Vad::open(runtime, &speech.join("parakeet").join("silero_vad.onnx")).unwrap();
+        println!("recognizer loaded in {} ms ({})", opened.elapsed().as_millis(), device.label());
+        let mut recognizer = Recognizer::in_process(asr, vad, device);
+        for ((text, words), pcm) in sentences.iter().zip(&spoken) {
+            let seconds = pcm.samples.len() as f64 / pcm.rate as f64;
+            let begun = Instant::now();
+            let mut first = None;
+            let mut source = |stop: &AtomicBool, sink: Sink| {
+                let chunk = (pcm.rate / 50) as usize;
+                let mut parts = pcm.samples.chunks(chunk);
+                let silence = vec![0.0; chunk];
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    sink(parts.next().unwrap_or(&silence), pcm.rate);
+                }
+                Ok(())
+            };
+            let mut send = |event: Event| {
+                if let Event::Hypothesis(_) = event {
+                    first.get_or_insert(begun.elapsed().as_millis());
+                }
+            };
+            let said = listen_to(&mut source, &mut recognizer, &AtomicBool::new(false), &mut send, &crate::voice::end_pause).unwrap();
+            recognizer.vad.reset();
+            println!(
+                "spoken ({seconds:.2} s): {text}\n heard: {}\n first words after {:?} ms, turn over after {} ms, phrases {} decoded in {:?} ms, last wait {} ms",
+                said.text,
+                first,
+                begun.elapsed().as_millis(),
+                said.phrases,
+                said.decode_ms,
+                said.final_wait_ms
+            );
+            let heard = said.text.to_lowercase();
+            assert!(words.iter().all(|word| heard.contains(word)), "{heard}");
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert!(before == (contents(&speech.join("parakeet")), contents(&voice)), "the installed NOVA's folders stay as they were");
     }
 }

@@ -57,7 +57,7 @@ fn open_voice(spec: &VoiceSpec) -> Result<Box<dyn TtsEngine>, Failure> {
     Ok(match spec.engine {
         Engine::Piper => Box::new(piper::Piper::open(runtime, &spec.model, &spec.config, &spec.device, spec.speaker.as_deref(), &spec.espeak)?),
         Engine::Kokoro => Box::new(kokoro::Kokoro::open(runtime, &spec.model, &spec.config, &spec.device, &spec.espeak)?),
-        Engine::Parakeet | Engine::Onnx => return Err("Not a voice".into()),
+        Engine::Parakeet | Engine::Onnx => return Err("Das ist keine Stimme".into()),
     })
 }
 
@@ -68,7 +68,7 @@ fn voice<'a>(slot: &'a mut Option<(VoiceSpec, Box<dyn TtsEngine>)>, spec: &Voice
         *slot = None;
         *slot = Some((spec.clone(), open_voice(spec)?));
     }
-    Ok(slot.as_mut().ok_or("No voice")?.1.as_mut())
+    Ok(slot.as_mut().ok_or("Es ist keine Stimme geladen")?.1.as_mut())
 }
 
 /// Loads the recognizer for `spec`, unless it is the one in memory (a turn
@@ -90,7 +90,7 @@ fn opened() -> Reply {
     Reply::Opened { directml: runtime::loaded().and_then(|r| r.directml.clone()) }
 }
 
-const NOT_LOADED: &str = "The offline recognizer isn't loaded";
+const NOT_LOADED: &str = "Die Offline-Erkennung ist nicht geladen";
 
 fn serve(engines: &Engines, request: Request, blob: &[u8]) -> Result<(Reply, Vec<u8>), Failure> {
     let plain = |reply| Ok((reply, Vec::new()));
@@ -165,7 +165,7 @@ fn work(engines: Arc<Engines>, out: Output, calls: Receiver<(Call, Vec<u8>)>) {
         match outcome {
             Ok(Ok((reply, blob))) => answer(&out, call.id, reply, &blob),
             Ok(Err(failure)) => answer(&out, call.id, Reply::Failed { message: failure.message, runtime: failure.runtime }, &[]),
-            Err(_) => answer(&out, call.id, Reply::Failed { message: "NOVA's speech process ran into a problem".into(), runtime: false }, &[]),
+            Err(_) => answer(&out, call.id, Reply::Failed { message: "In NOVAs Sprachprozess ist etwas schiefgegangen".into(), runtime: false }, &[]),
         }
     }
 }

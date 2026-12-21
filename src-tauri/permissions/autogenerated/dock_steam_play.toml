@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-steam-play"
+description = "Enables the dock_steam_play command without any pre-configured scope."
+commands.allow = ["dock_steam_play"]
+
+[[permission]]
+identifier = "deny-dock-steam-play"
+description = "Denies the dock_steam_play command without any pre-configured scope."
+commands.deny = ["dock_steam_play"]

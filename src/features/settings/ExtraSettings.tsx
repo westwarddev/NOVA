@@ -38,7 +38,7 @@ export function ProfilesSettings() {
 
   return (
     <SettingsSection id="profiles" title="Profile" description="Layout, Akzent und Darstellung auf einmal wechseln, passend zum Moment." icon={Layers}>
-      <SettingCard title="Deine Profile" description="Ein Profil merkt sich dein Dashboard-Layout, die Akzentfarbe, das Glas und die Seitenleiste." icon={Layers}>
+      <SettingCard title="Deine Profile" description="Ein Profil merkt sich das Layout deiner Startseite, die Akzentfarbe, das Glas und die Seitenleiste." icon={Layers}>
         <ul data-setting="Profile" className="grid grid-cols-2 gap-2.5">
           {profiles.map((profile) => {
             const Icon = PROFILE_ICONS[profile.kind];
@@ -55,7 +55,7 @@ export function ProfilesSettings() {
                       <span className="truncate">{profile.name}</span>
                       {active && <Badge tone="accent" className="h-5 px-2 text-[11px]">Aktiv</Badge>}
                     </p>
-                    <p className="mt-0.5 truncate text-[12px] text-fg-muted">
+                    <p className="mt-0.5 text-[12px] text-fg-muted">
                       {layout ? `Layout „${layout.name}“` : "Legt ein eigenes Layout an"} · {profile.transparency ? "Glas" : "Deckend"} · Seitenleiste {profile.sidebarCollapsed ? "kompakt" : "voll"}
                     </p>
                   </div>
@@ -93,7 +93,7 @@ export function ProfilesSettings() {
 export function AiProviderSettings() {
   const { data: status, error } = useKeyStatus();
   return (
-    <SettingsSection id="ai" title="KI-Anbieter" description="Die Schlüssel liegen in der Windows-Anmeldeinformationsverwaltung. NOVA kann sie benutzen, zeigt sie aber nie wieder an." icon={KeyRound}>
+    <SettingsSection id="ai" title="KI-Anbieter" description="Die Schlüssel liegen im Windows-Tresor. NOVA kann sie benutzen, zeigt sie aber nie wieder an." icon={KeyRound}>
       {error ? (
         <SettingsNotice>KI-Anbieter gibt es in der NOVA-Desktop-App.</SettingsNotice>
       ) : (
@@ -212,8 +212,8 @@ export function IntegrationsSettings() {
   const navigate = useUi((s) => s.navigate);
   return (
     <SettingsSection id="integrations" title="Integrationen" description="Online-Dienste, mit denen NOVA sich verbindet. Nur die, die du einrichtest." icon={Plug}>
-      <SettingCard title="Wetter und Nachrichten" description="Eingerichtet wird beides unter Live Information." icon={CloudSun}>
-        <SettingLine label="Wetter" description={place ? `Open-Meteo · ${placeLabel(place)}` : "Aus. Wähl einen Ort unter Live Information."}>
+      <SettingCard title="Wetter und Nachrichten" description="Beides richtest du unter Live-Infos ein." icon={CloudSun}>
+        <SettingLine label="Wetter" description={place ? `Open-Meteo · ${placeLabel(place)}` : "Aus. Wähl einen Ort unter Live-Infos."}>
           <div className="flex gap-1.5">
             {place && (
               <Button size="sm" variant="ghost" data-records onClick={() => setPlace(null)}>

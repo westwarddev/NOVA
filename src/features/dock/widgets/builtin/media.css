@@ -1,0 +1,593 @@
+/* Mini-Player and Wetter, their second wave: the song's line in the tile, spulen, Songtext,
+ * Lautstärke je Programm; the weather's hours as a curve and rain in the next hour.
+ * In a tile 1em is a quarter of an icon. Tiles animate in CSS only. */
+
+/* ---------------------------------------------------------------------------
+ * Mini-Player: the tile
+ * ------------------------------------------------------------------------- */
+
+/* How far the song is, as a hairline along the tile's foot. Redrawn at each report of the
+ * player (every 1.5 s); the transition runs it on smoothly in between. */
+.nova-w-player-line {
+  position: absolute;
+  left: 0.9em;
+  right: 0.9em;
+  bottom: 0.32em;
+  height: 0.14em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+  pointer-events: none;
+}
+.nova-w-player-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(255 255 255 / 0.75);
+  transform: scaleX(var(--p, 0));
+  transform-origin: left;
+}
+.nova-w-player-line[data-playing]::after {
+  transition: transform 1.6s linear;
+}
+
+/* ---------------------------------------------------------------------------
+ * Mini-Player: the card
+ * ------------------------------------------------------------------------- */
+
+.nova-w-player-card[data-view="lyrics"],
+.nova-w-player-card[data-view="mixer"] {
+  gap: 10px;
+}
+.nova-dock .nova-w-player-toggle {
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-player-toggle[aria-pressed="true"] {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.nova-dock .nova-w-player-toggle[aria-pressed="true"] svg {
+  color: inherit;
+}
+.nova-dock .nova-w-player-toggle[aria-pressed="true"]:hover {
+  background: var(--dock-accent);
+  filter: brightness(1.08);
+}
+
+/* The other views: the cover small, beside the title. */
+.nova-w-player-mini {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  animation: nova-w-player-in 260ms var(--dock-ease) both;
+}
+.nova-w-player-mini .nova-w-stack {
+  gap: 2px;
+}
+.nova-w-player-mini b {
+  overflow: hidden;
+  font-size: 13.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-player-mini .nova-w-small {
+  font-size: 12px;
+}
+.nova-w-player-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  overflow: hidden;
+  border-radius: 10px;
+  color: var(--dock-muted);
+  background: linear-gradient(140deg, #3b4255, #1c2030);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
+}
+.nova-w-player-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.nova-w-player-art {
+  animation: nova-w-player-in 300ms var(--dock-ease) both;
+}
+@keyframes nova-w-player-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* Spulen: a thin line that thickens under the pointer; its knob while it can be dragged. */
+.nova-w-seek {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-seek > span:last-child {
+  text-align: right;
+}
+.nova-w-seek[data-dragging] > span:nth-child(2) {
+  color: var(--dock-text);
+  font-weight: 650;
+}
+.nova-w-seek-track {
+  position: relative;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  height: 14px;
+  outline: none;
+  touch-action: none;
+}
+.nova-w-seek-rail {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+  transition: height 160ms var(--dock-ease);
+}
+.nova-w-seek-rail i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: rgb(255 255 255 / 0.92);
+}
+.nova-w-seek-track b {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 180ms var(--dock-spring);
+  pointer-events: none;
+}
+.nova-w-seek[data-can] .nova-w-seek-track:hover .nova-w-seek-rail,
+.nova-w-seek[data-dragging] .nova-w-seek-rail {
+  height: 6px;
+}
+.nova-w-seek[data-can] .nova-w-seek-track:hover b,
+.nova-w-seek-track:focus-visible b {
+  transform: translate(-50%, -50%) scale(1);
+}
+.nova-w-seek[data-dragging] .nova-w-seek-track b {
+  transform: translate(-50%, -50%) scale(1.2);
+}
+.nova-w-seek-track:focus-visible .nova-w-seek-rail {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dock-accent) 60%, transparent);
+}
+
+/* Songtext: the line being sung big and bright, the ones before faded. */
+.nova-w-lyrics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 178px;
+  margin: 0 -6px;
+  padding: 50px 6px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, transparent, #000 22%, #000 78%, transparent);
+  animation: nova-w-player-in 260ms var(--dock-ease) both;
+}
+.nova-w-lyrics::-webkit-scrollbar {
+  display: none;
+}
+.nova-w-lyrics:not([data-synced]) {
+  padding: 18px 6px;
+}
+.nova-w-lyrics p,
+.nova-dock .nova-w-lyrics button {
+  margin: 0;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: left;
+  color: rgb(255 255 255 / 0.42);
+  transform-origin: left center;
+  transition:
+    color 300ms ease,
+    transform 300ms var(--dock-ease),
+    background-color 140ms ease;
+}
+.nova-w-lyrics:not([data-synced]) p {
+  padding: 1px 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgb(255 255 255 / 0.82);
+}
+.nova-dock .nova-w-lyrics [data-past] {
+  color: rgb(255 255 255 / 0.26);
+}
+.nova-dock .nova-w-lyrics [data-current] {
+  color: #fff;
+  transform: scale(1.04);
+}
+.nova-dock .nova-w-lyrics button:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+.nova-w-lyrics-note {
+  display: grid;
+  place-items: center;
+  height: 178px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.nova-w-player-credit {
+  margin-top: -4px;
+  font-size: 10.5px;
+  text-align: center;
+  color: var(--dock-faint);
+}
+
+/* Lautstärke je Programm */
+.nova-w-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 178px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  animation: nova-w-player-in 260ms var(--dock-ease) both;
+}
+.nova-w-mix li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 0.9fr) minmax(0, 1.1fr) 26px;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 2px 0 4px;
+  border-radius: 10px;
+  transition: background-color 140ms ease;
+}
+.nova-w-mix li:hover {
+  background: rgb(255 255 255 / 0.05);
+}
+.nova-w-mix-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1);
+}
+.nova-w-mix-mark[data-system] {
+  color: var(--dock-muted);
+}
+.nova-w-mix-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.nova-w-mix-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-mix-name em {
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--dock-accent);
+}
+.nova-w-mix li[data-muted] .nova-w-mix-name,
+.nova-w-mix li[data-muted] .nova-w-mix-mark {
+  opacity: 0.5;
+}
+.nova-w-mix input[type="range"] {
+  --fill: 50%;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  margin: 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--dock-accent) var(--fill), rgb(255 255 255 / 0.16) var(--fill));
+  outline: none;
+}
+.nova-w-mix input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  transition: transform 160ms var(--dock-spring);
+}
+.nova-w-mix input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+.nova-dock .nova-w-mix-mute {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  color: var(--dock-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.nova-dock .nova-w-mix-mute:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1);
+}
+.nova-w-mix li[data-muted] .nova-w-mix-mute {
+  color: #f87171;
+}
+
+/* ---------------------------------------------------------------------------
+ * Wetter
+ * ------------------------------------------------------------------------- */
+
+.nova-w-weather-wet {
+  align-items: center;
+  gap: 0.1em;
+  font-size: 0.82em;
+  font-weight: 650;
+  color: #7dd3fc;
+}
+
+.nova-w-weather-card {
+  gap: 10px;
+}
+.nova-w-weather-age {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dock-faint);
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-weather-card .nova-w-weather-now {
+  gap: 10px;
+}
+.nova-w-weather-card .nova-w-weather-now b {
+  font-size: 44px;
+}
+.nova-w-weather-card .nova-w-weather-now .nova-w-stack {
+  flex: 1;
+  gap: 3px;
+}
+.nova-w-weather-now[data-kind="rain"] > svg,
+.nova-w-weather-now[data-kind="storm"] > svg {
+  color: #7dd3fc;
+}
+.nova-w-weather-now[data-kind="snow"] > svg {
+  color: #e0f2fe;
+}
+.nova-w-weather-now[data-kind="cloud"] > svg,
+.nova-w-weather-now[data-kind="night"] > svg {
+  color: #cbd5e1;
+}
+.nova-w-weather-feel {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.nova-w-weather-feel svg {
+  flex: none;
+  color: inherit !important;
+}
+.nova-w-weather-hilo {
+  flex: none;
+  align-items: flex-end;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+
+/* Rain in the next hour */
+.nova-w-rain {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+}
+.nova-w-rain > svg {
+  flex: none;
+}
+.nova-w-rain > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.nova-w-rain[data-wet] {
+  color: #e0f2fe;
+  background: linear-gradient(90deg, rgb(56 189 248 / 0.2), rgb(56 189 248 / 0.08));
+  box-shadow: inset 0 0 0 1px rgb(125 211 252 / 0.18);
+}
+.nova-w-rain[data-wet] > svg {
+  color: #7dd3fc;
+}
+.nova-w-rain-bars {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+.nova-w-rain-bars i {
+  width: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.16);
+}
+.nova-w-rain-bars i[data-wet] {
+  background: #7dd3fc;
+}
+
+/* The next hours */
+.nova-w-hours-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nova-w-hours-read {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 16px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-hours-read b {
+  font-weight: 650;
+  color: var(--dock-text);
+}
+.nova-w-hours-chance,
+.nova-w-hours-chance-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+.nova-w-hours-chance {
+  color: #7dd3fc;
+}
+.nova-w-hours {
+  position: relative;
+  height: 98px;
+  touch-action: none;
+}
+.nova-w-hours > svg {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  width: 100%;
+  height: 46px;
+  overflow: visible;
+}
+.nova-w-hours-rain {
+  fill: #38bdf8;
+}
+.nova-w-hours-temp,
+.nova-w-hours-icon,
+.nova-w-hours-hour {
+  position: absolute;
+  transform: translateX(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.nova-w-hours-temp {
+  font-size: 10.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+  transform: translate(-50%, -100%);
+  opacity: 0.45;
+  transition: opacity 160ms ease;
+}
+.nova-w-hours-temp[data-on] {
+  opacity: 1;
+}
+.nova-w-hours-dot {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.85);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.nova-w-hours-dot[data-hover] {
+  width: 9px;
+  height: 9px;
+  box-shadow:
+    0 0 0 2px #14171e,
+    0 0 10px rgb(255 255 255 / 0.35);
+}
+.nova-w-hours-cursor {
+  position: absolute;
+  top: 12px;
+  height: 54px;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgb(255 255 255 / 0.35) 25%, rgb(255 255 255 / 0.35) 75%, transparent);
+  transform: translateX(-0.5px);
+  pointer-events: none;
+}
+.nova-w-hours-icon {
+  top: 66px;
+  display: grid;
+  place-items: center;
+  color: #cbd5e1;
+}
+.nova-w-hours-icon[data-kind="sun"],
+.nova-w-hours-icon[data-kind="part"] {
+  color: #fcd34d;
+}
+.nova-w-hours-icon[data-kind="rain"],
+.nova-w-hours-icon[data-kind="storm"] {
+  color: #7dd3fc;
+}
+.nova-w-hours-icon[data-kind="snow"] {
+  color: #e0f2fe;
+}
+.nova-w-hours-icon[data-kind="night"] {
+  color: #c4b5fd;
+}
+.nova-w-hours-hour {
+  top: 84px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-hours-hour[data-now] {
+  color: var(--dock-text);
+}
+.nova-w-hours-hour[data-day] {
+  color: var(--dock-accent);
+}
+
+.nova-w-weather-card .nova-w-days li {
+  padding: 3.5px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-w-player-line[data-playing]::after,
+  :root:not([data-motion="full"]) .nova-w-player-mini,
+  :root:not([data-motion="full"]) .nova-w-player-art,
+  :root:not([data-motion="full"]) .nova-w-lyrics,
+  :root:not([data-motion="full"]) .nova-w-mix {
+    transition: none;
+    animation: none;
+  }
+}

@@ -73,7 +73,7 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
   const announcePosition = (instanceId: string) => {
     const list = activeWidgets();
     const index = list.findIndex((w) => w.instanceId === instanceId);
-    setAnnouncement(`${nameOf(instanceId)} moved to position ${index + 1} of ${list.length}.`);
+    setAnnouncement(`${nameOf(instanceId)} steht jetzt an Platz ${index + 1} von ${list.length}.`);
   };
 
   /** The widget whose central area contains the point (edges are ignored to avoid flip-flopping). */
@@ -157,7 +157,7 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
       const resized = activeWidgets().find((w) => w.instanceId === instance.instanceId);
-      if (resized) setAnnouncement(`${nameOf(instance.instanceId)} resized to ${resized.w} by ${resized.h}.`);
+      if (resized) setAnnouncement(`${nameOf(instance.instanceId)} ist jetzt ${resized.w} mal ${resized.h} groß.`);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onEnd);
@@ -194,7 +194,7 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
       focusOverlay(instance.instanceId);
       if (event.shiftKey) {
         const resized = activeWidgets().find((w) => w.instanceId === instance.instanceId);
-        if (resized) setAnnouncement(`${nameOf(instance.instanceId)} resized to ${resized.w} by ${resized.h}.`);
+        if (resized) setAnnouncement(`${nameOf(instance.instanceId)} ist jetzt ${resized.w} mal ${resized.h} groß.`);
       } else {
         announcePosition(instance.instanceId);
       }
@@ -245,8 +245,8 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
                   data-edit-overlay
                   tabIndex={0}
                   role="group"
-                  aria-roledescription="movable widget"
-                  aria-label={`${definition?.name ?? "Unknown widget"}, ${instance.w} by ${instance.h}. Arrow keys move, Shift plus arrow keys resize, Delete removes${definition?.configSchema.length ? ", Enter opens settings" : ""}.`}
+                  aria-roledescription="verschiebbares Widget"
+                  aria-label={`${definition?.name ?? "Unbekanntes Widget"}, ${instance.w} mal ${instance.h}. Pfeiltasten verschieben, Umschalt plus Pfeiltasten ändern die Größe, Entf entfernt${definition?.configSchema.length ? ", Enter öffnet die Einstellungen" : ""}.`}
                   onPointerDown={(event) => startDrag(instance.instanceId, event)}
                   onKeyDown={(event) => onOverlayKeyDown(instance, definition, event)}
                   className={cn(
@@ -257,7 +257,7 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
                 >
                   <div className="absolute top-2.5 left-2.5 flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-canvas-raised pr-3 pl-2 text-[12px] font-medium text-fg shadow-[0_4px_12px_rgb(0_0_0/0.4)]">
                     <GripVertical size={13} className="text-fg-subtle" aria-hidden />
-                    {definition?.name ?? "Unknown widget"}
+                    {definition?.name ?? "Unbekanntes Widget"}
                   </div>
                   <div className="absolute top-2.5 right-2.5 flex items-center gap-1" onPointerDown={(event) => event.stopPropagation()}>
                     <span className="mr-1 rounded-full border border-line bg-canvas-raised px-2 py-0.5 text-[11px] font-medium text-fg-muted tabular-nums">
@@ -266,7 +266,7 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
                     {definition && definition.configSchema.length > 0 && (
                       <IconButton
                         size="sm"
-                        label={`${definition.name} settings`}
+                        label={`Einstellungen für ${definition.name}`}
                         onClick={() => onConfigure(instance.instanceId)}
                         className="border border-line bg-canvas-raised"
                       >
@@ -275,7 +275,7 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
                     )}
                     <IconButton
                       size="sm"
-                      label={`Remove ${definition?.name ?? "widget"}`}
+                      label={`${definition?.name ?? "Widget"} entfernen`}
                       onClick={() => useDashboard.getState().removeWidget(instance.instanceId)}
                       className="border border-line bg-canvas-raised hover:bg-danger/20 hover:text-danger"
                     >
@@ -326,9 +326,9 @@ export function DashboardGrid({ widgets, editing, onConfigure }: DashboardGridPr
 
 function UnknownWidget({ widgetId }: { widgetId: string }) {
   return (
-    <WidgetFrame title="Unavailable widget" icon={CircleQuestionMark}>
+    <WidgetFrame title="Widget nicht verfügbar" icon={CircleQuestionMark}>
       <p className="text-[12px] leading-relaxed text-fg-muted">
-        “{widgetId}” isn't available in this version of NOVA. Remove it in Customize mode.
+        „{widgetId}“ gibt es in dieser Version von NOVA nicht. Entferne es über „Anpassen“.
       </p>
     </WidgetFrame>
   );

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-look-restore-all"
+description = "Enables the windows_look_restore_all command without any pre-configured scope."
+commands.allow = ["windows_look_restore_all"]
+
+[[permission]]
+identifier = "deny-windows-look-restore-all"
+description = "Denies the windows_look_restore_all command without any pre-configured scope."
+commands.deny = ["windows_look_restore_all"]

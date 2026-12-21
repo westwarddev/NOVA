@@ -501,7 +501,7 @@ fn add_folders<R: Runtime>(app: &AppHandle<R>, paths: Vec<PathBuf>) -> CommandRe
             covered.extend(inside);
             if prefs.folders.len() > MAX_FOLDERS {
                 prefs.folders.pop();
-                return Err(format!("NOVA Finder indexes up to {MAX_FOLDERS} folders"));
+                return Err(format!("NOVA Finder durchsucht höchstens {MAX_FOLDERS} Ordner"));
             }
         }
         prefs.clone()
@@ -535,7 +535,7 @@ pub async fn finder_status<R: Runtime>(app: AppHandle<R>) -> CommandResult<Finde
 /// Lets the user pick a folder in the native dialog; the path never comes from the webview.
 #[tauri::command]
 pub async fn finder_pick_folder<R: Runtime>(app: AppHandle<R>) -> CommandResult<FinderStatus> {
-    let picked = app.dialog().file().set_title("Choose a folder for NOVA Finder").blocking_pick_folder();
+    let picked = app.dialog().file().set_title("Ordner für NOVA Finder auswählen").blocking_pick_folder();
     match picked.map(|p| p.into_path()) {
         Some(Ok(path)) => add_folders(&app, vec![path]),
         Some(Err(e)) => Err(e.to_string()),
@@ -565,7 +565,7 @@ pub async fn finder_remove_folder<R: Runtime>(app: AppHandle<R>, path: String) -
         let before = prefs.folders.len();
         prefs.folders.retain(|f| f != &path);
         if prefs.folders.len() == before {
-            return Err("That folder isn't indexed".into());
+            return Err("Dieser Ordner gehört nicht zu NOVA Finder".into());
         }
         prefs.clone()
     };

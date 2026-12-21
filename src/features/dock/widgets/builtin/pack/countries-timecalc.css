@@ -1,0 +1,340 @@
+/* Länder-Steckbrief und Zeitrechner. In a tile 1em is a quarter of an icon. Nothing here loops:
+ * the cards only fade in once when they open. */
+
+.pk-countries-timecalc-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 0.8em;
+  font-size: 1em;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  --tone: #5eead4;
+  color: var(--tone);
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--tone) 28%, transparent), color-mix(in srgb, var(--tone) 6%, transparent));
+  box-shadow: inset 0 0 0 0.05em color-mix(in srgb, var(--tone) 24%, transparent);
+}
+.pk-countries-timecalc-badge[data-tone="amber"] {
+  --tone: #fbbf24;
+}
+.pk-countries-timecalc-badge[data-big] {
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+  font-size: 20px;
+}
+.pk-countries-timecalc-num small {
+  font-size: 0.6em;
+  font-weight: 650;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-num[data-long] {
+  font-size: 1.1em;
+}
+
+/* Länder */
+.pk-countries-timecalc-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dock-accent) 14%, transparent), rgb(255 255 255 / 0.03));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  animation: pk-countries-timecalc-in 240ms var(--dock-ease);
+}
+@keyframes pk-countries-timecalc-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.pk-countries-timecalc-name {
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-text);
+}
+.pk-countries-timecalc-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-countries-timecalc-facts li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-countries-timecalc-facts .nova-w-stack {
+  flex: 1;
+  gap: 1px;
+}
+.pk-countries-timecalc-facts small {
+  font-size: 10.5px;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-facts b {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--dock-text);
+}
+.pk-countries-timecalc-facts em {
+  margin-left: 4px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-fact-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--dock-accent);
+  background: color-mix(in srgb, var(--dock-accent) 14%, transparent);
+}
+.pk-countries-timecalc-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06);
+}
+.pk-countries-timecalc-search:focus-within {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-countries-timecalc-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dock-text);
+  background: none;
+  outline: none;
+  user-select: text;
+}
+.pk-countries-timecalc-card .nova-w-chips {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pk-countries-timecalc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 150px;
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.nova-dock .pk-countries-timecalc-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--dock-text);
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.nova-dock .pk-countries-timecalc-list button:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-dock .pk-countries-timecalc-list button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--dock-accent) 22%, transparent);
+}
+.pk-countries-timecalc-list i {
+  flex: none;
+  width: 24px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  color: var(--dock-accent);
+}
+.pk-countries-timecalc-list b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-countries-timecalc-list span {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+
+/* Zeitrechner */
+.pk-countries-timecalc-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 72px;
+  padding: 10px 8px 10px 14px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.pk-countries-timecalc-result[data-ok] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dock-accent) 15%, transparent), rgb(255 255 255 / 0.03));
+}
+.pk-countries-timecalc-result-main {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex: none;
+}
+.pk-countries-timecalc-result output {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--dock-accent) 40%, transparent);
+  animation: pk-countries-timecalc-in 200ms var(--dock-ease);
+}
+.pk-countries-timecalc-result-main small {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-result ul {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-result li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pk-countries-timecalc-result .nova-w-icon-btn {
+  align-self: flex-start;
+  flex: none;
+}
+.pk-countries-timecalc-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pk-countries-timecalc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pk-countries-timecalc-row i {
+  flex: none;
+  width: 12px;
+  font-style: normal;
+  font-weight: 700;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-countries-timecalc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-countries-timecalc-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 6px 0 11px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 11px;
+  background: rgb(255 255 255 / 0.06);
+}
+.pk-countries-timecalc-input:focus-within {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-countries-timecalc-input input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+  background: none;
+  outline: none;
+  user-select: text;
+}
+.pk-countries-timecalc-input input[aria-invalid] {
+  color: #fca5a5;
+}
+.pk-countries-timecalc-input small {
+  flex: none;
+  padding-right: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-dock .pk-countries-timecalc-now {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1);
+  transition: background-color 140ms ease;
+}
+.nova-dock .pk-countries-timecalc-now:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pk-countries-timecalc-hero,
+  .pk-countries-timecalc-result output {
+    animation: none;
+  }
+}

@@ -86,7 +86,7 @@ pub fn installed() -> Vec<Game> {
 pub fn pick(games: &[Game], wanted: &str) -> Result<Game, String> {
     let wanted = letters(wanted);
     if wanted.is_empty() {
-        return Err("Say which game".into());
+        return Err("Es fehlt, welches Spiel".into());
     }
     let names = || games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", ");
     if let Some(exact) = games.iter().find(|g| g.key == wanted) {
@@ -95,8 +95,8 @@ pub fn pick(games: &[Game], wanted: &str) -> Result<Game, String> {
     let matches: Vec<&Game> = games.iter().filter(|g| g.key.contains(&wanted) || wanted.contains(&g.key)).collect();
     match matches.as_slice() {
         [one] => Ok((*one).clone()),
-        [] => Err(format!("NOVA found no settings file for that game. It knows these: {}.", names())),
-        several => Err(format!("That could be {}.", several.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
+        [] => Err(format!("Zu diesem Spiel hat NOVA keine Einstellungen gefunden. Bekannt sind: {}.", names())),
+        several => Err(format!("Das könnte eins von diesen sein: {}.", several.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
 
@@ -194,7 +194,8 @@ fn steam_library_folders(text: &str) -> Vec<PathBuf> {
 fn epic_games() -> Vec<Installed> {
     let Some(data) = std::env::var_os("ProgramData") else { return Vec::new() };
     let Ok(files) = std::fs::read_dir(Path::new(&data).join("Epic").join("EpicGamesLauncher").join("Data").join("Manifests")) else { return Vec::new() };
-    files.flatten().filter(|file| file.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("item"))).filter_map(|file| parse_epic_manifest(&std::fs::read_to_string(file.path()).ok()?)).collect()
+    // An .item file is a few KB; anything far bigger is not Epic's and is passed over unread.
+    files.flatten().filter(|file| file.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("item")) && file.metadata().is_ok_and(|m| m.len() <= 1 << 20)).filter_map(|file| parse_epic_manifest(&std::fs::read_to_string(file.path()).ok()?)).collect()
 }
 
 fn steam_games() -> Vec<Installed> {
@@ -229,7 +230,7 @@ pub fn library() -> Vec<Installed> {
 pub fn pick_installed(games: &[Installed], wanted: &str) -> Result<Installed, String> {
     let wanted = letters(wanted);
     if wanted.is_empty() {
-        return Err("Say which game".into());
+        return Err("Es fehlt, welches Spiel".into());
     }
     if let Some(exact) = games.iter().find(|g| letters(&g.name) == wanted) {
         return Ok(exact.clone());
@@ -237,9 +238,9 @@ pub fn pick_installed(games: &[Installed], wanted: &str) -> Result<Installed, St
     let matches: Vec<&Installed> = games.iter().filter(|g| letters(&g.name).contains(&wanted) || wanted.contains(&letters(&g.name))).collect();
     match matches.as_slice() {
         [one] => Ok((*one).clone()),
-        [] if games.is_empty() => Err("No games from Epic or Steam were found on this PC. For other launchers try open_app.".into()),
-        [] => Err(format!("That game isn't installed through Epic or Steam. Installed: {}. For other launchers try open_app.", games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
-        several => Err(format!("That could be {}.", several.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
+        [] if games.is_empty() => Err("Auf diesem PC sind keine Spiele von Epic oder Steam. Andere startet open_app.".into()),
+        [] => Err(format!("Das Spiel ist nicht über Epic oder Steam installiert. Da sind: {}. Andere startet open_app.", games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
+        several => Err(format!("Das könnte eins von diesen sein: {}.", several.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
 
@@ -265,7 +266,7 @@ fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
         return Ok((String::from_utf16_lossy(&units), Encoding::Utf16));
     }
     let (rest, encoding) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).map_or((bytes, Encoding::Utf8), |rest| (rest, Encoding::Utf8Bom));
-    let text = std::str::from_utf8(rest).map_err(|_| "This settings file isn't plain text, so NOVA leaves it alone".to_string())?;
+    let text = std::str::from_utf8(rest).map_err(|_| "Diese Einstellungen stehen nicht in einer Textdatei, darum lässt NOVA sie in Ruhe".to_string())?;
     Ok((text.to_string(), encoding))
 }
 
@@ -349,10 +350,10 @@ pub fn apply(text: &str, style: Style, changes: &[Change]) -> Result<(String, Ve
     let mut said = Vec::new();
     for change in changes {
         if change.key.is_empty() || change.key.contains([style.separator(), '\r', '\n', '[', ']']) {
-            return Err(format!("“{}” isn't a setting's name", change.key));
+            return Err(format!("„{}“ ist kein Name einer Einstellung", change.key));
         }
         if change.value.chars().count() > LONGEST_VALUE || change.value.contains(['\r', '\n']) {
-            return Err(format!("That isn't a usable value for {}", change.key));
+            return Err(format!("Das ist kein gültiger Wert für {}", change.key));
         }
         let mut section = String::new();
         let mut found: Vec<(usize, String, String)> = Vec::new();
@@ -375,16 +376,16 @@ pub fn apply(text: &str, style: Style, changes: &[Change]) -> Result<(String, Ve
             }
             [] => {
                 let Some(wanted) = &change.section else {
-                    return Err(format!("{} isn't in the file. Look it up with game_settings, or name the section to add it.", change.key));
+                    return Err(format!("{} steht nicht in der Datei. Nachsehen geht mit game_settings; mit einem Abschnitt (section) lässt es sich hinzufügen.", change.key));
                 };
-                let at = lines.iter().position(|line| section_of(line).is_some_and(|name| name.eq_ignore_ascii_case(wanted))).ok_or_else(|| format!("The file has no section [{wanted}]"))?;
+                let at = lines.iter().position(|line| section_of(line).is_some_and(|name| name.eq_ignore_ascii_case(wanted))).ok_or_else(|| format!("Die Datei hat keinen Abschnitt [{wanted}]"))?;
                 let ending = if lines[at].ends_with('\r') { "\r" } else { "" };
                 lines.insert(at + 1, format!("{}{}{}{ending}", change.key, style.separator(), change.value));
-                said.push(format!("{}: added as {}", change.key, change.value));
+                said.push(format!("{}: neu, {}", change.key, change.value));
             }
             several => {
                 let sections: Vec<&str> = several.iter().map(|(_, section, _)| section.as_str()).collect();
-                return Err(format!("{} is there {} times ({}). Name the section.", change.key, several.len(), sections.join(", ")));
+                return Err(format!("{} steht {}-mal in der Datei ({}). Es fehlt der Abschnitt (section).", change.key, several.len(), sections.join(", ")));
             }
         }
     }
@@ -392,7 +393,7 @@ pub fn apply(text: &str, style: Style, changes: &[Change]) -> Result<(String, Ve
 }
 
 pub fn read(game: &Game) -> Result<String, String> {
-    let bytes = std::fs::read(&game.path).map_err(|e| format!("Couldn't read {}'s settings: {e}", game.name))?;
+    let bytes = std::fs::read(&game.path).map_err(|e| format!("Die Einstellungen von {} ließen sich nicht lesen: {e}", game.name))?;
     Ok(decode(&bytes)?.0)
 }
 
@@ -404,14 +405,14 @@ fn backup_path(path: &Path) -> PathBuf {
 
 /// Makes `changes` in the file. The first time, the file as it was is kept next to it.
 pub fn write(game: &Game, changes: &[Change]) -> Result<Vec<String>, String> {
-    let bytes = std::fs::read(&game.path).map_err(|e| format!("Couldn't read {}'s settings: {e}", game.name))?;
+    let bytes = std::fs::read(&game.path).map_err(|e| format!("Die Einstellungen von {} ließen sich nicht lesen: {e}", game.name))?;
     let (text, encoding) = decode(&bytes)?;
     let (changed, said) = apply(&text, game.style, changes)?;
     let backup = backup_path(&game.path);
     if !backup.exists() {
-        std::fs::write(&backup, &bytes).map_err(|e| format!("Couldn't keep a backup, so nothing changed: {e}"))?;
+        std::fs::write(&backup, &bytes).map_err(|e| format!("Eine Sicherung ging nicht, darum wurde nichts geändert: {e}"))?;
     }
-    std::fs::write(&game.path, encode(&changed, encoding)).map_err(|e| format!("Couldn't write {}'s settings (is the file read-only?): {e}", game.name))?;
+    std::fs::write(&game.path, encode(&changed, encoding)).map_err(|e| format!("Die Einstellungen von {} ließen sich nicht speichern (ist die Datei schreibgeschützt?): {e}", game.name))?;
     Ok(said)
 }
 
@@ -421,7 +422,7 @@ pub fn has_backup(game: &Game) -> bool {
 
 /// Puts the file back as it was before NOVA first changed it.
 pub fn restore(game: &Game) -> Result<(), String> {
-    std::fs::copy(backup_path(&game.path), &game.path).map(|_| ()).map_err(|e| format!("Couldn't restore {}'s settings: {e}", game.name))
+    std::fs::copy(backup_path(&game.path), &game.path).map(|_| ()).map_err(|e| format!("Die Einstellungen von {} ließen sich nicht zurücksetzen: {e}", game.name))
 }
 
 #[cfg(test)]
@@ -490,8 +491,8 @@ mod tests {
         assert_eq!(pick_installed(&games, "fortnite").unwrap().name, "Fortnite");
         assert_eq!(pick_installed(&games, "rocket").unwrap().name, "Rocket League");
         assert_eq!(pick_installed(&games, "dark souls iii").unwrap().name, "Dark Souls III");
-        assert!(pick_installed(&games, "dark souls").unwrap_err().contains("could be"));
-        assert!(pick_installed(&games, "tetris").unwrap_err().contains("Installed: Fortnite"));
+        assert!(pick_installed(&games, "dark souls").unwrap_err().contains("könnte eins"));
+        assert!(pick_installed(&games, "tetris").unwrap_err().contains("Da sind: Fortnite"));
     }
 
     #[test]
@@ -503,11 +504,11 @@ mod tests {
 
     #[test]
     fn adds_a_setting_only_where_it_is_told_to() {
-        assert!(apply(INI, Style::Ini, &[change("sg.FoliageQuality", "0")]).unwrap_err().contains("isn't in the file"));
+        assert!(apply(INI, Style::Ini, &[change("sg.FoliageQuality", "0")]).unwrap_err().contains("steht nicht in der Datei"));
         let new = Change { section: Some("ScalabilityGroups".into()), ..change("sg.FoliageQuality", "0") };
         let (changed, _) = apply(INI, Style::Ini, std::slice::from_ref(&new)).unwrap();
         assert!(changed.contains("[ScalabilityGroups]\r\nsg.FoliageQuality=0\r\nsg.ShadowQuality=2"));
-        assert!(apply(INI, Style::Ini, &[Change { section: Some("Nope".into()), ..new }]).unwrap_err().contains("no section"));
+        assert!(apply(INI, Style::Ini, &[Change { section: Some("Nope".into()), ..new }]).unwrap_err().contains("keinen Abschnitt"));
     }
 
     #[test]

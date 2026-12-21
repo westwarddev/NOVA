@@ -60,6 +60,22 @@ function Page() {
           Uhrzeit
         </button>
       </div>
+      <div data-setting="Wann NOVA fragt" role="radiogroup">
+        <button type="button" role="radio" aria-checked="true">
+          Manuell
+        </button>
+        <button type="button" role="radio" aria-checked="false" aria-haspopup="dialog">
+          Auto
+        </button>
+      </div>
+      <div data-setting="Bildschirm" role="radiogroup" data-arrows="focus">
+        <button type="button" role="radio" aria-checked="true">
+          Links
+        </button>
+        <button type="button" role="radio" aria-checked="false">
+          Rechts
+        </button>
+      </div>
       <div data-setting="Akzentfarbe" data-no-record>
         <button type="button" role="radio" aria-checked="false">
           Cyan
@@ -105,6 +121,25 @@ describe("recording changes in one place", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Aus" }));
     fireEvent.click(screen.getByRole("switch", { name: "Ohne Zeile" }));
     expect(labels()).toEqual([]);
+  });
+
+  it("notes a choice moved with the arrow keys, Home or End, but not a mere look at one that asks first", async () => {
+    render(<Page />);
+    // As the groups do it: the key moves the focus, the choice goes with it.
+    const go = async (from: string, to: string, key: string) => {
+      screen.getByRole("radio", { name: from }).focus();
+      fireEvent.keyDown(screen.getByRole("radio", { name: from }), { key });
+      screen.getByRole("radio", { name: to }).focus();
+      await new Promise((done) => requestAnimationFrame(done));
+    };
+    await go("Manuell", "Auto", "ArrowRight");
+    await go("Links", "Rechts", "ArrowRight");
+    expect(labels()).toEqual([]);
+    await go("Aus", "Uhrzeit", "End");
+    expect(labels()).toEqual(["dashboard/Uhr in der Titelleiste"]);
+    useRecentSettings.setState({ recent: [] });
+    await go("Uhrzeit", "Aus", "ArrowLeft");
+    expect(labels()).toEqual(["dashboard/Uhr in der Titelleiste"]);
   });
 
   it("counts a draft only once it is applied, and a form only once it is sent", () => {

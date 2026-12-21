@@ -71,9 +71,9 @@ describe("tasks", () => {
 
   it("labels due dates relative to today", () => {
     const today = toISODate(NOW);
-    expect(relativeDueLabel({ dueDate: today, dueTime: "09:00" }, NOW, "en-GB")).toBe("Today 09:00");
-    expect(relativeDueLabel({ dueDate: addDays(today, 1), dueTime: null }, NOW, "en-GB")).toBe("Tomorrow");
-    expect(relativeDueLabel({ dueDate: null, dueTime: null }, NOW, "en-GB")).toBeNull();
+    expect(relativeDueLabel({ dueDate: today, dueTime: "09:00" }, NOW, "de-DE")).toBe("Heute 09:00");
+    expect(relativeDueLabel({ dueDate: addDays(today, 1), dueTime: null }, NOW, "de-DE")).toBe("Morgen");
+    expect(relativeDueLabel({ dueDate: null, dueTime: null }, NOW, "de-DE")).toBeNull();
   });
 
   it("searches titles and notes", () => {
@@ -83,7 +83,7 @@ describe("tasks", () => {
 
   it("derives note titles", () => {
     expect(noteTitle({ title: "", body: "# Plan\nmore" })).toBe("Plan");
-    expect(noteTitle({ title: "", body: "" })).toBe("Untitled note");
+    expect(noteTitle({ title: "", body: "" })).toBe("Notiz ohne Titel");
   });
 });
 
@@ -147,11 +147,11 @@ describe("media", () => {
 
 describe("live information", () => {
   it("maps WMO weather codes", () => {
-    expect(describeWeather(0).label).toBe("Clear");
-    expect(describeWeather(63).label).toBe("Rain");
-    expect(describeWeather(81).label).toBe("Rain showers");
-    expect(describeWeather(75).label).toBe("Snow");
-    expect(describeWeather(99).label).toBe("Thunderstorm with hail");
+    expect(describeWeather(0).label).toBe("Klar");
+    expect(describeWeather(63).label).toBe("Regen");
+    expect(describeWeather(81).label).toBe("Regenschauer");
+    expect(describeWeather(75).label).toBe("Schnee");
+    expect(describeWeather(99).label).toBe("Gewitter mit Hagel");
   });
 
   it("merges feeds newest first", () => {
@@ -205,7 +205,7 @@ describe("system helpers", () => {
   });
 
   it("formats network rates in bits", () => {
-    expect(formatBitRate(125_000)).toBe("1.0 Mbit/s");
+    expect(formatBitRate(125_000)).toBe("1,0 Mbit/s");
     expect(formatBitRate(0)).toBe("0 bit/s");
   });
 });

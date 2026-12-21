@@ -154,7 +154,7 @@ fn fetch(address: &str) -> Result<String, String> {
     tauri::async_runtime::block_on(async {
         let response = crate::http::client().get(address).timeout(PAGE_TIMEOUT).send().await.map_err(crate::http::describe)?;
         if !response.status().is_success() {
-            return Err(format!("YouTube answered with HTTP {}", response.status().as_u16()));
+            return Err(format!("YouTube antwortet mit HTTP {}", response.status().as_u16()));
         }
         let body = crate::http::read_limited(response, MOST_PAGE_BYTES).await?;
         Ok(String::from_utf8_lossy(&body).into_owned())
@@ -162,7 +162,7 @@ fn fetch(address: &str) -> Result<String, String> {
 }
 
 fn search_page(query: &str) -> Result<Value, String> {
-    page_data(&fetch(&format!("https://www.youtube.com/results?search_query={}", crate::shell::encode_query(query)))?).ok_or_else(|| "YouTube's page looks different than NOVA expects.".to_string())
+    page_data(&fetch(&format!("https://www.youtube.com/results?search_query={}", crate::shell::encode_query(query)))?).ok_or_else(|| "Die Seite von YouTube sieht anders aus, als NOVA sie kennt.".to_string())
 }
 
 /// The videos YouTube finds for `query`, best first.
@@ -176,13 +176,13 @@ pub fn search(query: &str) -> Result<Vec<Video>, String> {
 pub fn find_channel(wanted: &str) -> Result<(String, String), String> {
     let found = channels_in(&search_page(wanted)?);
     let lower = wanted.trim().trim_start_matches('@').to_lowercase();
-    found.iter().find(|(_, name)| name.to_lowercase() == lower).or_else(|| found.first()).cloned().ok_or_else(|| format!("YouTube has no channel called “{wanted}”."))
+    found.iter().find(|(_, name)| name.to_lowercase() == lower).or_else(|| found.first()).cloned().ok_or_else(|| format!("Einen Kanal namens „{wanted}“ gibt es auf YouTube nicht."))
 }
 
 /// A channel's newest videos, newest first.
 pub fn channel_videos(id: &str, name: &str) -> Result<Vec<Video>, String> {
     let address = format!("https://www.youtube.com/channel/{}/videos", crate::shell::encode_query(id));
-    let read = || -> Result<Vec<Video>, String> { Ok(videos_in(&page_data(&fetch(&address)?).ok_or("YouTube's page looks different than NOVA expects.")?)) };
+    let read = || -> Result<Vec<Video>, String> { Ok(videos_in(&page_data(&fetch(&address)?).ok_or("Die Seite von YouTube sieht anders aus, als NOVA sie kennt.")?)) };
     let mut videos = read()?;
     // Now and then YouTube sends the page without its list.
     if videos.is_empty() {
@@ -230,8 +230,8 @@ pub fn about(id: &str) -> Result<String, String> {
         let start = at + page[at..].find('{')?;
         serde_json::Deserializer::from_str(&page[start..]).into_iter::<Value>().next()?.ok()
     });
-    let details = player.as_ref().map(|data| &data["videoDetails"]).ok_or("YouTube's page looks different than NOVA expects.")?;
-    let title = details["title"].as_str().ok_or("YouTube doesn't show this video.")?;
+    let details = player.as_ref().map(|data| &data["videoDetails"]).ok_or("Die Seite von YouTube sieht anders aus, als NOVA sie kennt.")?;
+    let title = details["title"].as_str().ok_or("YouTube zeigt dieses Video nicht.")?;
     let description: String = details["shortDescription"].as_str().unwrap_or_default().chars().take(LONGEST_DESCRIPTION).collect();
     let minutes = details["lengthSeconds"].as_str().and_then(|s| s.parse::<u64>().ok()).map_or(0, |s| s / 60);
     let views = details["viewCount"].as_str().unwrap_or("?");
@@ -242,7 +242,7 @@ pub fn about(id: &str) -> Result<String, String> {
 /// The browser window showing YouTube.
 pub fn youtube_window() -> Result<pc::Target, String> {
     let windows = pc::windows();
-    let window = windows.iter().find(|w| w.title.to_lowercase().contains("youtube") && pc::BROWSERS.contains(&w.process.as_str())).ok_or("No browser window shows YouTube in front. The tab may be in the background.")?;
+    let window = windows.iter().find(|w| w.title.to_lowercase().contains("youtube") && pc::BROWSERS.contains(&w.process.as_str())).ok_or("In keinem Browser-Fenster ist YouTube vorn. Vielleicht ist der Tab im Hintergrund.")?;
     pc::pick_window(&windows, &window.hwnd.to_string())
 }
 

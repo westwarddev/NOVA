@@ -15,7 +15,7 @@ use windows::Media::SpeechRecognition::{
 use windows_collections::IIterable;
 
 use super::Confidence;
-use crate::voice::{describe, VoiceError};
+use crate::voice::{describe, Trouble, VoiceError};
 
 #[derive(Debug, Clone)]
 pub struct Heard {
@@ -45,7 +45,7 @@ impl PhraseListener {
         let recognizer = if language == "auto" {
             SpeechRecognizer::new().map_err(fail)?
         } else {
-            let tag = Language::CreateLanguage(&HSTRING::from(language)).map_err(|_| VoiceError::from(format!("“{language}” isn't a language Windows knows")))?;
+            let tag = Language::CreateLanguage(&HSTRING::from(language)).map_err(|_| VoiceError::new(Trouble::NoLanguage, format!("{language} isn't a language Windows knows")))?;
             SpeechRecognizer::Create(&tag).map_err(fail)?
         };
         let list: IIterable<HSTRING> = phrases.iter().map(|p| HSTRING::from(*p)).collect::<Vec<_>>().into();
@@ -53,7 +53,7 @@ impl PhraseListener {
         recognizer.Constraints().map_err(fail)?.Append(&constraint.cast::<ISpeechRecognitionConstraint>().map_err(fail)?).map_err(fail)?;
         let compiled = recognizer.CompileConstraintsAsync().map_err(fail)?.join().map_err(fail)?;
         if compiled.Status().map_err(fail)? != SpeechRecognitionResultStatus::Success {
-            return Err("Windows couldn't prepare the wake phrase for speech recognition.".into());
+            return Err(VoiceError::new(Trouble::Other, "couldn't prepare the wake phrase"));
         }
 
         let session = recognizer.ContinuousRecognitionSession().map_err(fail)?;

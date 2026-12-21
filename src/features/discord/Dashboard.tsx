@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Hash, ImageUp, Pencil, RefreshCw, Sparkles, Users, Volume2, Wand2 } from "lucide-react";
+import { Check, ChevronDown, Hash, ImageUp, Pencil, RefreshCw, Settings2, Users, Volume2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useEffect, useState } from "react";
+import { TalkIcon } from "@/components/icons";
 import { LiveDot } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { notifyError } from "@/features/notifications/store";
@@ -13,6 +14,8 @@ import { ChannelEditor, type ChannelNames, namesFrom, ServerAvatar, toAliases } 
 import { ClipDiscordCard } from "./ClipDiscordCard";
 import { ClosingCard } from "./ClosingCard";
 import { Avatar, ProfileLink } from "./ProfileLink";
+import { ScreenshotCard } from "./ScreenshotCard";
+import { SHOT_OPTIONS_KEY } from "./shot";
 
 function Card({ title, icon: Icon, actions, className, children }: { title: string; icon: typeof Hash; actions?: ReactNode; className?: string; children: ReactNode }) {
   return (
@@ -38,7 +41,7 @@ export function Dashboard({ status, onSetup, onDisconnected }: { status: RelaySt
       <Channels status={status} className="col-span-12 lg:col-span-7" />
       <Card title="Gerade im Call" icon={Users} className="col-span-12 lg:col-span-5" actions={<LiveDot />}>
         {calls.length === 0 ? (
-          <p className="py-6 text-center text-[13px] text-fg-subtle">{channels.isError ? "Der Relay antwortet gerade nicht." : "Gerade ist niemand im Call."}</p>
+          <p className="py-6 text-center text-[13px] text-fg-subtle">{channels.isError ? "Das Relay antwortet gerade nicht." : "Gerade ist niemand im Call."}</p>
         ) : (
           <ul className="space-y-2">
             {calls.map((call) => (
@@ -56,7 +59,8 @@ export function Dashboard({ status, onSetup, onDisconnected }: { status: RelaySt
           </ul>
         )}
       </Card>
-      <Card title="Sag einfach …" icon={Sparkles} className="col-span-12 lg:col-span-7">
+      <ScreenshotCard className="col-span-12" />
+      <Card title="Sag einfach …" icon={TalkIcon} className="col-span-12 lg:col-span-7">
         <ul className="space-y-2">
           {examples(status.aliases).map((sentence) => (
             <li key={sentence} className="rounded-xl border border-line bg-white/[0.03] px-3.5 py-2.5 text-[13px] text-fg">
@@ -108,7 +112,7 @@ function Hero({ status, onSetup, onDisconnected, className }: { status: RelaySta
           <Button size="sm" variant="secondary" icon={<RefreshCw size={13} aria-hidden />} disabled={me.isFetching} onClick={() => void me.refetch()}>
             Prüfen
           </Button>
-          <Button size="sm" variant="secondary" icon={<Wand2 size={13} aria-hidden />} onClick={onSetup}>
+          <Button size="sm" variant="secondary" icon={<Settings2 size={13} aria-hidden />} onClick={onSetup}>
             Einrichtung
           </Button>
           {confirm ? (
@@ -158,6 +162,7 @@ function Channels({ status, className }: { status: RelayStatus; className?: stri
     mutationFn: (names: ChannelNames) => callNative<RelayStatus>("relay_aliases_set", { aliases: toAliases(channels.data?.servers ?? [], names) }),
     onSuccess: (data) => {
       client.setQueryData(STATUS_KEY, data);
+      void client.invalidateQueries({ queryKey: SHOT_OPTIONS_KEY });
       setEditing(null);
     },
     onError: (error) => notifyError("Die Namen ließen sich nicht speichern", error),

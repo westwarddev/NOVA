@@ -148,7 +148,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
           className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-white/[0.08] hover:text-fg"
         >
           {copied ? <Check size={12} /> : <Copy size={12} />}
-          {copied ? "Copied" : "Copy"}
+          {copied ? "Kopiert" : "Kopieren"}
         </button>
       </div>
       <pre className="overflow-x-auto p-3 text-[12.5px] leading-relaxed">

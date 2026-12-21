@@ -17,7 +17,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -27,11 +27,13 @@ use crate::companion::protocol::{self, CallAction, CallState, PcMessage};
 use crate::storage::Database;
 
 mod prefs;
-pub use prefs::{IslandAnchor, IslandMode, IslandPrefs, PreviewScene};
+pub use prefs::{IslandAnchor, IslandPrefs, PreviewScene};
 
 type CommandResult<T> = Result<T, String>;
 
 pub const ISLAND_LABEL: &str = "island";
+/// The window's title; `control::may_click` knows the island by it.
+pub const TITLE: &str = "Nova Island";
 const PREFS_KEY: &str = "nova.island";
 const EVENT_PREFS: &str = "island://prefs";
 const EVENT_PHONE: &str = "island://phone";
@@ -41,6 +43,11 @@ const EVENT_LEVEL: &str = "island://level";
 const EVENT_HOVER: &str = "island://hover";
 /// → island: play this scene from Island Studio for a moment (`null` ends it).
 const EVENT_PREVIEW: &str = "island://preview";
+/// → island: a maximized or edge-docked window lies under the island hanging from the edge
+/// (it may slide in), or no longer.
+const EVENT_COVERED: &str = "island://covered";
+/// How many pointer ticks between two looks at the window in front (about 4 a second).
+const COVER_EVERY: u32 = 5;
 /// How often the pointer is compared with the pill (a cheap cursor query).
 const POINTER_TICK: Duration = Duration::from_millis(50);
 /// Transparent room around the pill for its shadow (logical px). The panel opens below it.
@@ -54,7 +61,7 @@ const SIDE_GAP: f64 = 24.0;
 const MIN_W: f64 = 40.0;
 const MAX_W: f64 = 460.0;
 const MIN_H: f64 = 22.0;
-const MAX_H: f64 = 320.0;
+const MAX_H: f64 = 416.0;
 /// The audio meter's pace: smooth enough for bars, cheap enough to forget.
 const METER_TICK: Duration = Duration::from_millis(70);
 
@@ -63,11 +70,25 @@ const METER_TICK: Duration = Duration::from_millis(70);
 // ---------------------------------------------------------------------------
 
 pub fn load_prefs(db: &Database) -> IslandPrefs {
+    stay_off_until_asked(db);
     db.with(|conn| crate::storage::kv_get(conn, PREFS_KEY))
         .ok()
         .flatten()
         .and_then(|raw| prefs::parse(&raw))
         .unwrap_or_default()
+}
+
+/// On a PC where NOVA starts for the very first time nothing of it appears on the desktop by
+/// itself: the setup offers the island, and it stays off until it is switched on. Whoever ran
+/// NOVA before has settings, and keeps the island as it was, also without ever having set it.
+fn stay_off_until_asked(db: &Database) {
+    let Ok(off) = serde_json::to_string(&IslandPrefs { enabled: false, ..IslandPrefs::default() }) else { return };
+    let _ = db.with(|conn| {
+        if crate::storage::kv_get(conn, "nova.settings")?.is_some() || crate::storage::kv_get(conn, PREFS_KEY)?.is_some() {
+            return Ok(());
+        }
+        crate::storage::kv_set(conn, PREFS_KEY, &off)
+    });
 }
 
 fn save_prefs<R: Runtime>(app: &AppHandle<R>, prefs: &IslandPrefs) -> CommandResult<()> {
@@ -119,6 +140,45 @@ struct Inner {
     /// Calls ringing or running on a phone.
     calls: Vec<PhoneCallView>,
     loaded: bool,
+    /// The window is on the screen (see `settle`).
+    up: bool,
+    /// A window lies under the island on the edge (see `watch_pointer`).
+    covered: bool,
+    /// What NOVA has to show, from its engine (`island_nova`).
+    nova: NovaNeeds,
+    /// Switched off, and up all the same because NOVA is showing something (`island_shown`).
+    guest: bool,
+    /// When the page last said so.
+    guest_word: Option<Instant>,
+}
+
+/// What NOVA has for the island right now. The island is NOVA's only face: switched off, its
+/// window still comes up for this, and for nothing else.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct NovaNeeds {
+    /// NOVA listens, thinks, answers, has a problem or asks.
+    shows: bool,
+    /// NOVA waits for the user's yes.
+    asks: bool,
+}
+
+impl Inner {
+    /// The island may be on the screen: switched on, or NOVA needs it for a moment.
+    fn stands(&self) -> bool {
+        self.prefs.enabled || self.guest
+    }
+
+    /// Something waits for an answer: a ringing call, or a step NOVA may not do unasked. A
+    /// fullscreen app doesn't hide that.
+    fn urgent(&self) -> bool {
+        self.nova.asks || (self.prefs.enabled && self.calls.iter().any(|c| c.state == CallState::Ringing))
+    }
+}
+
+/// Whether the window belongs on the screen. `covered`: a fullscreen app is in front and the
+/// island should keep out of its way.
+fn belongs(stands: bool, urgent: bool, covered: bool) -> bool {
+    stands && (urgent || !covered)
 }
 
 #[derive(Default)]
@@ -126,7 +186,9 @@ pub struct IslandState {
     inner: Mutex<Inner>,
     creating: AtomicBool,
     watching_fullscreen: AtomicBool,
-    hidden_for_fullscreen: AtomicBool,
+    /// One decision about showing or hiding at a time (`settle`).
+    settling: Mutex<()>,
+    seeing_off: AtomicBool,
     meter_on: AtomicBool,
     meter_running: AtomicBool,
     watching_pointer: AtomicBool,
@@ -148,26 +210,6 @@ pub fn prefs<R: Runtime>(app: &AppHandle<R>) -> IslandPrefs {
 
 pub fn enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
     state(app).lock().prefs.enabled
-}
-
-/// "Island only": the dot's own window stays away and the island carries the dot.
-pub fn replaces_dot<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let inner = state(app).lock();
-    inner.prefs.enabled && inner.prefs.mode == IslandMode::IslandOnly
-}
-
-/// Where the panel should open from while the island carries the dot: the pill with
-/// `PAD` of room around it, as the panel's placement expects from the dot's window.
-pub fn dot_anchor<R: Runtime>(app: &AppHandle<R>) -> Option<(Screen, Rect)> {
-    if !replaces_dot(app) || app.get_webview_window(ISLAND_LABEL).is_none() {
-        return None;
-    }
-    let pill = pill_now(app)?;
-    let scale = state(app).lock().window?.1;
-    let room = px(PAD, scale);
-    let rect = Rect { x: pill.x - room, y: pill.y - room, w: pill.w + 2 * room, h: pill.h + 2 * room };
-    let screen = crate::assistant::nearest_screen(&crate::assistant::all_screens(app), (rect.x + rect.w / 2, rect.y + rect.h / 2))?;
-    Some((screen, rect))
 }
 
 // ---------------------------------------------------------------------------
@@ -196,8 +238,9 @@ fn window_size() -> (f64, f64) {
 }
 
 /// The window's rectangle for a pill of `size` (logical px) on `screen`, shifted by
-/// `offset` (logical px) from its anchor as far as the screen has room.
-pub fn island_rect(screen: Screen, anchor: IslandAnchor, offset: i32, (w, h): (f64, f64)) -> Rect {
+/// `offset` (logical px) from its anchor as far as the screen has room. On the `edge`, the
+/// pill's top is the top of the work area: the window starts its shadow room above it.
+pub fn island_rect(screen: Screen, anchor: IslandAnchor, offset: i32, (w, h): (f64, f64), edge: bool) -> Rect {
     let s = screen.scale;
     let work = screen.work;
     let (width, height) = (px(w + 2.0 * PAD, s).min(work.w), px(h + 2.0 * PAD, s).min(work.h));
@@ -208,7 +251,7 @@ pub fn island_rect(screen: Screen, anchor: IslandAnchor, offset: i32, (w, h): (f
     };
     // Never off the monitor it belongs to, however far the offset asks.
     let x = (anchored + px(f64::from(offset), s)).clamp(work.x, work.x + work.w - width);
-    let y = work.y + px((TOP_GAP - PAD).max(0.0), s);
+    let y = if edge { work.y - px(PAD, s) } else { work.y + px((TOP_GAP - PAD).max(0.0), s) };
     Rect { x, y, w: width, h: height }
 }
 
@@ -236,7 +279,7 @@ fn pill_now<R: Runtime>(app: &AppHandle<R>) -> Option<Rect> {
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
     let prefs = state(app).lock().prefs.clone();
     let Some(screen) = target_screen(app, &prefs) else { return };
-    let rect = island_rect(screen, prefs.anchor, prefs.offset, window_size());
+    let rect = island_rect(screen, prefs.anchor, prefs.offset, window_size(), prefs.edge);
     let pos = PhysicalPosition::new(rect.x, rect.y);
     // Nothing to do while it already sits there: most changes from Island Studio are
     // looks, and those must not touch the window at all.
@@ -290,11 +333,12 @@ fn create<R: Runtime>(app: &AppHandle<R>) {
         let mut inner = state(app).lock();
         inner.size = (200.0, 36.0);
         inner.loaded = false;
+        inner.up = false;
         inner.window = None;
     }
     let (width, height) = window_size();
     let built = WebviewWindowBuilder::new(app, ISLAND_LABEL, WebviewUrl::App("island.html".into()))
-        .title("Nova Island")
+        .title(TITLE)
         .inner_size(width + 2.0 * PAD, height + 2.0 * PAD)
         .resizable(false)
         .maximizable(false)
@@ -327,7 +371,7 @@ fn destroy<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Startup, after the assistant: the island's preferences were set before the dot was made.
+/// Startup: the island's preferences, before anything asks for them.
 pub fn init<R: Runtime>(app: &AppHandle<R>, prefs: IslandPrefs) {
     state(app).lock().prefs = prefs;
 }
@@ -342,48 +386,172 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Brings the window in line with changed preferences, and the dot with the mode.
-fn apply<R: Runtime>(app: &AppHandle<R>, previous: &IslandPrefs, prefs: &IslandPrefs) {
-    if prefs.enabled {
+/// Brings the window in line with changed preferences.
+fn apply<R: Runtime>(app: &AppHandle<R>, prefs: &IslandPrefs) {
+    let needed = {
+        let mut inner = state(app).lock();
+        // Switched off in the middle of a conversation: the window stays up until NOVA is done.
+        inner.guest = !prefs.enabled && inner.nova.shows;
+        inner.guest_word = Some(Instant::now());
+        if !prefs.enabled {
+            inner.calls.clear();
+        }
+        inner.stands()
+    };
+    if needed {
         match app.get_webview_window(ISLAND_LABEL) {
             Some(window) => place(app, &window),
             None => create(app),
         }
+        settle(app);
         if prefs.hide_in_fullscreen {
             watch_fullscreen(app);
-        } else if state(app).hidden_for_fullscreen.swap(false, Ordering::SeqCst) {
-            show(app);
         }
     } else {
         destroy(app);
     }
     let _ = app.emit_to(ISLAND_LABEL, EVENT_PREFS, prefs.clone());
-    let replaced = |p: &IslandPrefs| p.enabled && p.mode == IslandMode::IslandOnly;
-    if replaced(previous) != replaced(prefs) {
-        crate::assistant::refresh_dot(app);
-    }
 }
 
-fn show<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(ISLAND_LABEL) {
-        let _ = window.show();
-        crate::desktop::set_page_visible(&window, true);
+/// Shows or hides the window as things are right now: the one place that decides it.
+fn settle<R: Runtime>(app: &AppHandle<R>) {
+    let island = state(app);
+    let _one = island.settling.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(window) = app.get_webview_window(ISLAND_LABEL) else { return };
+    let (loaded, up, stands, urgent, keeps_out) = {
+        let inner = island.lock();
+        (inner.loaded, inner.up, inner.stands(), inner.urgent(), inner.prefs.hide_in_fullscreen)
+    };
+    // Its page shows it for the first time (`island_ready`).
+    if !loaded {
+        return;
     }
-}
-
-fn hide<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(ISLAND_LABEL) {
+    let visible = belongs(stands, urgent, stands && !urgent && keeps_out && crate::assistant::fullscreen_in_front());
+    if visible == up {
+        return;
+    }
+    island.lock().up = visible;
+    if visible {
+        // At NOVA's start together with the dock and the desktop (see reveal.rs); held until
+        // then, only if it is still wanted.
+        let (app, window) = (app.clone(), window.clone());
+        crate::reveal::show(move || {
+            if state(&app).lock().up {
+                show_quietly(&window);
+            }
+        });
+    } else {
         let _ = window.hide();
-        crate::desktop::set_page_visible(&window, false);
+    }
+    crate::desktop::set_page_visible(&window, visible);
+}
+
+/// Shows the window and leaves the keyboard (and a game) where it is. The window library would
+/// activate it: it keeps `focused(false)` only for the moment the window is made. So Windows is
+/// asked first, without activating; showing what is on the screen already does nothing more than
+/// tell the library, which hides a window it believes hidden at the next change of a flag.
+fn show_quietly<R: Runtime>(window: &WebviewWindow<R>) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        // SAFETY: NOVA's own window, alive as long as `window` is.
+        let _ = unsafe { ShowWindow(windows::Win32::Foundation::HWND(hwnd.0 as _), SW_SHOWNOACTIVATE) };
+    }
+    let _ = window.show();
+}
+
+// ---------------------------------------------------------------------------
+// The island as NOVA's face, also while it is switched off
+// ---------------------------------------------------------------------------
+
+/// A conversation is about to begin: with the island switched off, its window is made now,
+/// hidden, so it is there when NOVA has something to show.
+pub fn prepare<R: Runtime>(app: &AppHandle<R>) {
+    if app.get_webview_window(ISLAND_LABEL).is_some() {
+        return;
+    }
+    let app = app.clone();
+    // Windows are created off the event handlers (WebView2 deadlocks there).
+    std::thread::spawn(move || create(&app));
+}
+
+/// NOVA's engine says what there is to show.
+fn nova_needs<R: Runtime>(app: &AppHandle<R>, needs: NovaNeeds) {
+    let (enabled, keeps_out, was) = {
+        let mut inner = state(app).lock();
+        let was = std::mem::replace(&mut inner.nova, needs);
+        (inner.prefs.enabled, inner.prefs.hide_in_fullscreen, was)
+    };
+    if was == needs {
+        return;
+    }
+    settle(app);
+    if enabled {
+        return;
+    }
+    if needs.shows {
+        prepare(app);
+        if keeps_out {
+            watch_fullscreen(app);
+        }
+    } else {
+        see_off(app);
     }
 }
 
-fn ringing<R: Runtime>(app: &AppHandle<R>) -> bool {
-    state(app).lock().calls.iter().any(|c| c.state == CallState::Ringing)
+/// The page of a switched-off island says every 10 seconds that there is still something on it
+/// (a reply being read, a request being typed). Silent for this long, it is stuck.
+const GUEST_SILENT: Duration = Duration::from_secs(35);
+
+/// With the island switched off, nothing may stay on the screen once NOVA is done, also if the
+/// page never says that it is.
+fn see_off<R: Runtime>(app: &AppHandle<R>) {
+    if state(app).seeing_off.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let mut inner = state(&app).lock();
+            if inner.prefs.enabled || !inner.guest || inner.nova.shows {
+                break;
+            }
+            if inner.guest_word.is_none_or(|word| word.elapsed() > GUEST_SILENT) {
+                inner.guest = false;
+                drop(inner);
+                settle(&app);
+                break;
+            }
+        }
+        state(&app).seeing_off.store(false, Ordering::SeqCst);
+    });
+}
+
+/// NOVA's engine is gone (put to rest, or crashed): nothing of NOVA is left to show, and a
+/// window that was only up for it goes with it.
+pub fn nova_gone<R: Runtime>(app: &AppHandle<R>) {
+    let enabled = {
+        let mut inner = state(app).lock();
+        inner.nova = NovaNeeds::default();
+        inner.guest = false;
+        inner.prefs.enabled
+    };
+    if enabled || app.get_webview_window(ISLAND_LABEL).is_none() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Called again in the meantime: the window is needed after all.
+        if !state(&app).lock().stands() {
+            destroy(&app);
+        }
+    });
 }
 
 /// While "hide in fullscreen" is on, checks every two seconds (a cheap shell query).
-/// A ringing call shows the island anyway. Stops when the option or the island is off.
+/// A ringing call or a question of NOVA's shows the island anyway. Stops when the option is
+/// off or the island has nothing to do on the screen.
 fn watch_fullscreen<R: Runtime>(app: &AppHandle<R>) {
     let island = state(app);
     if island.watching_fullscreen.swap(true, Ordering::SeqCst) {
@@ -392,30 +560,18 @@ fn watch_fullscreen<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     std::thread::spawn(move || {
         loop {
-            let (enabled, loaded) = {
+            let needed = {
                 let inner = self::state(&app).lock();
-                (inner.prefs.enabled && inner.prefs.hide_in_fullscreen, inner.loaded)
+                inner.prefs.hide_in_fullscreen && (inner.stands() || inner.nova.shows)
             };
-            if !enabled {
+            if !needed {
                 break;
             }
-            let hide_now = loaded && !ringing(&app) && crate::assistant::fullscreen_in_front();
-            let hidden = self::state(&app).hidden_for_fullscreen.load(Ordering::SeqCst);
-            if loaded && hide_now != hidden {
-                self::state(&app).hidden_for_fullscreen.store(hide_now, Ordering::SeqCst);
-                if hide_now {
-                    hide(&app);
-                } else {
-                    show(&app);
-                }
-            }
+            settle(&app);
             std::thread::sleep(Duration::from_secs(2));
         }
-        let island = self::state(&app);
-        island.watching_fullscreen.store(false, Ordering::SeqCst);
-        if island.hidden_for_fullscreen.swap(false, Ordering::SeqCst) && island.lock().prefs.enabled {
-            show(&app);
-        }
+        self::state(&app).watching_fullscreen.store(false, Ordering::SeqCst);
+        settle(&app);
     });
 }
 
@@ -438,6 +594,93 @@ fn contains(rect: Rect, (x, y): (i32, i32)) -> bool {
     x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
 }
 
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// Where the closed island hangs (physical px): the pill's width, from its top down by its
+/// closed height. Only on the edge and with sliding in on; the same whether it is in or out,
+/// so it can't flip back and forth.
+fn cover_band<R: Runtime>(app: &AppHandle<R>, pill: Rect) -> Option<(Rect, Vec<String>)> {
+    let inner = state(app).lock();
+    if !(inner.prefs.edge && inner.prefs.tuck) {
+        return None;
+    }
+    let (_, dpi) = inner.window?;
+    let height = px(f64::from(inner.prefs.look.closed_height) * inner.prefs.scale(), dpi);
+    Some((Rect { x: pill.x, y: pill.y, w: pill.w, h: height }, inner.prefs.tuck_never.clone()))
+}
+
+/// Whether a window with this visible `frame` makes the island slide into the edge: it lies
+/// under the island, and it takes the top of the screen there, maximized, snapped or pushed
+/// up to the edge. A smaller window that only brushes the island leaves it out.
+fn tucks_for(band: Rect, frame: Rect, maximized: bool) -> bool {
+    /// How far below the edge a window's top may start and still count as at the edge (px).
+    const AT_THE_EDGE: i32 = 2;
+    overlaps(band, frame) && (maximized || frame.y <= band.y + AT_THE_EDGE)
+}
+
+/// Whether the window in front lies under the island so that it should slide in: an app,
+/// a browser, NOVA's own window (see `tucks_for`). Not the desktop, the taskbar, a
+/// minimized window, the island itself or a program in `never` (see `IslandPrefs::tuck_never`).
+#[cfg(windows)]
+fn window_in_front_over(band: Rect, island: isize, never: &[String]) -> bool {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, IsIconic, IsWindowVisible, IsZoomed};
+    // SAFETY: queries about the window in front; every buffer is passed with its size.
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.is_invalid() || front.0 as isize == island || !IsWindowVisible(front).as_bool() || IsIconic(front).as_bool() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(front, &mut class);
+        let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        if !never.is_empty() && never.contains(&crate::agent::pc::app_of_window(front.0 as isize)) {
+            return false;
+        }
+        // The visible frame, without the invisible resize borders around it.
+        let mut frame = RECT::default();
+        if DwmGetWindowAttribute(HWND(front.0), DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut frame).cast(), std::mem::size_of::<RECT>() as u32).is_err() {
+            return false;
+        }
+        let visible = Rect { x: frame.left, y: frame.top, w: frame.right - frame.left, h: frame.bottom - frame.top };
+        tucks_for(band, visible, IsZoomed(front).as_bool())
+    }
+}
+
+#[cfg(not(windows))]
+fn window_in_front_over(_band: Rect, _island: isize, _never: &[String]) -> bool {
+    false
+}
+
+/// A program with a window open, for Island Studio's "never slide in for".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenApp {
+    /// Name without ".exe", lower case: what `tuck_never` holds.
+    app: String,
+    /// The title of its topmost window, to tell which one it is.
+    title: String,
+}
+
+/// Each program once, by name, with its topmost window's title.
+fn open_apps(windows: Vec<crate::agent::pc::WindowInfo>) -> Vec<OpenApp> {
+    let mut apps: Vec<OpenApp> = Vec::new();
+    for window in windows {
+        if window.process.is_empty() || apps.iter().any(|a| a.app == window.process) {
+            continue;
+        }
+        apps.push(OpenApp { app: window.process, title: window.title });
+    }
+    apps.sort_by(|a, b| a.app.cmp(&b.app));
+    apps
+}
+
 /// While the island exists: lets the mouse through everywhere but the pill, and tells
 /// the page when the pointer comes and goes. Stops with the window.
 fn watch_pointer<R: Runtime>(app: &AppHandle<R>) {
@@ -447,15 +690,44 @@ fn watch_pointer<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let mut inside = None;
+        let mut covered = None;
+        let mut tick = 0u32;
         while let Some(window) = app.get_webview_window(ISLAND_LABEL) {
-            let now = match (pill_now(&app), cursor()) {
-                (Some(pill), Some(point)) => contains(pill, point),
-                _ => false,
-            };
+            // Not on the screen: there is nothing to point at, and no need to look this often.
+            if !state(&app).lock().up {
+                if inside != Some(false) {
+                    let _ = window.set_ignore_cursor_events(true);
+                    let _ = app.emit_to(ISLAND_LABEL, EVENT_HOVER, false);
+                    inside = Some(false);
+                }
+                std::thread::sleep(POINTER_TICK * 4);
+                continue;
+            }
+            let pill = pill_now(&app);
+            // While NOVA has the mouse, the island is not in its way: a click goes to what is
+            // behind. The user's own hand on the mouse ends that at once (control/input.rs).
+            let now = !crate::control::input::in_takeover()
+                && match (pill, cursor()) {
+                    (Some(pill), Some(point)) => contains(pill, point),
+                    _ => false,
+                };
             if inside != Some(now) {
                 let _ = window.set_ignore_cursor_events(!now);
                 let _ = app.emit_to(ISLAND_LABEL, EVENT_HOVER, now);
                 inside = Some(now);
+            }
+            // On the edge, a few times a second: does a window lie where the island hangs?
+            tick = tick.wrapping_add(1);
+            if tick % COVER_EVERY == 0 {
+                let under = pill.and_then(|pill| cover_band(&app, pill)).is_some_and(|(band, never)| {
+                    let island = window.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
+                    window_in_front_over(band, island, &never)
+                });
+                if covered != Some(under) {
+                    state(&app).lock().covered = under;
+                    let _ = app.emit_to(ISLAND_LABEL, EVENT_COVERED, under);
+                    covered = Some(under);
+                }
             }
             std::thread::sleep(POINTER_TICK);
         }
@@ -474,7 +746,7 @@ fn output_meter() -> CommandResult<windows::Win32::Media::Audio::Endpoints::IAud
     // SAFETY: called with COM initialized; interfaces are reference counted by the bindings.
     unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).map_err(|_| "No audio output device".to_string())?;
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).map_err(|_| "Es ist keine Tonausgabe angeschlossen".to_string())?;
         device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())
     }
 }
@@ -537,6 +809,18 @@ pub fn phone_notification<R: Runtime>(app: &AppHandle<R>, _device_id: &str, mut 
     let _ = app.emit_to(ISLAND_LABEL, EVENT_PHONE, PhoneEvent::Notification(notice));
 }
 
+/// A dock widget's message on the Island (a timer is done …), shown like a notification.
+/// False when the Island is off or doesn't show notifications: the caller tells Windows instead.
+pub fn dock_notice<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool {
+    let prefs = prefs(app);
+    if !prefs.enabled || !prefs.modules.notifications || app.get_webview_window(ISLAND_LABEL).is_none() {
+        return false;
+    }
+    let posted = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let notice = PhoneNotice { notif_id: format!("dock-{posted}"), app: "nova.dock".into(), app_name: "NOVA".into(), title: title.into(), text: text.into(), icon: None, posted };
+    app.emit_to(ISLAND_LABEL, EVENT_PHONE, PhoneEvent::Notification(notice)).is_ok()
+}
+
 pub fn phone_call<R: Runtime>(app: &AppHandle<R>, device_id: &str, mut call: PhoneCallView) {
     let prefs = prefs(app);
     if !prefs.enabled || !prefs.modules.calls {
@@ -555,12 +839,12 @@ pub fn phone_call<R: Runtime>(app: &AppHandle<R>, device_id: &str, mut call: Pho
         // A phone that went away mustn't leave a call ringing forever.
         inner.calls.truncate(4);
     }
-    // A ringing call shows over a fullscreen app.
-    if call.state == CallState::Ringing && state(app).hidden_for_fullscreen.load(Ordering::SeqCst) {
-        state(app).hidden_for_fullscreen.store(false, Ordering::SeqCst);
-        show(app);
-    }
+    // A ringing call shows over a fullscreen app, at once.
+    let rings = call.state == CallState::Ringing;
     let _ = app.emit_to(ISLAND_LABEL, EVENT_PHONE, PhoneEvent::Call(call));
+    if rings {
+        settle(app);
+    }
 }
 
 /// Takes a phone's calls out of the list and returns them as ended.
@@ -592,28 +876,60 @@ pub fn phone_gone<R: Runtime>(app: &AppHandle<R>, device_id: &str) {
 pub struct IslandView {
     prefs: IslandPrefs,
     calls: Vec<PhoneCallView>,
+    /// A window lies under the island on the edge right now.
+    covered: bool,
 }
 
 fn only_island<R: Runtime>(window: &WebviewWindow<R>) -> CommandResult<()> {
-    if window.label() == ISLAND_LABEL { Ok(()) } else { Err("only Nova Island can do this".into()) }
+    if window.label() == ISLAND_LABEL { Ok(()) } else { Err("Das geht nur in der Island".into()) }
 }
 
-/// The island's page has loaded: show it (unless a fullscreen app is in front).
+fn only_engine<R: Runtime>(window: &WebviewWindow<R>) -> CommandResult<()> {
+    if window.label() == crate::assistant::PANEL_LABEL { Ok(()) } else { Err("Das geht nur in NOVAs Gespräch".into()) }
+}
+
+/// What NOVA's engine has to show: `shows` while it listens, thinks, answers, has a problem or
+/// asks, `asks` while a step waits for the user's yes.
+#[tauri::command]
+pub async fn island_nova<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>, shows: bool, asks: bool) -> CommandResult<()> {
+    only_engine(&window)?;
+    nova_needs(&app, NovaNeeds { shows: shows || asks, asks });
+    Ok(())
+}
+
+/// The page of a switched-off island: it has something of NOVA's on it, or no longer.
+#[tauri::command]
+pub async fn island_shown<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>, shown: bool) -> CommandResult<()> {
+    only_island(&window)?;
+    {
+        let mut inner = state(&app).lock();
+        inner.guest = shown && !inner.prefs.enabled;
+        inner.guest_word = Some(Instant::now());
+    }
+    settle(&app);
+    Ok(())
+}
+
+/// The island's page has loaded: show it (unless a fullscreen app is in front, or it is switched
+/// off and NOVA has nothing to show yet).
 #[tauri::command]
 pub async fn island_ready<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) -> CommandResult<IslandView> {
     only_island(&window)?;
-    let (prefs, calls) = {
+    let (prefs, calls, covered) = {
         let mut inner = state(&app).lock();
         inner.loaded = true;
-        (inner.prefs.clone(), inner.calls.clone())
+        (inner.prefs.clone(), inner.calls.clone(), inner.covered)
     };
     place(&app, &window);
-    if prefs.hide_in_fullscreen && crate::assistant::fullscreen_in_front() {
-        state(&app).hidden_for_fullscreen.store(true, Ordering::SeqCst);
-    } else {
-        window.show().map_err(|e| e.to_string())?;
-    }
-    Ok(IslandView { prefs, calls })
+    settle(&app);
+    crate::reveal::ready(crate::reveal::ISLAND);
+    Ok(IslandView { prefs, calls, covered })
+}
+
+/// The programs with a window open right now (Island Studio: "never slide in for").
+#[tauri::command]
+pub async fn island_open_apps() -> CommandResult<Vec<OpenApp>> {
+    tauri::async_runtime::spawn_blocking(|| open_apps(crate::agent::pc::open_windows())).await.map_err(|e| e.to_string())
 }
 
 /// The pill's new size (logical px, before the size setting): the window follows.
@@ -621,7 +937,7 @@ pub async fn island_ready<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R
 pub async fn island_resize<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>, width: f64, height: f64) -> CommandResult<()> {
     only_island(&window)?;
     if !width.is_finite() || !height.is_finite() {
-        return Err("invalid size".into());
+        return Err("Ungültige Größe".into());
     }
     // Only the pill changes; the window stays where it is (see the module comment).
     state(&app).lock().size = (width.clamp(MIN_W, MAX_W), height.clamp(MIN_H, MAX_H));
@@ -665,8 +981,29 @@ pub async fn island_call_action<R: Runtime>(app: AppHandle<R>, window: WebviewWi
 #[tauri::command]
 pub async fn island_listen<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) -> CommandResult<()> {
     only_island(&window)?;
-    crate::assistant::wake(&app, crate::wake::Source::Phrase, true, true, None);
+    crate::assistant::wake_from_island(&app, crate::wake::Source::Click, true, true, None);
     Ok(())
+}
+
+/// The longest request the island takes in one go.
+const MOST_TYPED: usize = 4_000;
+
+/// What the user typed into the island, as a request: the same way as a routine's prompt, so
+/// it also wakes NOVA's engine when that was put to rest.
+#[tauri::command]
+pub async fn island_send<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>, text: String) -> CommandResult<()> {
+    only_island(&window)?;
+    let text = typed_request(&text)?;
+    crate::assistant::wake_from_island(&app, crate::wake::Source::Typed, false, false, Some(text));
+    Ok(())
+}
+
+fn typed_request(text: &str) -> CommandResult<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Es gibt nichts zu senden".into());
+    }
+    Ok(text.chars().take(MOST_TYPED).collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -711,7 +1048,7 @@ fn status<R: Runtime>(app: &AppHandle<R>) -> IslandStatus {
         .unwrap_or_default();
     monitors.sort_by_key(|monitor| !monitor.primary);
     let inner = state(app).lock();
-    IslandStatus { prefs: inner.prefs.clone(), monitors, running: inner.loaded && app.get_webview_window(ISLAND_LABEL).is_some() }
+    IslandStatus { prefs: inner.prefs.clone(), monitors, running: inner.prefs.enabled && inner.loaded && app.get_webview_window(ISLAND_LABEL).is_some() }
 }
 
 #[tauri::command]
@@ -723,10 +1060,10 @@ pub async fn island_status<R: Runtime>(app: AppHandle<R>) -> CommandResult<Islan
 pub async fn island_configure<R: Runtime>(app: AppHandle<R>, prefs: IslandPrefs) -> CommandResult<IslandStatus> {
     let prefs = prefs.sanitized();
     save_prefs(&app, &prefs)?;
-    let previous = std::mem::replace(&mut state(&app).lock().prefs, prefs.clone());
+    state(&app).lock().prefs = prefs.clone();
     // Windows are made off the async runtime's worker, like the assistant's.
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || apply(&handle, &previous, &prefs)).await.map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || apply(&handle, &prefs)).await.map_err(|e| e.to_string())?;
     Ok(status(&app))
 }
 
@@ -735,7 +1072,11 @@ pub async fn island_configure<R: Runtime>(app: AppHandle<R>, prefs: IslandPrefs)
 /// (closed, crashed) can't leave a made-up call on the screen.
 #[tauri::command]
 pub async fn island_preview<R: Runtime>(app: AppHandle<R>, scene: Option<PreviewScene>) -> CommandResult<()> {
-    if app.get_webview_window(ISLAND_LABEL).is_none() || !state(&app).lock().loaded {
+    let ready = {
+        let inner = state(&app).lock();
+        inner.prefs.enabled && inner.loaded
+    };
+    if !ready || app.get_webview_window(ISLAND_LABEL).is_none() {
         // Ending a preview on an island that is gone is fine; starting one isn't possible.
         return if scene.is_none() { Ok(()) } else { Err("Nova Island ist ausgeschaltet".into()) };
     }
@@ -751,8 +1092,97 @@ mod tests {
     const LEFT_4K: Screen = Screen { work: Rect { x: -3840, y: 0, w: 3840, h: 2100 }, scale: 1.5 };
 
     #[test]
+    fn a_first_start_leaves_the_desktop_alone_and_an_update_keeps_the_island() {
+        let fresh = Database::in_memory_for_tests();
+        assert!(!load_prefs(&fresh).enabled);
+        // Also on the second start, when there are settings.
+        fresh.with(|conn| crate::storage::kv_set(conn, "nova.settings", "{}")).unwrap();
+        assert!(!load_prefs(&fresh).enabled);
+        // From 1.x, never having touched the island.
+        let old = Database::in_memory_for_tests();
+        old.with(|conn| crate::storage::kv_set(conn, "nova.settings", "{}")).unwrap();
+        assert!(load_prefs(&old).enabled);
+    }
+
+    #[test]
+    fn a_question_shows_over_fullscreen_and_nothing_else_does() {
+        // Switched on: out of a game's way, unless something waits for an answer.
+        assert!(belongs(true, false, false));
+        assert!(!belongs(true, false, true));
+        assert!(belongs(true, true, true));
+        // Switched off and NOVA has nothing to show: never, whatever waits.
+        assert!(!belongs(false, false, false));
+        assert!(!belongs(false, true, false));
+    }
+
+    #[test]
+    fn switched_off_the_island_stands_only_for_nova() {
+        let ringing = PhoneCallView { call_id: "1".into(), state: CallState::Ringing, name: None, number: None, photo: None, can_answer: true, can_decline: true, device_id: "phone".into() };
+        let off = IslandPrefs { enabled: false, ..IslandPrefs::default() };
+        let mut inner = Inner { prefs: off, calls: vec![ringing], ..Inner::default() };
+        assert!(!inner.stands() && !inner.urgent(), "a call is none of its business any more");
+        inner.nova = NovaNeeds { shows: true, asks: true };
+        inner.guest = true;
+        assert!(inner.stands() && inner.urgent());
+        inner.prefs.enabled = true;
+        inner.guest = false;
+        inner.nova = NovaNeeds::default();
+        assert!(inner.stands() && inner.urgent(), "switched on, a ringing call comes through");
+    }
+
+    #[test]
+    fn a_typed_request_is_trimmed_bounded_and_never_empty() {
+        assert_eq!(typed_request("  Wie spät ist es?  ").unwrap(), "Wie spät ist es?");
+        assert!(typed_request("   ").is_err());
+        assert!(typed_request("").is_err());
+        assert_eq!(typed_request(&"a".repeat(5_000)).unwrap().chars().count(), MOST_TYPED);
+    }
+
+    #[test]
+    fn on_the_edge_the_pill_hangs_from_the_top_of_the_screen() {
+        let hanging = island_rect(HD, IslandAnchor::Center, 0, (200.0, 36.0), true);
+        assert_eq!(pill_in(hanging, 1.0, IslandAnchor::Center, (200.0, 36.0)).y, HD.work.y);
+        let floating = island_rect(HD, IslandAnchor::Center, 0, (200.0, 36.0), false);
+        assert!(pill_in(floating, 1.0, IslandAnchor::Center, (200.0, 36.0)).y > HD.work.y);
+        // At 150 % as well, and only the height changes.
+        let scaled = island_rect(LEFT_4K, IslandAnchor::Center, 0, (200.0, 36.0), true);
+        assert_eq!(pill_in(scaled, 1.5, IslandAnchor::Center, (200.0, 36.0)).y, LEFT_4K.work.y);
+        assert_eq!(scaled.x, island_rect(LEFT_4K, IslandAnchor::Center, 0, (200.0, 36.0), false).x);
+    }
+
+    #[test]
+    fn a_window_counts_as_under_the_island_only_where_they_overlap() {
+        let band = Rect { x: 800, y: 0, w: 300, h: 40 };
+        assert!(overlaps(band, Rect { x: -8, y: -8, w: 1936, h: 1050 }), "a maximized window");
+        assert!(!overlaps(band, Rect { x: 0, y: 40, w: 1920, h: 900 }), "just below it");
+        assert!(!overlaps(band, Rect { x: 0, y: 0, w: 800, h: 900 }), "beside it");
+        assert!(overlaps(band, Rect { x: 1099, y: 39, w: 10, h: 10 }), "a corner reaching in");
+    }
+
+    #[test]
+    fn studio_lists_each_open_program_once_by_name() {
+        let window = |hwnd: isize, title: &str, process: &str| crate::agent::pc::WindowInfo { hwnd, title: title.into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground: false };
+        let apps = open_apps(vec![window(1, "Musik - Spotify", "spotify"), window(2, "YouTube - Chrome", "chrome"), window(3, "Neuer Tab - Chrome", "chrome"), window(4, "?", "")]);
+        assert_eq!(apps.iter().map(|a| (a.app.as_str(), a.title.as_str())).collect::<Vec<_>>(), vec![("chrome", "YouTube - Chrome"), ("spotify", "Musik - Spotify")]);
+    }
+
+    #[test]
+    fn only_a_window_that_takes_the_top_sends_the_island_into_the_edge() {
+        let band = Rect { x: 800, y: 0, w: 300, h: 40 };
+        // Maximized, snapped to the left half, or pushed up to the edge.
+        assert!(tucks_for(band, Rect { x: 0, y: 0, w: 1920, h: 1040 }, true));
+        assert!(tucks_for(band, Rect { x: 0, y: 0, w: 960, h: 1040 }, false));
+        assert!(tucks_for(band, Rect { x: 700, y: -30, w: 600, h: 400 }, false));
+        // A smaller window whose title bar only reaches under the island leaves it out.
+        assert!(!tucks_for(band, Rect { x: 600, y: 20, w: 800, h: 600 }, false));
+        // And one beside the island never counts, maximized on another screen or not.
+        assert!(!tucks_for(band, Rect { x: 0, y: 0, w: 780, h: 1040 }, false));
+        assert!(!tucks_for(band, Rect { x: 1920, y: 0, w: 1920, h: 1040 }, true));
+    }
+
+    #[test]
     fn the_island_sits_centered_at_the_top() {
-        let rect = island_rect(HD, IslandAnchor::Center, 0, (200.0, 36.0));
+        let rect = island_rect(HD, IslandAnchor::Center, 0, (200.0, 36.0), false);
         assert_eq!((rect.w, rect.h), (220, 56));
         assert_eq!(rect.x, (1920 - 220) / 2);
         assert_eq!(rect.y, 0);
@@ -760,29 +1190,29 @@ mod tests {
 
     #[test]
     fn it_follows_the_monitor_and_its_scale() {
-        let rect = island_rect(LEFT_4K, IslandAnchor::Center, 0, (200.0, 36.0));
+        let rect = island_rect(LEFT_4K, IslandAnchor::Center, 0, (200.0, 36.0), false);
         assert_eq!((rect.w, rect.h), (330, 84));
         assert_eq!(rect.x, -3840 + (3840 - 330) / 2);
-        let right = island_rect(LEFT_4K, IslandAnchor::Right, 0, (200.0, 36.0));
+        let right = island_rect(LEFT_4K, IslandAnchor::Right, 0, (200.0, 36.0), false);
         assert_eq!(right.x + right.w, -px(SIDE_GAP - PAD, 1.5));
-        let left = island_rect(LEFT_4K, IslandAnchor::Left, 0, (200.0, 36.0));
+        let left = island_rect(LEFT_4K, IslandAnchor::Left, 0, (200.0, 36.0), false);
         assert_eq!(left.x, -3840 + px(SIDE_GAP - PAD, 1.5));
     }
 
     #[test]
     fn an_offset_shifts_it_along_the_top_but_never_off_its_monitor() {
-        let centered = island_rect(HD, IslandAnchor::Center, 0, (200.0, 36.0));
-        assert_eq!(island_rect(HD, IslandAnchor::Center, 120, (200.0, 36.0)).x, centered.x + 120);
-        assert_eq!(island_rect(HD, IslandAnchor::Center, -120, (200.0, 36.0)).x, centered.x - 120);
+        let centered = island_rect(HD, IslandAnchor::Center, 0, (200.0, 36.0), false);
+        assert_eq!(island_rect(HD, IslandAnchor::Center, 120, (200.0, 36.0), false).x, centered.x + 120);
+        assert_eq!(island_rect(HD, IslandAnchor::Center, -120, (200.0, 36.0), false).x, centered.x - 120);
         // The offset is in logical px, like everything the page knows.
-        let scaled = island_rect(LEFT_4K, IslandAnchor::Center, 0, (200.0, 36.0));
-        assert_eq!(island_rect(LEFT_4K, IslandAnchor::Center, 100, (200.0, 36.0)).x, scaled.x + 150);
+        let scaled = island_rect(LEFT_4K, IslandAnchor::Center, 0, (200.0, 36.0), false);
+        assert_eq!(island_rect(LEFT_4K, IslandAnchor::Center, 100, (200.0, 36.0), false).x, scaled.x + 150);
         // However far it asks, the window stays on the monitor it belongs to.
-        let far_right = island_rect(HD, IslandAnchor::Right, 600, (200.0, 36.0));
+        let far_right = island_rect(HD, IslandAnchor::Right, 600, (200.0, 36.0), false);
         assert_eq!(far_right.x + far_right.w, 1920);
-        assert_eq!(island_rect(LEFT_4K, IslandAnchor::Left, -600, (200.0, 36.0)).x, -3840);
-        assert_eq!(island_rect(LEFT_4K, IslandAnchor::Center, 5000, (200.0, 36.0)).x + 330, 0);
-        assert_eq!(island_rect(HD, IslandAnchor::Center, 60, (200.0, 36.0)).y, centered.y);
+        assert_eq!(island_rect(LEFT_4K, IslandAnchor::Left, -600, (200.0, 36.0), false).x, -3840);
+        assert_eq!(island_rect(LEFT_4K, IslandAnchor::Center, 5000, (200.0, 36.0), false).x + 330, 0);
+        assert_eq!(island_rect(HD, IslandAnchor::Center, 60, (200.0, 36.0), false).y, centered.y);
     }
 
     #[test]
@@ -791,7 +1221,7 @@ mod tests {
         let most = f64::from(prefs::SCALE_MAX) / 100.0;
         assert!(width >= MAX_W * most && height >= MAX_H * most);
         // A change of size setting leaves the window alone: the pill only takes more of it.
-        let window = island_rect(HD, IslandAnchor::Center, 0, window_size());
+        let window = island_rect(HD, IslandAnchor::Center, 0, window_size(), false);
         let small = pill_in(window, 1.0, IslandAnchor::Center, (MAX_W * 0.8, MAX_H * 0.8));
         let large = pill_in(window, 1.0, IslandAnchor::Center, (MAX_W * most, MAX_H * most));
         assert!(large.w > small.w && large.x >= window.x && large.x + large.w <= window.x + window.w && large.y + large.h <= window.y + window.h);
@@ -799,7 +1229,7 @@ mod tests {
 
     #[test]
     fn the_pill_sits_in_the_window_like_the_page_draws_it() {
-        let window = island_rect(HD, IslandAnchor::Center, 0, (MAX_W, MAX_H));
+        let window = island_rect(HD, IslandAnchor::Center, 0, (MAX_W, MAX_H), false);
         let pill = pill_in(window, 1.0, IslandAnchor::Center, (200.0, 36.0));
         assert_eq!((pill.w, pill.h, pill.y), (200, 36, window.y + 10));
         assert_eq!(pill.x + pill.w / 2, window.x + window.w / 2);
@@ -824,7 +1254,7 @@ mod tests {
     #[test]
     fn it_never_grows_past_the_screen() {
         let tiny = Screen { work: Rect { x: 0, y: 0, w: 300, h: 200 }, scale: 1.0 };
-        let rect = island_rect(tiny, IslandAnchor::Center, 400, window_size());
+        let rect = island_rect(tiny, IslandAnchor::Center, 400, window_size(), false);
         assert!(rect.w <= 300 && rect.h <= 200 && rect.x >= 0 && rect.x + rect.w <= 300);
     }
 }

@@ -12,5 +12,8 @@
   { "type": "remote.config", "id": "p-23", "ts": 1, "enabled": true, "relay": null, "mailbox": null, "wake": null },
   { "type": "mode.config", "id": "p-24", "ts": 1, "mode": "turbo", "replyTo": null },
   { "type": "mode.config", "id": "p-25", "ts": 1, "replyTo": null },
-  { "type": "task.result", "id": "p-26", "ts": 1, "taskId": "t-1", "ok": true, "text": "", "screenshot": null, "error": null, "moreScreenshots": [null] }
+  { "type": "task.result", "id": "p-26", "ts": 1, "taskId": "t-1", "ok": true, "text": "", "screenshot": null, "error": null, "moreScreenshots": [null] },
+  { "type": "design.config", "id": "p-27", "ts": 1, "accent": "#8fb6ff", "material": "wood", "corners": 112, "motion": "springy", "backdrop": [], "glassTint": null, "glassOpacity": 54 },
+  { "type": "design.config", "id": "p-28", "ts": 1, "accent": "#8fb6ff", "material": "glass", "corners": 112, "motion": "springy", "glassTint": null, "glassOpacity": 54 },
+  { "type": "design.config", "id": "p-29", "ts": 1, "accent": null, "material": "glass", "corners": 112, "motion": "springy", "backdrop": [], "glassTint": null, "glassOpacity": 54 }
 ]

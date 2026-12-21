@@ -13,7 +13,7 @@ const LARGEST: u64 = 25 * 1024 * 1024;
 const KINDS: &[(&str, &str)] = &[("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("webp", "image/webp"), ("gif", "image/gif")];
 
 fn folder<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    app.path().app_local_data_dir().map(|dir| dir.join("backgrounds")).map_err(|e| format!("No local data folder: {e}"))
+    app.path().app_local_data_dir().map(|dir| dir.join("backgrounds")).map_err(|e| format!("Der lokale Datenordner fehlt: {e}"))
 }
 
 fn media_type(path: &Path) -> Option<&'static str> {
@@ -29,23 +29,23 @@ fn current(dir: &Path) -> Option<PathBuf> {
 /// Copies `source` in as the one background picture.
 fn adopt(source: &Path, dir: &Path) -> Result<(), String> {
     if media_type(source).is_none() {
-        return Err("Pick a PNG, JPG, WebP or GIF picture".into());
+        return Err("Wähle ein Bild als PNG, JPG, WebP oder GIF".into());
     }
     if std::fs::metadata(source).map_err(|e| e.to_string())?.len() > LARGEST {
-        return Err("The picture can be up to 25 MB".into());
+        return Err("Das Bild darf höchstens 25 MB groß sein".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     while let Some(old) = current(dir) {
         std::fs::remove_file(old).map_err(|e| e.to_string())?;
     }
     let extension = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    std::fs::copy(source, dir.join(format!("custom.{extension}"))).map(|_| ()).map_err(|e| format!("Couldn't copy the picture: {e}"))
+    std::fs::copy(source, dir.join(format!("custom.{extension}"))).map(|_| ()).map_err(|e| format!("Das Bild ließ sich nicht kopieren: {e}"))
 }
 
 /// Lets the user pick a picture. Returns a new token for the settings, or None if they cancelled.
 #[tauri::command]
 pub async fn backdrop_image_pick<R: Runtime>(app: AppHandle<R>) -> CommandResult<Option<String>> {
-    let picked = app.dialog().file().set_title("Choose a background picture").add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "gif"]).blocking_pick_file();
+    let picked = app.dialog().file().set_title("Hintergrundbild auswählen").add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "gif"]).blocking_pick_file();
     let Some(path) = picked.map(|p| p.into_path()).transpose().map_err(|e| e.to_string())? else { return Ok(None) };
     adopt(&path, &folder(&app)?)?;
     Ok(Some(crate::storage::now_millis().to_string()))

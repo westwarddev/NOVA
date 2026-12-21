@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-extras-qr"
+description = "Enables the dock_extras_qr command without any pre-configured scope."
+commands.allow = ["dock_extras_qr"]
+
+[[permission]]
+identifier = "deny-dock-extras-qr"
+description = "Denies the dock_extras_qr command without any pre-configured scope."
+commands.deny = ["dock_extras_qr"]

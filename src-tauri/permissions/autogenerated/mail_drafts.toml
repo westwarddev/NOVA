@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-drafts"
+description = "Enables the mail_drafts command without any pre-configured scope."
+commands.allow = ["mail_drafts"]
+
+[[permission]]
+identifier = "deny-mail-drafts"
+description = "Denies the mail_drafts command without any pre-configured scope."
+commands.deny = ["mail_drafts"]

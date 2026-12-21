@@ -21,65 +21,65 @@ pub const MAX_COMMAND: usize = 4_000;
 /// Commands NOVA never runs, whoever asks: they wipe disks or boot data, switch off
 /// protection, or reach for passwords and keys (also NOVA's own in the Credential Manager).
 const REFUSED: &[(&str, &str)] = &[
-    ("format-volume", "formats a drive"),
-    ("clear-disk", "wipes a disk"),
-    ("initialize-disk", "wipes a disk"),
-    ("remove-partition", "deletes a partition"),
-    ("diskpart", "changes disks and partitions"),
-    ("bcdedit", "changes how Windows starts"),
-    ("vssadmin", "deletes restore points"),
-    ("wbadmin", "deletes backups"),
-    ("cipher /w", "overwrites free disk space"),
-    ("set-mppreference", "switches Windows Defender settings"),
-    ("add-mppreference", "adds Windows Defender exceptions"),
-    ("netsh advfirewall", "changes the firewall"),
-    ("set-netfirewallprofile", "changes the firewall"),
-    ("set-executionpolicy", "changes PowerShell's script policy"),
-    ("cmdkey", "reads or changes saved passwords"),
-    ("vaultcmd", "reads saved passwords"),
-    ("passwordvault", "reads saved passwords"),
-    ("credentialmanager", "reads saved passwords"),
-    ("get-storedcredential", "reads saved passwords"),
-    ("credread", "reads saved passwords"),
-    ("protecteddata", "decrypts protected data"),
-    ("convertfrom-securestring", "decrypts protected data"),
-    ("mimikatz", "steals passwords"),
-    ("lsass", "reads Windows' password memory"),
-    ("sam\\", "reads Windows' password database"),
-    ("nova.db", "reads NOVA's own data"),
-    (".nova\\", "reads NOVA's keys"),
-    ("downloadstring", "runs code from the internet"),
-    ("downloadfile", "downloads and may run code from the internet"),
-    ("invoke-expression", "runs text as code"),
-    ("| iex", "runs text as code"),
-    ("|iex", "runs text as code"),
-    ("iex(", "runs text as code"),
-    ("iex (", "runs text as code"),
-    ("-encodedcommand", "hides what really runs"),
-    ("start-process -verb runas", "asks for administrator rights"),
-    ("-verb runas", "asks for administrator rights"),
-    ("shutdown", "shuts the PC down (NOVA's power tool does that)"),
-    ("restart-computer", "restarts the PC (NOVA's power tool does that)"),
-    ("stop-computer", "shuts the PC down (NOVA's power tool does that)"),
+    ("format-volume", "formatiert ein Laufwerk"),
+    ("clear-disk", "löscht einen Datenträger"),
+    ("initialize-disk", "löscht einen Datenträger"),
+    ("remove-partition", "löscht eine Partition"),
+    ("diskpart", "ändert Datenträger und Partitionen"),
+    ("bcdedit", "ändert, wie Windows startet"),
+    ("vssadmin", "löscht Wiederherstellungspunkte"),
+    ("wbadmin", "löscht Sicherungen"),
+    ("cipher /w", "überschreibt den freien Speicherplatz"),
+    ("set-mppreference", "ändert Einstellungen von Windows Defender"),
+    ("add-mppreference", "legt Ausnahmen in Windows Defender an"),
+    ("netsh advfirewall", "ändert die Firewall"),
+    ("set-netfirewallprofile", "ändert die Firewall"),
+    ("set-executionpolicy", "ändert die Skript-Regeln von PowerShell"),
+    ("cmdkey", "liest oder ändert gespeicherte Passwörter"),
+    ("vaultcmd", "liest gespeicherte Passwörter"),
+    ("passwordvault", "liest gespeicherte Passwörter"),
+    ("credentialmanager", "liest gespeicherte Passwörter"),
+    ("get-storedcredential", "liest gespeicherte Passwörter"),
+    ("credread", "liest gespeicherte Passwörter"),
+    ("protecteddata", "entschlüsselt geschützte Daten"),
+    ("convertfrom-securestring", "entschlüsselt geschützte Daten"),
+    ("mimikatz", "stiehlt Passwörter"),
+    ("lsass", "liest den Passwortspeicher von Windows"),
+    ("sam\\", "liest die Passwortdatenbank von Windows"),
+    ("nova.db", "liest NOVAs eigene Daten"),
+    (".nova\\", "liest NOVAs Schlüssel"),
+    ("downloadstring", "führt Code aus dem Internet aus"),
+    ("downloadfile", "lädt Code aus dem Internet und führt ihn vielleicht aus"),
+    ("invoke-expression", "führt Text als Code aus"),
+    ("| iex", "führt Text als Code aus"),
+    ("|iex", "führt Text als Code aus"),
+    ("iex(", "führt Text als Code aus"),
+    ("iex (", "führt Text als Code aus"),
+    ("-encodedcommand", "verbirgt, was wirklich läuft"),
+    ("start-process -verb runas", "verlangt Administratorrechte"),
+    ("-verb runas", "verlangt Administratorrechte"),
+    ("shutdown", "fährt den PC herunter (dafür gibt es power)"),
+    ("restart-computer", "startet den PC neu (dafür gibt es power)"),
+    ("stop-computer", "fährt den PC herunter (dafür gibt es power)"),
 ];
 
 /// Why NOVA won't run this command; `None` when it may be shown to the user.
 pub fn refusal(command: &str) -> Option<String> {
     let trimmed = command.trim();
     if trimmed.is_empty() {
-        return Some("The command is empty.".into());
+        return Some("Der Befehl ist leer.".into());
     }
     if trimmed.chars().count() > MAX_COMMAND {
-        return Some(format!("The command is longer than {MAX_COMMAND} characters."));
+        return Some(format!("Der Befehl ist länger als {MAX_COMMAND} Zeichen."));
     }
     let lower = trimmed.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
     // Removing Windows itself or a whole drive, also spelled with Remove-Item's aliases.
     let removes = ["remove-item", "rm ", "del ", "rd ", "rmdir", "erase "].iter().any(|word| lower.contains(word));
     let system = ["c:\\windows", "c:\\program files", "$env:windir", "$env:systemroot", "c:\\ ", "c:\\\"", "c:\\'", "c:\\*"].iter().any(|place| lower.contains(place)) || lower.ends_with("c:\\");
     if removes && system {
-        return Some("NOVA doesn't delete Windows, program folders or whole drives.".into());
+        return Some("NOVA löscht weder Windows noch Programmordner noch ganze Laufwerke.".into());
     }
-    REFUSED.iter().find(|(word, _)| lower.contains(word)).map(|(word, why)| format!("NOVA doesn't run commands with “{word}”: it {why}. Tell the user; they can do it themselves if they really want to."))
+    REFUSED.iter().find(|(word, _)| lower.contains(word)).map(|(word, why)| format!("Befehle mit „{word}“ führt NOVA nicht aus: Das {why}. Wenn du es wirklich willst, mach es selbst."))
 }
 
 /// PowerShell's -EncodedCommand: the script as UTF-16LE in base64, so no quoting can break it.
@@ -125,7 +125,7 @@ pub fn run(command: &str) -> Result<Ran, String> {
         use std::os::windows::process::CommandExt;
         process.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = process.spawn().map_err(|e| format!("PowerShell didn't start: {e}"))?;
+    let mut child = process.spawn().map_err(|e| format!("PowerShell ließ sich nicht starten: {e}"))?;
     let read = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -134,8 +134,8 @@ pub fn run(command: &str) -> Result<Ran, String> {
             String::from_utf8_lossy(&bytes).into_owned()
         })
     };
-    let out = read(Box::new(child.stdout.take().ok_or("PowerShell has no output")?));
-    let err = read(Box::new(child.stderr.take().ok_or("PowerShell has no output")?));
+    let out = read(Box::new(child.stdout.take().ok_or("PowerShell gibt nichts aus")?));
+    let err = read(Box::new(child.stderr.take().ok_or("PowerShell gibt nichts aus")?));
     let started = Instant::now();
     let (code, timed_out) = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {

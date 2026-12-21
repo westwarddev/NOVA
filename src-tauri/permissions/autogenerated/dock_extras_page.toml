@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-extras-page"
+description = "Enables the dock_extras_page command without any pre-configured scope."
+commands.allow = ["dock_extras_page"]
+
+[[permission]]
+identifier = "deny-dock-extras-page"
+description = "Denies the dock_extras_page command without any pre-configured scope."
+commands.deny = ["dock_extras_page"]

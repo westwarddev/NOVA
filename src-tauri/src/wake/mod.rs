@@ -9,6 +9,7 @@
 //! Listening pauses while NOVA takes dictation or speaks, while the PC is
 //! locked, during presentations and, if the user wants, while a game runs.
 
+pub mod barge;
 pub mod clap;
 #[cfg(windows)]
 pub(crate) mod mic;
@@ -53,6 +54,9 @@ const SPEAKING_LIMIT: Duration = Duration::from_secs(90);
 const SPEAKING_SETTLE: Duration = Duration::from_millis(1500);
 /// Longest wait for the wake listeners to let go of the microphone before dictation.
 const RELEASE_WAIT: Duration = Duration::from_secs(4);
+/// This many failed starts in a row, and Windows' phrase spotting counts as not working here.
+#[cfg(windows)]
+const WINDOWS_TRIES: u32 = 2;
 /// Two wake-ups closer than this are one.
 const WAKE_DEBOUNCE: Duration = Duration::from_secs(3);
 /// Keyboard or mouse input this close to a clap means it was probably a key or a click.
@@ -100,7 +104,10 @@ impl Default for WakePrefs {
             phrase: false,
             phrase_sensitivity: Sensitivity::Strict,
             clap: false,
-            clap_sensitivity: Sensitivity::Strict,
+            // Forgiving: "strict" wants two crisp claps in a quiet room and turns most real
+            // ones down (cheap microphones clip and boom). What claps aren't is still ruled
+            // out around the detector: keys, clicks, and talk before or after.
+            clap_sensitivity: Sensitivity::Normal,
             after_wake: AfterWake::Listen,
             chime: true,
             in_games: true,
@@ -147,7 +154,7 @@ pub struct WakeStatus {
     prefs: WakePrefs,
     phrase: Listener,
     clap: Listener,
-    /// Listening after waking needs Windows' online speech recognition.
+    /// Something can listen after waking: Windows' online recognition, or NOVA's offline one.
     dictation: bool,
     testing: bool,
 }
@@ -193,8 +200,14 @@ pub enum Heard {
 pub enum Source {
     Phrase,
     Clap,
+    /// The user called NOVA by hand: a click on the island, Ctrl+Alt+N, the tray menu. No
+    /// greeting, they are about to speak.
+    Click,
     /// A routine's time has come.
     Schedule,
+    /// Typed into the island: no greeting, no chime, and the reply is read aloud only if
+    /// spoken replies are on.
+    Typed,
 }
 
 // ---------------------------------------------------------------------------
@@ -248,15 +261,17 @@ fn speaking(inner: &Inner) -> bool {
     inner.speaking_until.is_some_and(|until| Instant::now() < until)
 }
 
-fn status_of(inner: &Inner) -> WakeStatus {
-    WakeStatus { prefs: inner.prefs.clone(), phrase: inner.phrase.clone(), clap: inner.clap.clone(), dictation: dictation_allowed(), testing: testing(inner) }
+fn status_of<R: Runtime>(app: &AppHandle<R>, inner: &Inner) -> WakeStatus {
+    // Windows' online recognition is on, or NOVA's offline recognizer is there.
+    let dictation = dictation_allowed() || crate::speech::stt::ready(app);
+    WakeStatus { prefs: inner.prefs.clone(), phrase: inner.phrase.clone(), clap: inner.clap.clone(), dictation, testing: testing(inner) }
 }
 
 /// Sends the status to the windows if it changed.
 fn publish<R: Runtime>(app: &AppHandle<R>) {
     let status = {
         let mut inner = state(app).lock();
-        let status = status_of(&inner);
+        let status = status_of(app, &inner);
         if inner.last_status.as_ref() == Some(&status) {
             return;
         }
@@ -380,8 +395,16 @@ fn wake_up<R: Runtime>(app: &AppHandle<R>, source: Source, request: Option<Strin
         inner.last_wake = Some(Instant::now());
         inner.prefs.clone()
     };
-    // Listening needs Windows' online recognition, or NOVA's offline one.
-    let listen = prefs.after_wake == AfterWake::Listen && (dictation_allowed() || crate::speech::stt::ready(app));
+    // Also when nothing can listen yet: the turn then says so, and offers what is missing.
+    let listen = prefs.after_wake == AfterWake::Listen;
+    // "Hey NOVA, live", "NOVA Live": at once, without NOVA's page and without the AI.
+    if request.as_deref().is_some_and(crate::nova_live::command::is_live_start) {
+        match crate::nova_live::start(app) {
+            Ok(_) => return,
+            // It says what is missing, in the conversation the request opens.
+            Err(problem) => eprintln!("[wake] NOVA Live didn't start: {problem}"),
+        }
+    }
     if cfg!(debug_assertions) && std::env::var_os("NOVA_WAKE_LOG").is_some() {
         eprintln!("[wake] woke by {source:?} (listen: {listen})");
     }
@@ -435,15 +458,16 @@ impl ClapThread {
 
 #[cfg(windows)]
 fn mic_problem(error: &mic::MicError) -> Listener {
-    match error {
-        mic::MicError::Denied => Listener::Unavailable {
-            message: "Windows doesn't let NOVA use the microphone. Allow desktop apps to access it in Windows Settings → Privacy → Microphone.".into(),
-            settings: Some("privacy-microphone"),
-        },
-        mic::MicError::Missing => Listener::Unavailable { message: "No microphone was found.".into(), settings: None },
-        mic::MicError::Lost => Listener::Unavailable { message: "The microphone was disconnected. NOVA keeps trying.".into(), settings: None },
-        mic::MicError::Other(code) => Listener::Unavailable { message: format!("The microphone couldn't be opened ({code})."), settings: None },
-    }
+    let (message, settings) = match error {
+        mic::MicError::Denied => ("Windows lässt NOVA nicht ans Mikrofon. Erlaub es in den Windows-Einstellungen.", Some("privacy-microphone")),
+        mic::MicError::Missing => ("NOVA findet kein Mikrofon. Schließ eins an, dann geht es von selbst weiter.", None),
+        mic::MicError::Lost => ("Das Mikrofon ist weg. NOVA versucht es weiter.", None),
+        mic::MicError::Other(code) => {
+            eprintln!("[wake] the microphone couldn't be opened: {code}");
+            ("Das Mikrofon lässt sich gerade nicht öffnen. NOVA versucht es weiter.", None)
+        }
+    };
+    Listener::Unavailable { message: message.into(), settings }
 }
 
 /// What listens for "Hey NOVA".
@@ -471,6 +495,8 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
     let mut phrase: Option<(PhraseSource, String, Instant)> = None;
     let mut phrase_retry = Instant::now();
     let mut phrase_failure: Option<Listener> = None;
+    // How often in a row Windows' phrase spotting didn't start or ended right away.
+    let mut windows_failed = 0u32;
     let mut claps: Option<ClapThread> = None;
     let mut clap_retry = Instant::now();
     let mut clap_failure: Option<Listener> = None;
@@ -515,7 +541,7 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
 
         // "Hey NOVA": the recognizer is closed while paused.
         // Where Windows' dictation returns nothing, its phrase spotting does too: same engine.
-        let offline = want_phrase && crate::speech::stt::use_local(app);
+        let offline = want_phrase && crate::speech::stt::spots_offline(app, windows_failed >= WINDOWS_TRIES);
         let language = if offline { "offline".to_string() } else { crate::agent::prefs(app).language };
         if let Some((listener, lang, started)) = &phrase {
             if listener.ended() {
@@ -523,6 +549,9 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                 // problem) must not be restarted every second.
                 if started.elapsed() < Duration::from_secs(10) {
                     phrase_retry = Instant::now() + Duration::from_secs(10);
+                    windows_failed += u32::from(matches!(listener, PhraseSource::Windows(_)));
+                } else {
+                    windows_failed = 0;
                 }
                 phrase = None;
             } else if *lang != language {
@@ -571,6 +600,13 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                     }
                     Err(error) => {
                         phrase_retry = Instant::now() + Duration::from_secs(30);
+                        if !offline {
+                            windows_failed += 1;
+                            // NOVA's own recognizer is there to take over: no need to wait for it.
+                            if crate::speech::stt::spots_offline(app, windows_failed >= WINDOWS_TRIES) {
+                                phrase_retry = Instant::now();
+                            }
+                        }
                         let failure = Listener::Unavailable { message: error.message, settings: error.settings };
                         phrase_failure = Some(failure.clone());
                         failure
@@ -771,7 +807,7 @@ fn clap_veto(first: Instant, second: Instant, last_paused: Option<Instant>, inpu
 
 #[tauri::command]
 pub async fn wake_status<R: Runtime>(app: AppHandle<R>) -> CommandResult<WakeStatus> {
-    Ok(status_of(&state(&app).lock()))
+    Ok(status_of(&app, &state(&app).lock()))
 }
 
 #[tauri::command]
@@ -781,7 +817,7 @@ pub async fn wake_configure<R: Runtime>(app: AppHandle<R>, prefs: WakePrefs) -> 
     state(&app).lock().prefs = prefs;
     ensure_running(&app);
     publish(&app);
-    Ok(status_of(&state(&app).lock()))
+    Ok(status_of(&app, &state(&app).lock()))
 }
 
 /// Whether "Hey NOVA" or the double clap is turned on, and if so whether it is paused.
@@ -815,13 +851,33 @@ pub async fn wake_test<R: Runtime>(app: AppHandle<R>, on: bool) -> CommandResult
     }
     ensure_running(&app);
     publish(&app);
-    Ok(status_of(&state(&app).lock()))
+    Ok(status_of(&app, &state(&app).lock()))
 }
 
 /// NOVA started or stopped reading a reply aloud (its own voice must not wake it).
 #[tauri::command]
 pub async fn wake_set_speaking<R: Runtime>(app: AppHandle<R>, speaking: bool) -> CommandResult<()> {
-    let state = state(&app);
+    set_speaking(&app, speaking);
+    Ok(())
+}
+
+/// NOVA reads something aloud right now (or has just stopped): a microphone that
+/// stays open (NOVA Live) must not take its voice for the user's.
+pub fn nova_speaks<R: Runtime>(app: &AppHandle<R>) -> bool {
+    speaking(&state(app).lock())
+}
+
+/// The page NOVA speaks from is gone. If it was in the middle of something, no "done" comes
+/// anymore: the microphone for cutting in closes and "Hey NOVA" listens again.
+pub fn voice_gone<R: Runtime>(app: &AppHandle<R>) {
+    let speaking = state(app).lock().speaking_until.is_some_and(|until| Instant::now() < until);
+    if speaking {
+        set_speaking(app, false);
+    }
+}
+
+fn set_speaking<R: Runtime>(app: &AppHandle<R>, speaking: bool) {
+    let state = state(app);
     let mut inner = state.lock();
     // Done speaking still pauses listening for a moment (see SPEAKING_SETTLE).
     inner.speaking_until = Some(Instant::now() + if speaking { SPEAKING_LIMIT } else { SPEAKING_SETTLE });
@@ -830,7 +886,9 @@ pub async fn wake_set_speaking<R: Runtime>(app: AppHandle<R>, speaking: bool) ->
         state.suppressed.store(true, Ordering::SeqCst);
     }
     state.changed.notify_all();
-    Ok(())
+    drop(inner);
+    // Meanwhile the user may cut in (see `barge`).
+    barge::speaking(app, speaking);
 }
 
 #[cfg(test)]

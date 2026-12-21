@@ -1,0 +1,263 @@
+/* Mini-Player (klein) und Songtext-Zeile. In a tile 1em is a quarter of an icon.
+ * Tiles move through CSS transitions only; the one-shot fade runs once per new line. */
+
+.pk-miniplayer-lyricsline-cover {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.6em;
+  height: 2.6em;
+  overflow: hidden;
+  border-radius: 0.7em;
+  color: var(--dock-muted);
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+.pk-miniplayer-lyricsline-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pk-miniplayer-lyricsline-badge {
+  position: absolute;
+  right: 0.2em;
+  bottom: 0.2em;
+  display: grid;
+  place-items: center;
+  width: 1.2em;
+  height: 1.2em;
+  border-radius: 99px;
+  color: #0b0d12;
+  background: var(--dock-accent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+}
+.pk-miniplayer-lyricsline-text {
+  flex: 1;
+  min-width: 0;
+}
+.pk-miniplayer-lyricsline-buttons {
+  display: flex;
+  flex: none;
+  gap: 0.1em;
+}
+.pk-miniplayer-lyricsline-tilebtn {
+  display: grid;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+  padding: 0;
+  border-radius: 99px;
+  color: var(--dock-text);
+  transition:
+    background-color 140ms ease,
+    transform 140ms ease;
+}
+.nova-dock button.pk-miniplayer-lyricsline-tilebtn:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+.nova-dock button.pk-miniplayer-lyricsline-tilebtn:active {
+  transform: scale(0.92);
+}
+.pk-miniplayer-lyricsline-tilebtn[data-main] {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.nova-dock button.pk-miniplayer-lyricsline-tilebtn[data-main]:hover {
+  background: var(--dock-accent);
+  filter: brightness(1.1);
+}
+.pk-miniplayer-lyricsline-line {
+  position: absolute;
+  left: 0.9em;
+  right: 0.9em;
+  bottom: 0.3em;
+  height: 0.14em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+  pointer-events: none;
+}
+.pk-miniplayer-lyricsline-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(255 255 255 / 0.75);
+  transform: scaleX(var(--p, 0));
+  transform-origin: left;
+}
+.pk-miniplayer-lyricsline-line[data-playing]::after {
+  transition: transform 1.6s linear;
+}
+
+/* Card: Mini-Player */
+.pk-miniplayer-lyricsline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pk-miniplayer-lyricsline-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.pk-miniplayer-lyricsline-art {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  overflow: hidden;
+  border-radius: 14px;
+  color: var(--dock-muted);
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 6px 16px rgb(0 0 0 / 0.3);
+}
+.pk-miniplayer-lyricsline-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pk-miniplayer-lyricsline-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pk-miniplayer-lyricsline-title b {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-miniplayer-lyricsline-title span {
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-miniplayer-lyricsline-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+}
+.pk-miniplayer-lyricsline-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dock-accent);
+  transition: width 500ms linear;
+}
+.pk-miniplayer-lyricsline-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-miniplayer-lyricsline-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.pk-miniplayer-lyricsline-note {
+  margin: 0;
+  padding: 14px 4px;
+  font-size: 12.5px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+
+/* Songtext-Zeile: the tile */
+.pk-miniplayer-lyricsline-now {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  animation: pk-miniplayer-lyricsline-in 260ms ease-out;
+}
+.pk-miniplayer-lyricsline-now b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 1em;
+  font-weight: 650;
+  line-height: 1.12;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pk-miniplayer-lyricsline-now[data-two] b {
+  -webkit-line-clamp: 1;
+}
+.pk-miniplayer-lyricsline-now span {
+  overflow: hidden;
+  font-size: 0.8em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-miniplayer-lyricsline-note-tile {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.85em;
+  line-height: 1.15;
+  color: var(--dock-muted);
+}
+@keyframes pk-miniplayer-lyricsline-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.3em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Songtext-Zeile: the card */
+.pk-miniplayer-lyricsline-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 150px;
+  justify-content: center;
+}
+.pk-miniplayer-lyricsline-lines p,
+.nova-dock .pk-miniplayer-lyricsline-lines button {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  color: rgb(255 255 255 / 0.4);
+  transition:
+    color 220ms ease,
+    background-color 140ms ease;
+}
+.nova-dock .pk-miniplayer-lyricsline-lines button:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+.pk-miniplayer-lyricsline-lines [data-current] {
+  font-size: 16px;
+  color: #fff !important;
+}
+.pk-miniplayer-lyricsline-lines [data-far] {
+  color: rgb(255 255 255 / 0.22);
+}

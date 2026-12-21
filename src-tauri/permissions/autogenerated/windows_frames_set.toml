@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-frames-set"
+description = "Enables the windows_frames_set command without any pre-configured scope."
+commands.allow = ["windows_frames_set"]
+
+[[permission]]
+identifier = "deny-windows-frames-set"
+description = "Denies the windows_frames_set command without any pre-configured scope."
+commands.deny = ["windows_frames_set"]

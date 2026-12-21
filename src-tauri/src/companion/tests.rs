@@ -166,6 +166,12 @@ fn pair_connect_approve_replay_and_revoke() {
     // Encrypted session: status comes back.
     let (mut ws, mut channel) = session(port, pc_pub, &phone);
     send(&mut ws, &mut channel, json!({ "type": "status.get", "id": "s1", "ts": 1 }));
+    // NOVA's design comes with the connect, and again once the Design Studio changed it.
+    let look = read_until(&mut ws, &mut channel, "design.config");
+    assert_eq!((look["accent"].as_str(), look["backdrop"].as_array().map(Vec::len)), (Some("#8b5cf6"), Some(0)));
+    handle.state::<Database>().with(|c| storage::kv_set(c, "nova.settings", r##"{"state":{"accent":{"kind":"custom","color":"#ff9a5c"}}}"##)).unwrap();
+    assert_eq!(read_until(&mut ws, &mut channel, "design.config")["accent"], "#ff9a5c");
+    send(&mut ws, &mut channel, json!({ "type": "status.get", "id": "s1b", "ts": 1 }));
     let status = read_until(&mut ws, &mut channel, "status");
     assert_eq!(status["pendingApprovals"], 0);
 

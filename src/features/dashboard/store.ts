@@ -64,7 +64,7 @@ function scheduleSave(layoutId: string) {
         await dashboardRepository().save(layout);
         if (useDashboard.getState().storageError) useDashboard.setState({ storageError: null });
       } catch (error) {
-        useDashboard.setState({ storageError: `Changes couldn't be saved: ${errorMessage(error)}` });
+        useDashboard.setState({ storageError: `Die Änderungen ließen sich nicht speichern: ${errorMessage(error)}` });
       }
     }
     saves.delete(layoutId);
@@ -115,7 +115,7 @@ export const useDashboard = create<DashboardState>()((set, get) => {
         const stored = (await repository.list()).map(sanitizeLayout).filter((l): l is DashboardLayout => l !== null);
         let layouts = stored;
         if (layouts.length === 0) {
-          const initial = createLayout("Default", "default");
+          const initial = createLayout("Standard", "default");
           await repository.save(initial);
           layouts = [initial];
         }
@@ -124,12 +124,12 @@ export const useDashboard = create<DashboardState>()((set, get) => {
         set({ layouts, activeId, status: "ready", storageError: null });
       } catch (error) {
         // Home must still work if storage is broken: run on an in-memory default.
-        const fallback = createLayout("Default", "default");
+        const fallback = createLayout("Standard", "default");
         set({
           layouts: [fallback],
           activeId: fallback.id,
           status: "ready",
-          storageError: `Layouts couldn't be loaded: ${errorMessage(error)}`,
+          storageError: `Die Layouts ließen sich nicht laden: ${errorMessage(error)}`,
         });
       }
     },
@@ -176,7 +176,7 @@ export const useDashboard = create<DashboardState>()((set, get) => {
       set({ layouts: remaining, activeId: nextActive, lastRemoved: null });
       dashboardRepository()
         .remove(id)
-        .catch((error) => set({ storageError: `Layout couldn't be deleted: ${errorMessage(error)}` }));
+        .catch((error) => set({ storageError: `Das Layout ließ sich nicht löschen: ${errorMessage(error)}` }));
       persistActiveId(nextActive);
     },
 

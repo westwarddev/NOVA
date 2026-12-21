@@ -31,8 +31,8 @@ pub enum Device {
 impl Device {
     pub fn label(&self) -> String {
         match self {
-            Device::Cpu { threads: 1 } => "CPU · 1 thread".into(),
-            Device::Cpu { threads } => format!("CPU · {threads} threads"),
+            Device::Cpu { threads: 1 } => "CPU · 1 Thread".into(),
+            Device::Cpu { threads } => format!("CPU · {threads} Threads"),
             Device::DirectMl { name, .. } => format!("DirectML · {name}"),
         }
     }
@@ -96,15 +96,15 @@ fn preload_directml(_dir: &Path) -> Option<String> {
 fn load(dir: &Path) -> Result<Runtime, String> {
     let dll = dir.join("onnxruntime.dll");
     if !dll.is_file() {
-        return Err("The speech runtime isn't downloaded".into());
+        return Err("Die Sprach-Laufzeit ist nicht geladen".into());
     }
     let directml = preload_directml(dir);
     if let Some(path) = &directml {
         if !Path::new(path).starts_with(dir) {
-            return Err(format!("Windows loaded another DirectML.dll ({path})"));
+            return Err(format!("Windows hat eine andere DirectML.dll geladen ({path})"));
         }
     }
-    let env = ort::init_from(&dll).map_err(|e| format!("The speech runtime couldn't load: {e}"))?.with_name("NOVA").build().map_err(|e| format!("The speech runtime couldn't start: {e}"))?;
+    let env = ort::init_from(&dll).map_err(|e| format!("Die Sprach-Laufzeit ließ sich nicht laden: {e}"))?.with_name("NOVA").build().map_err(|e| format!("Die Sprach-Laufzeit ist nicht gestartet: {e}"))?;
     Ok(Runtime { env, directml, info: ort::info().to_string() })
 }
 
@@ -186,7 +186,7 @@ fn open(runtime: &Runtime, model: &Path, device: &Device, level: GraphOptimizati
             .with_execution_providers([ep::DirectML::default().with_device_id(*adapter as i32).build().error_on_failure()])
             .map_err(fail)?,
     };
-    builder.commit_from_file(model).map_err(|e| format!("Couldn't open {}: {e}", model.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()))
+    builder.commit_from_file(model).map_err(|e| format!("{} ließ sich nicht öffnen: {e}", model.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn devices_describe_themselves() {
-        assert_eq!(Device::Cpu { threads: 2 }.label(), "CPU · 2 threads");
+        assert_eq!(Device::Cpu { threads: 2 }.label(), "CPU · 2 Threads");
         assert_eq!(Device::DirectMl { adapter: 0, name: "Intel(R) HD Graphics 520".into() }.label(), "DirectML · Intel(R) HD Graphics 520");
         let json = serde_json::to_value(Device::DirectMl { adapter: 1, name: "GPU".into() }).unwrap();
         assert_eq!(json, serde_json::json!({ "kind": "directMl", "adapter": 1, "name": "GPU" }));

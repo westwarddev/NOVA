@@ -136,7 +136,7 @@ fn near(heard: &str, wanted: &str) -> bool {
     edit_distance(heard, wanted) <= 1
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -218,8 +218,8 @@ fn set_state<R: Runtime>(app: &AppHandle<R>, id: &str, state: &str, detail: Opti
 
 /// Text of one utterance; the audio is gone when this returns.
 fn transcribe<R: Runtime>(app: &AppHandle<R>, wav_b64: &str) -> Result<String, String> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(wav_b64).map_err(|_| "The relay sent audio NOVA can't read".to_string())?;
-    let pcm = crate::speech::wav::from_wav(&bytes).ok_or("The relay sent audio NOVA can't read")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(wav_b64).map_err(|_| "NOVA-Relay hat eine Aufnahme geschickt, die NOVA nicht lesen kann".to_string())?;
+    let pcm = crate::speech::wav::from_wav(&bytes).ok_or("NOVA-Relay hat eine Aufnahme geschickt, die NOVA nicht lesen kann")?;
     drop(bytes);
     let samples = if pcm.rate == 16_000 { pcm.samples } else { crate::speech::wav::resample(&pcm.samples, pcm.rate, 16_000) };
     let mut recognizer = crate::speech::stt::take(app)?;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-launch"
+description = "Enables the dock_launch command without any pre-configured scope."
+commands.allow = ["dock_launch"]
+
+[[permission]]
+identifier = "deny-dock-launch"
+description = "Denies the dock_launch command without any pre-configured scope."
+commands.deny = ["dock_launch"]

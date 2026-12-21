@@ -12,8 +12,8 @@ export interface SpeakerHooks {
   onAudio?: (playing: boolean) => void;
   /** The first piece started playing. */
   onFirstAudio?: () => void;
-  /** A piece was put on the timeline; it starts `delayMs` from now. */
-  onPiece?: (tag: string, text: string, delayMs: number) => void;
+  /** A piece was put on the timeline; it starts `delayMs` from now and lasts `durationMs` (when the voice knows). */
+  onPiece?: (tag: string, text: string, delayMs: number, durationMs?: number) => void;
   /** Loudness of what plays now, 0–1, about 14 times a second. */
   onLevel?: (level: number) => void;
   /** The voice failed; these pieces were not said. */
@@ -37,6 +37,11 @@ export interface ReplySpeaker {
 export interface SynthBackend {
   /** WAV audio for one piece. */
   synth(text: string): Promise<ArrayBuffer>;
+  /**
+   * Audio for one piece as it is made (ElevenLabs): `onAudio` gets each part, and the
+   * promise ends when all of it is there. Null: this piece is made with `synth`.
+   */
+  stream?(text: string, onAudio: (samples: Float32Array, sampleRate: number) => void): Promise<void> | null;
   /** Audio made ahead of time (greetings, "one moment"), if there is any. */
   cached?(text: string): ArrayBuffer | null;
   context(): AudioContext;
@@ -45,14 +50,35 @@ export interface SynthBackend {
 interface Item {
   text: string;
   tag: string;
-  state: "waiting" | "making" | "ready" | "scheduled" | "failed";
+  state: "waiting" | "making" | "ready" | "streaming" | "scheduled" | "failed";
   buffer: AudioBuffer | null;
+  /** Streamed: parts that came and aren't on the timeline yet. */
+  parts: AudioBuffer[];
+  /** Streamed: some of it is on the timeline already. */
+  playing: boolean;
+  /** Streamed: all of it has come. */
+  complete: boolean;
 }
+
+/** A streamed piece starts once this much of it is there, so its first parts can't run dry (seconds). */
+const STREAM_CUSHION = 0.15;
 
 /** Audio made ahead of what plays is limited to this much (seconds). */
 const LOOKAHEAD_SECONDS = 8;
 /** The longest piece made by joining waiting ones. */
 const LONGEST_JOINED = 800;
+/** A voice that hasn't delivered anything for a piece by now won't: another one takes over. */
+const MAKING_LIMIT_MS = 25_000;
+/** Sound that is this much overdue isn't coming: the headphones went away, or Windows lost count. */
+const OVERDUE_MS = 4_000;
+
+/** `work`, or a failure once `ms` are over. */
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Die Stimme hat nicht geantwortet")), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
 
 export class StreamingSpeaker implements ReplySpeaker {
   private items: Item[] = [];
@@ -70,6 +96,7 @@ export class StreamingSpeaker implements ReplySpeaker {
   private analyser: AnalyserNode;
   private meter: ReturnType<typeof setInterval> | null = null;
   private budgetTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
   /** The voice failed: this waits until what was already scheduled has played. */
   private unsaid: string[] | null = null;
 
@@ -101,7 +128,7 @@ export class StreamingSpeaker implements ReplySpeaker {
       else this.unsaid.push(text);
       return;
     }
-    const item: Item = { text, tag: options.tag ?? "reply", state: "waiting", buffer: null };
+    const item: Item = { text, tag: options.tag ?? "reply", state: "waiting", buffer: null, parts: [], playing: false, complete: false };
     // "first": before everything that hasn't started playing yet (the ack line).
     if (options.first) this.items.splice(this.next, 0, item);
     else this.items.push(item);
@@ -175,8 +202,33 @@ export class StreamingSpeaker implements ReplySpeaker {
             item.text += ` ${this.items.splice(after, 1)[0]!.text}`;
           }
         }
+        const streamed = this.backend.stream?.(item.text, (samples, rate) => {
+          if (this.cancelled || samples.length === 0) return;
+          const part = context.createBuffer(1, samples.length, rate);
+          part.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+          item.parts.push(part);
+          this.schedule();
+        });
+        if (streamed) {
+          item.state = "streaming";
+          try {
+            await within(streamed, MAKING_LIMIT_MS);
+          } catch {
+            if (this.cancelled) return;
+            // Nothing of it was heard: another voice says it. Part of it was: the rest is lost,
+            // rather than said twice.
+            if (!item.playing && item.parts.length === 0) {
+              this.fail(item);
+              return;
+            }
+          }
+          if (this.cancelled) return;
+          item.complete = true;
+          this.schedule();
+          continue;
+        }
         try {
-          const wav = await this.backend.synth(item.text);
+          const wav = await within(this.backend.synth(item.text), MAKING_LIMIT_MS);
           if (this.cancelled) return;
           item.buffer = await context.decodeAudioData(wav);
           item.state = "ready";
@@ -203,38 +255,71 @@ export class StreamingSpeaker implements ReplySpeaker {
     this.settle();
   }
 
-  /** Puts every ready piece (in order) on the timeline. */
+  /** Puts every ready piece (in order) on the timeline, and of a streamed one what has come. */
   private schedule() {
-    const context = this.backend.context();
-    while (this.next < this.items.length && this.items[this.next]!.state === "ready") {
+    while (this.next < this.items.length) {
       const item = this.items[this.next]!;
-      const now = context.currentTime;
-      if (this.started && this.nextStart < now) this.hooks.onGap?.((now - this.nextStart) * 1000);
-      const at = Math.max(now + 0.02, this.nextStart);
-      const source = context.createBufferSource();
-      source.buffer = item.buffer;
-      source.connect(this.gain);
-      source.onended = () => {
-        this.playingSources.delete(source);
-        this.settle();
-      };
-      source.start(at);
-      this.playingSources.add(source);
-      this.nextStart = at + item.buffer!.duration;
-      this.hooks.onPiece?.(item.tag, item.text, (at - now) * 1000);
+      if (item.state === "ready") {
+        this.play(item, item.buffer!, true);
+        item.state = "scheduled";
+        item.buffer = null;
+        this.next++;
+        continue;
+      }
+      if (item.state !== "streaming") return;
+      const waiting = item.parts.reduce((seconds, part) => seconds + part.duration, 0);
+      if (item.parts.length > 0 && (item.playing || item.complete || waiting >= STREAM_CUSHION)) {
+        // Everything that came goes on as one buffer: no seams between the parts.
+        this.play(item, joined(this.backend.context(), item.parts), !item.playing);
+        item.parts = [];
+        item.playing = true;
+      }
+      if (!item.complete || item.parts.length > 0) return;
       item.state = "scheduled";
-      item.buffer = null;
       this.next++;
-      if (!this.started) {
-        this.started = true;
-        this.hooks.onFirstAudio?.();
-      }
-      if (this.idle) {
-        this.idle = false;
-        this.hooks.onAudio?.(true);
-        this.startMeter();
-      }
     }
+  }
+
+  /** `buffer` right after what is on the timeline; `first`: the piece begins with it. */
+  private play(item: Item, buffer: AudioBuffer, first: boolean) {
+    const context = this.backend.context();
+    const now = context.currentTime;
+    if (this.started && this.nextStart < now) this.hooks.onGap?.((now - this.nextStart) * 1000);
+    const at = Math.max(now + 0.02, this.nextStart);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.gain);
+    source.onended = () => {
+      this.playingSources.delete(source);
+      this.settle();
+    };
+    source.start(at);
+    this.playingSources.add(source);
+    this.nextStart = at + buffer.duration;
+    this.watch((this.nextStart - now) * 1000);
+    // A streamed piece's length isn't known when it starts.
+    if (first) this.hooks.onPiece?.(item.tag, item.text, (at - now) * 1000, item.state === "streaming" ? undefined : buffer.duration * 1000);
+    if (!this.started) {
+      this.started = true;
+      this.hooks.onFirstAudio?.();
+    }
+    if (this.idle) {
+      this.idle = false;
+      this.hooks.onAudio?.(true);
+      this.startMeter();
+    }
+  }
+
+  /** What is on the timeline ends in `ms`. If nothing ends by then, it counts as said: NOVA must not hang on it. */
+  private watch(ms: number) {
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = setTimeout(() => {
+      this.watchdog = null;
+      if (this.cancelled || this.playingSources.size === 0) return;
+      for (const source of this.playingSources) source.onended = null;
+      this.playingSources.clear();
+      this.settle();
+    }, ms + OVERDUE_MS);
   }
 
   /** Called whenever something ends: goes idle, and resolves once all is said. */
@@ -274,6 +359,8 @@ export class StreamingSpeaker implements ReplySpeaker {
     this.stopMeter();
     if (this.budgetTimer) clearTimeout(this.budgetTimer);
     this.budgetTimer = null;
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = null;
     try {
       this.gain.disconnect();
       this.analyser.disconnect();
@@ -288,6 +375,30 @@ export class StreamingSpeaker implements ReplySpeaker {
   }
 }
 
+/** Streamed parts as one buffer, at the first one's rate. */
+function joined(context: AudioContext, parts: readonly AudioBuffer[]): AudioBuffer {
+  if (parts.length === 1) return parts[0]!;
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  const buffer = context.createBuffer(1, length, parts[0]!.sampleRate);
+  let offset = 0;
+  for (const part of parts) {
+    buffer.copyToChannel(part.getChannelData(0), 0, offset);
+    offset += part.length;
+  }
+  return buffer;
+}
+
+/** 16-bit little-endian PCM (what ElevenLabs streams) as samples from -1 to 1. */
+export function pcm16(bytes: ArrayBuffer): Float32Array {
+  const view = new DataView(bytes);
+  const samples = new Float32Array(Math.floor(bytes.byteLength / 2));
+  for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+  return samples;
+}
+
+/** The slowest a Windows voice reads (at half speed), generously. */
+const SLOWEST_MS_PER_CHAR = 180;
+
 /** The same, with a Windows voice: the browser queues utterances itself. */
 export class WindowsSpeaker implements ReplySpeaker {
   private pending = 0;
@@ -295,6 +406,9 @@ export class WindowsSpeaker implements ReplySpeaker {
   private finished = false;
   private cancelled = false;
   private playing = false;
+  /** Sentences handed over and not yet reported as done, in order. */
+  private open: { text: string; end: () => void }[] = [];
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
   private done: Promise<void>;
   private resolveDone!: () => void;
 
@@ -329,7 +443,12 @@ export class WindowsSpeaker implements ReplySpeaker {
     };
     // Each word makes the visualizer jump.
     utterance.onboundary = () => this.hooks.onLevel?.(0.6 + Math.random() * 0.4);
+    let over = false;
     const end = () => {
+      if (over) return;
+      over = true;
+      this.open = this.open.filter((sentence) => sentence.end !== end);
+      this.watch();
       this.pending = Math.max(0, this.pending - 1);
       if (this.pending === 0 && this.playing) {
         this.playing = false;
@@ -339,7 +458,21 @@ export class WindowsSpeaker implements ReplySpeaker {
     };
     utterance.onend = end;
     utterance.onerror = end;
+    this.open.push({ text, end });
+    if (this.open.length === 1) this.watch();
     speechSynthesis.speak(utterance);
+  }
+
+  /**
+   * Windows sometimes never reports the end of a sentence (its voice was removed, the
+   * headphones went away). Far past the time the sentence needs, it counts as said.
+   */
+  private watch() {
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = null;
+    const now = this.open[0];
+    if (!now || this.cancelled) return;
+    this.watchdog = setTimeout(now.end, OVERDUE_MS + now.text.length * SLOWEST_MS_PER_CHAR);
   }
 
   finish(): Promise<void> {
@@ -351,6 +484,8 @@ export class WindowsSpeaker implements ReplySpeaker {
   cancel(): void {
     if (this.cancelled) return;
     this.cancelled = true;
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.open = [];
     if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
     if (this.playing) {
       this.playing = false;

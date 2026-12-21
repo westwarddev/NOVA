@@ -5,7 +5,7 @@ import { Button } from "./Button";
 
 interface StatusMessageProps {
   error: unknown;
-  /** What failed to load, e.g. "memory data". */
+  /** What failed to load, as the object of a German sentence: "die Speicherdaten", "deine Apps", "diesen Ordner". */
   subject: string;
   onRetry?: () => void;
   compact?: boolean;
@@ -18,9 +18,9 @@ interface StatusMessageProps {
 export function StatusMessage({ error, subject, onRetry, compact }: StatusMessageProps) {
   const unavailable = error instanceof NativeUnavailableError;
   const Icon = unavailable ? MonitorOff : CircleAlert;
-  const title = unavailable ? "Desktop runtime required" : `Couldn't load ${subject}`;
+  const title = unavailable ? "Braucht die Desktop-App" : `NOVA konnte ${subject} nicht laden`;
   const detail = unavailable
-    ? `Live ${subject} is available when NOVA runs as a desktop app.`
+    ? `NOVA zeigt ${subject} nur in der Desktop-App.`
     : error instanceof Error
       ? error.message
       : String(error);
@@ -36,7 +36,7 @@ export function StatusMessage({ error, subject, onRetry, compact }: StatusMessag
       </div>
       {!unavailable && onRetry && (
         <Button size="sm" variant="secondary" icon={<RotateCcw size={14} />} onClick={onRetry}>
-          Retry
+          Nochmal versuchen
         </Button>
       )}
     </div>

@@ -1,0 +1,198 @@
+/* The dock's tray (DockTray): Windows' notification area icons in the system corner, the
+ * "^" for the rest and its popover. Sizes follow the dock's icon (--dock-icon, 30–56 px);
+ * the tooltip and the popover take their place and look from dock.css (.nova-dock-tip,
+ * .nova-dock-pop), which also turns them sideways at the left or right edge.
+ * Every rule for a button starts with `.nova-dock ` (dock.css resets buttons there). */
+
+.nova-dock-tray {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.nova-dock-tray[data-vertical],
+.nova-dock[data-vertical] .nova-dock-tray {
+  flex-direction: column;
+}
+
+/* One icon: a quiet cell like the network and the volume beside it. */
+.nova-dock-tray-icon,
+.nova-dock .nova-dock-tray-icon,
+.nova-dock-tray-more,
+.nova-dock .nova-dock-tray-more {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: calc(var(--dock-icon, 40px) * 0.64);
+  height: calc(var(--dock-icon, 40px) * 0.72);
+  border-radius: calc(var(--dock-radius, 16px) * 0.45);
+  color: var(--dock-text, #fff);
+  transition:
+    background-color 140ms ease,
+    transform 180ms var(--dock-spring, ease);
+}
+.nova-dock-tray[data-vertical] :is(.nova-dock-tray-icon, .nova-dock-tray-more),
+.nova-dock[data-vertical] .nova-dock-tray :is(.nova-dock-tray-icon, .nova-dock-tray-more) {
+  width: calc(var(--dock-icon, 40px) * 0.72);
+  height: calc(var(--dock-icon, 40px) * 0.6);
+}
+.nova-dock button.nova-dock-tray-icon:hover,
+.nova-dock button.nova-dock-tray-more:hover,
+.nova-dock button.nova-dock-tray-more[data-open] {
+  background: var(--dock-hover, rgb(255 255 255 / 0.1));
+}
+.nova-dock button.nova-dock-tray-icon:active {
+  transform: scale(0.9);
+}
+.nova-dock button.nova-dock-tray-icon:focus-visible,
+.nova-dock button.nova-dock-tray-more:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--dock-accent, #9dc1ff) 80%, transparent);
+  outline-offset: -2px;
+}
+
+.nova-dock-tray-icon img,
+.nova-dock-tray-letter {
+  width: clamp(14px, calc(var(--dock-icon, 40px) * 0.42), 24px);
+  height: clamp(14px, calc(var(--dock-icon, 40px) * 0.42), 24px);
+  pointer-events: none;
+}
+.nova-dock-tray-icon img {
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.3));
+  -webkit-user-drag: none;
+  user-select: none;
+}
+/* No picture: the name's first letter on a soft disc. */
+.nova-dock-tray-letter {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: clamp(9px, calc(var(--dock-icon, 40px) * 0.24), 13px);
+  font-weight: 700;
+  color: var(--dock-text, #fff);
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.28), rgb(255 255 255 / 0.1));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+
+/* A count from the tooltip ("3 ungelesene Nachrichten"). */
+.nova-dock-tray-badge {
+  position: absolute;
+  top: calc(var(--dock-icon, 40px) * 0.04);
+  right: calc(var(--dock-icon, 40px) * -0.02);
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: #ef4444;
+  box-shadow:
+    0 0 0 1.5px rgb(14 16 21 / 0.92),
+    0 2px 6px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  animation: nova-dock-tray-badge 320ms var(--dock-spring, ease) both;
+}
+@keyframes nova-dock-tray-badge {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+
+/* The "^" for the rest; a dot when one of them has a count. */
+.nova-dock-tray-chevron {
+  opacity: 0.85;
+  transition: rotate 260ms var(--dock-spring, ease);
+}
+.nova-dock-tray-chevron[data-open] {
+  rotate: 180deg;
+}
+.nova-dock[data-position="left"] .nova-dock-tray-chevron {
+  rotate: 90deg;
+}
+.nova-dock[data-position="left"] .nova-dock-tray-chevron[data-open] {
+  rotate: -90deg;
+}
+.nova-dock[data-position="right"] .nova-dock-tray-chevron {
+  rotate: -90deg;
+}
+.nova-dock[data-position="right"] .nova-dock-tray-chevron[data-open] {
+  rotate: 90deg;
+}
+.nova-dock-tray-dot {
+  position: absolute;
+  top: 22%;
+  right: 18%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 1.5px rgb(14 16 21 / 0.9);
+}
+
+/* The tooltip: the app's own, on as many lines as it has. */
+.nova-dock-tray-tip {
+  max-width: 260px;
+  white-space: pre-line;
+  text-align: center;
+  line-height: 1.35;
+}
+
+/* The popover with the rest: a grid like Windows' own, the hovered icon's tooltip below. */
+.nova-dock .nova-dock-tray-pop {
+  display: block;
+  width: max-content;
+  padding: 8px;
+}
+.nova-dock-tray-grid {
+  --cols: 4;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), auto);
+  gap: 2px;
+  justify-content: center;
+}
+.nova-dock .nova-dock-tray-pop .nova-dock-tray-icon {
+  width: calc(var(--dock-icon, 40px) * 0.82);
+  height: calc(var(--dock-icon, 40px) * 0.82);
+  border-radius: calc(var(--dock-radius, 16px) * 0.5);
+}
+.nova-dock .nova-dock-tray-pop .nova-dock-tray-icon img,
+.nova-dock .nova-dock-tray-pop .nova-dock-tray-letter {
+  width: clamp(16px, calc(var(--dock-icon, 40px) * 0.46), 26px);
+  height: clamp(16px, calc(var(--dock-icon, 40px) * 0.46), 26px);
+}
+.nova-dock-tray-caption {
+  box-sizing: border-box;
+  min-width: 100%;
+  max-width: 220px;
+  margin: 6px 0 0;
+  padding: 5px 6px 1px;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-line;
+  color: var(--dock-muted, rgb(255 255 255 / 0.56));
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-dock-tray-badge {
+    animation: none;
+  }
+  :root:not([data-motion="full"]) .nova-dock-tray-chevron,
+  :root:not([data-motion="full"]) .nova-dock .nova-dock-tray-icon,
+  :root:not([data-motion="full"]) .nova-dock .nova-dock-tray-more {
+    transition: none;
+  }
+}

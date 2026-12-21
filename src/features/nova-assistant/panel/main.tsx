@@ -1,24 +1,16 @@
-import "@fontsource-variable/inter";
-import "@/styles/index.css";
-import "../orb.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { PageBoundary } from "@/components/PageBoundary";
 import { PanelApp } from "./PanelApp";
 
-// Entry of the NOVA AI panel window (assistant.html).
-document.documentElement.dataset.surface = "overlay";
-
-if (import.meta.env.PROD) {
-  document.addEventListener("contextmenu", (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target?.closest("input, textarea, [contenteditable='true'], .select-text")) event.preventDefault();
-  });
-}
-
+// Entry of NOVA's engine page (assistant.html). Its window is never shown, so it has no styles.
 const container = document.getElementById("root");
 if (!container) throw new Error("NOVA panel: #root element is missing from assistant.html");
 createRoot(container).render(
   <StrictMode>
-    <PanelApp />
+    {/* Nobody sees this page (NOVA shows in the Island): it tries again by itself. */}
+    <PageBoundary page="assistant" retryAfter={30_000}>
+      <PanelApp />
+    </PageBoundary>
   </StrictMode>,
 );

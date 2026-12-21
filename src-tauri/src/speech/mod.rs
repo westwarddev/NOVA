@@ -9,8 +9,9 @@
 //!
 //! Every way of speaking has a fallback: NOVA's own engine falls back to
 //! piper.exe (the 1.4 engine), and that to a Windows voice in the panel.
-//! Speech recognition stays with Windows unless the user picks the offline
-//! recognizer, and falls back to Windows when that isn't ready.
+//! Speech recognition picks itself: NOVA's offline recognizer where it is
+//! downloaded and fast enough, Windows' otherwise, and whichever of the two
+//! works when the other can't (see `stt::listens_offline` and `setup`).
 
 pub mod bench;
 pub mod catalog;
@@ -23,6 +24,7 @@ pub mod phonemize;
 pub mod piper;
 pub mod probe;
 pub mod runtime;
+pub mod setup;
 pub mod stt;
 pub mod wav;
 
@@ -54,11 +56,11 @@ const FAILURE_LIMIT: u32 = 2;
 #[serde(rename_all = "camelCase")]
 pub enum SttPref {
     /// Windows speech recognition (online dictation).
-    #[default]
     Windows,
     /// Parakeet on this PC, offline.
     Local,
     /// Offline when it is installed and fast enough here, else Windows.
+    #[default]
     Auto,
 }
 
@@ -74,10 +76,13 @@ pub struct SpeechPrefs {
 
 impl Default for SpeechPrefs {
     fn default() -> Self {
-        Self { mode: Mode::Auto, backend: BackendPref::Auto, adapter: None, stt: SttPref::Windows }
+        Self { mode: Mode::Auto, backend: BackendPref::Auto, adapter: None, stt: SttPref::Auto }
     }
 }
 
+/// What the user saved, or the defaults. Preferences are only ever written when the user
+/// changes something, so a saved recognizer is their choice and stays, "windows" included:
+/// up to 1.14 that was the default, and only those who never saved anything get "auto".
 pub fn load_prefs(db: &Database) -> SpeechPrefs {
     db.with(|conn| storage::kv_get(conn, PREFS_KEY)).ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
 }
@@ -156,6 +161,9 @@ pub struct SpeechState {
     tts: Mutex<Option<LoadedVoice>>,
     pub(crate) stt: Mutex<Option<stt::LoadedRecognizer>>,
     installing: Mutex<HashMap<String, Install>>,
+    /// The downloads under way, so one can be called off.
+    downloads: Mutex<HashMap<&'static str, tauri::async_runtime::JoinHandle<()>>>,
+    setup: setup::SetupState,
     failures: AtomicU32,
     hardware: OnceLock<hardware::Report>,
     bench: Mutex<Option<Cache>>,
@@ -184,7 +192,7 @@ pub fn prefs<R: Runtime>(app: &AppHandle<R>) -> SpeechPrefs {
 
 /// NOVA's speech folder (`%LOCALAPPDATA%\dev.nova.commandcenter\speech`).
 pub fn speech_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    app.path().app_local_data_dir().map(|d| d.join("speech")).map_err(|e| format!("No local data folder: {e}"))
+    app.path().app_local_data_dir().map(|d| d.join("speech")).map_err(|e| format!("Der lokale Datenordner fehlt: {e}"))
 }
 
 fn item_dir(speech_dir: &Path, item: &Item) -> PathBuf {
@@ -237,9 +245,9 @@ fn sentinel<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
 /// Why DirectML must not be used now, if it mustn't.
 fn directml_blocked<R: Runtime>(app: &AppHandle<R>) -> Option<&'static str> {
     if state(app).directml_failed.load(Ordering::SeqCst) {
-        Some("NOVA's speech process stopped unexpectedly while it used the graphics card")
+        Some("NOVAs Sprachprozess ist beim Rechnen auf der Grafikkarte abgestürzt")
     } else if state(app).directml_crashed.load(Ordering::SeqCst) {
-        Some("NOVA closed unexpectedly while it last used the graphics card")
+        Some("NOVA ist beim letzten Rechnen auf der Grafikkarte abgestürzt")
     } else {
         None
     }
@@ -278,14 +286,14 @@ fn open_guarded<R: Runtime, T>(app: &AppHandle<R>, device: &Device, open: impl F
 }
 
 fn voice_spec<R: Runtime>(app: &AppHandle<R>, item: &Item, device: &Device) -> Result<VoiceSpec, String> {
-    let runtime = runtime_dir(app).ok_or("The speech runtime isn't downloaded")?;
-    let (model, config) = voice_files(app, item).ok_or("This voice isn't downloaded")?;
+    let runtime = runtime_dir(app).ok_or("Die Sprach-Laufzeit ist nicht geladen")?;
+    let (model, config) = voice_files(app, item).ok_or("Diese Stimme ist nicht geladen")?;
     if !matches!(item.engine, Engine::Piper | Engine::Kokoro) {
-        return Err("Not a voice".into());
+        return Err("Das ist keine Stimme".into());
     }
-    let espeak = crate::tts::bundle_dir(app).ok_or("eSpeak NG (with NOVA's voice) isn't downloaded")?;
+    let espeak = crate::tts::bundle_dir(app).ok_or("eSpeak NG (kommt mit NOVAs Stimme) ist nicht geladen")?;
     if item.engine == Engine::Piper && phonemize::helper_path().is_none() {
-        return Err("nova-phonemize.exe is missing".into());
+        return Err("nova-phonemize.exe fehlt".into());
     }
     Ok(VoiceSpec { item: item.id.to_string(), engine: item.engine, runtime, model, config, espeak, speaker: item.speaker.map(str::to_string), device: device.clone() })
 }
@@ -330,7 +338,7 @@ fn with_voice<R: Runtime, T>(app: &AppHandle<R>, item: &Item, run: impl FnOnce(&
         // piper.exe isn't needed while the voice runs in NOVA's speech process.
         crate::tts::stop_exe(app);
     }
-    let loaded = slot.as_mut().ok_or("No voice")?;
+    let loaded = slot.as_mut().ok_or("Es ist keine Stimme geladen")?;
     loaded.last_used = Instant::now();
     let mut voice = RemoteVoice { helper, spec: &spec, failure: None };
     let result = run(&mut voice);
@@ -402,7 +410,7 @@ pub fn speak<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>, text: &str, ra
 /// loads (a preview waits for the own voice instead).
 pub(crate) fn speak_personal<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>, personal: &crate::pronunciation::Personal, rate: f32, bridge: bool) -> Result<Vec<u8>, String> {
     let preference = voice.filter(|v| v.starts_with("nova:")).unwrap_or("nova:thorsten");
-    let item = catalog::voice(preference).ok_or("Unknown voice")?;
+    let item = catalog::voice(preference).ok_or("Diese Stimme gibt es nicht")?;
     // Loading NOVA's own voice takes a few seconds on a small PC; until
     // it is ready, piper.exe (which starts faster) says the first sentences.
     let bridge = bridge && own_voice_possible(app, item) && !voice_loaded(app, item) && exe_voice(app, item).is_some();
@@ -424,7 +432,7 @@ pub(crate) fn speak_personal<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>
             }
         }
     }
-    let voice = exe_voice(app, item).ok_or_else(|| format!("{} isn't available", item.label))?;
+    let voice = exe_voice(app, item).ok_or_else(|| format!("{} ist gerade nicht verfügbar", item.label))?;
     let wav = crate::tts::speak_with_exe(app, &voice, &personal.respelled, rate)?;
     *lock(&state(app).last_voice) = Some(format!("{} · piper.exe (CPU)", item.label));
     Ok(wav)
@@ -667,6 +675,7 @@ pub fn status<R: Runtime>(app: &AppHandle<R>) -> SpeechStatus {
 
 pub fn publish<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit(EVENT_STATUS, status(app));
+    setup::publish(app);
 }
 
 /// Loads preferences and the measurements, and notices a crash during DirectML use.
@@ -699,7 +708,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, prefs: SpeechPrefs) {
 
 async fn install<R: Runtime>(app: &AppHandle<R>, item: &'static Item) -> Result<(), String> {
     let dir = item_dir(&speech_dir(app)?, item);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} ließ sich nicht anlegen: {e}", dir.display()))?;
     let _ = std::fs::remove_file(dir.join(MARKER));
     let total = item.size().max(1);
     let mut done = 0u64;
@@ -747,42 +756,76 @@ pub async fn speech_configure<R: Runtime>(app: AppHandle<R>, prefs: SpeechPrefs)
     Ok(status)
 }
 
-/// Downloads an item (a voice, the recognizer, the runtime) in the background.
-#[tauri::command]
-pub async fn speech_install<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<SpeechStatus> {
-    let item = catalog::item(&id).ok_or("Unknown download")?;
-    if item.id == "thorsten" {
-        crate::tts::tts_install(app.clone()).await?;
-        return Ok(status(&app));
+/// Why a download stopped, for the user: what happened and what helps, without codes.
+fn download_problem(error: &str) -> &'static str {
+    let error = error.to_lowercase();
+    // ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL.
+    if error.contains("os error 112") || error.contains("os error 39") {
+        "Auf deinem Laufwerk ist zu wenig Platz. Mach etwas frei und versuch es noch mal."
+    } else if error.contains("nicht speichern") || error.contains("nicht anlegen") || error.contains("os error 5)") {
+        "Der Download ließ sich nicht speichern. Versuch es noch mal."
+    } else if error.contains("prüfsumme") || error.contains("größer als erwartet") || error.contains("falsche größe") || error.contains("entpacken") || error.contains("archiv") {
+        "Der Download kam beschädigt an. Versuch es noch mal."
+    } else if error.contains("server antwortet") || error.contains("schickt keine teile") {
+        "Der Download-Server antwortet gerade nicht. Versuch es später noch mal."
+    } else {
+        "Der Download ist abgebrochen. Prüf deine Internetverbindung, dann geht es an derselben Stelle weiter."
     }
+}
+
+/// Starts downloading `item` in the background unless it is already coming.
+fn begin_install<R: Runtime>(app: &AppHandle<R>, item: &'static Item) {
     {
-        let mut installing = lock(&state(&app).installing);
+        let mut installing = lock(&state(app).installing);
         if matches!(installing.get(item.id), Some(Install::Downloading { .. })) {
-            drop(installing);
-            return Ok(status(&app));
+            return;
         }
         installing.insert(item.id.to_string(), Install::Downloading { percent: 0 });
     }
-    publish(&app);
+    publish(app);
     let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let outcome = install(&handle, item).await;
-        let next = match outcome {
+    // Held while the task is stored, so a very quick end finds its own entry to remove.
+    let mut downloads = lock(&state(app).downloads);
+    let task = tauri::async_runtime::spawn(async move {
+        let next = match install(&handle, item).await {
             Ok(()) => Install::Ready,
-            Err(message) => Install::Failed { message: format!("{} couldn't be downloaded: {message}", item.label) },
+            Err(error) => {
+                eprintln!("[speech] {} couldn't be downloaded: {error}", item.label);
+                Install::Failed { message: download_problem(&error).into() }
+            }
         };
         lock(&state(&handle).installing).insert(item.id.to_string(), next);
+        lock(&state(&handle).downloads).remove(item.id);
         publish(&handle);
     });
+    downloads.insert(item.id, task);
+}
+
+/// Calls off the download of `item`; what has arrived stays for the next attempt.
+fn cancel_install<R: Runtime>(app: &AppHandle<R>, item: &Item) {
+    let Some(task) = lock(&state(app).downloads).remove(item.id) else { return };
+    task.abort();
+    lock(&state(app).installing).remove(item.id);
+}
+
+/// Downloads an item (a voice, the recognizer, the runtime) in the background.
+#[tauri::command]
+pub async fn speech_install<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<SpeechStatus> {
+    let item = catalog::item(&id).ok_or("Diesen Download gibt es nicht")?;
+    if item.id == "thorsten" {
+        crate::tts::tts_install(app.clone()).await?;
+    } else {
+        begin_install(&app, item);
+    }
     Ok(status(&app))
 }
 
 /// Removes a downloaded item.
 #[tauri::command]
 pub async fn speech_remove<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<SpeechStatus> {
-    let item = catalog::item(&id).ok_or("Unknown download")?;
+    let item = catalog::item(&id).ok_or("Diesen Download gibt es nicht")?;
     if item.id == "thorsten" {
-        return Err("Thorsten comes with NOVA's voice and stays".into());
+        return Err("Thorsten gehört zu NOVAs Stimme und bleibt".into());
     }
     let dir = item_dir(&speech_dir(&app)?, item);
     // The speech processes hold these files open; once they have ended nothing does.
@@ -793,7 +836,7 @@ pub async fn speech_remove<R: Runtime>(app: AppHandle<R>, id: String) -> Command
         let _ = std::fs::remove_file(dir.join(MARKER));
         let _ = std::fs::remove_dir_all(&dir);
     } else {
-        std::fs::remove_dir_all(&dir).map_err(|e| format!("Couldn't remove {}: {e}", item.label))?;
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("{} ließ sich nicht entfernen: {e}", item.label))?;
     }
     lock(&state(&app).installing).remove(item.id);
     let status = status(&app);
@@ -879,12 +922,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefs_default_to_windows_recognition_and_auto() {
+    fn prefs_default_to_auto_throughout() {
         let prefs: SpeechPrefs = serde_json::from_str("{}").unwrap();
         assert_eq!(prefs, SpeechPrefs::default());
-        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "mode": "auto", "backend": "auto", "adapter": null, "stt": "windows" }));
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "mode": "auto", "backend": "auto", "adapter": null, "stt": "auto" }));
         let low: SpeechPrefs = serde_json::from_str(r#"{"mode":"low","backend":"directMl","adapter":1,"stt":"local"}"#).unwrap();
         assert_eq!((low.mode, low.backend, low.adapter, low.stt), (Mode::Low, BackendPref::DirectMl, Some(1), SttPref::Local));
+    }
+
+    #[test]
+    fn a_saved_recognizer_stays_and_only_the_untouched_default_becomes_auto() {
+        let dir = std::env::temp_dir().join(format!("nova-speech-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open(dir.join("nova.db"));
+        assert_eq!(load_prefs(&db).stt, SttPref::Auto, "never saved anything");
+        let save = |json: &str| db.with(|c| storage::kv_set(c, PREFS_KEY, json)).unwrap();
+        // What 1.14 wrote when the user changed something on the page.
+        save(r#"{"mode":"max","backend":"auto","adapter":null,"stt":"windows"}"#);
+        assert_eq!((load_prefs(&db).mode, load_prefs(&db).stt), (Mode::Max, SttPref::Windows));
+        save(r#"{"mode":"auto","backend":"cpu","adapter":null,"stt":"local"}"#);
+        assert_eq!((load_prefs(&db).backend, load_prefs(&db).stt), (BackendPref::Cpu, SttPref::Local));
+        // Saved without a word about the recognizer: the rest of it counts.
+        save(r#"{"mode":"low"}"#);
+        assert_eq!((load_prefs(&db).mode, load_prefs(&db).stt), (Mode::Low, SttPref::Auto));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_download_says_what_helps_without_codes() {
+        let cases = [
+            ("C:\\x.part ließ sich nicht speichern: Es steht nicht genug Speicherplatz auf dem Datenträger zur Verfügung. (os error 112)", "Platz"),
+            ("encoder.onnx stimmt nicht (andere Prüfsumme)", "beschädigt"),
+            ("Der Download-Server antwortet mit 503 Service Unavailable", "Server"),
+            ("Keine Verbindung. Bist du online?", "Internetverbindung"),
+            ("Das hat zu lange gedauert", "Internetverbindung"),
+        ];
+        for (error, wanted) in cases {
+            let message = download_problem(error);
+            assert!(message.contains(wanted), "{error}: {message}");
+            assert!(!message.chars().any(|c| c.is_ascii_digit()) && !message.contains("os error"), "{message}");
+        }
     }
 
     #[test]

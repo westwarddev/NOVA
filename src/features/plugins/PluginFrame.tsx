@@ -2,11 +2,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { useAccentTokens } from "@/design/theme";
 import { notify } from "@/features/notifications/store";
 import { callNative } from "@/lib/native";
-import { useSettings } from "@/stores/settings";
 import { PLUGINS_KEY, type PluginInfo } from "./api";
+import { useFrameTheme } from "./frameTheme";
 
 const PING_MS = 15_000;
 const SILENCE_MS = 45_000;
@@ -20,8 +19,7 @@ const CALLS_PER_10S = 200;
  */
 export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view: string; title: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const tokens = useAccentTokens();
-  const motion = useSettings((s) => s.motion);
+  const theme = useFrameTheme();
   const client = useQueryClient();
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -29,7 +27,7 @@ export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view:
   const pluginName = plugin.name;
 
   const sendTheme = () => {
-    frame.current?.contentWindow?.postMessage({ nova: 1, event: "theme", data: { ...tokens, reducedMotion: motion === "reduced" } }, "*");
+    frame.current?.contentWindow?.postMessage({ nova: 1, event: "theme", data: theme }, "*");
   };
   const themeRef = useRef(sendTheme);
   themeRef.current = sendTheme;
@@ -37,7 +35,7 @@ export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view:
   useEffect(() => {
     sendTheme();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tokens, motion]);
+  }, [theme]);
 
   useEffect(() => {
     if (failure) return;
@@ -74,7 +72,7 @@ export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view:
       setFailure(reason);
       void callNative<boolean>("plugin_report_crash", { id: pluginId }).then((off) => {
         if (off) {
-          notify(`${pluginName} was turned off`, { kind: "warning", body: "It stopped responding several times." });
+          notify(`${pluginName} ist jetzt aus`, { kind: "warning", body: "Es hat mehrmals nicht mehr geantwortet. Einschalten kannst du es wieder unter Plugins." });
           void client.invalidateQueries({ queryKey: PLUGINS_KEY });
         }
       });
@@ -82,10 +80,10 @@ export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view:
     const resetCalls = window.setInterval(() => (calls = 0), 10_000);
     const watchdog = window.setInterval(() => {
       if (!ready) {
-        if (Date.now() - started > START_MS) fail("It didn't start.");
+        if (Date.now() - started > START_MS) fail("startet nicht");
         return;
       }
-      if (Date.now() - heard > SILENCE_MS) fail("It stopped responding.");
+      if (Date.now() - heard > SILENCE_MS) fail("antwortet nicht mehr");
       else post({ nova: 1, event: "ping" });
     }, PING_MS);
 
@@ -100,7 +98,9 @@ export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view:
     return (
       <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 p-5 text-center">
         <TriangleAlert size={18} className="text-warning" aria-hidden />
-        <p className="text-[13px] font-medium text-fg">{plugin.name}: {failure}</p>
+        <p className="text-[13px] font-medium text-fg">
+          {plugin.name} {failure}.
+        </p>
         <Button
           size="sm"
           onClick={() => {
@@ -108,7 +108,7 @@ export function PluginFrame({ plugin, view, title }: { plugin: PluginInfo; view:
             setAttempt((n) => n + 1);
           }}
         >
-          Try again
+          Nochmal versuchen
         </Button>
       </div>
     );

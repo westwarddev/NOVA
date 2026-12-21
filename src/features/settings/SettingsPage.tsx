@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { getTauriVersion, getVersion } from "@tauri-apps/api/app";
-import { Activity, AudioLines, Brain, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, MousePointerClick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, Speech, TriangleAlert, UserRound } from "lucide-react";
+import { Activity, Check, Clock, Database, Globe, Info, Keyboard, ShieldCheck, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { type Shortcut, SHORTCUTS } from "@/app/shortcuts";
+import { SHORTCUTS } from "@/app/shortcuts";
 import { NovaMark } from "@/components/brand/NovaMark";
+import { IconTile, KeysIcon, NovaGlyph, PersonIcon, ShieldIcon, StartIcon, SystemIcon } from "@/components/icons";
 import { Page, PageHeader } from "@/components/layout/PageHeader";
 import { ResetButton, SegmentedControl, SettingCard, SettingLine } from "@/components/settings-kit";
 import { Kbd } from "@/components/ui/Badge";
@@ -13,6 +14,7 @@ import { Switch } from "@/components/ui/Switch";
 import { MemorySettings } from "@/features/memory/MemoryManager";
 import { AgentSettings, AssistantHistoryCard, FinderSettings } from "@/features/nova-assistant/AgentSettings";
 import { SpeechSettings } from "@/features/nova-assistant/SpeechSettings";
+import { EasterEggSetting } from "@/features/pulse/EasterEggSetting";
 import { AssistantSettings } from "@/features/nova-assistant/AssistantSettings";
 import { WakeSettings } from "@/features/nova-assistant/WakeSettings";
 import { useSystemInfo } from "@/features/system/api";
@@ -36,13 +38,14 @@ import { useRecordChanges } from "./recent";
 import { RemoteSettings } from "./RemoteSettings";
 import { ControlSettings } from "./ControlSettings";
 import { FIELD, REVEAL_SETTINGS_EVENT, SettingsSection } from "./SettingsLayout";
+import { SECTION_LOOKS } from "./sections";
 import { SettingsOverview } from "./SettingsOverview";
 import { SettingsSearch } from "./SettingsSearch";
+import { StartDesignSettings } from "./StartDesignSettings";
 
 export interface SettingsSectionInfo {
   id: string;
   label: string;
-  icon: LucideIcon;
   /** What is in there, in a few words, for the tiles on the Settings home. */
   hint: string;
 }
@@ -56,45 +59,45 @@ const GROUPS: readonly SettingsGroup[] = [
   {
     label: "Du",
     sections: [
-      { id: "you", label: "Dein Name", icon: UserRound, hint: "Wie NOVA dich nennt" },
-      { id: "appearance", label: "Darstellung", icon: Palette, hint: "Akzent, Hintergrund, Glas, Bewegung" },
-      { id: "profiles", label: "Profile", icon: Layers, hint: "Layout und Look auf einmal wechseln" },
-      { id: "navigation", label: "Navigation", icon: PanelLeft, hint: "Seitenleiste ordnen und ausblenden" },
-      { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, hint: "Uhrzeit auf Home und in der Titelleiste" },
+      { id: "you", label: "Dein Name", hint: "Wie NOVA dich nennt" },
+      { id: "appearance", label: "Darstellung", hint: "Akzent, Hintergrund, Glas, Bewegung" },
+      { id: "profiles", label: "Profile", hint: "Layout und Look auf einmal wechseln" },
+      { id: "navigation", label: "Navigation", hint: "Seitenleiste ordnen und ausblenden" },
+      { id: "dashboard", label: "Startseite", hint: "Welches Design sie hat, und die Uhr" },
     ],
   },
   {
     label: "NOVA AI",
     sections: [
-      { id: "assistant-brain", label: "Modell & Stimme", icon: AudioLines, hint: "Welche KI antwortet und wie sie klingt" },
-      { id: "wake", label: "Hey NOVA & Klatschen", icon: Ear, hint: "NOVA ohne Hände wecken" },
-      { id: "memory", label: "Gedächtnis", icon: Brain, hint: "Was NOVA sich merkt, nach Projekten" },
-      { id: "games", label: "Spiele & Clips", icon: Clapperboard, hint: "„Clip das“ und deine Clips" },
-      { id: "assistant", label: "Der NOVA-Punkt", icon: Sparkles, hint: "Aussehen, Platz und Tastenkürzel" },
-      { id: "finder", label: "NOVA Finder", icon: FolderSearch, hint: "Welche Ordner NOVA durchsucht" },
-      { id: "ai", label: "KI-Anbieter", icon: KeyRound, hint: "API-Schlüssel für Claude, GPT und Gemini" },
-      { id: "local-ai", label: "Sprache auf diesem PC", icon: Cpu, hint: "Eigene Stimmen, Offline-Erkennung, Tempo" },
-      { id: "pronunciation", label: "Aussprache", icon: Speech, hint: "Wie NOVA Namen und Begriffe sagt" },
+      { id: "assistant-brain", label: "Modell & Stimme", hint: "Welche KI antwortet und wie sie klingt" },
+      { id: "wake", label: "Hey NOVA & Klatschen", hint: "NOVA ohne Hände wecken" },
+      { id: "memory", label: "Gedächtnis", hint: "Was NOVA sich merkt, nach Projekten" },
+      { id: "games", label: "Spiele & Clips", hint: "„Clip das“ und deine Clips" },
+      { id: "assistant", label: "Mit NOVA sprechen", hint: "Tastenkürzel, Hintergrund und Autostart" },
+      { id: "finder", label: "NOVA Finder", hint: "Welche Ordner NOVA durchsucht" },
+      { id: "ai", label: "KI-Anbieter", hint: "API-Schlüssel für Claude, GPT und Gemini" },
+      { id: "local-ai", label: "Sprache auf diesem PC", hint: "Eigene Stimmen, Offline-Erkennung, Tempo" },
+      { id: "pronunciation", label: "Aussprache", hint: "Wie NOVA Namen und Begriffe sagt" },
     ],
   },
   {
     label: "Dieser PC",
     sections: [
-      { id: "startup", label: "Start", icon: Power, hint: "Autostart, Infobereich, Benachrichtigungen" },
-      { id: "updates", label: "Updates", icon: CloudDownload, hint: "Version und automatische Updates" },
-      { id: "integrations", label: "Integrationen", icon: Plug, hint: "Wetter, Nachrichten, Kalender" },
-      { id: "system", label: "System", icon: Activity, hint: "Wie oft Live-Werte neu gelesen werden" },
-      { id: "performance", label: "Leistung", icon: MemoryStick, hint: "Arbeitsspeicher messen und freigeben" },
-      { id: "control", label: "Steuerung", icon: MousePointerClick, hint: "Zeigen, klicken, Minecraft spielen" },
-      { id: "remote", label: "Fernsteuerung", icon: MonitorSmartphone, hint: "Vom Handy aus starten und herunterfahren" },
-      { id: "shortcuts", label: "Tastenkürzel", icon: Keyboard, hint: "Was überall in NOVA funktioniert" },
+      { id: "startup", label: "Start", hint: "Autostart, Infobereich, Benachrichtigungen" },
+      { id: "updates", label: "Updates", hint: "Version und automatische Updates" },
+      { id: "integrations", label: "Integrationen", hint: "Wetter, Nachrichten, Kalender" },
+      { id: "system", label: "System", hint: "Wie oft Live-Werte neu gelesen werden" },
+      { id: "performance", label: "Leistung", hint: "Arbeitsspeicher messen und freigeben" },
+      { id: "control", label: "Steuerung", hint: "Zeigen, klicken, Minecraft spielen" },
+      { id: "remote", label: "Fernsteuerung", hint: "Vom Handy aus starten und herunterfahren" },
+      { id: "shortcuts", label: "Tastenkürzel", hint: "Was überall in NOVA funktioniert" },
     ],
   },
   {
     label: "NOVA",
     sections: [
-      { id: "privacy", label: "Datenschutz", icon: ShieldCheck, hint: "Was auf dem PC bleibt und was nicht" },
-      { id: "about", label: "Über NOVA", icon: Info, hint: "Version, Einführung, Zurücksetzen" },
+      { id: "privacy", label: "Datenschutz", hint: "Was auf dem PC bleibt und was nicht" },
+      { id: "about", label: "Über NOVA", hint: "Version, Einrichtung, Zurücksetzen" },
     ],
   },
 ];
@@ -105,7 +108,8 @@ const GROUPS: readonly SettingsGroup[] = [
  */
 export const SEARCHABLE: readonly { label: string; section: string; words?: string }[] = [
   { label: "Dein Name", section: "you", words: "name heißen nennen anrede your name" },
-  { label: "Einführung", section: "about", words: "tour start the tour tutorial hilfe help" },
+  { label: "Einrichtung", section: "about", words: "einrichten wiederholen setup einführung tour start the tour tutorial hilfe help" },
+  { label: "Look", section: "appearance", words: "design thema theme nebelglas klassisch aussehen paket" },
   { label: "Akzentfarbe", section: "appearance", words: "farbe akzent accent color colour" },
   { label: "Hintergrund", section: "appearance", words: "background verlauf gradient bild picture png wallpaper" },
   { label: "Windows-Hintergrundbild zeigen", section: "appearance", words: "wallpaper backdrop desktop hintergrundbild" },
@@ -117,6 +121,7 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Bewegung", section: "appearance", words: "motion animation reduziert reduced" },
   { label: "Profile", section: "profiles", words: "workspace profiles profil arbeitsprofil" },
   { label: "Bereiche der Seitenleiste", section: "navigation", words: "sidebar sections seitenleiste menü reihenfolge sortieren ausblenden" },
+  { label: "Startseite", section: "dashboard", words: "start home dashboard startbildschirm design lounge konsole minimal kiln karussell übersicht widgets spiele" },
   { label: "24-Stunden-Uhr", section: "dashboard", words: "24-hour clock uhr zeit" },
   { label: "Uhr in der Titelleiste", section: "dashboard", words: "title bar clock uhr zeit datum" },
   { label: "KI-Anbieter", section: "assistant-brain", words: "ai provider ki anbieter claude gemini openai" },
@@ -142,10 +147,9 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Clip das!", section: "games", words: "clip clips aufnahme aufnehmen video replay spiele gaming ffmpeg" },
   { label: "Deine Clips", section: "games", words: "your clips ordner videos folder" },
   { label: "Discord", section: "games", words: "discord jungs schicken teilen webhook relay bot kanal" },
-  { label: "NOVA-Punkt anzeigen", section: "assistant", words: "show the nova dot punkt taskleiste" },
-  { label: "Wo er sitzt", section: "assistant", words: "where it sits punkt position ecke taskleiste corner" },
-  { label: "Tastenkürzel", section: "assistant", words: "keyboard shortcut hotkey tasten strg alt punkt nova ai öffnen" },
-  { label: "Stil", section: "assistant", words: "punkt style glas orb ring flach aussehen look" },
+  { label: "Tastenkürzel", section: "assistant", words: "keyboard shortcut hotkey tasten strg alt gespräch sprechen nova starten punkt dot" },
+  { label: "Im Hintergrund verfügbar bleiben", section: "assistant", words: "background tray infobereich island hey nova bleiben" },
+  { label: "NOVA Live", section: "assistant", words: "live modus dauerhaft zuhören sofort ohne antworten mikrofon sprachbefehle befehle" },
   { label: "In Textdateien suchen", section: "finder", words: "search inside text files suche inhalt dateien" },
   { label: "Ordner für NOVA Finder", section: "finder", words: "folders ordner dateien pfad zugriff ganzer pc festplatte" },
   { label: "API-Schlüssel", section: "ai", words: "api keys key anthropic openai gemini claude" },
@@ -183,11 +187,13 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Bereit für Wake-on-LAN?", section: "remote", words: "wake on lan wol aufwecken einschalten hochfahren starten magic packet bios" },
   { label: "Weck-Helfer im Heimnetz", section: "remote", words: "wake helper raspberry pi unterwegs wecken starten" },
   { label: "Tastenkürzel", section: "shortcuts", words: "keyboard shortcuts tasten befehlspalette" },
-  { label: "Aktionsverlauf und Nutzung", section: "privacy", words: "action history usage verlauf datenschutz löschen" },
+  { label: "Aktionsverlauf", section: "privacy", words: "action history verlauf was nova getan hat aktionen datenschutz" },
+  { label: "Verlauf und Nutzung löschen", section: "privacy", words: "clear history usage verlauf datenschutz löschen tokens" },
   { label: "Nutzungsstatistik senden", section: "privacy", words: "usage statistics statistik telemetrie zustimmung widerrufen datenschutz" },
   { label: "Version", section: "about", words: "what's new was ist neu" },
   { label: "Einstellungen zurücksetzen", section: "about", words: "reset settings zurücksetzen" },
   { label: "Entwickler-Schlüssel", section: "about", words: "developer dev key entwickler schlüssel freischalten unlock" },
+  { label: "Easter Egg", section: "about", words: "osterei versteckt geheim secret hidden überraschung" },
 ];
 
 /** Words as people type them: split at anything that is no letter or digit ("Auto-Modus" is two). */
@@ -277,18 +283,18 @@ export default function SettingsPage() {
     };
   }, [target, active]);
 
-  const navButton = (id: string, label: string, Icon: LucideIcon) => (
+  const navButton = (id: string, label: string) => (
     <button
       key={id}
       type="button"
       onClick={() => open(id)}
       aria-current={active === id ? "page" : undefined}
       className={cn(
-        "flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-[12.5px] font-medium transition-colors",
+        "flex h-8 w-full items-center gap-2.5 rounded-control px-2 text-left text-[12.5px] font-medium transition-colors",
         active === id ? "bg-white/[0.07] text-fg" : "text-fg-muted hover:bg-white/[0.04] hover:text-fg",
       )}
     >
-      <Icon size={14} className={active === id ? "text-accent-text" : "text-fg-subtle"} aria-hidden />
+      {SECTION_LOOKS[id] && <IconTile {...SECTION_LOOKS[id]} size={22} />}
       <span className="min-w-0 truncate">{label}</span>
     </button>
   );
@@ -303,11 +309,11 @@ export default function SettingsPage() {
           {active !== OVERVIEW && <SettingsSearch query={query} onQuery={setQuery} results={results} sectionOf={sectionOf} onOpen={open} />}
           {!searchingBeside && (
             <>
-              {navButton(OVERVIEW, "Übersicht", Gauge)}
+              {navButton(OVERVIEW, "Übersicht")}
               {GROUPS.map((group) => (
                 <div key={group.label}>
                   <p className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-[0.08em] text-fg-subtle uppercase">{group.label}</p>
-                  <div className="space-y-0.5">{group.sections.map(({ id, label, icon }) => navButton(id, label, icon))}</div>
+                  <div className="space-y-0.5">{group.sections.map(({ id, label }) => navButton(id, label))}</div>
                 </div>
               ))}
             </>
@@ -395,7 +401,7 @@ function NameSection() {
   const shown = displayName.trim() || info?.userName || "";
 
   return (
-    <SettingsSection id="you" title="Dein Name" description="Wie NOVA dich nennt: auf Home und wenn es mit dir spricht." icon={UserRound}>
+    <SettingsSection id="you" title="Dein Name" description="Wie NOVA dich nennt: auf der Startseite und wenn es mit dir spricht." icon={PersonIcon}>
       <SettingCard title="Anrede">
         {/* The greeting as Home shows it, so the name can be read in its place while it is typed. */}
         <p aria-hidden className="pb-4 text-[24px] leading-tight font-semibold tracking-[-0.015em] text-fg">
@@ -409,7 +415,7 @@ function NameSection() {
         <SettingLine
           label="Dein Name"
           htmlFor={nameId}
-          description={info?.userName ? `Ohne Namen zeigt Home den deines Windows-Kontos (${info.userName}), und NOVA AI spricht dich gar nicht mit Namen an.` : "Ohne Namen spricht NOVA AI dich gar nicht mit Namen an."}
+          description={info?.userName ? `Ohne Namen zeigt die Startseite den deines Windows-Kontos (${info.userName}), und NOVA AI spricht dich gar nicht mit Namen an.` : "Ohne Namen spricht NOVA AI dich gar nicht mit Namen an."}
         >
           <input id={nameId} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Dein Name" maxLength={40} className={cn(FIELD, "w-56")} />
         </SettingLine>
@@ -425,7 +431,8 @@ function DashboardSection() {
   const setTitleBarClock = useSettings((s) => s.setTitleBarClock);
 
   return (
-    <SettingsSection id="dashboard" title="Dashboard" description="Wie NOVA die Uhrzeit zeigt." icon={LayoutDashboard}>
+    <SettingsSection id="dashboard" title="Startseite" description="Wie deine Startseite aussieht und wie NOVA die Uhrzeit zeigt." icon={StartIcon}>
+      <StartDesignSettings />
       <SettingCard title="Uhrzeit" icon={Clock}>
         <SettingLine label="24-Stunden-Uhr" description="Zeigt 18:30 statt 6:30 PM.">
           <Switch label="24-Stunden-Uhr" checked={use24HourClock} onChange={setUse24HourClock} />
@@ -443,7 +450,7 @@ function SystemSection() {
   const setRefreshInterval = useSettings((s) => s.setRefreshInterval);
 
   return (
-    <SettingsSection id="system" title="System" description="Wie NOVA die Live-Werte dieses PCs liest." icon={Activity}>
+    <SettingsSection id="system" title="System" description="Wie NOVA die Live-Werte dieses PCs liest." icon={SystemIcon}>
       <SettingCard title="Live-Werte" icon={Activity}>
         <SettingLine label="Aktualisierungsintervall" description="Wie oft CPU und Arbeitsspeicher neu gelesen werden. Kürzer kostet etwas mehr CPU; solange NOVA minimiert ist, ruht das Lesen.">
           <SegmentedControl label="Aktualisierungsintervall" value={refreshIntervalMs} options={REFRESH_OPTIONS} onChange={setRefreshInterval} />
@@ -453,24 +460,17 @@ function SystemSection() {
   );
 }
 
-/** What each shortcut does, in the words of Settings (the command palette has its own). */
-const SHORTCUT_LABELS: Record<Shortcut["id"], string> = {
-  palette: "Befehlspalette öffnen",
-  sidebar: "Seitenleiste ein- oder ausklappen",
-  settings: "Einstellungen öffnen",
-};
-
 function ShortcutsSection() {
   return (
-    <SettingsSection id="shortcuts" title="Tastenkürzel" description="Funktionieren überall in NOVA. Das Kürzel für NOVA AI stellst du unter „Der NOVA-Punkt“ ein." icon={Keyboard}>
+    <SettingsSection id="shortcuts" title="Tastenkürzel" description="Funktionieren überall in NOVA. Das Kürzel, mit dem du ein Gespräch startest, stellst du unter „Mit NOVA sprechen“ ein." icon={KeysIcon}>
       <SettingCard title="In NOVA" icon={Keyboard}>
         <dl data-setting="Tastenkürzel" className="divide-y divide-line">
           {SHORTCUTS.map((shortcut) => (
             <div key={shortcut.id} className="flex items-center justify-between gap-6 py-3 text-[13px] first:pt-0 last:pb-0">
-              <dt className="font-medium text-fg">{SHORTCUT_LABELS[shortcut.id]}</dt>
+              <dt className="font-medium text-fg">{shortcut.description}</dt>
               <dd className="flex gap-1">
                 {shortcut.keys.map((key) => (
-                  <Kbd key={key}>{key === "Ctrl" ? "Strg" : key}</Kbd>
+                  <Kbd key={key}>{key}</Kbd>
                 ))}
               </dd>
             </div>
@@ -502,9 +502,9 @@ const PRIVACY_FACTS = [
   "Systemwerte, Apps, Dateien und Medien werden lokal gelesen und verlassen dein Gerät nie.",
   "Fragst du nach dem Wetter oder deiner Internetgeschwindigkeit, fragt NOVA bei Open-Meteo an oder lädt eine Testdatei von Hetzner. Nur dann.",
   "NOVA Finder kennt nur die Ordner, die du ihm gibst. Auch mit dem ganzen PC bleiben Windows, installierte Programme und App-Daten tabu.",
-  "KI-Schlüssel liegen in der Windows-Anmeldeinformationsverwaltung. Nur deine Nachrichten, und Screenshots oder Dateien, wenn du sie teilst, gehen an den Anbieter, den du gewählt hast.",
+  "KI-Schlüssel liegen im Windows-Tresor. Nur deine Nachrichten, und Screenshots oder Dateien, wenn du sie teilst, gehen an den Anbieter, den du gewählt hast.",
   "Die Farben deines Hintergrundbilds werden auf diesem PC gelesen.",
-  "Der NOVA-Punkt nimmt deinen Bildschirm nie im Hintergrund auf. Änderungen an Dateien warten auf dein OK, außer du schaltest den Auto-Modus ein. Befehle in PowerShell zeigt NOVA dir immer vorher.",
+  "Die Island nimmt deinen Bildschirm nie im Hintergrund auf. Änderungen an Dateien warten auf dein OK, außer du schaltest den Auto-Modus ein. Befehle in PowerShell zeigt NOVA dir immer vorher.",
   "Spracheingabe nutzt die Windows-Spracherkennung oder NOVAs Offline-Erkennung, nur solange das Mikrofon offen ist. Nach einer gesprochenen Antwort öffnet es sich von selbst wieder, außer du schaltest das aus.",
   "NOVAs eigene Stimmen laufen auf diesem PC. Wählst du eine Online-Stimme, geht das, was NOVA sagt, an diesen Dienst (Google oder ElevenLabs).",
   "Beim Vorsprechen eines Worts für die Aussprache hört NOVA höchstens ein paar Sekunden zu, erkennt es offline und verwirft die Aufnahme sofort. Das Aussprache-Wörterbuch bleibt auf diesem PC.",
@@ -521,7 +521,7 @@ interface StorageStatus {
 function PrivacySection() {
   const connections = useExternalConnections();
   return (
-    <SettingsSection id="privacy" title="Datenschutz" description="NOVA arbeitet zuerst lokal. Hier steht, was den PC verlässt, und nur weil du es so willst." icon={ShieldCheck}>
+    <SettingsSection id="privacy" title="Datenschutz" description="NOVA arbeitet zuerst lokal. Hier steht, was den PC verlässt, und nur weil du es so willst." icon={ShieldIcon}>
       <TelemetrySettings />
       <SettingCard title="Verbindungen nach außen" description="Alles, womit sich NOVA mit deinen jetzigen Einstellungen verbinden kann." icon={Globe}>
         {connections.length === 0 ? (
@@ -565,7 +565,7 @@ function AboutSection() {
   });
 
   return (
-    <SettingsSection id="about" title="Über NOVA" description="Your Personal Command Center · Everything. Connected." icon={Info}>
+    <SettingsSection id="about" title="Über NOVA" description="Dein PC, dein Stil." icon={NovaGlyph}>
       <SettingCard title="NOVA" icon={Info}>
         <div className="flex items-center gap-4 pb-4">
           <NovaMark size={48} />
@@ -582,17 +582,18 @@ function AboutSection() {
             </Button>
           </span>
         </SettingLine>
-        <SettingLine label="Einführung" description="Die Tour vom ersten Start, noch einmal von vorn.">
+        <SettingLine label="Einrichtung" description="Look, Dock, Island, Sprechen und KI, Schritt für Schritt. Zeigt, was gerade eingestellt ist.">
           <Button size="sm" variant="secondary" onClick={() => useTour.getState().start()}>
-            Tour starten
+            Einrichtung wiederholen
           </Button>
         </SettingLine>
+        <EasterEggSetting />
       </SettingCard>
       <SettingCard title="Deine Daten" icon={Database}>
         <SettingLine label="Lokale Datenbank" description={storage ? <span className="break-all select-text">{storage.path ?? "Kein Datenordner vorhanden"}</span> : "Vorschau im Browser: Die Daten liegen im Speicher dieses Browsers."}>
           <span className={cn("text-[13px] font-medium tabular-nums", storage?.available === false ? "text-warning" : "text-fg")}>{storage ? (storage.available ? `Schema v${storage.schemaVersion}` : "Nicht erreichbar") : "—"}</span>
         </SettingLine>
-        <SettingLine label="Einstellungen zurücksetzen" description="Stellt Darstellung, Navigation, Dashboard und System wieder her. Dein Name, Wetter-Ort, Nachrichten-Feeds, Start- und Update-Einstellungen und deine Dashboard-Layouts bleiben.">
+        <SettingLine label="Einstellungen zurücksetzen" description="Stellt Darstellung, Navigation, Startseite und System wieder her. Dein Name, Wetter-Ort, Nachrichten-Feeds, Start- und Update-Einstellungen und deine Layouts bleiben.">
           <ResetButton onReset={resetSettings} />
         </SettingLine>
       </SettingCard>

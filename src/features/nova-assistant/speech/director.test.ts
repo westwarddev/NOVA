@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReplyEvent } from "../conversation";
 import type { AgentPrefs } from "../types";
 import { ACK_DELAY_MS, ReplyDirector, type SpeakerFactory } from "./director";
-import { type ReplySpeaker, StreamingSpeaker, type SynthBackend } from "./streamingSpeaker";
+import { pcm16, type ReplySpeaker, StreamingSpeaker, type SynthBackend } from "./streamingSpeaker";
 import { useVoice } from "../voice";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn(), emitTo: vi.fn() }));
@@ -93,7 +93,7 @@ describe("ReplyDirector", () => {
     ]);
     expect(said).toEqual([
       { text: "Ich lege den Ordner an", tag: "reply", first: false },
-      { text: "Bitte bestätige das kurz im Fenster.", tag: "line", first: false },
+      { text: "Dafür brauche ich kurz dein OK.", tag: "line", first: false },
     ]);
   });
 
@@ -126,7 +126,9 @@ describe("ReplyDirector", () => {
     const { factory, said, state } = fakeFactory();
     const director = new ReplyDirector(factory);
     events(director, PREFS, [reply({ type: "start", ack: null }), reply({ type: "failed", error: "boom" })]);
-    expect(said).toEqual([{ text: "Da ist leider etwas schiefgegangen.", tag: "line", first: false }]);
+    // What helps, never the raw error.
+    expect(said.map((piece) => piece.text).join(" ")).toBe("Das hat gerade nicht geklappt. Versuch es noch mal.");
+    expect(said.every((piece) => piece.tag === "line")).toBe(true);
     expect(state.finished).toBe(1);
   });
 
@@ -183,6 +185,10 @@ function fakeAudio() {
     createGain: () => ({ gain: { value: 1 }, connect: () => {}, disconnect: () => {} }),
     createAnalyser: () => ({ fftSize: 512, connect: () => {}, disconnect: () => {}, getByteTimeDomainData: () => {} }),
     decodeAudioData: async (wav: ArrayBuffer) => ({ duration: wav.byteLength / 1000 }),
+    createBuffer: (_channels: number, length: number, sampleRate: number) => {
+      const data = new Float32Array(length);
+      return { length, sampleRate, duration: length / sampleRate, copyToChannel: (from: Float32Array, _channel: number, offset = 0) => data.set(from, offset), getChannelData: () => data };
+    },
     createBufferSource: () => {
       const source = {
         buffer: null as { duration: number } | null,
@@ -271,6 +277,59 @@ describe("StreamingSpeaker", () => {
     audio.sources[0]!.onended?.();
     expect(unsaid).toEqual([["Zwei.", "Drei.", "Vier."]]);
     expect(audio.started).toHaveLength(1);
+  });
+
+  it("plays a streamed piece as its parts come: after a short cushion, then seamlessly, then what follows", async () => {
+    const audio = fakeAudio();
+    let push: (seconds: number) => void = () => {};
+    let complete: () => void = () => {};
+    const backend: SynthBackend = {
+      synth: async () => new ArrayBuffer(300),
+      stream: (text, onAudio) =>
+        text === "Gestreamt."
+          ? new Promise<void>((resolve) => {
+              push = (seconds) => onAudio(new Float32Array(Math.round(seconds * 24_000)), 24_000);
+              complete = resolve;
+            })
+          : null,
+      context: () => audio.context,
+    };
+    const pieces: (number | undefined)[] = [];
+    const speaker = new StreamingSpeaker(backend, 1, { onPiece: (_tag, _text, _delay, duration) => pieces.push(duration) });
+    speaker.enqueue("Gestreamt.");
+    speaker.enqueue("Danach.");
+    await flush();
+    push(0.05);
+    expect(audio.started).toHaveLength(0); // not enough yet to start without running dry
+    push(0.12);
+    expect(audio.started).toHaveLength(1);
+    expect(audio.started[0]!.duration).toBeCloseTo(0.17); // both parts as one buffer
+    push(0.4);
+    expect(audio.started).toHaveLength(2);
+    expect(audio.started[1]!.at).toBeCloseTo(audio.started[0]!.at + 0.17);
+    complete();
+    for (let i = 0; i < 6; i++) await flush();
+    // The next piece right after the stream, and the streamed one was announced once, length unknown.
+    expect(audio.started).toHaveLength(3);
+    expect(audio.started[2]!.at).toBeCloseTo(audio.started[1]!.at + 0.4);
+    expect(pieces).toEqual([undefined, 300]);
+  });
+
+  it("hands a streamed piece to another voice when nothing of it came", async () => {
+    const audio = fakeAudio();
+    const unsaid: string[][] = [];
+    const backend: SynthBackend = { synth: async () => new ArrayBuffer(300), stream: () => Promise.reject(new Error("quota")), context: () => audio.context };
+    const speaker = new StreamingSpeaker(backend, 1, { onFailed: (texts) => unsaid.push(texts) });
+    speaker.enqueue("Eins.");
+    speaker.enqueue("Zwei.");
+    for (let i = 0; i < 4; i++) await flush();
+    expect(unsaid).toEqual([["Eins.", "Zwei."]]);
+    expect(audio.started).toHaveLength(0);
+  });
+
+  it("reads 16-bit PCM as samples", () => {
+    const bytes = new Int16Array([0, 16384, -32768, 32767]).buffer;
+    expect([...pcm16(bytes)].map((s) => Number(s.toFixed(3)))).toEqual([0, 0.5, -1, 1]);
   });
 
   it("stops everything at once when cancelled", async () => {

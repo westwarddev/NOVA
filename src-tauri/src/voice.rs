@@ -1,27 +1,104 @@
-//! Voice input for NOVA AI through Windows speech recognition: one spoken
-//! turn at a time, which ends after a pause.
+//! Voice input for NOVA AI: one spoken turn at a time, which ends after a
+//! pause. Who listens, Windows' speech recognition or NOVA's own offline one,
+//! is decided before each turn (`speech::stt`); when one can't, the other
+//! does in the same turn.
 //!
-//! The microphone is opened only after the user presses the mic button and
-//! closes as soon as they stop speaking (or press it again). Spoken replies
-//! use the Windows voices through the webview's speech synthesis.
+//! The microphone is opened only after the user woke NOVA or pressed the mic
+//! button, and closes as soon as they stop speaking (or press it again).
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::speech::stt;
+
 type CommandResult<T> = Result<T, String>;
+
+/// How long a new turn waits for the one before it to let go of the microphone.
+const WIND_DOWN: Duration = Duration::from_secs(5);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One spoken turn's own switches: ending one turn never touches the next.
+#[derive(Debug, Default)]
+pub(crate) struct Turn {
+    /// Finish now, with what was said so far.
+    stop: AtomicBool,
+    /// The user cancelled: what was said so far counts for nothing.
+    discard: AtomicBool,
+}
+
+impl Turn {
+    fn end(&self, discard: bool) {
+        if discard {
+            self.discard.store(true, Ordering::SeqCst);
+        }
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn discarded(&self) -> bool {
+        self.discard.load(Ordering::SeqCst)
+    }
+}
+
+/// The turns by the numbers the page gives them (they only go up).
+#[derive(Debug, Default)]
+struct Turns {
+    current: Option<(u64, Arc<Turn>)>,
+    /// A stop that overtook the turn it belongs to on the way here.
+    early: Option<(u64, bool)>,
+}
+
+impl Turns {
+    /// The newest turn counts: one that still runs is called off.
+    fn begin(&mut self, number: u64) -> Arc<Turn> {
+        if let Some((_, before)) = self.current.take() {
+            before.end(true);
+        }
+        let turn = Arc::new(Turn::default());
+        if let Some((_, discard)) = self.early.take().filter(|(early, _)| *early == number) {
+            turn.end(discard);
+        }
+        self.current = Some((number, turn.clone()));
+        turn
+    }
+
+    /// Ends turn `number` (none: whichever runs). A turn that is over already stays over.
+    fn stop(&mut self, number: Option<u64>, discard: bool) {
+        match (&self.current, number) {
+            (Some((_, turn)), None) => turn.end(discard),
+            (Some((current, turn)), Some(number)) if number == *current => turn.end(discard),
+            (Some((current, _)), Some(number)) if number < *current => {}
+            (_, Some(number)) => self.early = Some((number, discard)),
+            (None, None) => {}
+        }
+    }
+
+    fn finish(&mut self, number: u64) {
+        if self.current.as_ref().is_some_and(|(current, _)| *current == number) {
+            self.current = None;
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct VoiceState {
-    active: AtomicBool,
-    stop: AtomicBool,
-    /// The user cancelled or closed the panel: what was said so far counts for nothing.
-    discard: AtomicBool,
+    turns: Mutex<Turns>,
+    /// Held by the turn that has the microphone.
+    microphone: tokio::sync::Mutex<()>,
     /// A recognizer made ready while NOVA greets, so listening starts at once.
     #[cfg(windows)]
-    prepared: std::sync::Mutex<Option<win::Prepared>>,
+    prepared: Mutex<Option<win::Prepared>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,52 +106,165 @@ pub struct VoiceState {
 pub enum VoiceEvent {
     /// The microphone is open.
     Listening { language: String },
-    /// Input level 0–1, about 20 times a second.
+    /// Input level 0–1 as the ear takes it, about 20 times a second.
     Level { value: f32 },
+    /// Somebody began to speak; the words follow.
+    Speech,
     /// What has been understood so far.
     Hypothesis { text: String },
     /// Speech ended; the final text is being worked out.
     Processing,
     Result { text: String },
     /// No words came back. `heard`: sound or speech was heard. `switching`:
-    /// Windows hears speech without words, so NOVA moves to its offline recognizer.
+    /// Windows hears speech without words, so NOVA's offline recognizer listens from now on.
     /// `microphone`: the device that was listening.
     NoSpeech { heard: bool, switching: bool, microphone: Option<String> },
-    /// `settings`: the Windows settings page that fixes it, if any.
-    Error { message: String, settings: Option<&'static str> },
+    /// `message` is for the user as it is. `settings`: the Windows settings page that
+    /// fixes it, if any. `offline_bytes`: NOVA's offline recognizer would get around it
+    /// and isn't here yet; this much to download.
+    Error { kind: Trouble, message: String, settings: Option<&'static str>, offline_bytes: Option<u64> },
+}
+
+/// The microphone's level as the island draws it: by ear, so a quiet voice already moves it
+/// and a shout stays on the scale; quick to rise, slower to fall.
+#[derive(Default)]
+struct Loudness {
+    shown: f32,
+    loudest: f32,
+    sent: Option<Instant>,
+}
+
+impl Loudness {
+    const EVERY: Duration = Duration::from_millis(45);
+    /// Below this a room is quiet; this much above it is as loud as it gets (dB).
+    const QUIET: f32 = -48.0;
+    const RANGE: f32 = 40.0;
+
+    /// Takes a peak (0–1); the level to show, when it is time for the next one.
+    fn push(&mut self, peak: f32, now: Instant) -> Option<f32> {
+        self.loudest = self.loudest.max(peak);
+        if self.sent.is_some_and(|sent| now.duration_since(sent) < Self::EVERY) {
+            return None;
+        }
+        let level = ((20.0 * self.loudest.max(1e-5).log10() - Self::QUIET) / Self::RANGE).clamp(0.0, 1.0);
+        self.shown = level.max(self.shown * 0.78);
+        self.loudest = 0.0;
+        self.sent = Some(now);
+        Some(self.shown)
+    }
 }
 
 /// Windows settings pages the panel may open to fix a voice problem.
-const SETTINGS_PAGES: &[&str] = &["privacy-speech", "privacy-microphone", "speech"];
+const SETTINGS_PAGES: &[&str] = &["privacy-speech", "privacy-microphone", "speech", "sound"];
 
-/// A voice failure: the message and the settings page that fixes it.
+/// What can go wrong while NOVA listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Trouble {
+    /// Windows' online speech recognition is switched off.
+    WindowsOff,
+    /// Windows has no recognizer for the language.
+    NoLanguage,
+    /// Windows can't reach its online service.
+    Unreachable,
+    /// Windows hears speech and understands not one word of it.
+    WindowsDeaf,
+    /// Windows doesn't let NOVA use the microphone.
+    MicrophoneDenied,
+    NoMicrophone,
+    /// The microphone went away while NOVA listened.
+    MicrophoneLost,
+    /// It is there and delivers nothing at all: muted, or its volume is at zero.
+    MicrophoneSilent,
+    /// Too quiet or too noisy.
+    Unclear,
+    /// NOVA's offline recognizer doesn't start or stopped working.
+    OfflineFailed,
+    /// The turn before this one still has the microphone.
+    Busy,
+    Other,
+}
+
+impl Trouble {
+    /// What the island says: what is wrong and what helps, short and without codes.
+    fn message(self) -> &'static str {
+        match self {
+            Trouble::WindowsOff => "Ich kann dich noch nicht hören: Die Spracherkennung von Windows ist aus.",
+            Trouble::NoLanguage => "Ich kann dich noch nicht hören: Windows hat für deine Sprache keine Spracherkennung.",
+            Trouble::Unreachable => "Die Spracherkennung von Windows ist gerade nicht erreichbar. Bist du online?",
+            Trouble::WindowsDeaf => "Windows hört dich, versteht aber kein Wort. Mit meinem eigenen Gehör klappt es.",
+            Trouble::MicrophoneDenied => "Windows lässt mich nicht ans Mikrofon. Erlaub es in den Einstellungen.",
+            Trouble::NoMicrophone => "Ich finde kein Mikrofon. Schließ eins an und sprich mich noch mal an.",
+            Trouble::MicrophoneLost => "Das Mikrofon war plötzlich weg. Schließ es wieder an und sprich mich noch mal an.",
+            Trouble::MicrophoneSilent => "Von deinem Mikrofon kommt kein Ton. Ist es stumm geschaltet?",
+            Trouble::Unclear => "Das war zu leise oder zu laut drumherum. Sag es noch mal, näher am Mikrofon.",
+            Trouble::OfflineFailed => "Mein Gehör kommt gerade nicht in Gang. Versuch es gleich noch mal.",
+            Trouble::Busy => "Einen Moment, ich bin noch beim letzten Satz. Versuch es gleich noch mal.",
+            Trouble::Other => "Das Zuhören hat nicht geklappt. Versuch es noch mal.",
+        }
+    }
+
+    /// The Windows settings page that fixes it.
+    fn settings(self) -> Option<&'static str> {
+        match self {
+            Trouble::WindowsOff => Some("privacy-speech"),
+            Trouble::NoLanguage => Some("speech"),
+            Trouble::MicrophoneDenied => Some("privacy-microphone"),
+            Trouble::NoMicrophone | Trouble::MicrophoneSilent => Some("sound"),
+            _ => None,
+        }
+    }
+
+    /// NOVA's offline recognizer gets around it.
+    fn offline_helps(self) -> bool {
+        matches!(self, Trouble::WindowsOff | Trouble::NoLanguage | Trouble::Unreachable | Trouble::WindowsDeaf)
+    }
+}
+
+/// A voice failure: what the user is told, and what the turn log keeps.
+#[derive(Debug)]
 pub struct VoiceError {
+    pub(crate) trouble: Trouble,
     pub(crate) message: String,
     pub(crate) settings: Option<&'static str>,
+    /// For the log: the code or message behind it.
+    detail: String,
 }
 
-impl From<String> for VoiceError {
-    fn from(message: String) -> Self {
-        Self { message, settings: None }
+impl VoiceError {
+    pub(crate) fn new(trouble: Trouble, detail: impl Into<String>) -> Self {
+        Self { trouble, message: trouble.message().into(), settings: trouble.settings(), detail: detail.into() }
+    }
+
+    fn log(&self) -> String {
+        format!("{:?} ({})", self.trouble, self.detail)
     }
 }
 
-impl From<&str> for VoiceError {
-    fn from(message: &str) -> Self {
-        Self { message: message.into(), settings: None }
+impl From<crate::wake::mic::MicError> for VoiceError {
+    fn from(error: crate::wake::mic::MicError) -> Self {
+        use crate::wake::mic::MicError;
+        let trouble = match error {
+            MicError::Denied => Trouble::MicrophoneDenied,
+            MicError::Missing => Trouble::NoMicrophone,
+            MicError::Lost => Trouble::MicrophoneLost,
+            MicError::Other(_) => Trouble::Other,
+        };
+        Self::new(trouble, format!("microphone: {error:?}"))
     }
 }
 
-/// Readable messages for the common speech failures.
+/// What a failure of Windows' speech recognition means.
 pub(crate) fn describe(code: i32, language: &str) -> VoiceError {
-    let (message, settings) = match code as u32 {
-        0x8004_5509 => ("Windows speech recognition is turned off. Turn on “Online speech recognition” in Windows Settings → Privacy → Speech, then try again.".to_string(), Some("privacy-speech")),
-        0x8007_0005 => ("NOVA can't use the microphone. Allow desktop apps to access it in Windows Settings → Privacy → Microphone.".to_string(), Some("privacy-microphone")),
-        0x8004_503A | 0x8004_5090 => (format!("No speech recognizer is installed for {language}. Add the language with speech in Windows Settings → Time & language."), Some("speech")),
-        0x8007_0490 | 0x8889_0004 => ("No microphone was found.".to_string(), None),
-        _ => (format!("Speech recognition failed (0x{code:08X})."), None),
+    let trouble = match code as u32 {
+        0x8004_5509 => Trouble::WindowsOff,
+        0x8007_0005 => Trouble::MicrophoneDenied,
+        0x8004_503A | 0x8004_5090 => Trouble::NoLanguage,
+        0x8007_0490 | 0x8889_0010 => Trouble::NoMicrophone,
+        0x8889_0004 => Trouble::MicrophoneLost,
+        _ => Trouble::Other,
     };
-    VoiceError { message, settings }
+    VoiceError::new(trouble, format!("0x{code:08X} for {language}"))
 }
 
 /// What happened in the last spoken turn, written to `voice-last-turn.txt`
@@ -200,7 +390,7 @@ mod win {
     use windows::Win32::Media::Audio::{eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
-    use super::{describe, end_pause, transcript, words_key, TurnReport, VoiceError, VoiceEvent, VoiceState, AFTER_FINAL_PHRASE};
+    use super::{describe, end_pause, transcript, words_key, Deaf, Trouble, Turn, TurnReport, VoiceError, VoiceEvent, VoiceState, AFTER_FINAL_PHRASE, DEAD_MICROPHONE};
 
     /// A recognizer compiled ahead of time (this doesn't open the microphone).
     pub struct Prepared {
@@ -219,7 +409,7 @@ mod win {
         let recognizer = if language == "auto" {
             SpeechRecognizer::new().map_err(fail)?
         } else {
-            let tag = Language::CreateLanguage(&HSTRING::from(language)).map_err(|_| format!("“{language}” isn't a language Windows knows"))?;
+            let tag = Language::CreateLanguage(&HSTRING::from(language)).map_err(|_| VoiceError::new(Trouble::NoLanguage, format!("{language} isn't a language Windows knows")))?;
             SpeechRecognizer::Create(&tag).map_err(fail)?
         };
         let used = recognizer.CurrentLanguage().and_then(|l| l.LanguageTag()).map(|t| t.to_string()).unwrap_or_else(|_| language.to_string());
@@ -229,7 +419,7 @@ mod win {
         let _ = timeouts.SetEndSilenceTimeout(span(600));
         let compiled = recognizer.CompileConstraintsAsync().map_err(fail)?.join().map_err(fail)?;
         if compiled.Status().map_err(fail)? != SpeechRecognitionResultStatus::Success {
-            return Err(format!("Windows couldn't prepare speech recognition for {used}.").into());
+            return Err(VoiceError::new(Trouble::Other, format!("couldn't prepare recognition for {used}")));
         }
         Ok((recognizer, used))
     }
@@ -333,18 +523,23 @@ mod win {
             | SpeechRecognitionResultStatus::TimeoutExceeded
             | SpeechRecognitionResultStatus::UserCanceled
             | SpeechRecognitionResultStatus::PauseLimitExceeded => None,
-            SpeechRecognitionResultStatus::NetworkFailure => Some("Windows couldn't reach its online speech service. Check your connection.".into()),
-            SpeechRecognitionResultStatus::MicrophoneUnavailable => Some("No microphone is available.".into()),
-            SpeechRecognitionResultStatus::AudioQualityFailure => Some("The audio was too quiet or noisy to understand. Try again closer to the microphone.".into()),
-            SpeechRecognitionResultStatus::TopicLanguageNotSupported => Some(format!("Dictation isn't available for {used}.").into()),
-            other => Some(format!("Windows speech recognition stopped unexpectedly (status {}). Try again.", other.0).into()),
+            other => {
+                let trouble = match other {
+                    SpeechRecognitionResultStatus::NetworkFailure => Trouble::Unreachable,
+                    SpeechRecognitionResultStatus::MicrophoneUnavailable => Trouble::NoMicrophone,
+                    SpeechRecognitionResultStatus::AudioQualityFailure => Trouble::Unclear,
+                    SpeechRecognitionResultStatus::TopicLanguageNotSupported => Trouble::NoLanguage,
+                    _ => Trouble::Other,
+                };
+                Some(VoiceError::new(trouble, format!("status {} for {used}", other.0)))
+            }
         }
     }
 
     /// One spoken turn: listens continuously, waits out short pauses, and ends
     /// once the words have stopped changing for a moment (see `end_pause`),
     /// or when the user presses stop.
-    pub fn listen(language: &str, state: &VoiceState, send: &dyn Fn(VoiceEvent), report: &mut TurnReport, no_words: &dyn Fn(bool) -> bool) -> Result<(), VoiceError> {
+    pub fn listen(language: &str, state: &VoiceState, turn: &Turn, send: &dyn Fn(VoiceEvent), report: &mut TurnReport, no_words: &dyn Fn(bool) -> Deaf) -> Result<(), VoiceError> {
         let requested = Instant::now();
         let fail = |e: windows::core::Error| describe(e.code().0, language);
         let (recognizer, used) = match take_prepared(language, state) {
@@ -355,6 +550,12 @@ mod win {
             None => create(language)?,
         };
         report.language = used.clone();
+        // Cancelled while the recognizer got ready: the microphone stays closed.
+        if turn.discarded() {
+            let _ = recognizer.Close();
+            report.outcome = "cancelled".into();
+            return Ok(());
+        }
 
         let (tx, heard) = std::sync::mpsc::channel::<Heard>();
         let hypothesis_tx = tx.clone();
@@ -418,6 +619,7 @@ mod win {
         send(VoiceEvent::Listening { language: used.clone() });
 
         let meter = meter();
+        let mut loudness = super::Loudness::default();
         let started = Instant::now();
         report.ready_ms = Some(started.duration_since(requested).as_millis());
         let mut phrases: Vec<String> = Vec::new();
@@ -471,6 +673,9 @@ mod win {
                         continue;
                     }
                     Heard::Speech => {
+                        if !heard_speech {
+                            send(VoiceEvent::Speech);
+                        }
                         report.speech_ms.get_or_insert(started.elapsed().as_millis());
                         heard_speech = true;
                         continue;
@@ -482,11 +687,18 @@ mod win {
             if ended.is_some() {
                 break;
             }
+            // Cancelled: nothing to wait for, the microphone closes now.
+            if turn.discarded() {
+                let _ = session.CancelAsync();
+                break;
+            }
             if let Some(meter) = &meter {
                 // SAFETY: plain COM call returning a float.
                 let level = unsafe { meter.GetPeakValue() }.unwrap_or(0.0);
                 report.peak = report.peak.max(level);
-                send(VoiceEvent::Level { value: level.clamp(0.0, 1.0) });
+                if let Some(value) = loudness.push(level, Instant::now()) {
+                    send(VoiceEvent::Level { value });
+                }
             }
             let text = transcript(&phrases, &current);
             let pause = end_pause(&text);
@@ -494,7 +706,7 @@ mod win {
             let quiet = last_words.is_some_and(|t| t.elapsed() >= pause)
                 // Windows closed the phrase after its own silence: a little more is enough.
                 || (!goes_on && current.is_empty() && settled.is_some_and(|t| t.elapsed() >= AFTER_FINAL_PHRASE) && text.split_whitespace().count() >= 2);
-            let wants_stop = state.stop.load(super::Ordering::SeqCst)
+            let wants_stop = turn.stopped()
                 || quiet
                 || (last_words.is_none() && started.elapsed() >= if heard_speech { NO_WORDS_YET } else { NOTHING_SAID })
                 || started.elapsed() >= LONGEST_TURN;
@@ -534,19 +746,25 @@ mod win {
         if text.is_empty() {
             text = transcript(&unsure, "");
         }
-        if state.discard.load(super::Ordering::SeqCst) {
+        if turn.discarded() {
             report.outcome = "cancelled".into();
             return Ok(());
         }
         if let Some(error) = ended.and_then(|status| ended_with(status, &used)).filter(|_| text.is_empty()) {
-            report.outcome = format!("error: {}", error.message);
             return Err(error);
         }
         if text.is_empty() {
             let heard = report.sound_ms.is_some() || heard_speech;
             report.outcome = format!("no words (sound heard: {heard})");
+            if !heard && !turn.stopped() && meter.is_some() && report.peak < DEAD_MICROPHONE {
+                return Err(VoiceError::new(Trouble::MicrophoneSilent, "not a sound from the microphone"));
+            }
             // Silence says nothing about Windows' recognizer either way.
-            send(VoiceEvent::NoSpeech { heard, switching: heard_speech && no_words(true), microphone: crate::wake::mic::microphone_name() });
+            let deaf = if heard_speech { no_words(true) } else { Deaf::No };
+            if deaf == Deaf::Alone {
+                return Err(VoiceError::new(Trouble::WindowsDeaf, "speech without words"));
+            }
+            send(VoiceEvent::NoSpeech { heard, switching: deaf == Deaf::OfflineNext, microphone: crate::wake::mic::microphone_name() });
         } else {
             no_words(false);
             report.outcome = format!("{} words", text.split_whitespace().count());
@@ -556,21 +774,50 @@ mod win {
     }
 }
 
+/// What it means that Windows heard speech without understanding a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deaf {
+    /// Nothing yet.
+    No,
+    /// Windows' recognizer doesn't work here: NOVA's own listens from the next turn on.
+    OfflineNext,
+    /// The same, but NOVA's own isn't here.
+    Alone,
+}
+
+/// Below this, a whole turn long, the microphone delivers nothing at all (a quiet room is louder).
+const DEAD_MICROPHONE: f32 = 0.0002;
+
+/// One spoken turn. `turn`: the page's number for it, which only goes up and which
+/// `voice_stop` names; `quiet`: the microphone opened by itself.
 #[tauri::command]
-pub async fn voice_listen<R: Runtime>(app: AppHandle<R>, on_event: Channel<VoiceEvent>, quiet: Option<bool>) -> CommandResult<()> {
+pub async fn voice_listen<R: Runtime>(app: AppHandle<R>, on_event: Channel<VoiceEvent>, quiet: Option<bool>, turn: Option<u64>) -> CommandResult<()> {
     // The microphone opened by itself, or the user stopped it: a TV or a cough
     // without words then says nothing about whether Windows' dictation works.
     let quiet = quiet.unwrap_or(false);
     let state = app.state::<VoiceState>();
-    if state.active.swap(true, Ordering::SeqCst) {
-        return Err("NOVA is already listening".into());
+    let (number, turn) = {
+        let mut turns = lock(&state.turns);
+        let number = turn.unwrap_or_else(|| turns.current.as_ref().map_or(0, |(current, _)| current + 1));
+        (number, turns.begin(number))
+    };
+    // The turn before may still be letting go of the microphone.
+    let Ok(_microphone) = tokio::time::timeout(WIND_DOWN, state.microphone.lock()).await else {
+        lock(&state.turns).finish(number);
+        send_error(&app, &on_event, VoiceError::new(Trouble::Busy, "the turn before didn't end"));
+        return Ok(());
+    };
+    if turn.discarded() {
+        lock(&state.turns).finish(number);
+        return Ok(());
     }
-    state.stop.store(false, Ordering::SeqCst);
-    state.discard.store(false, Ordering::SeqCst);
     let language = crate::agent::prefs(&app).language;
     let app2 = app.clone();
     let channel = on_event.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
+        // A click on the island while NOVA Live listens: Live ends first and hands
+        // back the recognizer, instead of a second one loading (about a gigabyte).
+        crate::nova_live::end_for_a_turn(&app2);
         // "Hey NOVA" listens with its own recognizer; it waits until dictation is done.
         crate::wake::pause_for_dictation(&app2, true);
         let state = app2.state::<VoiceState>();
@@ -582,58 +829,103 @@ pub async fn voice_listen<R: Runtime>(app: AppHandle<R>, on_event: Channel<Voice
         let result = {
             let mut failure = None;
             let _ = crate::shell::with_com(false, || {
-                failure = if crate::speech::stt::use_local(&app2) {
-                    match listen_offline(&app2, &state, &send, &mut report) {
+                let deaf = |deaf: bool| {
+                    if (deaf && (quiet || turn.stopped())) || !stt::note_windows_turn(&app2, deaf) {
+                        Deaf::No
+                    } else if stt::ready(&app2) {
+                        Deaf::OfflineNext
+                    } else {
+                        Deaf::Alone
+                    }
+                };
+                failure = if stt::use_local(&app2) {
+                    match listen_offline(&app2, &turn, &send, &mut report) {
                         // Its model or graphics card doesn't load right now: Windows can still listen.
-                        Err(error) if error.message.starts_with(OFFLINE_WONT_START) => {
+                        Err(Offline::WontStart(error)) if !turn.stopped() && stt::windows_listens(&app2) => {
+                            eprintln!("[voice] the offline recognizer doesn't start, Windows listens: {}", error.log());
                             report = TurnReport { fell_back: true, ..TurnReport::default() };
-                            win::listen(&language, &state, &send, &mut report, &|_| false).err()
+                            win::listen(&language, &state, &turn, &send, &mut report, &|_| Deaf::No).err()
                         }
-                        other => other.err(),
+                        other => other.err().map(Offline::into),
                     }
                 } else {
-                    match win::listen(&language, &state, &send, &mut report, &|deaf| if deaf && (quiet || state.stop.load(Ordering::SeqCst)) { false } else { crate::speech::stt::note_windows_turn(&app2, deaf) }) {
+                    match win::listen(&language, &state, &turn, &send, &mut report, &deaf) {
                         // Windows can't listen (online recognition off, offline, no recognizer): NOVA's own recognizer can.
-                        Err(error) if offline_helps(&error) && crate::speech::stt::ready(&app2) => {
+                        Err(error) if error.trouble.offline_helps() && !turn.stopped() && stt::ready(&app2) => {
                             report = TurnReport { fell_back: true, ..TurnReport::default() };
-                            listen_offline(&app2, &state, &send, &mut report).err()
+                            listen_offline(&app2, &turn, &send, &mut report).err().map(Offline::into)
                         }
                         other => other.err(),
                     }
                 };
                 Ok(())
             });
-            failure.map_or(Ok(()), Err)
+            // Cancelled: nobody waits for an answer any more, whatever went wrong.
+            failure.filter(|_| !turn.discarded()).map_or(Ok(()), Err)
         };
         #[cfg(not(windows))]
-        let result: Result<(), VoiceError> = Err("Voice input requires Windows".into());
+        let result: Result<(), VoiceError> = Err(VoiceError::new(Trouble::Other, "voice input requires Windows"));
         let _ = (&state, &send, &language);
         if let Some(error) = result.as_ref().err().filter(|_| report.outcome.is_empty()) {
-            report.outcome = format!("error: {}", error.message);
+            report.outcome = format!("error: {}", error.log());
         }
         write_report(&app2, &report);
         result
     })
     .await
     .map_err(|e| e.to_string());
-    state.active.store(false, Ordering::SeqCst);
     crate::wake::pause_for_dictation(&app, false);
-    let outcome = outcome?;
-    if let Err(error) = outcome {
-        let _ = on_event.send(VoiceEvent::Error { message: error.message, settings: error.settings });
+    lock(&state.turns).finish(number);
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => send_error(&app, &on_event, error),
+        // A turn that broke down must not leave the page waiting.
+        Err(error) => send_error(&app, &on_event, VoiceError::new(Trouble::Other, error)),
     }
     Ok(())
+}
+
+fn send_error<R: Runtime>(app: &AppHandle<R>, on_event: &Channel<VoiceEvent>, error: VoiceError) {
+    eprintln!("[voice] {}", error.log());
+    let offline_bytes = Some(crate::speech::setup::hearing_bytes(app)).filter(|bytes| *bytes > 0 && error.trouble.offline_helps());
+    let _ = on_event.send(VoiceEvent::Error { kind: error.trouble, message: error.message, settings: error.settings, offline_bytes });
+}
+
+/// Whether a turn can work out as far as NOVA can tell without opening the microphone:
+/// there is one, and something to understand it with.
+pub fn can_listen<R: Runtime>(app: &AppHandle<R>) -> bool {
+    (stt::ready(app) || stt::windows_listens(app)) && has_microphone()
+}
+
+#[cfg(windows)]
+fn has_microphone() -> bool {
+    // Windows not saying is no reason to doubt it: the turn itself finds out.
+    let mut there = true;
+    let _ = crate::shell::with_com(false, || {
+        there = crate::wake::mic::microphone_there();
+        Ok(())
+    });
+    there
+}
+
+#[cfg(not(windows))]
+fn has_microphone() -> bool {
+    false
 }
 
 /// Gets speech recognition ready for the next turn, without opening the
 /// microphone (called when NOVA wakes, while it greets).
 pub fn prepare<R: Runtime>(app: &AppHandle<R>) {
-    if app.state::<VoiceState>().active.load(Ordering::SeqCst) {
+    if lock(&app.state::<VoiceState>().turns).current.is_some() {
         return;
     }
     let language = crate::agent::prefs(app).language;
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Whoever will listen gets ready; Windows' recognizer isn't needed when NOVA's own does.
+        if stt::use_local(&app) {
+            return stt::warm(&app);
+        }
         #[cfg(windows)]
         {
             let state = app.state::<VoiceState>();
@@ -650,31 +942,82 @@ pub async fn voice_prepare<R: Runtime>(app: AppHandle<R>) -> CommandResult<()> {
     Ok(())
 }
 
-/// Failures NOVA's offline recognizer gets around.
-fn offline_helps(error: &VoiceError) -> bool {
-    error.settings == Some("privacy-speech") || error.settings == Some("speech") || error.message.contains("online speech service")
+/// How a turn with the offline recognizer failed.
+#[cfg(windows)]
+enum Offline {
+    /// It never listened: another recognizer can still take the turn.
+    WontStart(VoiceError),
+    Failed(VoiceError),
 }
 
-const OFFLINE_WONT_START: &str = "NOVA's offline recognizer couldn't start";
+#[cfg(windows)]
+impl Offline {
+    fn into(self) -> VoiceError {
+        match self {
+            Offline::WontStart(error) | Offline::Failed(error) => error,
+        }
+    }
+}
+
+/// Waits for what another thread makes ready, or gives up once `turn` is over (None).
+/// What comes too late goes to `leftover`.
+fn wait_unless_over<T: Send + 'static>(turn: &Turn, make: impl FnOnce() -> T + Send + 'static, leftover: impl Fn(T) + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(0);
+    std::thread::spawn(move || {
+        let made = make();
+        // Without a buffer, it is either taken or comes back as an error: never lost in between.
+        if let Err(std::sync::mpsc::SendError(made)) = tx.send(made) {
+            leftover(made);
+        }
+    });
+    loop {
+        match rx.recv_timeout(Duration::from_millis(40)) {
+            Ok(made) => return Some(made),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !turn.stopped() => {}
+            Err(_) => return None,
+        }
+    }
+}
 
 /// One spoken turn with NOVA's offline recognizer (Silero VAD + Parakeet).
 #[cfg(windows)]
-fn listen_offline<R: Runtime>(app: &AppHandle<R>, state: &VoiceState, send: &dyn Fn(VoiceEvent), report: &mut TurnReport) -> Result<(), VoiceError> {
-    use crate::speech::stt::{self, dictation};
-    let requested = std::time::Instant::now();
-    let mut recognizer = stt::take(app).map_err(|e| VoiceError::from(format!("{OFFLINE_WONT_START}: {e}")))?;
+fn listen_offline<R: Runtime>(app: &AppHandle<R>, turn: &Turn, send: &dyn Fn(VoiceEvent), report: &mut TurnReport) -> Result<(), Offline> {
+    use crate::speech::stt::dictation;
+    let requested = Instant::now();
+    // The first turn in a while loads the model, which can take seconds. Cancelled
+    // meanwhile, the turn is over at once and the model stays for the next one.
+    let (loading, keeping) = (app.clone(), app.clone());
+    let taken = wait_unless_over(turn, move || stt::take(&loading), move |late| {
+        if let Ok(recognizer) = late {
+            stt::give_back(&keeping, recognizer);
+        }
+    });
+    let Some(taken) = taken else {
+        report.outcome = "over before the recognizer was ready".into();
+        if !turn.discarded() {
+            send(VoiceEvent::NoSpeech { heard: false, switching: false, microphone: None });
+        }
+        return Ok(());
+    };
+    let mut recognizer = taken.map_err(|error| Offline::WontStart(VoiceError::new(Trouble::OfflineFailed, error)))?;
     report.language = format!("offline · {}", recognizer.device.label());
     report.prepared = true;
     let mut ready = None;
+    let mut loudness = Loudness::default();
     let outcome = dictation::listen(
         &mut recognizer,
-        &state.stop,
+        &turn.stop,
         &mut |event| match event {
             dictation::Event::Listening => {
                 ready = Some(requested.elapsed().as_millis());
                 send(VoiceEvent::Listening { language: "offline".into() });
             }
-            dictation::Event::Level(value) => send(VoiceEvent::Level { value }),
+            dictation::Event::Level(peak) => {
+                if let Some(value) = loudness.push(peak, Instant::now()) {
+                    send(VoiceEvent::Level { value });
+                }
+            }
+            dictation::Event::Speech => send(VoiceEvent::Speech),
             dictation::Event::Hypothesis(text) => send(VoiceEvent::Hypothesis { text }),
             dictation::Event::Processing => send(VoiceEvent::Processing),
         },
@@ -686,25 +1029,33 @@ fn listen_offline<R: Runtime>(app: &AppHandle<R>, state: &VoiceState, send: &dyn
     } else {
         stt::discard(app, recognizer);
     }
-    let turn = outcome.map_err(VoiceError::from)?;
+    let said = outcome.map_err(|failure| {
+        Offline::Failed(match failure {
+            dictation::Failure::Microphone(error) => error.into(),
+            dictation::Failure::Recognizer(error) => VoiceError::new(Trouble::OfflineFailed, error),
+        })
+    })?;
     report.ready_ms = ready;
-    report.speech_ms = turn.speech_ms;
-    report.peak = turn.peak;
-    report.phrases = turn.phrases;
-    report.stop_ms = turn.stop_ms;
-    report.last_change_ms = turn.last_change_ms;
-    report.end_pause_ms = Some(turn.end_pause_ms);
-    report.decode_ms = turn.decode_ms.clone();
-    report.final_wait_ms = Some(turn.final_wait_ms);
+    report.speech_ms = said.speech_ms;
+    report.peak = said.peak;
+    report.phrases = said.phrases;
+    report.stop_ms = said.stop_ms;
+    report.last_change_ms = said.last_change_ms;
+    report.end_pause_ms = Some(said.end_pause_ms);
+    report.decode_ms = said.decode_ms.clone();
+    report.final_wait_ms = Some(said.final_wait_ms);
     report.ended = "offline turn".into();
-    if state.discard.load(Ordering::SeqCst) {
+    if turn.discarded() {
         report.outcome = "cancelled".into();
-    } else if turn.text.is_empty() {
-        report.outcome = format!("no words (speech heard: {})", turn.heard_speech);
-        send(VoiceEvent::NoSpeech { heard: turn.heard_speech, switching: false, microphone: crate::wake::mic::microphone_name() });
+    } else if said.text.is_empty() {
+        if !said.heard_speech && !turn.stopped() && said.peak < DEAD_MICROPHONE {
+            return Err(Offline::Failed(VoiceError::new(Trouble::MicrophoneSilent, "not a sound from the microphone")));
+        }
+        report.outcome = format!("no words (speech heard: {})", said.heard_speech);
+        send(VoiceEvent::NoSpeech { heard: said.heard_speech, switching: false, microphone: crate::wake::mic::microphone_name() });
     } else {
-        report.outcome = format!("{} words", turn.text.split_whitespace().count());
-        send(VoiceEvent::Result { text: turn.text });
+        report.outcome = format!("{} words", said.text.split_whitespace().count());
+        send(VoiceEvent::Result { text: said.text });
     }
     Ok(())
 }
@@ -720,7 +1071,7 @@ fn write_report<R: Runtime>(app: &AppHandle<R>, report: &TurnReport) {
 /// Opens a Windows settings page that fixes a voice problem (fixed list, no input passes through).
 #[tauri::command]
 pub async fn voice_open_settings(page: String) -> CommandResult<()> {
-    let page = SETTINGS_PAGES.iter().find(|p| **p == page).ok_or("Unknown settings page")?;
+    let page = SETTINGS_PAGES.iter().find(|p| **p == page).ok_or("Diese Seite der Windows-Einstellungen gibt es nicht")?;
     #[cfg(windows)]
     {
         use windows::core::{w, HSTRING, PCWSTR};
@@ -730,30 +1081,44 @@ pub async fn voice_open_settings(page: String) -> CommandResult<()> {
         crate::shell::with_com(true, || {
             // SAFETY: valid NUL-terminated wide strings for the duration of the call.
             let result = unsafe { ShellExecuteW(None, w!("open"), &uri, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-            if result.0 as isize > 32 { Ok(()) } else { Err("Windows couldn't open Settings".into()) }
+            if result.0 as isize > 32 { Ok(()) } else { Err("Die Windows-Einstellungen ließen sich nicht öffnen".into()) }
         })
     }
     #[cfg(not(windows))]
     {
         let _ = page;
-        Err("Windows settings aren't available here".into())
+        Err("Die Windows-Einstellungen gibt es nur unter Windows".into())
     }
 }
 
 /// Ends listening early, keeping what was said unless `discard` (cancelled, panel closed).
+/// `turn`: which turn is meant, so a late stop never ends the next one.
 #[tauri::command]
-pub async fn voice_stop<R: Runtime>(app: AppHandle<R>, discard: Option<bool>) -> CommandResult<()> {
-    let state = app.state::<VoiceState>();
-    if discard.unwrap_or(false) {
-        state.discard.store(true, Ordering::SeqCst);
-    }
-    state.stop.store(true, Ordering::SeqCst);
+pub async fn voice_stop<R: Runtime>(app: AppHandle<R>, discard: Option<bool>, turn: Option<u64>) -> CommandResult<()> {
+    lock(&app.state::<VoiceState>().turns).stop(turn, discard.unwrap_or(false));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_the_level_as_the_ear_takes_it_and_not_too_often() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let shown = |peak: f32| Loudness::default().push(peak, start).unwrap();
+        assert!(shown(0.003) < 0.05, "a quiet room rests");
+        assert!((0.5..0.85).contains(&shown(0.1)), "a normal voice moves it well");
+        assert_eq!(shown(1.0), 1.0);
+        let mut level = Loudness::default();
+        assert!(level.push(0.0, at(0)).is_some());
+        assert_eq!(level.push(0.2, at(10)), None);
+        // What was loud in between isn't lost, and it falls slower than it rose.
+        let loud = level.push(0.001, at(50)).unwrap();
+        let after = level.push(0.0, at(100)).unwrap();
+        assert!(loud > 0.7 && after < loud && after > loud * 0.7);
+    }
 
     #[test]
     fn joins_phrases_of_a_turn() {
@@ -780,15 +1145,107 @@ mod tests {
         assert!(text.contains("ready after: 420 ms") && text.contains("sound heard after: never") && text.contains("speech detected after: 900 ms"));
     }
 
+    const TROUBLES: [Trouble; 12] = [
+        Trouble::WindowsOff,
+        Trouble::NoLanguage,
+        Trouble::Unreachable,
+        Trouble::WindowsDeaf,
+        Trouble::MicrophoneDenied,
+        Trouble::NoMicrophone,
+        Trouble::MicrophoneLost,
+        Trouble::MicrophoneSilent,
+        Trouble::Unclear,
+        Trouble::OfflineFailed,
+        Trouble::Busy,
+        Trouble::Other,
+    ];
+
     #[test]
     fn explains_common_failures() {
-        let privacy = describe(0x8004_5509u32 as i32, "de-DE");
-        assert!(privacy.message.contains("Online speech recognition"));
-        assert_eq!(privacy.settings, Some("privacy-speech"));
+        let off = describe(0x8004_5509u32 as i32, "de-DE");
+        assert_eq!((off.trouble, off.settings), (Trouble::WindowsOff, Some("privacy-speech")));
+        assert!(off.trouble.offline_helps());
         assert_eq!(describe(0x8007_0005u32 as i32, "de-DE").settings, Some("privacy-microphone"));
-        assert!(describe(0x8004_503Au32 as i32, "de-DE").message.contains("de-DE"));
+        assert_eq!(describe(0x8004_503Au32 as i32, "de-DE").trouble, Trouble::NoLanguage);
+        assert_eq!(describe(0x8889_0004u32 as i32, "de-DE").trouble, Trouble::MicrophoneLost);
+        // The code is for the log, never for the user.
         let unknown = describe(0x1234, "en-US");
-        assert!(unknown.message.contains("0x00001234") && unknown.settings.is_none());
+        assert!(unknown.log().contains("0x00001234") && !unknown.message.contains("0x"));
+        assert_eq!(VoiceError::from(crate::wake::mic::MicError::Missing).trouble, Trouble::NoMicrophone);
+    }
+
+    #[test]
+    fn says_what_is_wrong_in_short_german_without_codes() {
+        for trouble in TROUBLES {
+            let message = trouble.message();
+            // Two lines in the island.
+            assert!(message.chars().count() <= 88, "{message}");
+            assert!(!message.chars().any(|c| c.is_ascii_digit()), "{message}");
+            assert!(message.ends_with(['.', '?']), "{message}");
+            assert!(!["Error", "failed", "speech", "microphone"].iter().any(|word| message.contains(word)), "{message}");
+            assert!(trouble.settings().is_none_or(|page| SETTINGS_PAGES.contains(&page)), "{trouble:?}");
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_only_the_turn_it_was_for() {
+        let mut turns = Turns::default();
+        let first = turns.begin(1);
+        turns.stop(Some(1), false);
+        assert!(first.stopped() && !first.discarded());
+        turns.finish(1);
+        // The user is already speaking again when a late stop for the old turn arrives.
+        let second = turns.begin(2);
+        turns.stop(Some(1), true);
+        assert!(!second.stopped());
+        turns.stop(None, true);
+        assert!(second.discarded());
+    }
+
+    #[test]
+    fn a_stop_that_overtakes_its_turn_still_counts() {
+        let mut turns = Turns::default();
+        turns.stop(Some(5), true);
+        assert!(turns.begin(5).discarded(), "the microphone never opens");
+        turns.finish(5);
+        // But not for a turn it wasn't for.
+        turns.stop(Some(6), true);
+        assert!(!turns.begin(7).stopped());
+        assert!(turns.early.is_none());
+    }
+
+    #[test]
+    fn the_newest_turn_gets_the_microphone() {
+        let mut turns = Turns::default();
+        let first = turns.begin(1);
+        let second = turns.begin(2);
+        assert!(first.discarded() && !second.stopped());
+        // The old one winding down doesn't clear the new one.
+        turns.finish(1);
+        assert!(turns.current.is_some());
+        turns.finish(2);
+        assert!(turns.current.is_none());
+    }
+
+    #[test]
+    fn a_cancelled_turn_does_not_wait_for_the_model() {
+        let (turn, kept) = (Arc::new(Turn::default()), Arc::new(Mutex::new(None)));
+        let (ending, keeping) = (turn.clone(), kept.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            ending.end(true);
+        });
+        let asked = Instant::now();
+        let load = || {
+            std::thread::sleep(Duration::from_millis(600));
+            "model"
+        };
+        assert_eq!(wait_unless_over(&turn, load, move |late| *lock(&keeping) = Some(late)), None);
+        assert!(asked.elapsed() < Duration::from_millis(400), "{:?}", asked.elapsed());
+        // What was loaded isn't thrown away.
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(*lock(&kept), Some("model"));
+        assert_eq!(wait_unless_over(&Turn::default(), || 7, |_| ()), Some(7));
     }
 
     #[test]
@@ -798,6 +1255,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(VoiceEvent::NoSpeech { heard: true, switching: false, microphone: Some("USB".into()) }).unwrap(),
             serde_json::json!({ "type": "noSpeech", "heard": true, "switching": false, "microphone": "USB" })
+        );
+        assert_eq!(
+            serde_json::to_value(VoiceEvent::Error { kind: Trouble::WindowsOff, message: "Aus.".into(), settings: Some("privacy-speech"), offline_bytes: Some(7) }).unwrap(),
+            serde_json::json!({ "type": "error", "kind": "windowsOff", "message": "Aus.", "settings": "privacy-speech", "offlineBytes": 7 })
         );
     }
 }

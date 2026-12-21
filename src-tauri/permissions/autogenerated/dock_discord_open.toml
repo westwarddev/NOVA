@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-discord-open"
+description = "Enables the dock_discord_open command without any pre-configured scope."
+commands.allow = ["dock_discord_open"]
+
+[[permission]]
+identifier = "deny-dock-discord-open"
+description = "Denies the dock_discord_open command without any pre-configured scope."
+commands.deny = ["dock_discord_open"]

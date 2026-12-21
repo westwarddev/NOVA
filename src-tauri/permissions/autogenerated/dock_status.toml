@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-status"
+description = "Enables the dock_status command without any pre-configured scope."
+commands.allow = ["dock_status"]
+
+[[permission]]
+identifier = "deny-dock-status"
+description = "Denies the dock_status command without any pre-configured scope."
+commands.deny = ["dock_status"]

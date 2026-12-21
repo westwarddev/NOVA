@@ -47,6 +47,8 @@ const CONFIG: Download = Download {
     sha256: "974adee790533adb273a1ac88f49027d2a1b8f0f2cf4905954a4791e79264e85",
     size: 4_819,
 };
+/// What NOVA's voice costs to download.
+pub(crate) const BUNDLE_BYTES: u64 = ENGINE.size + MODEL.size + CONFIG.size;
 /// Written last: the voice is complete. Changing it makes NOVA download again.
 const MARKER: &str = "piper-2023.11.14-2 thorsten-medium v1.0.0";
 
@@ -97,7 +99,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn voice_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    app.path().app_local_data_dir().map(|dir| dir.join("voice")).map_err(|e| format!("No local data folder: {e}"))
+    app.path().app_local_data_dir().map(|dir| dir.join("voice")).map_err(|e| format!("Der lokale Datenordner fehlt: {e}"))
 }
 
 struct Files {
@@ -123,7 +125,7 @@ fn installed(dir: &Path) -> bool {
     std::fs::read_to_string(&f.marker).is_ok_and(|m| m.trim() == MARKER) && f.exe.is_file() && f.model.is_file() && f.config.is_file()
 }
 
-fn status<R: Runtime>(app: &AppHandle<R>) -> VoiceInstall {
+pub(crate) fn status<R: Runtime>(app: &AppHandle<R>) -> VoiceInstall {
     let state = app.state::<TtsState>();
     if !state.downloading.load(Ordering::SeqCst) && voice_dir(app).is_ok_and(|dir| installed(&dir)) {
         return VoiceInstall::Ready;
@@ -154,12 +156,12 @@ fn sha256(data: &[u8]) -> Result<String, String> {
     let mut digest = [0u8; 32];
     // SAFETY: a system-provided algorithm pseudo-handle and valid slices for the call's duration.
     let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut digest) };
-    if status.is_ok() { Ok(hex(&digest)) } else { Err(format!("Couldn't check the download (0x{:08X})", status.0)) }
+    if status.is_ok() { Ok(hex(&digest)) } else { Err(format!("Der Download ließ sich nicht prüfen (0x{:08X})", status.0)) }
 }
 
 #[cfg(not(windows))]
 fn sha256(_data: &[u8]) -> Result<String, String> {
-    Err("NOVA's voice requires Windows".into())
+    Err("NOVAs Stimme gibt es nur unter Windows".into())
 }
 
 /// Downloads one file completely and checks its hash; `progress` gets the bytes so far.
@@ -171,18 +173,18 @@ async fn fetch(file: &Download, progress: &(dyn Fn(u64) + Sync)) -> Result<Vec<u
         .await
         .map_err(crate::http::describe)?;
     if !response.status().is_success() {
-        return Err(format!("The download server answered {}", response.status()));
+        return Err(format!("Der Download-Server antwortet mit {}", response.status()));
     }
     let mut body = Vec::with_capacity(file.size as usize);
     while let Some(chunk) = response.chunk().await.map_err(crate::http::describe)? {
         if body.len() + chunk.len() > file.size as usize {
-            return Err("The download is larger than expected".into());
+            return Err("Der Download ist größer als erwartet".into());
         }
         body.extend_from_slice(&chunk);
         progress(body.len() as u64);
     }
     if sha256(&body)? != file.sha256 {
-        return Err("The download didn't match NOVA's voice (checksum differs)".into());
+        return Err("Der Download ist nicht NOVAs Stimme (andere Prüfsumme)".into());
     }
     Ok(body)
 }
@@ -196,8 +198,8 @@ fn run_hidden(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let status = command.status().map_err(|e| format!("{} couldn't run: {e}", program.display()))?;
-    if status.success() { Ok(()) } else { Err(format!("{} failed ({status})", program.display())) }
+    let status = command.status().map_err(|e| format!("{} ist nicht gestartet: {e}", program.display()))?;
+    if status.success() { Ok(()) } else { Err(format!("{} hat nicht geklappt ({status})", program.display())) }
 }
 
 #[cfg(windows)]
@@ -218,7 +220,7 @@ async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let _ = std::fs::remove_file(files(&dir).marker);
     let staging = dir.join(".download");
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("Couldn't create {}: {e}", staging.display()))?;
+    std::fs::create_dir_all(&staging).map_err(|e| format!("{} ließ sich nicht anlegen: {e}", staging.display()))?;
 
     let engine = fetch(&ENGINE, &|n| report(n)).await?;
     let zip = staging.join("piper.zip");
@@ -228,7 +230,7 @@ async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let tar = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("tar.exe");
     run_hidden(&tar, &["-xf".as_ref(), zip.as_os_str(), "-C".as_ref(), staging.as_os_str()])?;
     if !staging.join("piper").join("piper.exe").is_file() {
-        return Err("The voice engine archive didn't contain piper.exe".into());
+        return Err("Im Archiv der Stimme fehlt piper.exe".into());
     }
 
     let model = fetch(&MODEL, &|n| report(ENGINE.size + n)).await?;
@@ -311,9 +313,9 @@ fn start_engine(dir: &Path, voice: &ExeVoice, length: u32) -> Result<Engine, Str
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command.spawn().map_err(|e| format!("NOVA's voice couldn't start: {e}"))?;
-    let stdin = child.stdin.take().ok_or("NOVA's voice has no input")?;
-    let stdout = child.stdout.take().ok_or("NOVA's voice has no output")?;
+    let mut child = command.spawn().map_err(|e| format!("NOVAs Stimme ist nicht gestartet: {e}"))?;
+    let stdin = child.stdin.take().ok_or("NOVAs Stimme nimmt nichts an")?;
+    let stdout = child.stdout.take().ok_or("NOVAs Stimme gibt nichts aus")?;
     let (tx, written) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(stdout).lines() {
@@ -354,13 +356,13 @@ fn synthesize(state: &TtsState, dir: &Path, voice: &ExeVoice, text: &str, rate: 
             watch_idle(state.engine.clone());
         }
     }
-    let engine = guard.as_mut().ok_or("NOVA's voice isn't running")?;
+    let engine = guard.as_mut().ok_or("NOVAs Stimme läuft nicht")?;
     let out = files(dir).out;
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let file = out.join(format!("{}.wav", state.next_file.fetch_add(1, Ordering::Relaxed)));
     let line = serde_json::json!({ "text": text, "output_file": file }).to_string();
     let sent = writeln!(engine.stdin, "{line}").and_then(|()| engine.stdin.flush());
-    let written = sent.map_err(|e| e.to_string()).and_then(|()| engine.written.recv_timeout(SENTENCE_LIMIT).map_err(|_| "NOVA's voice didn't answer".to_string()));
+    let written = sent.map_err(|e| e.to_string()).and_then(|()| engine.written.recv_timeout(SENTENCE_LIMIT).map_err(|_| "NOVAs Stimme antwortet nicht".to_string()));
     engine.last_used = Instant::now();
     if let Err(error) = written {
         *guard = None;
@@ -368,7 +370,7 @@ fn synthesize(state: &TtsState, dir: &Path, voice: &ExeVoice, text: &str, rate: 
         return Err(error);
     }
     drop(guard);
-    let wav = std::fs::read(&file).map_err(|e| format!("NOVA's voice wrote no audio: {e}"));
+    let wav = std::fs::read(&file).map_err(|e| format!("NOVAs Stimme hat keinen Ton geschrieben: {e}"));
     let _ = std::fs::remove_file(&file);
     wav
 }
@@ -390,7 +392,7 @@ pub fn bundled_voice<R: Runtime>(app: &AppHandle<R>) -> Option<ExeVoice> {
 pub fn speak_with_exe<R: Runtime>(app: &AppHandle<R>, voice: &ExeVoice, text: &str, rate: f32) -> Result<Vec<u8>, String> {
     let dir = voice_dir(app)?;
     if bundle_dir(app).is_none() {
-        return Err("NOVA's voice isn't downloaded yet".into());
+        return Err("NOVAs Stimme ist noch nicht geladen".into());
     }
     synthesize(&app.state::<TtsState>(), &dir, voice, text, rate)
 }
@@ -455,7 +457,7 @@ pub async fn tts_install<R: Runtime>(app: AppHandle<R>) -> CommandResult<VoiceIn
         handle.state::<TtsState>().downloading.store(false, Ordering::SeqCst);
         match outcome {
             Ok(()) => set_status(&handle, VoiceInstall::Ready),
-            Err(message) => set_status(&handle, VoiceInstall::Failed { message: format!("NOVA's voice couldn't be downloaded: {message}") }),
+            Err(message) => set_status(&handle, VoiceInstall::Failed { message: format!("NOVAs Stimme ließ sich nicht laden: {message}") }),
         }
     });
     Ok(VoiceInstall::Downloading { percent: 0 })
@@ -470,7 +472,7 @@ pub async fn tts_install<R: Runtime>(app: AppHandle<R>) -> CommandResult<VoiceIn
 pub async fn tts_speak<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWindow<R>, text: String, rate: f32, voice: Option<String>, turn: Option<u64>, language: Option<String>, keep: Option<bool>) -> CommandResult<tauri::ipc::Response> {
     let text = text.trim().to_string();
     if text.is_empty() || text.chars().count() > LONGEST_TEXT {
-        return Err("Nothing to say, or too much at once".into());
+        return Err("Es gibt nichts zu sagen, oder es ist zu viel auf einmal".into());
     }
     let label = window.label().to_string();
     if app.state::<TtsState>().cancelled(&label, turn) {
@@ -493,6 +495,30 @@ pub async fn tts_speak<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWind
     .await
     .map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(wav))
+}
+
+/// Says `text` with an ElevenLabs voice, streamed: its audio comes through `on_audio` as it
+/// is made (16-bit mono PCM, see `online_voice::STREAM_RATE`), and the call ends when it is
+/// all there. Cancelling the turn stops it between two pieces.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn tts_stream<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWindow<R>, text: String, rate: f32, voice: String, turn: Option<u64>, language: Option<String>, on_audio: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> CommandResult<u32> {
+    let text = text.trim().to_string();
+    if text.is_empty() || text.chars().count() > LONGEST_TEXT {
+        return Err("Es gibt nichts zu sagen, oder es ist zu viel auf einmal".into());
+    }
+    if !crate::online_voice::streams(&voice) {
+        return Err("Diese Stimme kommt nicht Stück für Stück".into());
+    }
+    let label = window.label().to_string();
+    if app.state::<TtsState>().cancelled(&label, turn) {
+        return Err("Cancelled".into());
+    }
+    // Online voices only take text: the user's respellings go in (the shown text keeps its spelling).
+    let text = crate::pronunciation::respell(&app, &text);
+    let state = app.state::<TtsState>();
+    crate::online_voice::stream(&app, &voice, &text, rate, language.as_deref(), |audio| !state.cancelled(&label, turn) && on_audio.send(tauri::ipc::InvokeResponseBody::Raw(audio)).is_ok()).await?;
+    Ok(crate::online_voice::STREAM_RATE)
 }
 
 /// Stops speech for `turn` and earlier: waiting sentences are dropped.

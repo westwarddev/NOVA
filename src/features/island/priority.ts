@@ -2,6 +2,8 @@
 // Pure functions, so the rules are tested without a window (priority.test.ts).
 
 import type { AssistantState } from "@/features/nova-assistant/types";
+import { decimalDe } from "@/lib/format";
+import { BUBBLE, BUBBLE_GAP } from "./bubble";
 import { DEFAULT_ORDER, type IslandModules, type ModuleKey, type PhoneCall, type PhoneNotice, type SlotItem, type SlotPair, type SlotState } from "./types";
 
 export type ContentKind = SlotState;
@@ -16,6 +18,10 @@ export interface IslandInputs {
   ai: AssistantState;
   /** NOVA AI just answered and the reply is still worth showing. */
   aiReply: boolean;
+  /** NOVA is in a conversation: it leads (only a ringing call comes first), and shows even with its module off. */
+  aiLeads?: boolean;
+  /** NOVA Live is on: the microphone is open, so it leads like a conversation and shows with NOVA's module off. */
+  live?: boolean;
   notification: PhoneNotice | null;
   /** Something plays or is paused in a player Windows knows. */
   music: "playing" | "paused" | null;
@@ -44,7 +50,8 @@ export function normalizeOrder(order: readonly string[]): ModuleKey[] {
 /**
  * The rank follows `order` (by default: a call › NOVA AI at work › a phone notification ›
  * music › system). A ringing call that leads is shown alone; paused music only fills a
- * free place, wherever music stands in the ranking.
+ * free place, wherever music stands in the ranking. NOVA in a conversation and NOVA Live
+ * come first whatever the ranking says: only a ringing call goes before them.
  */
 export function arrange(inputs: IslandInputs): Arrangement {
   const { modules } = inputs;
@@ -52,13 +59,17 @@ export function arrange(inputs: IslandInputs): Arrangement {
   if (inputs.callsFirst) order.sort((a, b) => Number(b === "calls") - Number(a === "calls"));
   const present: Record<ModuleKey, boolean> = {
     calls: inputs.call !== null && inputs.call.state !== "ended",
-    ai: aiBusy(inputs.ai) || inputs.aiReply,
+    ai: aiBusy(inputs.ai) || inputs.aiReply || inputs.live === true,
     notifications: inputs.notification !== null,
     music: inputs.music === "playing",
     system: true,
   };
-  const ranked = order.filter((key) => modules[key] && present[key]).map((key) => KIND[key]);
+  const leads = inputs.aiLeads === true || inputs.live === true;
+  const shown = (key: ModuleKey) => modules[key] || (key === "ai" && leads);
+  let ranked = order.filter((key) => shown(key) && present[key]).map((key) => KIND[key]);
   if (modules.music && inputs.music === "paused") ranked.push("music");
+  const ringingCall = ranked[0] === "call" && inputs.call?.state === "ringing";
+  if (leads && !ringingCall && ranked.includes("ai")) ranked = ["ai", ...ranked.filter((kind) => kind !== "ai")];
   const primary = ranked[0] ?? null;
   if (primary === "call" && inputs.call?.state === "ringing") return { primary, secondary: null };
   return { primary, secondary: ranked[1] ?? null };
@@ -66,6 +77,27 @@ export function arrange(inputs: IslandInputs): Arrangement {
 
 /** The largest pill there is (logical px, before the size setting); island.rs sizes the window for it. */
 export const MAX_PILL = { width: 460, height: 320 } as const;
+
+/** All the window has room for: NOVA Live's bubble with one of NOVA's views under it (island.rs, MAX_H). */
+export const MAX_ISLAND = { width: MAX_PILL.width, height: 416 } as const;
+
+/** What stands under NOVA Live's bubble (LiveBubble.tsx). */
+export type LiveLabelKind = "ready" | "words" | "work" | "did" | "say" | "warn";
+
+/** How wide that label is at most: one width while words come in, so they don't make it breathe. */
+export const LIVE_LABEL_WIDTH: Record<LiveLabelKind, number> = { ready: 168, words: 300, work: 300, did: 300, say: 400, warn: 340 };
+/** The label's height, and how far the bubble lies over it. */
+const LIVE_LABEL = { height: 34, under: 8 } as const;
+
+/** The gap between the bubble and a card under it. */
+export const LIVE_CARD_GAP = 7;
+
+/** The place NOVA Live's bubble takes: alone in the quiet, with its label or a card under it otherwise. */
+export function liveSize(label: LiveLabelKind | null, edge: boolean, card?: { width: number; height: number }): { width: number; height: number } {
+  const height = BUBBLE + (edge ? BUBBLE_GAP : 0);
+  if (card) return { width: card.width, height: Math.min(MAX_ISLAND.height, height + LIVE_CARD_GAP + card.height) };
+  return label ? { width: LIVE_LABEL_WIDTH[label], height: height + LIVE_LABEL.height - LIVE_LABEL.under } : { width: BUBBLE, height };
+}
 
 /** Room each slot item takes in the closed pill (px), without the gap beside it. */
 const SLOT_WIDTH: Record<SlotItem, number> = { cover: 24, visualizer: 20, appIcon: 24, clock: 36, remaining: 34, progress: 20, aiStatus: 22, none: 0 };
@@ -99,12 +131,17 @@ export interface PillOptions {
   slots?: SlotPair;
   /** Height of the closed pill. */
   closedHeight?: number;
+  /** NOVA's opened view (nova.ts novaSize): it knows its own size. */
+  nova?: { width: number; height: number };
+  /** NOVA Live has the island (data.ts layoutOf): its bubble's size (`liveSize`), never opened. */
+  live?: { width: number; height: number };
 }
 
 /** The pill's size (logical px) for what it shows. */
 export function pillSize(arrangement: Arrangement, expanded: boolean, options: PillOptions): { width: number; height: number } {
   const { primary } = arrangement;
   if (options.ringing) return { width: 380, height: 88 };
+  if (options.live) return options.live;
   if (expanded && primary) {
     switch (primary) {
       case "music":
@@ -116,7 +153,7 @@ export function pillSize(arrangement: Arrangement, expanded: boolean, options: P
       case "system":
         return { width: 368, height: 158 };
       case "ai":
-        return { width: 388, height: 160 };
+        return options.nova ?? { width: 440, height: 112 };
     }
   }
   const height = options.closedHeight ?? 38;
@@ -142,7 +179,7 @@ export function readableNumber(number: string | null): string | null {
   return /^[+\d][\d\s()/-]{2,38}$/.test(number.trim()) ? number.trim() : null;
 }
 
-/** Bytes per second, short: "12.4 MB/s". */
+/** Bytes per second, short: "12,4 MB/s". */
 export function rate(bytesPerSecond: number): string {
   const units = ["B/s", "KB/s", "MB/s", "GB/s"];
   let value = Math.max(0, bytesPerSecond);
@@ -151,7 +188,7 @@ export function rate(bytesPerSecond: number): string {
     value /= 1000;
     unit += 1;
   }
-  return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  return `${value >= 100 || unit === 0 ? Math.round(value) : decimalDe(value)} ${units[unit]}`;
 }
 
 /** Minutes and seconds: "3:07". */

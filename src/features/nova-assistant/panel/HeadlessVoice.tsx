@@ -1,8 +1,7 @@
 import { useEffect } from "react";
-import { useConversation } from "../conversation";
 import type { AgentStatus, WakeCall } from "../types";
+import { isTalking } from "../talk";
 import { useVoiceTurns } from "../useVoiceTurns";
-import { speechActive, useVoice } from "../voice";
 
 /** Seconds of nothing going on before the voice turn in a game counts as over. */
 const QUIET_SECONDS = 5;
@@ -12,12 +11,11 @@ const QUIET_SECONDS = 5;
  * without the panel, because a window would get in the way of playing.
  */
 export function HeadlessVoice({ agent, wake, onDone }: { agent: AgentStatus | null; wake: { id: number; call: WakeCall }; onDone: () => void }) {
-  useVoiceTurns({ agent, wake });
+  useVoiceTurns({ agent, wake, unseen: true });
   useEffect(() => {
     let quiet = 0;
     const timer = setInterval(() => {
-      const idle = !useConversation.getState().busy && useVoice.getState().mode === "idle" && !speechActive();
-      quiet = idle ? quiet + 1 : 0;
+      quiet = isTalking() ? 0 : quiet + 1;
       if (quiet >= QUIET_SECONDS) onDone();
     }, 1000);
     return () => clearInterval(timer);

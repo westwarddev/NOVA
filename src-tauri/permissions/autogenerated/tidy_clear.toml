@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-clear"
+description = "Enables the tidy_clear command without any pre-configured scope."
+commands.allow = ["tidy_clear"]
+
+[[permission]]
+identifier = "deny-tidy-clear"
+description = "Denies the tidy_clear command without any pre-configured scope."
+commands.deny = ["tidy_clear"]

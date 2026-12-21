@@ -4,6 +4,8 @@
 //! on and allowed (plugins.rs), and the user turned the connection on in its page.
 
 pub mod crypto;
+mod design;
+pub(crate) use design::accent;
 mod mdns;
 pub mod network;
 pub mod policy;
@@ -171,7 +173,7 @@ fn touch_device<R: Runtime>(app: &AppHandle<R>, id: &str) {
 /// SECURITY: called only after the user clicked "Pair" on this PC.
 fn add_device<R: Runtime>(app: &AppHandle<R>, details: &protocol::PairDetails) -> CommandResult<String> {
     if devices(app).len() >= MOST_DEVICES {
-        return Err(format!("Up to {MOST_DEVICES} phones can be paired"));
+        return Err(format!("Mehr als {MOST_DEVICES} Handys gehen nicht. Entferne erst eins."));
     }
     let id = crypto::b64(&crypto::random::<12>());
     crate::credentials::set(&format!("{DEVICE_TARGET}{id}"), &details.approval_key)?;
@@ -535,7 +537,7 @@ pub struct PairingView {
 }
 
 fn qr_svg(text: &str) -> CommandResult<String> {
-    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|_| "The pairing code is too long".to_string())?;
+    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|_| "Der Kopplungscode ist zu lang.".to_string())?;
     let border = 4;
     let size = qr.size() + border * 2;
     let mut path = String::new();
@@ -556,11 +558,11 @@ async fn companion_pair_start<R: Runtime>(app: AppHandle<R>) -> CommandResult<Pa
     tauri::async_runtime::spawn_blocking(move || {
         let config = config(&app);
         if lock(&state(&app).server).is_none() {
-            return Err("Turn on the phone connection first".to_string());
+            return Err("Schalte zuerst die Verbindung zum Handy ein.".to_string());
         }
         let hosts: Vec<String> = lan_addresses().iter().map(|ip| format!("{ip}:{}", config.port)).collect();
         if hosts.is_empty() {
-            return Err("This PC isn't connected to a local network".to_string());
+            return Err("Dieser PC ist gerade mit keinem Heimnetz verbunden.".to_string());
         }
         let secret = crypto::random::<32>();
         let expires_at = protocol::now() + PAIRING_LIFETIME.as_millis() as u64;
@@ -590,7 +592,7 @@ async fn companion_pair_cancel<R: Runtime>(app: AppHandle<R>) -> CommandResult<(
 /// SECURITY: deliberately not a plugin method: the plugin can't let a phone in by itself.
 #[tauri::command]
 pub async fn companion_pair_decide<R: Runtime>(app: AppHandle<R>, approved: bool) -> CommandResult<()> {
-    let ask = lock(&state(&app).pair_ask).take().ok_or("No phone is waiting to pair")?;
+    let ask = lock(&state(&app).pair_ask).take().ok_or("Gerade wartet kein Handy aufs Koppeln.")?;
     let _ = ask.answer.send(approved);
     Ok(())
 }
@@ -637,7 +639,7 @@ async fn companion_log<R: Runtime>(app: AppHandle<R>) -> CommandResult<Vec<LogEn
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Database>().with(|c| {
             let mut statement = c.prepare(
-                "SELECT j.id, COALESCE(d.name, 'Removed phone'), j.text, j.state, j.run_date || ' ' || j.run_time, j.created_at, j.finished_at, j.result
+                "SELECT j.id, COALESCE(d.name, 'Entferntes Handy'), j.text, j.state, j.run_date || ' ' || j.run_time, j.created_at, j.finished_at, j.result
                  FROM companion_jobs j LEFT JOIN companion_devices d ON d.id = j.device_id ORDER BY j.created_at DESC LIMIT 200",
             )?;
             let rows = statement.query_map([], |row| {
@@ -679,7 +681,7 @@ fn app_download<R: Runtime>(app: &AppHandle<R>) -> CommandResult<serde_json::Val
     Ok(serde_json::json!({ "url": url.as_str(), "svg": qr_svg(url.as_str())? }))
 }
 
-/// The newest phone app on the update source (releases/companion.json), for the page "Phone".
+/// The newest phone app on the update source (releases/companion.json), for the page "Handy".
 /// `null` when it can't be read: the page then just doesn't show a version.
 async fn app_release<R: Runtime>(app: &AppHandle<R>) -> Option<serde_json::Value> {
     let url = crate::updates::manifest_url(&update_source(app)).ok()?.join(RELEASE_FILE).ok()?;
@@ -704,13 +706,13 @@ pub async fn plugin_call<R: Runtime>(app: &AppHandle<R>, method: &str, params: &
         "companion.configure" => json(companion_configure(app, params["enabled"].as_bool(), params["keepScreenshots"].as_bool()).await?),
         "companion.candidates" => json(companion_allow_candidates(app).await?),
         "companion.setAllowlist" => {
-            let list: Vec<AllowedApp> = serde_json::from_value(params["allowlist"].clone()).map_err(|_| "The list isn't valid".to_string())?;
+            let list: Vec<AllowedApp> = serde_json::from_value(params["allowlist"].clone()).map_err(|_| "Die Liste ließ sich nicht speichern.".to_string())?;
             json(companion_set_allowlist(app, list).await?)
         }
         "companion.pairStart" => json(companion_pair_start(app).await?),
         "companion.pairCancel" => json(companion_pair_cancel(app).await?),
         "companion.revoke" => {
-            let device = params["deviceId"].as_str().filter(|id| protocol::is_key32(id) || (1..=64).contains(&id.len())).ok_or("Unknown phone")?;
+            let device = params["deviceId"].as_str().filter(|id| protocol::is_key32(id) || (1..=64).contains(&id.len())).ok_or("Dieses Handy kennt NOVA nicht.")?;
             json(companion_revoke(app, device.to_string()).await?)
         }
         "companion.log" => json(companion_log(app).await?),

@@ -11,14 +11,15 @@ import { modeProof } from "@nova/companion-protocol/remote";
 import * as LocalAuthentication from "expo-local-authentication";
 import { AppState, Platform } from "react-native";
 import { create } from "zustand";
-import { setAppearance } from "./appearance";
+import { setLook } from "./appearance";
+import { factsFrom } from "./design/design";
 import { discover } from "./discovery";
 import { setHapticsEnabled } from "./haptics";
 import { clockOffset, dueForwards, errorText, mergeHosts, pruneHidden, queueForward, reconcileChat, rememberApp, retryDelay, taskText, trimScreenshots, type Waiting } from "./logic";
 import { notify } from "./notify";
 import { applyPhoneSettings, callSnapshot, DEFAULT_PHONE_SETTINGS, handleCallAction, loadPhoneSettings, type PhoneSettings, savePhoneSettings, startPhoneBridge } from "./phone";
 import { remoteFrom, type SavedRemote } from "./remote-logic";
-import { approvalKey, forgetPc, identity, loadClockOffset, loadMode, loadPc, loadRemote, loadState, type PairedPc, saveClockOffset, saveMode, savePc, saveRemote, type SavedState, saveKeys, saveState } from "./storage";
+import { approvalKey, forgetPc, identity, loadClockOffset, loadDesign, loadMode, loadPc, loadRemote, loadState, type PairedPc, saveClockOffset, saveDesign, saveMode, savePc, saveRemote, type SavedState, saveKeys, saveState } from "./storage";
 import { toast } from "./toast";
 import { useUpdates } from "./updates";
 
@@ -140,7 +141,7 @@ export function failureText(error: unknown): string {
     case "busy":
       return "Am PC sind schon zu viele Handys gekoppelt.";
     case "unreachable":
-      return "Dein PC ist nicht erreichbar. Handy und PC müssen im selben Netz sein (WLAN oder LAN-Kabel am selben Router) oder per USB-Tethering verbunden. Am PC hilft „Check network“ auf der Seite „Phone“.";
+      return "Dein PC ist nicht erreichbar. Handy und PC müssen im selben Netz sein (WLAN oder LAN-Kabel am selben Router) oder per USB-Tethering verbunden. Am PC hilft „Netzwerk prüfen“ auf der Seite „Handy“.";
     case "timeout":
       return "Dein PC hat nicht rechtzeitig geantwortet.";
     case "invalid":
@@ -272,6 +273,12 @@ export const useCompanion = create<Store>((set, get) => {
       set({ mode: message.mode });
       void saveMode(message.mode);
       if (message.replyTo) settleMode(message.replyTo, null);
+      return;
+    }
+    if (message.type === "design.config") {
+      const design = factsFrom(message);
+      setLook({ pc: design });
+      void saveDesign(design);
       return;
     }
     // A refused power command: the waiting screen says why, no toast on top.
@@ -450,7 +457,7 @@ export const useCompanion = create<Store>((set, get) => {
 
   const applySettings = (settings: PhoneSettings) => {
     applyPhoneSettings(settings);
-    setAppearance(settings.appearance);
+    setLook({ mode: settings.appearance, choice: settings.design });
     setHapticsEnabled(settings.haptics);
   };
 
@@ -478,7 +485,9 @@ export const useCompanion = create<Store>((set, get) => {
 
     init() {
       starting ??= (async () => {
-        const [pc, state, settings, remote, offset, mode] = await Promise.all([loadPc(), loadState(), loadPhoneSettings(), loadRemote(), loadClockOffset(), loadMode()]);
+        const [pc, state, settings, remote, offset, mode, design] = await Promise.all([loadPc(), loadState(), loadPhoneSettings(), loadRemote(), loadClockOffset(), loadMode(), loadDesign()]);
+        // Before anything is drawn: the first screen already wears the right design.
+        setLook({ mode: settings.appearance, choice: settings.design, pc: pc ? design : null }, "now");
         set({ clockOffset: offset });
         set({ ...state, pc, settings, remote: pc ? remote : null, mode: pc ? mode : null, ready: true, link: pc ? "offline" : "unpaired" });
         applySettings(settings);
@@ -569,7 +578,8 @@ export const useCompanion = create<Store>((set, get) => {
       announced.clear();
       waiting = [];
       set({ ...emptyState, hiddenTasks: [], pc, link: "offline", pairingPending: false, latency: null, retryAt: null, remote: null, mode: null });
-      await Promise.all([saveState(saved()), saveRemote(null), saveMode(null)]);
+      setLook({ pc: null });
+      await Promise.all([saveState(saved()), saveRemote(null), saveMode(null), saveDesign(null)]);
       failures = 0;
       void connect();
     },
@@ -730,6 +740,7 @@ export const useCompanion = create<Store>((set, get) => {
       announced.clear();
       await forgetPc();
       set({ ...emptyState, hiddenTasks: [], pc: null, link: "unpaired", latency: null, retryAt: null, pairingPending: false, remote: null, mode: null });
+      setLook({ pc: null });
     },
   };
 });

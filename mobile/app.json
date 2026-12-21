@@ -6,7 +6,7 @@
     "version": "1.3.2",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#07070C",
+    "backgroundColor": "#08090B",
     "android": {
       "package": "dev.nova.companion",
       "softwareKeyboardLayoutMode": "resize",
@@ -46,7 +46,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/monochrome-icon.png",
-        "backgroundColor": "#11152A"
+        "backgroundColor": "#00011A"
       },
       "versionCode": 6
     },
@@ -84,7 +84,8 @@
       [
         "expo-notifications",
         {
-          "color": "#8B5CF6"
+          "icon": "./assets/notification-icon.png",
+          "color": "#8FB6FF"
         }
       ],
       [

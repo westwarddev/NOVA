@@ -12,6 +12,8 @@ export interface ToolItem {
   detail: string | null;
   summary: string | null;
   card: ToolCard | null;
+  /** What would be sent, while NOVA asks whether it may. */
+  picture?: string;
 }
 
 export interface UsageInfo {
@@ -35,17 +37,16 @@ interface ConversationState {
   state: AssistantState;
   detail: string | null;
   busy: boolean;
-  /** Screenshots and files that go with the next message. */
-  attachments: AttachmentView[];
-  lastPrompt: string | null;
+  /** The last item that has stepped aside: a new talk began after it, so the island no longer shows it. */
+  aside: string | null;
   send: (text: string, options?: SendOptions) => Promise<void>;
   apply: (event: AgentEvent) => void;
   cancel: () => Promise<void>;
   confirm: (id: string, approved: boolean) => Promise<void>;
   reset: () => Promise<void>;
-  retry: () => Promise<void>;
-  setAttachments: (attachments: AttachmentView[]) => void;
-  /** Voice states the panel drives itself (listening, processing, speaking). */
+  /** A new talk begins: what was said so far stays in the conversation and leaves the island. */
+  stepAside: () => void;
+  /** The states the engine's page sets itself. */
   setState: (state: AssistantState, detail?: string | null) => void;
 }
 
@@ -78,6 +79,21 @@ let currentReply: { id: string; voice: boolean } | null = null;
 /** Settles when the backend has let go of the reply being sent. */
 let sending: Promise<unknown> = Promise.resolve();
 
+/** A stopped reply may hang on a step that can't be interrupted; nobody waits longer than this for it (ms). */
+const UNWIND_MS = 6_000;
+
+/** Resolves once the backend is free for the next request (or takes too long to let go of the last). */
+export async function conversationSettled(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([sending, new Promise((resolve) => (timer = setTimeout(resolve, UNWIND_MS)))]);
+  clearTimeout(timer);
+  // `send` tidies up right after the command has returned.
+  await Promise.resolve();
+}
+
+/** What Rust says in `toolFinished` when the user said no (NOT_ALLOWED in src-tauri/src/agent/mod.rs). */
+const NOT_ALLOWED = "Nicht erlaubt";
+
 let nextId = 1;
 const id = () => `m${nextId++}`;
 
@@ -103,14 +119,16 @@ export function reduceReply(item: AssistantItem, event: AgentEvent): AssistantIt
         ],
       };
     case "confirmRequired":
-      return { ...item, segments: updateTool(item.segments, event.id, (t) => ({ ...t, state: "confirm", title: event.title, detail: event.detail, risk: event.risk })) };
+      return { ...item, segments: updateTool(item.segments, event.id, (t) => ({ ...t, state: "confirm", title: event.title, detail: event.detail, risk: event.risk, picture: event.picture })) };
     case "toolFinished": {
       const exists = item.segments.some((s) => s.type === "tool" && s.tool.id === event.id);
       const finished = (t: ToolItem): ToolItem => ({
         ...t,
-        state: event.ok ? "done" : t.state === "confirm" && event.summary === "Not allowed" ? "declined" : "failed",
+        state: event.ok ? "done" : t.state === "confirm" && event.summary === NOT_ALLOWED ? "declined" : "failed",
         summary: event.summary,
         card: event.card,
+        // Answered: the conversation doesn't keep it.
+        picture: undefined,
       });
       if (!exists) {
         // A call rejected before it started (invalid arguments).
@@ -146,21 +164,17 @@ export const useConversation = create<ConversationState>()((set, get) => ({
   state: "idle",
   detail: null,
   busy: false,
-  attachments: [],
-  lastPrompt: null,
+  aside: null,
 
   send: async (text, options = {}) => {
-    const { busy, attachments } = get();
-    if (busy || (!text.trim() && attachments.length === 0)) return;
+    if (get().busy || !text.trim()) return;
     const voice = options.voice ?? false;
     const reply: AssistantItem = { kind: "assistant", id: id(), segments: [], streaming: true, usage: [], error: null };
     set((s) => ({
-      items: [...s.items, { kind: "user", id: id(), text: text.trim(), attachments }, reply],
-      attachments: [],
+      items: [...s.items, { kind: "user", id: id(), text: text.trim(), attachments: [] }, reply],
       busy: true,
       state: "thinking",
       detail: null,
-      lastPrompt: text,
     }));
     beginTurn(voice ? "voice" : "reply");
     mark("send");
@@ -176,14 +190,14 @@ export const useConversation = create<ConversationState>()((set, get) => ({
       await running;
     } catch (error) {
       const failed: AgentEvent = { type: "failed", error: error instanceof Error ? error.message : String(error) };
-      // Refused before it began: the chips are gone, so the attachments must not ride along with the next message.
+      // Refused before it began: a file attached in the island must not ride along with the next message.
       void clearAttachments().catch(() => {});
       get().apply(failed);
       if (currentReply === current) emitReply({ replyId: reply.id, voice, ...failed });
     }
     if (currentReply === current) currentReply = null;
-    // The command returns after its last event; make sure the turn is closed.
-    set((s) => ({ busy: false, items: s.items.map((i) => (i.kind === "assistant" && i.streaming ? { ...i, streaming: false } : i)) }));
+    // The command returns after its last event; make sure the turn is closed (and not the next one).
+    set((s) => ({ busy: currentReply ? s.busy : false, items: s.items.map((i) => (i.id === reply.id && i.kind === "assistant" && i.streaming ? { ...i, streaming: false } : i)) }));
   },
 
   apply: (event) => {
@@ -205,11 +219,18 @@ export const useConversation = create<ConversationState>()((set, get) => ({
       if (index >= 0) items[index] = reduceReply(items[index] as AssistantItem, event);
       switch (event.type) {
         case "status":
+          // Stopped by the user: nothing was completed.
+          if (event.state === "completed" && event.detail === "Stopped") return { items, state: "idle", detail: null };
+          // "failed" follows with the reason: until then nothing else would be worth showing.
+          if (event.state === "error" && !event.detail) return { items };
           return { items, state: event.state, detail: event.detail };
         case "confirmRequired":
-          return { items, state: "executing", detail: "Waiting for your OK" };
-        case "done":
-          return { items, busy: false, state: s.state === "error" ? "error" : "completed", detail: null };
+          return { items, state: "executing", detail: "Wartet auf dein OK" };
+        case "done": {
+          const reply = items[index];
+          const stopped = reply?.kind === "assistant" && reply.stopped === true;
+          return { items, busy: false, state: s.state === "error" ? "error" : stopped ? "idle" : "completed", detail: null };
+        }
         case "failed":
           return { items, busy: false, state: "error", detail: event.error };
         default:
@@ -244,15 +265,10 @@ export const useConversation = create<ConversationState>()((set, get) => ({
       await sending;
     }
     await resetConversation();
-    set({ items: [], attachments: [], state: "idle", detail: null, lastPrompt: null });
+    set({ items: [], state: "idle", detail: null, aside: null });
   },
 
-  retry: async () => {
-    const prompt = get().lastPrompt;
-    if (prompt !== null) await get().send(prompt);
-  },
-
-  setAttachments: (attachments) => set({ attachments }),
+  stepAside: () => set((s) => ({ aside: s.items.at(-1)?.id ?? null })),
   setState: (state, detail = null) => set({ state, detail }),
 }));
 
@@ -272,8 +288,8 @@ function isItem(value: unknown): value is Item {
  * `null` while something is under way that would be lost with the page.
  */
 export function snapshotConversation(): string | null {
-  const { items, busy, attachments } = useConversation.getState();
-  if (busy || attachments.length > 0 || items.some((item) => item.kind === "assistant" && item.streaming)) return null;
+  const { items, busy } = useConversation.getState();
+  if (busy || items.some((item) => item.kind === "assistant" && item.streaming)) return null;
   return JSON.stringify({ version: SNAPSHOT_VERSION, items });
 }
 
@@ -295,6 +311,6 @@ export function restoreConversation(snapshot: string): boolean {
   // New messages must not get an id that is already on screen.
   const highest = Math.max(0, ...items.map((item) => Number(/^m(\d+)$/.exec(item.id)?.[1] ?? 0)));
   nextId = Math.max(nextId, highest + 1);
-  useConversation.setState({ items, lastPrompt: items.findLast((item) => item.kind === "user")?.text ?? null });
+  useConversation.setState({ items });
   return true;
 }

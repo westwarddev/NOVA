@@ -78,11 +78,11 @@ impl Permission {
 
     fn label(&self) -> String {
         match self {
-            Self::Storage { quota_kb } => format!("Keep its own data on this PC (up to {quota_kb} KB)"),
-            Self::Network { hosts } => format!("Connect to {}", hosts.join(", ")),
-            Self::SystemMetrics => "Read CPU, memory and graphics card usage".into(),
-            Self::DeveloperAnalytics => "Read NOVA's usage statistics (developer sign-in required)".into(),
-            Self::Companion => "Pair your phones with NOVA, so they can send tasks to NOVA AI on this PC".into(),
+            Self::Storage { quota_kb } => format!("Eigene Daten auf diesem PC speichern (bis {quota_kb} KB)"),
+            Self::Network { hosts } => format!("Sich verbinden mit {}", hosts.join(", ")),
+            Self::SystemMetrics => "Lesen, wie ausgelastet Prozessor, Arbeitsspeicher und Grafikkarte sind".into(),
+            Self::DeveloperAnalytics => "NOVAs Nutzungsstatistik lesen (nur mit Anmeldung als Entwickler)".into(),
+            Self::Companion => "Deine Handys mit NOVA koppeln, damit sie NOVA AI auf diesem PC Aufgaben schicken können".into(),
         }
     }
 }
@@ -180,57 +180,57 @@ fn is_hex_color(value: &str) -> bool {
 
 fn check_manifest(manifest: &Manifest) -> Result<(), String> {
     if manifest.icon.as_deref().is_some_and(|icon| !ICONS.contains(&icon)) {
-        return Err("The plugin asks for an icon NOVA doesn't have".into());
+        return Err("Das Plugin will ein Symbol, das NOVA nicht hat".into());
     }
     if !is_plugin_id(&manifest.id) {
-        return Err("The plugin's id isn't valid".into());
+        return Err("Die Kennung des Plugins ist ungültig".into());
     }
     if !short_text(&manifest.name, 40) || !short_text(&manifest.description, 200) || manifest.author.chars().count() > 60 || manifest.author.chars().any(char::is_control) {
-        return Err("The plugin's name, description or author isn't valid".into());
+        return Err("Name, Beschreibung oder Autor des Plugins sind ungültig".into());
     }
     if parse_version(&manifest.version).is_none() || parse_version(&manifest.min_nova_version).is_none() || manifest.max_nova_version.as_deref().is_some_and(|v| parse_version(v).is_none()) {
-        return Err("The plugin has an invalid version".into());
+        return Err("Die Version des Plugins ist ungültig".into());
     }
     if manifest.api_version != API_VERSION {
-        return Err(format!("This plugin needs plugin API {}, NOVA has {API_VERSION}", manifest.api_version));
+        return Err(format!("Dieses Plugin braucht die Plugin-API {}, NOVA hat {API_VERSION}", manifest.api_version));
     }
     let mut seen = HashSet::new();
     for permission in &manifest.permissions {
         if !seen.insert(permission.key()) {
-            return Err(format!("The plugin lists the permission {} twice", permission.key()));
+            return Err(format!("Das Plugin nennt die Berechtigung {} doppelt", permission.key()));
         }
         match permission {
-            Permission::Storage { quota_kb } if *quota_kb == 0 || *quota_kb > 10_240 => return Err("The plugin asks for an invalid amount of storage".into()),
+            Permission::Storage { quota_kb } if *quota_kb == 0 || *quota_kb > 10_240 => return Err("Das Plugin will eine ungültige Menge Speicher".into()),
             Permission::Network { hosts } => {
                 if hosts.is_empty() || hosts.len() > 16 {
-                    return Err("The plugin must list between 1 and 16 network hosts".into());
+                    return Err("Das Plugin muss 1 bis 16 Adressen im Netz nennen".into());
                 }
                 for host in hosts {
                     let plain = host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'));
                     if !plain || crate::agent::web::check_url(&format!("https://{host}/")).is_err() {
-                        return Err(format!("The plugin can't connect to “{host}”"));
+                        return Err(format!("Das Plugin darf sich nicht mit „{host}“ verbinden"));
                     }
                 }
             }
-            Permission::DeveloperAnalytics if manifest.channel != Channel::Private => return Err("Only private plugins can read usage statistics".into()),
+            Permission::DeveloperAnalytics if manifest.channel != Channel::Private => return Err("Die Nutzungsstatistik dürfen nur private Plugins lesen".into()),
             _ => {}
         }
     }
     let c = &manifest.contributes;
     let needs_entry = !c.pages.is_empty() || !c.widgets.is_empty();
     match &manifest.entry {
-        Some(entry) if !entry.ends_with(".html") => return Err("The plugin's entry must be an HTML file".into()),
-        None if needs_entry => return Err("A plugin with pages or widgets needs an entry file".into()),
+        Some(entry) if !entry.ends_with(".html") => return Err("Die Startdatei des Plugins muss eine HTML-Datei sein".into()),
+        None if needs_entry => return Err("Ein Plugin mit Seiten oder Widgets braucht eine Startdatei".into()),
         _ => {}
     }
     if c.pages.len() > 8 || c.widgets.len() > 16 || c.themes.len() > 32 {
-        return Err("The plugin adds too many pages, widgets or themes".into());
+        return Err("Das Plugin bringt zu viele Seiten, Widgets oder Designs mit".into());
     }
     let ids_ok = c.pages.iter().all(|p| is_part_id(&p.id) && short_text(&p.title, 32))
         && c.widgets.iter().all(|w| is_part_id(&w.id) && short_text(&w.name, 40) && w.description.chars().count() <= 200 && (1..=12).contains(&w.w) && (1..=8).contains(&w.h))
         && c.themes.iter().all(|t| is_part_id(&t.id) && short_text(&t.name, 32) && is_hex_color(&t.accent));
     if !ids_ok {
-        return Err("The plugin's pages, widgets or themes aren't valid".into());
+        return Err("Seiten, Widgets oder Designs des Plugins sind ungültig".into());
     }
     Ok(())
 }
@@ -239,17 +239,17 @@ fn check_manifest(manifest: &Manifest) -> Result<(), String> {
 fn incompatibility(manifest: &Manifest, nova: &str) -> Option<String> {
     let current = parse_version(nova)?;
     if parse_version(&manifest.min_nova_version).is_some_and(|min| current < min) {
-        return Some(format!("Needs NOVA {} or newer", manifest.min_nova_version));
+        return Some(format!("Braucht NOVA {} oder neuer", manifest.min_nova_version));
     }
     if manifest.max_nova_version.as_deref().and_then(parse_version).is_some_and(|max| current > max) {
-        return Some(format!("Works up to NOVA {}", manifest.max_nova_version.as_deref().unwrap_or_default()));
+        return Some(format!("Geht nur bis NOVA {}", manifest.max_nova_version.as_deref().unwrap_or_default()));
     }
     None
 }
 
 /// Rejects anything but plain relative paths of expected file types.
 fn check_name(name: &str) -> Result<(), String> {
-    let refuse = || Err(format!("The package holds a file it shouldn't: {name}"));
+    let refuse = || Err(format!("Im Paket liegt eine Datei, die dort nicht hingehört: {name}"));
     if name == "manifest.json" || name == "signature" {
         return Ok(());
     }
@@ -292,10 +292,10 @@ pub struct Package {
 /// Opens and checks a package without unpacking anything to disk. A package that
 /// fails here leaves no trace.
 fn read_package(bytes: &[u8], trusted: &[&str], allow_unsigned: bool) -> Result<Package, String> {
-    let corrupt = |e: zip::result::ZipError| format!("The file isn't a valid plugin package: {e}");
+    let corrupt = |e: zip::result::ZipError| format!("Das ist kein gültiges Plugin-Paket: {e}");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(corrupt)?;
     if archive.len() > MAX_FILES {
-        return Err("The package holds too many files".into());
+        return Err("Das Paket hat zu viele Dateien".into());
     }
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut lowercase = HashSet::new();
@@ -307,20 +307,20 @@ fn read_package(bytes: &[u8], trusted: &[&str], allow_unsigned: bool) -> Result<
         }
         let name = entry.name().map_err(corrupt)?.to_string();
         if entry.is_symlink() {
-            return Err(format!("The package holds a link it shouldn't: {name}"));
+            return Err(format!("Im Paket liegt eine Verknüpfung, die dort nicht hingehört: {name}"));
         }
         check_name(&name)?;
         if !lowercase.insert(name.to_lowercase()) {
-            return Err(format!("The package holds {name} twice"));
+            return Err(format!("{name} liegt doppelt im Paket"));
         }
         // The sizes in a ZIP's header can lie, so what counts is what actually comes out.
         let limit = if name == "manifest.json" || name == "signature" { MAX_MANIFEST } else { MAX_FILE };
         let mut data = Vec::new();
         let mut reader = (&mut entry).take(limit + 1);
-        reader.read_to_end(&mut data).map_err(|e| format!("The package is damaged: {e}"))?;
+        reader.read_to_end(&mut data).map_err(|e| format!("Das Paket ist beschädigt: {e}"))?;
         total += data.len() as u64;
         if data.len() as u64 > limit || total > MAX_TOTAL {
-            return Err("The package is too large when unpacked".into());
+            return Err("Das Paket ist entpackt zu groß".into());
         }
         files.insert(name, data);
     }
@@ -331,23 +331,23 @@ fn read_package(bytes: &[u8], trusted: &[&str], allow_unsigned: bool) -> Result<
     let signer = match (signed, signature.is_some(), allow_unsigned) {
         (true, _, _) => Signer::Nova,
         (false, false, true) => Signer::Unsigned,
-        (false, false, false) => return Err("This plugin isn't signed, so NOVA won't install it".into()),
-        (false, true, _) => return Err("This plugin's signature is invalid or from an unknown publisher, so NOVA won't install it".into()),
+        (false, false, false) => return Err("Dieses Plugin ist nicht signiert, darum installiert NOVA es nicht".into()),
+        (false, true, _) => return Err("Die Signatur dieses Plugins ist ungültig oder von einem unbekannten Herausgeber, darum installiert NOVA es nicht".into()),
     };
 
-    let manifest_bytes = files.remove("manifest.json").ok_or("The package has no manifest")?;
-    let manifest: Manifest = serde_json::from_slice(&manifest_bytes).map_err(|e| format!("The plugin's manifest isn't valid: {e}"))?;
+    let manifest_bytes = files.remove("manifest.json").ok_or("Im Paket fehlt das Manifest")?;
+    let manifest: Manifest = serde_json::from_slice(&manifest_bytes).map_err(|e| format!("Das Manifest des Plugins ist ungültig: {e}"))?;
     check_manifest(&manifest)?;
     if manifest.channel == Channel::Private && signer != Signer::Nova {
-        return Err("A private plugin has to be signed".into());
+        return Err("Ein privates Plugin muss signiert sein".into());
     }
     // SECURITY: connecting phones reaches NOVA AI and its approvals; only NOVA's own plugin may.
     if manifest.permissions.contains(&Permission::Companion) && signer != Signer::Nova {
-        return Err("Only plugins signed by NOVA can connect phones".into());
+        return Err("Handys verbinden dürfen nur Plugins, die von NOVA signiert sind".into());
     }
     if let Some(entry) = &manifest.entry {
         if !safe_path(entry) || !files.contains_key(&format!("payload/{entry}")) {
-            return Err("The plugin's entry file is missing".into());
+            return Err("Die Startdatei des Plugins fehlt".into());
         }
     }
     let files = files.into_iter().filter_map(|(name, data)| name.strip_prefix("payload/").map(|rest| (rest.to_string(), data))).collect();
@@ -465,7 +465,7 @@ fn plugin_info(row: &Row) -> PluginInfo {
 }
 
 fn plugins_dir<R: Runtime>(app: &AppHandle<R>) -> CommandResult<PathBuf> {
-    app.path().app_data_dir().map(|dir| dir.join("plugins")).map_err(|e| format!("No data folder: {e}"))
+    app.path().app_data_dir().map(|dir| dir.join("plugins")).map_err(|e| format!("Der Datenordner fehlt: {e}"))
 }
 
 #[tauri::command]
@@ -495,13 +495,13 @@ fn added_permissions(new: &Manifest, old: Option<&Manifest>) -> Vec<String> {
 /// what it asks for.
 #[tauri::command]
 pub async fn plugins_pick<R: Runtime>(app: AppHandle<R>, pending: tauri::State<'_, PluginState>) -> CommandResult<Option<PendingInstall>> {
-    let picked = app.dialog().file().set_title("Choose a NOVA plugin").add_filter("NOVA plugin", &["novaplugin"]).blocking_pick_file();
+    let picked = app.dialog().file().set_title("NOVA-Plugin auswählen").add_filter("NOVA-Plugin", &["novaplugin"]).blocking_pick_file();
     let Some(path) = picked.map(|p| p.into_path()).transpose().map_err(|e| e.to_string())? else { return Ok(None) };
     let package = tauri::async_runtime::spawn_blocking(move || {
         if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_PACKAGE {
-            return Err("The package is too large".to_string());
+            return Err("Das Paket ist zu groß".to_string());
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("Couldn't read the file: {e}"))?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("Die Datei ließ sich nicht lesen: {e}"))?;
         read_package(&bytes, TRUSTED_KEYS, cfg!(debug_assertions))
     })
     .await
@@ -576,17 +576,17 @@ fn catalog_url(source: &str) -> CommandResult<url::Url> {
 /// Only plain package names in the catalog's own folder, on the catalog's own host.
 fn package_url(catalog: &url::Url, entry: &CatalogEntry) -> CommandResult<url::Url> {
     if !safe_path(&entry.file) || entry.file.contains('/') || !entry.file.ends_with(".novaplugin") {
-        return Err("The catalog names an invalid package".into());
+        return Err("Die Plugin-Liste nennt ein ungültiges Paket".into());
     }
     let url = catalog.join(&entry.file).map_err(|e| e.to_string())?;
     if url.host_str() != catalog.host_str() || url.scheme() != catalog.scheme() {
-        return Err("The catalog points elsewhere".into());
+        return Err("Die Plugin-Liste zeigt auf eine fremde Adresse".into());
     }
     Ok(url)
 }
 
 fn parse_catalog(bytes: &[u8]) -> CommandResult<Vec<CatalogEntry>> {
-    let catalog: Catalog = serde_json::from_slice(bytes).map_err(|e| format!("The plugin list isn't valid: {e}"))?;
+    let catalog: Catalog = serde_json::from_slice(bytes).map_err(|e| format!("Die Plugin-Liste ist ungültig: {e}"))?;
     Ok(catalog
         .plugins
         .into_iter()
@@ -599,15 +599,15 @@ async fn fetch(url: &url::Url, limit: usize) -> CommandResult<Vec<u8>> {
     // Debug builds can try a catalog from disk before it is pushed (file:// URLs).
     #[cfg(debug_assertions)]
     if url.scheme() == "file" {
-        let path = url.to_file_path().map_err(|_| "Bad file address".to_string())?;
+        let path = url.to_file_path().map_err(|_| "Ungültige Dateiadresse".to_string())?;
         return std::fs::read(path).map_err(|e| e.to_string());
     }
     if url.scheme() != "https" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1")) {
-        return Err("Plugins only come over https".into());
+        return Err("Plugins kommen nur über https".into());
     }
     let response = crate::http::client().get(url.clone()).timeout(Duration::from_secs(60)).send().await.map_err(crate::http::describe)?;
     if !response.status().is_success() {
-        return Err(if response.status() == reqwest::StatusCode::NOT_FOUND { "No plugin list was published yet".into() } else { format!("The plugin list answered {}", response.status()) });
+        return Err(if response.status() == reqwest::StatusCode::NOT_FOUND { "Es gibt noch keine Plugin-Liste".into() } else { format!("Die Plugin-Liste antwortet mit {}", response.status()) });
     }
     crate::http::read_limited(response, limit).await
 }
@@ -642,14 +642,14 @@ pub async fn plugins_catalog<R: Runtime>(app: AppHandle<R>, source: String) -> C
 #[tauri::command]
 pub async fn plugins_catalog_install<R: Runtime>(app: AppHandle<R>, pending: tauri::State<'_, PluginState>, source: String, id: String) -> CommandResult<PendingInstall> {
     let url = catalog_location(&source)?;
-    let entry = parse_catalog(&fetch(&url, MAX_CATALOG).await?)?.into_iter().find(|e| e.id == id).ok_or("That plugin isn't offered anymore")?;
+    let entry = parse_catalog(&fetch(&url, MAX_CATALOG).await?)?.into_iter().find(|e| e.id == id).ok_or("Dieses Plugin gibt es nicht mehr")?;
     let bytes = fetch(&package_url(&url, &entry)?, MAX_PACKAGE as usize).await?;
     if format!("{:x}", Sha256::digest(&bytes)) != entry.sha256.to_ascii_lowercase() {
-        return Err("The download doesn't match the plugin list, so NOVA won't install it".into());
+        return Err("Der Download passt nicht zur Plugin-Liste, darum installiert NOVA ihn nicht".into());
     }
     let package = tauri::async_runtime::spawn_blocking(move || read_package(&bytes, TRUSTED_KEYS, cfg!(debug_assertions))).await.map_err(|e| e.to_string())??;
     if package.manifest.id != entry.id {
-        return Err("The download isn't the plugin the list names".into());
+        return Err("Der Download ist nicht das Plugin aus der Liste".into());
     }
     stage(&app, &pending, package)
 }
@@ -682,7 +682,7 @@ fn unpack(base: &Path, package: &Package) -> CommandResult<()> {
     };
     write().map_err(|e| {
         let _ = std::fs::remove_dir_all(&temp);
-        format!("Couldn't install the plugin: {e}")
+        format!("Das Plugin ließ sich nicht installieren: {e}")
     })
 }
 
@@ -702,7 +702,7 @@ fn granted_after(new: &Manifest, old: Option<&Row>) -> Vec<String> {
 
 #[tauri::command]
 pub async fn plugins_install_confirm<R: Runtime>(app: AppHandle<R>, pending: tauri::State<'_, PluginState>) -> CommandResult<PluginInfo> {
-    let package = pending.pending.lock().map_err(|_| "plugin state lock poisoned")?.take().ok_or("Choose a plugin first")?;
+    let package = pending.pending.lock().map_err(|_| "plugin state lock poisoned")?.take().ok_or("Wähle zuerst ein Plugin aus")?;
     install(&app, package).await
 }
 
@@ -754,14 +754,14 @@ async fn install<R: Runtime>(app: &AppHandle<R>, package: Package) -> CommandRes
     }
     telemetry::track(app, Event::Plugin("installed"));
     crate::companion::apply(app);
-    let row = load_row(&db, &package.manifest.id)?.ok_or("The plugin vanished")?;
+    let row = load_row(&db, &package.manifest.id)?.ok_or("Das Plugin ist verschwunden")?;
     Ok(plugin_info(&row))
 }
 
 #[tauri::command]
 pub async fn plugins_uninstall<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<()> {
     if !is_plugin_id(&id) {
-        return Err("Unknown plugin".into());
+        return Err("Dieses Plugin gibt es nicht".into());
     }
     app.state::<Database>().with(|c| {
         c.execute("DELETE FROM plugins WHERE id = ?1", [&id])?;
@@ -788,9 +788,9 @@ pub async fn plugins_set_enabled<R: Runtime>(app: AppHandle<R>, id: String, enab
 #[tauri::command]
 pub async fn plugins_set_permission<R: Runtime>(app: AppHandle<R>, id: String, permission: String, granted: bool) -> CommandResult<()> {
     let db = app.state::<Database>();
-    let row = load_row(&db, &id)?.ok_or("Unknown plugin")?;
+    let row = load_row(&db, &id)?.ok_or("Dieses Plugin gibt es nicht")?;
     if !row.manifest.permissions.iter().any(|p| p.key() == permission) {
-        return Err("The plugin doesn't ask for that".into());
+        return Err("Danach fragt das Plugin gar nicht".into());
     }
     let mut list = row.granted;
     list.retain(|g| *g != permission);
@@ -826,7 +826,7 @@ pub async fn plugin_report_crash<R: Runtime>(app: AppHandle<R>, id: String) -> C
         let crashes: i64 = c.query_row("UPDATE plugins SET crashes = crashes + 1 WHERE id = ?1 RETURNING crashes", [&id], |r| r.get(0))?;
         let off = crashes >= CRASHES_UNTIL_OFF;
         if off {
-            c.execute("UPDATE plugins SET enabled = 0, last_error = 'Turned off because it stopped responding several times' WHERE id = ?1", [&id])?;
+            c.execute("UPDATE plugins SET enabled = 0, last_error = 'Ausgeschaltet, weil es mehrmals nicht mehr reagiert hat' WHERE id = ?1", [&id])?;
         }
         Ok(off)
     })
@@ -1053,7 +1053,7 @@ mod tests {
         let mut m = manifest();
         m["permissions"] = json!([{ "type": "companion" }]);
         // Even debug builds, which take unsigned plugins, don't take this one unsigned.
-        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("signed by NOVA"));
+        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("von NOVA signiert"));
     }
     use std::io::Write;
     use zip::write::SimpleFileOptions;
@@ -1104,10 +1104,10 @@ mod tests {
     #[test]
     fn release_builds_refuse_unsigned_and_foreign_packages() {
         let bytes = unsigned(&manifest(), &[]);
-        assert!(read_package(&bytes, TRUSTED_KEYS, false).unwrap_err().contains("isn't signed"));
+        assert!(read_package(&bytes, TRUSTED_KEYS, false).unwrap_err().contains("nicht signiert"));
         let text = manifest().to_string();
         let foreign = package(&[("manifest.json", text.as_bytes()), ("payload/index.html", b"<!doctype html>"), ("signature", TEST_SIGNATURE.as_bytes())]);
-        assert!(read_package(&foreign, TRUSTED_KEYS, true).unwrap_err().contains("signature"));
+        assert!(read_package(&foreign, TRUSTED_KEYS, true).unwrap_err().contains("Signatur"));
     }
 
     #[test]
@@ -1126,7 +1126,7 @@ mod tests {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         writer.add_symlink("payload/link.js", "C:/Windows/win.ini", SimpleFileOptions::default()).unwrap();
         let bytes = writer.finish().unwrap().into_inner();
-        assert!(read_package(&bytes, TRUSTED_KEYS, true).unwrap_err().contains("link"));
+        assert!(read_package(&bytes, TRUSTED_KEYS, true).unwrap_err().contains("Verknüpfung"));
     }
 
     #[test]
@@ -1134,7 +1134,7 @@ mod tests {
         let big = vec![0u8; (MAX_FILE + 1) as usize];
         let bytes = unsigned(&manifest(), &[("payload/big.js", &big)]);
         assert!(bytes.len() < 1024 * 1024, "the test needs a file that packs small");
-        assert!(read_package(&bytes, TRUSTED_KEYS, true).unwrap_err().contains("too large"));
+        assert!(read_package(&bytes, TRUSTED_KEYS, true).unwrap_err().contains("zu groß"));
     }
 
     #[test]
@@ -1145,7 +1145,7 @@ mod tests {
         assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).is_err(), "an unknown permission must not be ignored");
         let mut m = manifest();
         m["entry"] = json!("missing.html");
-        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("entry"));
+        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("Startdatei"));
         let mut m = manifest();
         m["id"] = json!("../evil");
         assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).is_err());
@@ -1158,9 +1158,9 @@ mod tests {
     fn statistics_are_only_for_signed_private_plugins() {
         let mut m = manifest();
         m["permissions"] = json!([{ "type": "developer.analytics" }]);
-        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("private"));
+        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("private Plugins"));
         m["channel"] = json!("private");
-        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("signed"));
+        assert!(read_package(&unsigned(&m, &[]), TRUSTED_KEYS, true).unwrap_err().contains("signiert"));
     }
 
     #[test]

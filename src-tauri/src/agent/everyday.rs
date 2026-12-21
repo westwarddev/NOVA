@@ -44,14 +44,14 @@ fn timers_list() -> std::sync::MutexGuard<'static, Vec<Timer>> {
     TIMERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// "1 h 5 min", "90 s" → how long something still takes, for a sentence.
+/// "1 Std. 5 min", "45 s" → how long something still takes, for a sentence.
 pub fn duration_words(seconds: u64) -> String {
     match seconds {
         s if s < 60 => format!("{s} s"),
         s if s < 3600 && s % 60 == 0 => format!("{} min", s / 60),
         s if s < 3600 => format!("{} min {} s", s / 60, s % 60),
-        s if s % 3600 / 60 == 0 => format!("{} h", s / 3600),
-        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+        s if s % 3600 / 60 == 0 => format!("{} Std.", s / 3600),
+        s => format!("{} Std. {} min", s / 3600, s % 3600 / 60),
     }
 }
 
@@ -62,7 +62,7 @@ pub fn start_timer<R: Runtime>(app: &AppHandle<R>, seconds: u64, label: &str, st
     {
         let mut list = timers_list();
         if list.len() >= MOST_TIMERS {
-            return Err("That's enough timers at once. Cancel one first.".into());
+            return Err("Das sind genug Timer auf einmal. Brich erst einen ab.".into());
         }
         list.push(timer.clone());
     }
@@ -79,8 +79,8 @@ pub fn start_timer<R: Runtime>(app: &AppHandle<R>, seconds: u64, label: &str, st
                 let _ = crate::media::platform::pause_all(None);
                 return;
             }
-            let body = if timer.label.is_empty() { "Your timer has run out.".to_string() } else { timer.label.clone() };
-            let _ = app.notification().builder().title("NOVA timer").body(body).show();
+            let body = if timer.label.is_empty() { "Dein Timer ist abgelaufen.".to_string() } else { timer.label.clone() };
+            let _ = app.notification().builder().title("NOVA-Timer").body(body).show();
             // Also with the panel closed and a game in front: its page says it.
             if let Some(panel) = app.get_webview_window(crate::assistant::PANEL_LABEL) {
                 crate::desktop::set_page_visible(&panel, true);
@@ -124,7 +124,7 @@ pub async fn media_sleep<R: Runtime>(app: AppHandle<R>, minutes: Option<u64>) ->
     if let Some(minutes) = minutes {
         timers_list().retain(|t| !t.stops_music);
         if minutes > 0 {
-            return start_timer(&app, minutes.min(LONGEST_TIMER / 60) * 60, "Sleep timer", true).map(Some);
+            return start_timer(&app, minutes.min(LONGEST_TIMER / 60) * 60, "Einschlaf-Timer", true).map(Some);
         }
     }
     Ok(timers().into_iter().find(|t| t.stops_music))
@@ -160,7 +160,7 @@ fn run_shutdown(arguments: &[String]) -> Result<bool, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    command.status().map(|status| status.success()).map_err(|e| format!("Windows couldn't be asked: {e}"))
+    command.status().map(|status| status.success()).map_err(|e| format!("Windows antwortet nicht: {e}"))
 }
 
 /// Shuts down or restarts after `seconds` (at least half a minute, so it can be
@@ -169,7 +169,7 @@ pub fn power(action: Power, seconds: u64) -> Result<Option<i64>, String> {
     let schedule = |flag: &str| -> Result<Option<i64>, String> {
         let seconds = seconds.clamp(SHORTEST_SHUTDOWN, LONGEST_SHUTDOWN);
         if !run_shutdown(&[flag.to_string(), "/t".to_string(), seconds.to_string()])? {
-            return Err("Windows refused. Something may already be scheduled; call it off first.".into());
+            return Err("Windows hat abgelehnt. Vielleicht ist schon etwas geplant; brich das erst ab.".into());
         }
         let at = now_millis() + seconds as i64 * 1000;
         *GOING_DOWN.lock().unwrap_or_else(|p| p.into_inner()) = Some((at, action));
@@ -200,24 +200,24 @@ pub async fn assistant_power_cancel() -> Result<bool, String> {
 fn suspend() -> Result<(), String> {
     use windows::Win32::System::Power::SetSuspendState;
     // SAFETY: no pointers; sleep, not hibernation, and wake timers stay allowed.
-    if unsafe { SetSuspendState(false, false, false) } { Ok(()) } else { Err("Windows didn't go to sleep. Sleep may be turned off on this PC.".into()) }
+    if unsafe { SetSuspendState(false, false, false) } { Ok(()) } else { Err("Windows ist nicht in den Energiesparmodus gegangen. Vielleicht ist er auf diesem PC ausgeschaltet.".into()) }
 }
 
 #[cfg(windows)]
 fn lock_screen() -> Result<(), String> {
     use windows::Win32::System::Shutdown::LockWorkStation;
     // SAFETY: no arguments; locks the current session.
-    unsafe { LockWorkStation() }.map_err(|e| format!("Windows didn't lock the screen: {e}"))
+    unsafe { LockWorkStation() }.map_err(|e| format!("Windows hat den Bildschirm nicht gesperrt: {e}"))
 }
 
 #[cfg(not(windows))]
 fn suspend() -> Result<(), String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 #[cfg(not(windows))]
 fn lock_screen() -> Result<(), String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 // ---------------------------------------------------------------------------
@@ -239,7 +239,7 @@ pub fn speed_test() -> Result<Speed, String> {
         let client = crate::http::client();
         let mut response = client.get(SPEED_URL).timeout(Duration::from_secs(SPEED_SECONDS + 10)).send().await.map_err(crate::http::describe)?;
         if !response.status().is_success() {
-            return Err(format!("The speed test answered with HTTP {}", response.status().as_u16()));
+            return Err(format!("Der Geschwindigkeitstest antwortet mit HTTP {}", response.status().as_u16()));
         }
         let started = Instant::now();
         let mut bytes = 0u64;
@@ -257,12 +257,12 @@ pub fn speed_test() -> Result<Speed, String> {
 /// How long the server takes to answer a connection: the best of a few tries.
 fn ping() -> Result<u64, String> {
     use std::net::{TcpStream, ToSocketAddrs};
-    let address = SPEED_HOST.to_socket_addrs().ok().and_then(|mut found| found.next()).ok_or("Couldn't connect — check your internet connection")?;
+    let address = SPEED_HOST.to_socket_addrs().ok().and_then(|mut found| found.next()).ok_or("Keine Verbindung. Bist du online?")?;
     let tries = (0..4).filter_map(|_| {
         let started = Instant::now();
         TcpStream::connect_timeout(&address, Duration::from_secs(3)).ok().map(|_| started.elapsed().as_millis() as u64)
     });
-    tries.min().ok_or_else(|| "Couldn't connect — check your internet connection".to_string())
+    tries.min().ok_or_else(|| "Keine Verbindung. Bist du online?".to_string())
 }
 
 /// What a connection is good for, for the model to pass on.
@@ -298,7 +298,7 @@ fn open_clipboard() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err("Another program is holding the clipboard right now".into())
+    Err("Ein anderes Programm hält gerade die Zwischenablage fest".into())
 }
 
 #[cfg(windows)]
@@ -347,7 +347,7 @@ pub fn write_clipboard(text: &str) -> Result<(), String> {
             let target = GlobalLock(memory) as *mut u16;
             if target.is_null() {
                 let _ = GlobalFree(Some(memory));
-                return Err("Couldn't get memory for the clipboard".to_string());
+                return Err("Für die Zwischenablage fehlt Arbeitsspeicher".to_string());
             }
             std::ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
             let _ = GlobalUnlock(memory);
@@ -360,17 +360,17 @@ pub fn write_clipboard(text: &str) -> Result<(), String> {
     };
     // SAFETY: opened above.
     let _ = unsafe { CloseClipboard() };
-    result.map_err(|e| format!("Couldn't copy it: {e}"))
+    result.map_err(|e| format!("Kopieren ging nicht: {e}"))
 }
 
 #[cfg(not(windows))]
 fn clipboard_text() -> Result<Option<String>, String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 #[cfg(not(windows))]
 pub fn write_clipboard(_: &str) -> Result<(), String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 #[cfg(test)]
@@ -382,8 +382,8 @@ mod tests {
         assert_eq!(duration_words(45), "45 s");
         assert_eq!(duration_words(600), "10 min");
         assert_eq!(duration_words(90), "1 min 30 s");
-        assert_eq!(duration_words(3600), "1 h");
-        assert_eq!(duration_words(3900), "1 h 5 min");
+        assert_eq!(duration_words(3600), "1 Std.");
+        assert_eq!(duration_words(3900), "1 Std. 5 min");
     }
 
     #[test]

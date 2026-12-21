@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, CircleCheck, ImageUp, KeyRound, Link2, MessageSquareText, PartyPopper, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleCheck, ImageUp, KeyRound, Link2, MessageSquareText, PartyPopper } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ClipboardEvent, useEffect, useState } from "react";
 import { NovaMark } from "@/components/brand/NovaMark";
+import { TalkIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { notifyError } from "@/features/notifications/store";
 import { cn } from "@/lib/cn";
@@ -160,7 +161,7 @@ function ConnectStep({ onNext }: { onNext: () => void }) {
       }}
     >
       <Bridge busy={connect.isPending} done={false} />
-      <StepTitle icon={Link2} title="Verbinde NOVA mit Discord" text="Du brauchst die Adresse eures Relays und deinen eigenen Schlüssel. Beides bekommst du von dem, der den Relay betreibt. Hast du beides in einer Nachricht? Füg sie einfach in ein Feld ein." />
+      <StepTitle icon={Link2} title="Verbinde NOVA mit Discord" text="Du brauchst die Adresse eures Relays und deinen eigenen Schlüssel. Beides bekommst du von dem, der das Relay betreibt. Hast du beides in einer Nachricht? Füg sie einfach in ein Feld ein." />
       <div className="space-y-3">
         <label className="block">
           <span className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-fg">
@@ -278,7 +279,7 @@ function DoneStep({ status, onDone }: { status: RelayStatus; onDone: () => void 
             transition={{ delay: 0.15 + index * 0.08 }}
             className="flex items-start gap-2.5 rounded-xl border border-line bg-white/[0.03] px-3.5 py-2.5 text-[13px] text-fg"
           >
-            <Sparkles size={14} className="mt-0.5 shrink-0 text-accent-text" aria-hidden />„{sentence}“
+            <TalkIcon size={15} className="mt-0.5 shrink-0 text-accent-text" aria-hidden />„{sentence}“
           </motion.li>
         ))}
       </ul>

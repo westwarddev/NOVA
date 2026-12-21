@@ -45,8 +45,8 @@ const STATUS: SpeechStatus = {
   benchStale: false,
   benchmarking: false,
   directmlBlocked: null,
-  placements: [{ item: "thorsten", device: { kind: "cpu", threads: 2 }, reason: "Processor is faster here (0.16 vs 0.32 s per second of speech)" }],
-  lastVoice: "Thorsten · CPU · 2 threads",
+  placements: [{ item: "thorsten", device: { kind: "cpu", threads: 2 }, reason: "Der Prozessor ist hier schneller (0,16 statt 0,32 s pro Sekunde Sprache)" }],
+  lastVoice: "Thorsten · CPU · 2 Threads",
   recognizer: null,
 };
 
@@ -98,11 +98,11 @@ describe("SpeechSettings", () => {
     expect(cpu.parentElement).toHaveTextContent(/i3-6006U CPU @ 2.00GHz · 2 Kerne, 4 Threads · AVX2/);
     expect(screen.getByText("Intel(R) HD Graphics 520").parentElement).toHaveTextContent(/HD Graphics 520 · 128 MB Grafikspeicher · Treiber 24.20.100.6286/);
     expect(screen.getByText(/Außerdem gefunden: Vulkan \(braucht NOVA nicht\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Processor is faster here/)).toBeInTheDocument();
-    expect(screen.getByText(/Zuletzt gesprochen mit Thorsten · CPU · 2 threads/)).toBeInTheDocument();
+    expect(screen.getByText(/Der Prozessor ist hier schneller/)).toBeInTheDocument();
+    expect(screen.getByText(/Zuletzt gesprochen mit Thorsten · CPU · 2 Threads/)).toBeInTheDocument();
     // A failed GPU run shows as such, not as a number.
     expect(screen.getAllByText("ging nicht")).toHaveLength(1);
-    expect(screen.getByText("0.16")).toBeInTheDocument();
+    expect(screen.getByText("0,16")).toBeInTheDocument();
   });
 
   it("lists online voices, usable once their key is saved", async () => {

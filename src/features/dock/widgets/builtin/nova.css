@@ -1,0 +1,616 @@
+/* The dock's widgets that are NOVA itself: Routinen, NOVA fragen, and what the To-dos and the
+ * Notizzettel (tools.tsx, work.tsx) add for NOVA's tasks and notes. */
+
+/* A head link with a symbol beside its word ("In NOVA ↗", "■ Stopp"). */
+.nova-dock .nova-w-novalink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Routinen
+ * ------------------------------------------------------------------------- */
+
+.nova-w-routines-glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.3em;
+  height: 2.3em;
+  border-radius: 99px;
+  color: #0b0d12;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--dock-accent) 78%, white), var(--dock-accent));
+  box-shadow: 0 0.15em 0.55em color-mix(in srgb, var(--dock-accent) 40%, transparent);
+}
+.nova-w-routines-glyph svg {
+  /* The triangle's weight sits left of its box. */
+  margin-left: 0.14em;
+}
+.nova-w-routines-glyph i {
+  position: absolute;
+  top: -0.4em;
+  right: -0.6em;
+  min-width: 1.15em;
+  padding: 0.05em 0.3em;
+  border-radius: 99px;
+  font-size: 0.66em;
+  font-style: normal;
+  font-weight: 800;
+  text-align: center;
+  color: #0b0d12;
+  background: #f4f6fb;
+  box-shadow: 0 0.1em 0.3em rgb(0 0 0 / 0.3);
+}
+.nova-w-routines-glyph[data-running]::after {
+  content: "";
+  position: absolute;
+  inset: -0.24em;
+  border: 0.15em solid transparent;
+  border-top-color: var(--dock-accent);
+  border-right-color: color-mix(in srgb, var(--dock-accent) 40%, transparent);
+  border-radius: 99px;
+  animation: nova-w-nova-turn 900ms linear infinite;
+}
+
+.nova-w-routines-card {
+  gap: 10px;
+}
+.nova-w-routines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 264px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.nova-w-routines-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 13px;
+  background: rgb(255 255 255 / 0.04);
+  transition: background-color 180ms ease;
+}
+.nova-w-routines-list li:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+.nova-w-routines-list li[data-phase="done"] {
+  background: color-mix(in srgb, #4ade80 13%, rgb(255 255 255 / 0.03));
+}
+.nova-w-routines-list li[data-phase="failed"],
+.nova-w-routines-list li[data-careful] {
+  background: color-mix(in srgb, #f87171 13%, rgb(255 255 255 / 0.03));
+}
+.nova-dock .nova-w-routines-run {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 99px;
+  color: #0b0d12 !important;
+  background: var(--dock-accent) !important;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--dock-accent) 32%, transparent);
+  transition:
+    transform 200ms var(--dock-spring),
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+.nova-dock .nova-w-routines-run:not([data-phase]) svg {
+  margin-left: 2px;
+}
+.nova-dock .nova-w-routines-run:hover:not(:disabled) {
+  transform: scale(1.07);
+}
+.nova-dock .nova-w-routines-run:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.nova-dock .nova-w-routines-run[data-phase="running"] {
+  color: var(--dock-text) !important;
+  background: rgb(255 255 255 / 0.1) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.nova-dock .nova-w-routines-run[data-phase="done"] {
+  background: #4ade80 !important;
+  box-shadow: 0 4px 12px rgb(74 222 128 / 0.3);
+}
+.nova-dock .nova-w-routines-run[data-phase="failed"],
+.nova-dock .nova-w-routines-list li[data-careful] .nova-w-routines-run {
+  color: #fff !important;
+  background: #e5484d !important;
+  box-shadow: 0 4px 12px rgb(229 72 77 / 0.3);
+}
+.nova-w-routines-spin {
+  animation: nova-w-nova-turn 800ms linear infinite;
+}
+.nova-w-routines-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.nova-w-routines-text > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-routines-text b {
+  font-size: 13px;
+  font-weight: 650;
+}
+.nova-w-routines-text span {
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+.nova-w-routines-text small {
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--dock-faint);
+}
+.nova-w-routines-text small[data-status="running"] {
+  color: var(--dock-accent);
+}
+.nova-w-routines-text small[data-status="done"] {
+  color: #4ade80;
+}
+.nova-w-routines-text small[data-status="failed"],
+.nova-w-routines-list li[data-careful] small {
+  color: #fca5a5;
+}
+.nova-dock .nova-w-routines-star {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  color: var(--dock-faint);
+  opacity: 0;
+  transition:
+    opacity 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+.nova-w-routines-list li:hover .nova-w-routines-star,
+.nova-dock .nova-w-routines-star:focus-visible,
+.nova-dock .nova-w-routines-star[aria-pressed="true"] {
+  opacity: 1;
+}
+.nova-dock .nova-w-routines-star:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-dock .nova-w-routines-star[aria-pressed="true"] {
+  color: #fbbf24;
+}
+
+/* ---------------------------------------------------------------------------
+ * NOVA fragen
+ * ------------------------------------------------------------------------- */
+
+.nova-w-asknova-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.55em;
+  height: 2.55em;
+  border-radius: 99px;
+  background:
+    radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--dock-accent) 50%, transparent), transparent 68%),
+    rgb(255 255 255 / 0.07);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.13);
+}
+.nova-w-asknova-orb img {
+  width: 1.8em;
+  height: 1.8em;
+  pointer-events: none;
+  user-select: none;
+}
+.nova-w-asknova-orb[data-busy] {
+  animation: nova-w-asknova-glow 1.6s ease-in-out infinite;
+}
+
+.nova-w-asknova-card {
+  gap: 10px;
+}
+.nova-w-asknova-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 112px;
+  max-height: 232px;
+  overflow-y: auto;
+}
+.nova-w-asknova-you {
+  align-self: flex-end;
+  max-width: 86%;
+  margin: 0;
+  padding: 7px 11px;
+  border-radius: 15px 15px 4px 15px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #0b0d12;
+  background: var(--dock-accent);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.nova-w-asknova-nova {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.nova-w-asknova-nova > img {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 4px;
+  pointer-events: none;
+  user-select: none;
+}
+.nova-w-asknova-said {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 4px 15px 15px 15px;
+  background: rgb(255 255 255 / 0.07);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.nova-w-asknova-said p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.nova-w-asknova-said p[data-streaming]::after {
+  content: "";
+  display: inline-block;
+  width: 0.42em;
+  height: 0.95em;
+  margin-left: 3px;
+  border-radius: 2px;
+  vertical-align: -0.12em;
+  background: var(--dock-accent);
+  animation: nova-w-asknova-caret 1s step-end infinite;
+}
+.nova-w-asknova-said small {
+  font-size: 10.5px;
+  color: var(--dock-faint);
+}
+.nova-w-asknova-said .nova-w-asknova-working {
+  color: var(--dock-muted);
+  animation: nova-w-asknova-breathe 1.4s ease-in-out infinite;
+}
+.nova-w-asknova-problem {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #fca5a5;
+}
+.nova-dock .nova-w-asknova-speaking {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.07) !important;
+  transition: color 140ms ease;
+}
+.nova-dock .nova-w-asknova-speaking:hover {
+  color: var(--dock-text);
+}
+.nova-w-asknova-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--dock-accent) 12%, rgb(255 255 255 / 0.03));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 35%, transparent);
+}
+.nova-w-asknova-confirm[data-risk="high"] {
+  background: color-mix(in srgb, #f87171 12%, rgb(255 255 255 / 0.03));
+  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.4);
+}
+.nova-w-asknova-confirm b {
+  font-size: 13px;
+  font-weight: 650;
+}
+.nova-w-asknova-confirm span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+/* A mail before it leaves keeps its lines, and scrolls instead of growing out of the card. */
+.nova-w-asknova-confirm > span:not(.nova-w-row) {
+  max-height: 168px;
+  overflow-y: auto;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  /* As long as there is more below, its end fades. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--nova-w-more)), transparent);
+  animation: nova-w-more linear both;
+  animation-timeline: scroll(self block);
+}
+@property --nova-w-more {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes nova-w-more {
+  0%,
+  80% {
+    --nova-w-more: 48px;
+  }
+  100% {
+    --nova-w-more: 0px;
+  }
+}
+/* What NOVA would send: nobody says yes to a picture they haven't seen. */
+.nova-w-asknova-confirm img {
+  align-self: center;
+  max-width: 100%;
+  max-height: 150px;
+  margin-top: 3px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+.nova-w-asknova-confirm .nova-w-row {
+  justify-content: flex-end;
+  margin-top: 3px;
+}
+.nova-dock .nova-w-asknova-confirm .nova-w-btn {
+  height: 30px;
+  padding: 0 13px;
+  font-size: 12.5px !important;
+}
+.nova-w-asknova-hello {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nova-w-asknova-hello p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--dock-muted);
+}
+.nova-w-asknova-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nova-dock .nova-w-asknova-ideas button {
+  padding: 6px 11px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.3;
+  text-align: left;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.07) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  transition:
+    background-color 140ms ease,
+    transform 180ms var(--dock-spring);
+}
+.nova-dock .nova-w-asknova-ideas button:hover {
+  background: color-mix(in srgb, var(--dock-accent) 22%, rgb(255 255 255 / 0.05)) !important;
+}
+.nova-dock .nova-w-asknova-ideas button:active {
+  transform: scale(0.96);
+}
+.nova-w-asknova-ask input {
+  border-radius: 99px;
+  padding: 0 14px;
+}
+.nova-dock .nova-w-asknova-ask button {
+  border-radius: 99px;
+}
+
+/* ---------------------------------------------------------------------------
+ * To-dos (NOVA's tasks)
+ * ------------------------------------------------------------------------- */
+
+.nova-w-todo .nova-w-small[data-late] {
+  color: #fca5a5;
+}
+.nova-w-todo-when {
+  margin-top: -4px;
+}
+.nova-w-todo-due {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--dock-muted);
+}
+.nova-w-todo-due[data-late] {
+  color: #fca5a5;
+}
+.nova-w-todo-due i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+}
+.nova-w-todo-list li[data-fresh] {
+  background: color-mix(in srgb, var(--dock-accent) 18%, transparent);
+}
+.nova-w-todo-list li {
+  transition: background-color 500ms ease;
+}
+.nova-w-todo-problem {
+  color: #fca5a5;
+}
+
+/* ---------------------------------------------------------------------------
+ * Notizzettel (one of NOVA's notes)
+ * ------------------------------------------------------------------------- */
+
+.nova-dock .nova-w-note-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 132px;
+  height: 22px;
+  margin-left: -3px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-weight: 700;
+  color: var(--ink) !important;
+  transition: background-color 140ms ease;
+}
+.nova-dock .nova-w-note-pick:hover,
+.nova-dock .nova-w-note-pick[aria-expanded="true"] {
+  background: rgb(0 0 0 / 0.08) !important;
+}
+.nova-w-note-pick span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-note-pick svg {
+  flex: none;
+}
+.nova-w-note-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: 170px;
+  overflow-y: auto;
+}
+.nova-w-note-list p {
+  margin: 0 0 3px;
+  font-size: 12px;
+  line-height: 1.35;
+  opacity: 0.75;
+}
+.nova-dock .nova-w-note-list button {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--ink) !important;
+  background: rgb(0 0 0 / 0.05) !important;
+  transition: background-color 140ms ease;
+}
+.nova-dock .nova-w-note-list button:hover {
+  background: rgb(0 0 0 / 0.1) !important;
+}
+.nova-dock .nova-w-note-list button[aria-selected="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.nova-w-note-list b,
+.nova-w-note-list small {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-note-list b {
+  font-size: 12.5px;
+}
+.nova-w-note-list small {
+  font-size: 11px;
+  opacity: 0.65;
+}
+.nova-dock .nova-w-note-list .nova-w-note-new {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: rgb(0 0 0 / 0.1) !important;
+}
+.nova-w-note-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.nova-dock .nova-w-note-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-weight: 700;
+  color: var(--ink) !important;
+  transition: background-color 140ms ease;
+}
+.nova-dock .nova-w-note-open:hover {
+  background: rgb(0 0 0 / 0.08) !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * Motion
+ * ------------------------------------------------------------------------- */
+
+@keyframes nova-w-nova-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes nova-w-asknova-glow {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.13),
+      0 0 0 0 color-mix(in srgb, var(--dock-accent) 0%, transparent);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 60%, transparent),
+      0 0 0.7em 0.1em color-mix(in srgb, var(--dock-accent) 55%, transparent);
+  }
+}
+@keyframes nova-w-asknova-caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes nova-w-asknova-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-w-routines-glyph[data-running]::after,
+  :root:not([data-motion="full"]) .nova-w-routines-spin,
+  :root:not([data-motion="full"]) .nova-w-asknova-orb[data-busy],
+  :root:not([data-motion="full"]) .nova-w-asknova-said p[data-streaming]::after,
+  :root:not([data-motion="full"]) .nova-w-asknova-said .nova-w-asknova-working {
+    animation: none;
+  }
+  :root:not([data-motion="full"]) .nova-dock .nova-w-routines-run,
+  :root:not([data-motion="full"]) .nova-dock .nova-w-asknova-ideas button {
+    transition: none;
+  }
+}

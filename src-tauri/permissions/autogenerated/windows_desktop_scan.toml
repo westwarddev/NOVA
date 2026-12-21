@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-desktop-scan"
+description = "Enables the windows_desktop_scan command without any pre-configured scope."
+commands.allow = ["windows_desktop_scan"]
+
+[[permission]]
+identifier = "deny-windows-desktop-scan"
+description = "Denies the windows_desktop_scan command without any pre-configured scope."
+commands.deny = ["windows_desktop_scan"]

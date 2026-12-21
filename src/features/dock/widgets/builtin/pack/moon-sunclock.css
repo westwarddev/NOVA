@@ -1,0 +1,251 @@
+/* Mondphase und Sonnenstand: prefix pk-moon-sunclock-. Nothing here moves on its own. */
+
+.pk-moon-sunclock-disc {
+  display: block;
+  flex: none;
+  transition: transform 300ms var(--dock-ease);
+}
+.pk-moon-sunclock-disc[data-glow] {
+  filter: drop-shadow(0 0 7px rgb(255 244 205 / 0.28));
+}
+.pk-moon-sunclock-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  min-width: 0;
+}
+.pk-moon-sunclock-col b {
+  font-size: 0.98em;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-moon-sunclock-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  width: 100%;
+  min-width: 0;
+}
+.pk-moon-sunclock-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16em;
+  min-width: 0;
+}
+.pk-moon-sunclock-stack b {
+  font-size: 1.28em;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-moon-sunclock-stack > span {
+  overflow: hidden;
+  font-size: 0.82em;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-moon-sunclock-stack b.pk-moon-sunclock-name {
+  overflow: hidden;
+  font-size: 1.05em;
+  text-overflow: ellipsis;
+}
+
+/* Cards */
+.pk-moon-sunclock-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 16px;
+  background: radial-gradient(120% 140% at 0% 0%, rgb(148 163 255 / 0.14), rgb(255 255 255 / 0.04) 60%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.pk-moon-sunclock-hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.pk-moon-sunclock-hero-text b {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.pk-moon-sunclock-hero-text span {
+  font-size: 12px;
+  color: var(--dock-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pk-moon-sunclock-cycle {
+  display: grid;
+  gap: 5px;
+}
+.pk-moon-sunclock-cycle-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.06), rgb(255 244 205 / 0.5) 50%, rgb(255 255 255 / 0.06));
+}
+.pk-moon-sunclock-cycle-bar i {
+  position: absolute;
+  top: 50%;
+  left: var(--at);
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 99px;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.18);
+  transition: left 600ms var(--dock-ease);
+}
+.pk-moon-sunclock-cycle-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--dock-faint);
+}
+.pk-moon-sunclock-next {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-moon-sunclock-next-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+  min-width: 0;
+}
+.pk-moon-sunclock-next-item div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.pk-moon-sunclock-next-item b {
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.pk-moon-sunclock-next-item small {
+  font-size: 11px;
+  color: var(--dock-muted);
+  white-space: nowrap;
+}
+.pk-moon-sunclock-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.pk-moon-sunclock-week > div {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 7px 0 5px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  color: var(--dock-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pk-moon-sunclock-week > div[data-today] {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.pk-moon-sunclock-label {
+  margin: 0 0 -6px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dock-faint);
+}
+
+/* Sonnenstand */
+.pk-moon-sunclock-arc {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.pk-moon-sunclock-arc g[data-sun] {
+  transition: transform 600ms var(--dock-ease);
+}
+.pk-moon-sunclock-sky {
+  padding: 10px 10px 6px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgb(56 84 160 / 0.28), rgb(255 255 255 / 0.04));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+.pk-moon-sunclock-sky[data-night] {
+  background: linear-gradient(180deg, rgb(22 28 60 / 0.5), rgb(255 255 255 / 0.03));
+}
+.pk-moon-sunclock-times {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pk-moon-sunclock-times > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pk-moon-sunclock-times svg {
+  color: #fbbf24;
+}
+.pk-moon-sunclock-times small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dock-muted);
+}
+.pk-moon-sunclock-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-moon-sunclock-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+  min-width: 0;
+}
+.pk-moon-sunclock-stat small {
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-moon-sunclock-stat b {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-moon-sunclock-stat span {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--dock-faint);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-moon-sunclock-place {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(255 255 255 / 0.07);
+}

@@ -220,7 +220,7 @@ async function inboxLoop(): Promise<void> {
 /** Sends a command sealed through the relay and waits for the PC's sealed answer. */
 async function relayCommand(relay: Relay, command: PowerCommand): Promise<PowerResult> {
   const answer = new Promise<PowerResult>((resolve, reject) => {
-    const timer = setTimeout(() => settleRelay(command.id, new Error("Dein PC hat über den Relay nicht geantwortet. Ist er an und mit dem Internet verbunden?")), RELAY_REPLY_MS);
+    const timer = setTimeout(() => settleRelay(command.id, new Error("Dein PC hat über das Relay nicht geantwortet. Ist er an und mit dem Internet verbunden?")), RELAY_REPLY_MS);
     relayWaiters.set(command.id, (outcome) => {
       clearTimeout(timer);
       if (outcome instanceof Error) reject(outcome);
@@ -295,11 +295,11 @@ const probeOnce = oneAtATime(async () => {
     try {
       state = parseRelayState(await relayRequest(relay, "GET", "/v1/remote/phone/state"));
     } catch (error) {
-      dispatch({ type: "gone", at: Date.now(), confirmed: false, reason: `Weder im Heimnetz noch über den Relay erreichbar. ${errorMessage(error)}` });
+      dispatch({ type: "gone", at: Date.now(), confirmed: false, reason: `Weder im Heimnetz noch über das Relay erreichbar. ${errorMessage(error)}` });
       return;
     }
     if (!state) {
-      dispatch({ type: "gone", at: Date.now(), confirmed: false, reason: "Der Relay hat unverständlich geantwortet. Ist NOVA-Relay auf dem neuesten Stand?" });
+      dispatch({ type: "gone", at: Date.now(), confirmed: false, reason: "Das Relay hat unverständlich geantwortet. Ist NOVA-Relay auf dem neuesten Stand?" });
       return;
     }
     usePower.setState({ helper: state.wake });
@@ -442,7 +442,7 @@ export const usePower = create<PowerStore>((set, get) => ({
           await relayRequest(relay, "POST", "/v1/remote/phone/wake", { body: {} });
           relayOk = true;
         } catch (error) {
-          problems.push(`Über den Relay: ${errorMessage(error)}`);
+          problems.push(`Über das Relay: ${errorMessage(error)}`);
         }
       }
       if (!packets && !relayOk) {

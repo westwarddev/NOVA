@@ -43,8 +43,8 @@ export const PRESET_LAYOUTS: Record<Exclude<ProfileKind, "custom">, Template> = 
 
 const PRESETS: WorkspaceProfile[] = [
   { id: "preset-gaming", name: "Gaming", kind: "gaming", layoutId: null, accent: { kind: "preset", id: "emerald" }, transparency: true, sidebarCollapsed: true, wallpaperBackdrop: true },
-  { id: "preset-productivity", name: "Productivity", kind: "productivity", layoutId: null, accent: { kind: "preset", id: "blue" }, transparency: true, sidebarCollapsed: false, wallpaperBackdrop: true },
-  { id: "preset-creative", name: "Creative", kind: "creative", layoutId: null, accent: { kind: "preset", id: "amber" }, transparency: true, sidebarCollapsed: false, wallpaperBackdrop: true },
+  { id: "preset-productivity", name: "Produktiv", kind: "productivity", layoutId: null, accent: { kind: "preset", id: "blue" }, transparency: true, sidebarCollapsed: false, wallpaperBackdrop: true },
+  { id: "preset-creative", name: "Kreativ", kind: "creative", layoutId: null, accent: { kind: "preset", id: "amber" }, transparency: true, sidebarCollapsed: false, wallpaperBackdrop: true },
   { id: "preset-minimal", name: "Minimal", kind: "minimal", layoutId: null, accent: { kind: "preset", id: "purple" }, transparency: false, sidebarCollapsed: true, wallpaperBackdrop: false },
 ];
 
@@ -89,9 +89,10 @@ export function sanitizeProfiles(raw: unknown): WorkspaceProfile[] {
       typeof p.transparency === "boolean" &&
       typeof p.sidebarCollapsed === "boolean",
   );
-  // Presets are always present, even if a stored list lost one.
+  // Presets are always present, even if a stored list lost one, and carry their name of today:
+  // lists saved before NOVA 2.0 still have the English ones.
   const missing = PRESETS.filter((preset) => !valid.some((p) => p.id === preset.id));
-  return [...missing, ...valid].map((p) => ({ ...p, wallpaperBackdrop: p.wallpaperBackdrop !== false }));
+  return [...missing, ...valid].map((p) => ({ ...p, name: PRESETS.find((preset) => preset.id === p.id)?.name ?? p.name, wallpaperBackdrop: p.wallpaperBackdrop !== false }));
 }
 
 export const useProfiles = create<ProfilesState>()(
@@ -120,19 +121,19 @@ export const useProfiles = create<ProfilesState>()(
           settings.setWallpaperBackdrop(profile.wallpaperBackdrop);
         });
         set({ activeId: id });
-        notify(`Switched to ${profile.name}`, { kind: "success" });
+        notify(`Profil „${profile.name}“ ist aktiv`, { kind: "success" });
       },
 
       saveCurrentAs: (name) => {
-        const profile: WorkspaceProfile = { id: crypto.randomUUID(), name: name.trim().slice(0, 40) || "My profile", kind: "custom", ...currentSnapshot() };
+        const profile: WorkspaceProfile = { id: crypto.randomUUID(), name: name.trim().slice(0, 40) || "Mein Profil", kind: "custom", ...currentSnapshot() };
         set({ profiles: [...get().profiles, profile], activeId: profile.id });
-        notify(`Saved “${profile.name}”`, { kind: "success", body: "It remembers your current layout, accent and appearance." });
+        notify(`„${profile.name}“ ist gespeichert`, { kind: "success", body: "Das Profil merkt sich deine Startseite, die Akzentfarbe und das Aussehen." });
         return profile.id;
       },
 
       updateFromCurrent: (id) => {
         set({ profiles: get().profiles.map((p) => (p.id === id ? { ...p, ...currentSnapshot() } : p)), activeId: id });
-        notify("Profile updated", { kind: "success" });
+        notify("Profil ist auf dem neuesten Stand", { kind: "success" });
       },
 
       remove: (id) => {

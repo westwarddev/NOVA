@@ -160,11 +160,41 @@ See [mobile/PLAN.md](mobile/PLAN.md).
 - ⚠️ The handshake follows the Noise KK pattern but is written by hand; have someone with cryptography experience review it before a public release
 - ⚠️ Later: relay server, Wake-on-LAN, several PCs, iOS build, location triggers, live screen, widgets, file transfer
 
+## 2.0 — NOVA Live (built, not yet tried on a real PC)
+- ✅ “Hey NOVA, live” keeps the microphone open until “Stopp” (or 10 minutes of silence). No greeting, no spoken answers; the Island shows the words and what NOVA did
+- ✅ Live recognition with NOVA's own offline recognizer: the phrase in progress is transcribed again every ~0.3 s, a phrase ends after 0.3 s of quiet (`speech/stt/live.rs`)
+- ✅ Fast path without the AI for opening sites and apps, searching, scrolling, tabs, back/forward, volume and playback (`nova_live/command.rs`); several in one breath (“Öffne Pinterest und such nach …”)
+- ✅ Live search: the words go into the open page's search field while you speak; a field only counts if it is named like a search
+- ✅ Sending, deleting, buying, installing and anything with a terminal never take the fast path: they go to the AI. While Live is on, the AI runs as in auto mode (the user's choice, 2026-12-17): no confirmations, except what auto mode always asks (PowerShell, mails, Discord pictures, anything after a page or mail tried to give orders)
+- ✅ “Live” is recognized however the recognizer writes it (“Heinova, live”, “Life”, “Starte bitte den Live-Modus”), in the page and again in the agent; misheard names are set right before a search (“Minikraft” → Minecraft)
+- ✅ Outside Live too, “Öffne …” and searches on a named site run without the AI
+- ✅ Faster after the first real try (2026-12-17, “Öffne bitte den Microsoft Store” took ~4 s through the AI): politeness inside commands and questions (“Kannst du … öffnen?”) take the fast path, “Schließ …” closes windows, “Such nach …” searches in the Store, Explorer and other apps with a search field, Live hands the rest to the AI without opening the panel and at low effort, and the default model with the developer key is Claude Haiku (it was Opus)
+- ✅ The island stays smooth in Live: measured in the real island window, the endless ring and the glow transitions dropped it to ~23 frames a second (frames up to 0,27 s) while a game in the background held the graphics card; now nothing moves in the quiet, the level goes out in tenths and only when it changes, and “Denkt nach …” stands still
+- ✅ Calm start: dock, island and desktop widgets wait for each other and appear together (at most 4 s); the Windows taskbar hides only once the dock has drawn
+- ✅ 100 more dock widgets (174 in all), each pack file in `widgets/builtin/pack/` registers itself; no separators and no taskbar-peek arrow in the dock
+- ✅ Shortcuts on the shared (Public) desktop get tiles too, through the existing admin job; the icon watcher starts at once instead of after 12 s
+- ✅ After the second real try (2026-12-21, “Öffne Paint”, “Mal ein Haus”): in Live the mouse and keyboard never ask, also after a page was read (`guard::plain_work`; the user's choice). Commands in terminals, text to other people, PowerShell, mails and Discord pictures still go the usual way, and any move of the user's mouse stops NOVA. No red marks and no banner in Live
+- ✅ Whole drawings in one call: `mouse` takes up to 40 steps with freehand paths; after a round that worked the screen the next picture comes along by itself, so there is no extra “look” round. Pictures for the AI are scaled by Windows and sent as JPEG at 1280 px (measured in the test build: ~130 ms instead of ~500 ms, 234 KB instead of 1.7 MB)
+- ✅ “Öffne Paint und …”: the app comes up at once and the AI gets only the rest; app names are matched by how they sound in German (“Peint”, “Diskort”)
+- ✅ While NOVA works the PC, Windows' mouse pointer is NOVA's own (`control/pointer.rs`, given back on stop, on a crash by the guard process, and at the next start)
+- ✅ The island becomes a bubble in Live: pane → drop → flower as one path (`island/bubble.ts`), its label only when there is something to say
+- ✅ “Hey NOVA” is heard by NOVA's own recognizer where it runs well (Windows' phrase list was deaf on the user's PC without saying so); double clap at normal sensitivity; “NOVA Live” and “Öffne NOVA Live” start Live without “Hey”
+- ✅ “NOVA Live” also when the recognizer mangles it (“Öffne nur live”, “Nova Leibe”, “Manu live”; measured with NOVA’s own voice, one phrase list for page and Rust: `live-phrases.json`), and the AI can start it too (`open_app` “NOVA Live”, never from the phone)
+- ✅ After the third try (2026-12-21, drawings full of mistakes, the island left the bubble during tasks): the bubble stays while NOVA works, answers and questions open as a card below it; NOVA’s own keys no longer count as the user taking back control; “Stopp” ends only the running work
+- ✅ `draw`: the AI plans shapes on a 1000 × 600 sheet and never sees pixels. In Paint NOVA finds canvas, brush, bucket and colours through UI Automation (by ids and order, not by language), looks at the canvas after every stroke, takes back and repeats what didn’t arrive, pours only where paint can’t run out, and undoes its own last shapes on request, never the user’s (`control/draw.rs`). It starts while the AI is still writing the rest. Other drawing apps: the pen chosen there, inside a named area
+- ✅ Every app: pictures in Live come with the controls of the front window and its open menus and where they are (`control/view.rs`), steps can name a control that only appears later, clicks report what they hit, a click just beside a button lands on it, and “nothing changed” is said when a step had no effect
+- ✅ Brightness widget: “Automatisch” follows the time of day in a soft curve
+- ✅ Tried in the real Paint on 2026-12-21: 8 to 20 shapes in 11 to 26 s, taking shapes back, and a house with 16 shapes by Haiku through Live in 23 s from the words to the last stroke. Paint’s brush must be pressed with Invoke: it reports itself selected and ignores Select
+- ✅ Live takeover: while NOVA’s hands are busy only a click, Esc, three different keys or shaking the mouse stops it; talk in the room doesn’t, and a new wish waits its turn
+- ⚠️ Not yet tried on the real desktop: `draw` in other drawing programs, and the last two fixes of 2026-12-21: text goes into Windows’ own text fields in one piece (`insert` in `agent/pc.rs`; as keys the editor lost characters; check: `types_into_a_real_editor`), and the pen waits until Paint has taken its new width (surfaces had stripes; check: `real_paint_draws_what_was_planned`)
+- ⚠️ Scrolling uses the page's own scroll control (no mouse); pages that don't offer one get Page Down/Up keys, never in a terminal
+
 ## Next ideas
 - Calendar sync adapters (Outlook, Google) behind explicit opt-in
 - More plugins in the plugin list, and plugins contributing tools to NOVA AI (see [PLUGIN_API.md](PLUGIN_API.md#later))
 - Store (UWP) apps in the launcher via the `shell:AppsFolder` namespace
 - Split widget metadata from components to shrink the startup bundle
+- **NOVA Live**, the rest: clicking by voice (numbers on the screen, you say “die Drei”), a second, exact recognizer that corrects the fast one afterwards, and a smaller live recognizer for weak PCs (Vosk's small German model, 45 MB, untested). Measure the real delays on the user's PC first.
 
 ## Known limitations
 - Media controls depend on what each player exposes; some browsers don't report position or skip.

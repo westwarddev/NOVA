@@ -1,10 +1,9 @@
+import { uiLocale } from "@/lib/time";
+
 export type WordClockLanguage = "de" | "en";
 
-/**
- * Asks the system locale directly: `uiLocale()` maps every non-English system
- * to en-GB for NOVA's English UI, so it can never report German.
- */
-export function wordClockLanguage(locale: string = typeof navigator === "undefined" ? "" : navigator.language): WordClockLanguage {
+/** The word clock speaks like the rest of NOVA: German, whatever Windows is set to. */
+export function wordClockLanguage(locale: string = uiLocale()): WordClockLanguage {
   return locale.toLowerCase().startsWith("de") ? "de" : "en";
 }
 

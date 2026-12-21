@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pulse",
+  "description": "A click-through layer that only draws what it is sent. It can listen for events and read the accent colour from the settings, nothing else: it writes no setting and has no file, AI or input commands.",
+  "windows": [
+    "pulse"
+  ],
+  "permissions": [
+    "core:event:default",
+    "allow-settings-get"
+  ]
+}

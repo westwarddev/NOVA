@@ -149,8 +149,8 @@ pub(crate) fn active_security_products(class: &str) -> Vec<String> {
 /// Why Defender couldn't scan, in words someone can act on.
 fn why_failed() -> String {
     match active_security_products("AntivirusProduct").as_slice() {
-        [] => "Windows Defender couldn't scan. It may be switched off under Windows Security.".into(),
-        others => format!("Windows Defender can't scan here because {} protects this PC instead. Start the scan in that program.", others.join(" and ")),
+        [] => "Windows Defender konnte nicht prüfen. Vielleicht ist er in der Windows-Sicherheit ausgeschaltet.".into(),
+        others => format!("Windows Defender kann hier nicht prüfen, denn diesen PC schützt {}. Starte den Scan in diesem Programm.", others.join(" und ")),
     }
 }
 
@@ -158,7 +158,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, kind: ScanKind) -> (ScanResult, Vec<Strin
     let spawned = hidden(defender()).args(["-Scan", "-ScanType", kind.argument()]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let mut child = match spawned {
         Ok(child) => child,
-        Err(_) => return (ScanResult::Failed, Vec::new(), Some("Windows Defender isn't available on this PC.".into())),
+        Err(_) => return (ScanResult::Failed, Vec::new(), Some("Windows Defender gibt es auf diesem PC nicht.".into())),
     };
     let mut stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
@@ -187,22 +187,30 @@ fn run<R: Runtime>(app: &AppHandle<R>, kind: ScanKind) -> (ScanResult, Vec<Strin
     (result, threat_names(&output), message)
 }
 
+fn scan_words(kind: Option<ScanKind>) -> &'static str {
+    match kind {
+        Some(ScanKind::Quick) => "Der schnelle Virenscan",
+        Some(ScanKind::Full) => "Der vollständige Virenscan",
+        None => "Der Virenscan",
+    }
+}
+
 /// One line on what the last scan found, for the notification and the model.
 pub fn describe(status: &ScanStatus) -> String {
     match status.state {
-        ScanResult::Idle => "No virus scan has run since NOVA started.".into(),
-        ScanResult::Running => format!("The {} scan is still running.", status.kind.map_or("virus", ScanKind::label)),
-        ScanResult::Clean => format!("The {} scan is finished: no threats found.", status.kind.map_or("virus", ScanKind::label)),
-        ScanResult::Threats => format!("The scan found {} threat(s): {}. Windows Defender handles them; details are in Windows Security.", status.threats.len(), status.threats.join(", ")),
-        ScanResult::Failed => status.message.clone().unwrap_or_else(|| "The scan couldn't run.".into()),
-        ScanResult::Cancelled => "The scan was cancelled.".into(),
+        ScanResult::Idle => "Seit NOVA läuft, gab es noch keinen Virenscan.".into(),
+        ScanResult::Running => format!("{} läuft noch.", scan_words(status.kind)),
+        ScanResult::Clean => format!("{} ist fertig: nichts gefunden.", scan_words(status.kind)),
+        ScanResult::Threats => format!("Der Virenscan hat {} gefunden: {}. Windows Defender kümmert sich darum; Genaueres steht in der Windows-Sicherheit.", if status.threats.len() == 1 { "1 Bedrohung".to_string() } else { format!("{} Bedrohungen", status.threats.len()) }, status.threats.join(", ")),
+        ScanResult::Failed => status.message.clone().unwrap_or_else(|| "Der Virenscan konnte nicht laufen.".into()),
+        ScanResult::Cancelled => "Der Virenscan wurde abgebrochen.".into(),
     }
 }
 
 /// Starts a scan in the background; the result arrives as an event and a notification.
 pub fn start<R: Runtime>(app: &AppHandle<R>, kind: ScanKind) -> Result<(), String> {
     if current(app).state == ScanResult::Running {
-        return Err("A virus scan is already running.".into());
+        return Err("Es läuft schon ein Virenscan.".into());
     }
     app.state::<ScanState>().cancel.store(false, Ordering::SeqCst);
     let started_at = now_millis();
@@ -213,7 +221,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, kind: ScanKind) -> Result<(), Strin
         let status = ScanStatus { state, kind: Some(kind), started_at, finished_at: now_millis(), threats, message };
         publish(&app, status.clone());
         if state != ScanResult::Cancelled {
-            let _ = app.notification().builder().title("NOVA virus scan").body(describe(&status)).show();
+            let _ = app.notification().builder().title("Virenscan").body(describe(&status)).show();
         }
     });
     Ok(())
@@ -277,7 +285,7 @@ mod tests {
     #[test]
     fn describes_each_result() {
         let status = |state| ScanStatus { state, kind: Some(ScanKind::Quick), ..ScanStatus::default() };
-        assert!(describe(&status(ScanResult::Clean)).contains("no threats"));
+        assert!(describe(&status(ScanResult::Clean)).contains("nichts gefunden"));
         assert!(describe(&ScanStatus { threats: vec!["Virus:DOS/EICAR".into()], ..status(ScanResult::Threats) }).contains("Virus:DOS/EICAR"));
         assert!(describe(&ScanStatus { message: Some("Malwarebytes".into()), ..status(ScanResult::Failed) }).contains("Malwarebytes"));
     }

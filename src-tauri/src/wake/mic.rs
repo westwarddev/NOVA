@@ -149,6 +149,15 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
     }
 }
 
+/// Whether Windows has a microphone to record with at all (only a clear "no" counts as none).
+pub fn microphone_there() -> bool {
+    // SAFETY: standard COM activation on a thread with COM initialized.
+    unsafe {
+        let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return true };
+        !enumerator.GetDefaultAudioEndpoint(eCapture, eConsole).is_err_and(|error| MicError::from(error) == MicError::Missing)
+    }
+}
+
 /// The default microphone's name in Windows, e.g. "Microphone (USB Audio Device)".
 pub fn microphone_name() -> Option<String> {
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
@@ -159,6 +168,25 @@ pub fn microphone_name() -> Option<String> {
         let device = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
         let name = device.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string();
         (!name.is_empty()).then_some(name)
+    }
+}
+
+/// Where sound goes right now: the default output's name in Windows, and whether it is
+/// worn (headphones or a headset, also over Bluetooth). Needs COM on the calling thread.
+pub fn output_device() -> Option<(String, bool)> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Media::Audio::PKEY_AudioEndpoint_FormFactor;
+    use windows::Win32::System::Com::STGM_READ;
+    /// EndpointFormFactor: Headphones and Headset.
+    const WORN: [u32; 2] = [3, 5];
+    // SAFETY: standard COM calls on a thread with COM initialized; everything is owned here.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let name = store.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string();
+        let form = store.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|value| u32::try_from(&value).ok());
+        Some((name, form.is_some_and(|form| WORN.contains(&form))))
     }
 }
 

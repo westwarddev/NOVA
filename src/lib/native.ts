@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 /** Thrown when native functionality is requested outside the desktop runtime. */
 export class NativeUnavailableError extends Error {
   constructor(command: string) {
-    super(`"${command}" requires the NOVA desktop runtime.`);
+    super(`„${command}“ gibt es nur in der NOVA-App für Windows.`);
     this.name = "NativeUnavailableError";
   }
 }

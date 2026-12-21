@@ -49,6 +49,32 @@ pub struct DailyWeather {
     sunset: Option<String>,
 }
 
+/// One hour of the forecast (the dock's weather card draws them as a curve).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyWeather {
+    /// The place's own wall time, "2026-11-01T14:00".
+    time: String,
+    /// The same moment in Unix ms.
+    at_ms: u64,
+    temperature: f64,
+    weather_code: i64,
+    precipitation_probability: Option<f64>,
+    /// mm in the hour before `time`.
+    precipitation: Option<f64>,
+    is_day: bool,
+}
+
+/// A quarter of an hour: what falls in the 15 minutes before `time` (mm), for "Regen in der
+/// nächsten Stunde?".
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarterHour {
+    time: String,
+    at_ms: u64,
+    precipitation: f64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forecast {
@@ -57,6 +83,12 @@ pub struct Forecast {
     temperature_unit: String,
     wind_unit: String,
     fetched_at_ms: u64,
+    /// From the current hour on, 25 hours (empty when the service sent none).
+    hourly: Vec<HourlyWeather>,
+    /// The next two hours in quarters (empty when the service sent none).
+    minutely: Vec<QuarterHour>,
+    /// The place's offset from UTC: its wall time is `at_ms + utc_offset_seconds * 1000`.
+    utc_offset_seconds: i64,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -79,9 +111,9 @@ async fn get_json(url: url::Url) -> CommandResult<Value> {
     let status = response.status();
     let body = http::read_limited(response, 1024 * 1024).await?;
     if !status.is_success() {
-        return Err(format!("Weather service returned HTTP {}", status.as_u16()));
+        return Err(format!("Der Wetterdienst antwortet mit HTTP {}", status.as_u16()));
     }
-    serde_json::from_slice(&body).map_err(|_| "Unexpected response from the weather service".to_string())
+    serde_json::from_slice(&body).map_err(|_| "Der Wetterdienst hat etwas Unerwartetes geantwortet".to_string())
 }
 
 pub fn parse_places(value: &Value) -> Vec<Place> {
@@ -101,12 +133,76 @@ pub fn parse_places(value: &Value) -> Vec<Place> {
         .collect()
 }
 
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's days_from_civil).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// "2026-11-01T14:00" (a wall time `offset_seconds` ahead of UTC) as Unix ms.
+pub fn wall_time_ms(text: &str, offset_seconds: i64) -> Option<u64> {
+    let (date, time) = text.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+    let mut time = time.splitn(3, ':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute) = (time.next()??, time.next()??);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(0..24).contains(&hour) || !(0..60).contains(&minute) {
+        return None;
+    }
+    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 - offset_seconds;
+    u64::try_from(seconds).ok().map(|s| s * 1000)
+}
+
+/// Open-Meteo's hourly series (`hourly` from `forecast_hours`), as far as each hour is complete.
+fn parse_hourly(value: &Value, offset: i64) -> Vec<HourlyWeather> {
+    let hourly = &value["hourly"];
+    let at = |key: &str, i: usize| hourly[key].get(i).cloned().unwrap_or(Value::Null);
+    hourly["time"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, time)| {
+            let time = time.as_str()?;
+            Some(HourlyWeather {
+                time: time.to_string(),
+                at_ms: wall_time_ms(time, offset)?,
+                temperature: at("temperature_2m", i).as_f64()?,
+                weather_code: at("weather_code", i).as_i64().unwrap_or(-1),
+                precipitation_probability: at("precipitation_probability", i).as_f64(),
+                precipitation: at("precipitation", i).as_f64(),
+                is_day: at("is_day", i).as_i64().unwrap_or(1) == 1,
+            })
+        })
+        .collect()
+}
+
+/// Open-Meteo's quarter hours (`minutely_15`).
+fn parse_minutely(value: &Value, offset: i64) -> Vec<QuarterHour> {
+    let quarters = &value["minutely_15"];
+    quarters["time"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, time)| {
+            let time = time.as_str()?;
+            Some(QuarterHour { time: time.to_string(), at_ms: wall_time_ms(time, offset)?, precipitation: quarters["precipitation"].get(i)?.as_f64()? })
+        })
+        .collect()
+}
+
 pub fn parse_forecast(value: &Value, now_ms: u64) -> CommandResult<Forecast> {
     let current = &value["current"];
-    let num = |v: &Value| v.as_f64().ok_or_else(|| "Incomplete weather data".to_string());
+    let num = |v: &Value| v.as_f64().ok_or_else(|| "Die Wetterdaten sind unvollständig".to_string());
     let daily = &value["daily"];
     let dates = daily["time"].as_array().cloned().unwrap_or_default();
     let at = |key: &str, i: usize| daily[key].get(i).cloned().unwrap_or(Value::Null);
+    let offset = value["utc_offset_seconds"].as_i64().unwrap_or(0);
     Ok(Forecast {
         current: CurrentWeather {
             temperature: num(&current["temperature_2m"])?,
@@ -134,6 +230,9 @@ pub fn parse_forecast(value: &Value, now_ms: u64) -> CommandResult<Forecast> {
         temperature_unit: value["current_units"]["temperature_2m"].as_str().unwrap_or("°C").to_string(),
         wind_unit: value["current_units"]["wind_speed_10m"].as_str().unwrap_or("km/h").to_string(),
         fetched_at_ms: now_ms,
+        hourly: parse_hourly(value, offset),
+        minutely: parse_minutely(value, offset),
+        utc_offset_seconds: offset,
     })
 }
 
@@ -218,7 +317,7 @@ pub fn parse_feed(xml: &str) -> CommandResult<Feed> {
     let mut text = String::new();
 
     loop {
-        match reader.read_event().map_err(|e| format!("This isn't a valid RSS or Atom feed ({e})"))? {
+        match reader.read_event().map_err(|e| format!("Das ist kein gültiger RSS- oder Atom-Feed ({e})"))? {
             Event::Start(e) => {
                 let name = e.local_name().as_ref().to_ascii_lowercase();
                 if name == "item" || name == "entry" {
@@ -288,7 +387,7 @@ pub fn parse_feed(xml: &str) -> CommandResult<Feed> {
         }
     }
     if items.is_empty() && feed_title.is_empty() {
-        return Err("No feed entries were found at this address".into());
+        return Err("Unter dieser Adresse gibt es keine Einträge".into());
     }
     // Only web links are kept; anything else (javascript:, file:) is dropped.
     for item in &mut items {
@@ -305,9 +404,9 @@ fn attribute(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String>
 }
 
 pub fn validate_feed_url(raw: &str) -> CommandResult<url::Url> {
-    let url = url::Url::parse(raw.trim()).map_err(|_| "Enter a full feed address, e.g. https://example.com/feed.xml".to_string())?;
+    let url = url::Url::parse(raw.trim()).map_err(|_| "Gib die ganze Adresse des Feeds ein, z. B. https://example.com/feed.xml".to_string())?;
     if !matches!(url.scheme(), "https" | "http") || url.host_str().is_none() {
-        return Err("Only http and https feeds are supported".into());
+        return Err("Es gehen nur Feeds mit http oder https".into());
     }
     Ok(url)
 }
@@ -333,7 +432,7 @@ pub async fn weather_search(query: String) -> CommandResult<Vec<Place>> {
 #[tauri::command]
 pub async fn weather_forecast(latitude: f64, longitude: f64, fahrenheit: bool) -> CommandResult<Forecast> {
     if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
-        return Err("Invalid coordinates".into());
+        return Err("Ungültige Koordinaten".into());
     }
     let (lat, lon) = (format!("{latitude:.4}"), format!("{longitude:.4}"));
     let mut params = vec![
@@ -342,7 +441,12 @@ pub async fn weather_forecast(latitude: f64, longitude: f64, fahrenheit: bool) -
         ("current", "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day"),
         ("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"),
         ("timezone", "auto"),
-        ("forecast_days", "6"),
+        ("forecast_days", "7"),
+        // From the current hour on (the dock's curve), and the next two hours in quarters.
+        ("hourly", "temperature_2m,weather_code,precipitation_probability,precipitation,is_day"),
+        ("forecast_hours", "25"),
+        ("minutely_15", "precipitation"),
+        ("forecast_minutely_15", "8"),
     ];
     if fahrenheit {
         params.push(("temperature_unit", "fahrenheit"));
@@ -358,7 +462,7 @@ pub async fn news_fetch(url: String) -> CommandResult<Feed> {
     let response = http::client().get(url).timeout(Duration::from_secs(15)).send().await.map_err(http::describe)?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("The feed returned HTTP {}", status.as_u16()));
+        return Err(format!("Der Feed antwortet mit HTTP {}", status.as_u16()));
     }
     let body = http::read_limited(response, MAX_FEED_BYTES).await?;
     parse_feed(&feed_text(&body))
@@ -449,6 +553,49 @@ mod tests {
         assert!(!forecast.current.is_day);
         assert_eq!(forecast.daily.len(), 2);
         assert_eq!(forecast.daily[1].precipitation_probability, Some(80.0));
+        assert!(forecast.hourly.is_empty() && forecast.minutely.is_empty(), "an answer without hours still parses");
         assert!(parse_forecast(&json!({}), 1).is_err());
+    }
+
+    #[test]
+    fn reads_hours_and_quarters_in_the_places_own_time() {
+        // Berlin in winter (UTC+1): 17:00 there is 16:00 UTC.
+        assert_eq!(wall_time_ms("2026-12-14T17:00", 3_600), Some(1_797_264_000_000));
+        assert_eq!(wall_time_ms("1970-01-01T00:00", 0), Some(0));
+        assert_eq!(wall_time_ms("2024-02-29T12:30", 0), Some(1_709_209_800_000));
+        assert_eq!(wall_time_ms("2026-13-01T00:00", 0), None);
+        assert_eq!(wall_time_ms("kaputt", 0), None);
+        let forecast = parse_forecast(
+            &json!({
+                "utc_offset_seconds": 3600,
+                "current_units": { "temperature_2m": "°C", "wind_speed_10m": "km/h" },
+                "current": { "temperature_2m": 0.6, "apparent_temperature": -3.0, "relative_humidity_2m": 90, "weather_code": 71, "wind_speed_10m": 9.0, "is_day": 0 },
+                "daily": { "time": ["2026-12-14"], "weather_code": [71], "temperature_2m_max": [2.2], "temperature_2m_min": [-1.0] },
+                "hourly": { "time": ["2026-12-14T17:00", "2026-12-14T18:00", "2026-12-14T19:00"], "temperature_2m": [0.6, 0.5, null],
+                            "weather_code": [61, 71, 61], "precipitation_probability": [45, 73, 88], "precipitation": [0.4, 0.4, 0.3], "is_day": [0, 0, 0] },
+                "minutely_15": { "time": ["2026-12-14T17:15", "2026-12-14T17:30"], "precipitation": [0.1, 0.0] }
+            }),
+            1,
+        )
+        .unwrap();
+        assert_eq!(forecast.utc_offset_seconds, 3_600);
+        assert_eq!(forecast.hourly.len(), 2, "an hour without a temperature is left out");
+        assert_eq!(forecast.hourly[1].at_ms, 1_797_267_600_000);
+        assert_eq!((forecast.hourly[1].weather_code, forecast.hourly[1].precipitation_probability, forecast.hourly[1].is_day), (71, Some(73.0), false));
+        assert_eq!(forecast.minutely.len(), 2);
+        assert_eq!(forecast.minutely[0].precipitation, 0.1);
+        assert_eq!(forecast.minutely[1].at_ms, 1_797_265_800_000);
+    }
+
+    /// Against Open-Meteo (Berlin): `cargo test --offline --lib live::tests::forecast_live -- --ignored`
+    #[test]
+    #[ignore]
+    fn forecast_live() {
+        let forecast = tauri::async_runtime::block_on(weather_forecast(52.52, 13.41, false)).unwrap();
+        assert_eq!(forecast.daily.len(), 7);
+        assert!(forecast.hourly.len() >= 24, "{} hours", forecast.hourly.len());
+        assert!(forecast.minutely.len() >= 4, "{} quarters", forecast.minutely.len());
+        let hour = 3_600_000;
+        assert!(forecast.hourly[0].at_ms <= forecast.fetched_at_ms && forecast.fetched_at_ms < forecast.hourly[0].at_ms + hour, "starts with the current hour");
     }
 }

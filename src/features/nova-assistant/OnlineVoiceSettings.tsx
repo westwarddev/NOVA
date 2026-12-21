@@ -24,10 +24,21 @@ export const GEMINI_VOICES = [
 ] as const;
 
 /** Offered until the account's own list can be read. */
-const ELEVENLABS_DEFAULTS = [
+const ELEVENLABS_DEFAULTS: readonly ElevenVoice[] = [
   { id: "JBFqnCBsd6RMkjVDRZzb", name: "George" },
   { id: "pNInz6obpgDQGcFmaJgB", name: "Adam" },
 ];
+
+/** A voice in the user's ElevenLabs account; mirrors `OnlineVoice`. */
+export interface ElevenVoice {
+  id: string;
+  name: string;
+  preview?: string | null;
+  category?: string | null;
+  gender?: string | null;
+  accent?: string | null;
+  description?: string | null;
+}
 
 interface OnlineVoiceKeys {
   gemini: boolean;
@@ -41,7 +52,7 @@ export function useOnlineVoices() {
   const hasElevenLabs = keys.data?.elevenlabs ?? false;
   const listed = useQuery({
     queryKey: ["assistant", "elevenlabsVoices"],
-    queryFn: () => callNative<{ id: string; name: string }[]>("elevenlabs_voices_list"),
+    queryFn: () => callNative<ElevenVoice[]>("elevenlabs_voices_list"),
     enabled: hasElevenLabs,
     staleTime: 10 * 60_000,
     retry: false,
@@ -60,7 +71,7 @@ const SERVICES = {
   elevenlabs: {
     name: "ElevenLabs",
     url: "https://elevenlabs.io/app/settings/api-keys",
-    help: "10.000 freie Credits im Monat, etwa 20.000 Zeichen mit der schnellen Stimme, die NOVA nutzt. Keine Kreditkarte nötig. Was NOVA sagt, geht an ElevenLabs.",
+    help: "Kostenloses Konto: 10.000 Credits im Monat, je nach Qualität etwa 10 bis 20 Minuten Sprache. Keine Kreditkarte nötig. Erlaube beim Anlegen des Schlüssels „Text to Speech“, „Voices“ und „User“. Was NOVA sagt, geht an ElevenLabs.",
     save: (key: string) => callNative<void>("elevenlabs_key_set", { key }),
     hint: "sk_…",
   },
@@ -88,10 +99,16 @@ interface VoiceRowProps {
   onChoose: () => void;
   /** After the buttons, e.g. download or remove. */
   children?: ReactNode;
+  /** Its sample can be played (default: when it is usable). */
+  listenable?: boolean;
+  /** The choose button's text. */
+  chooseLabel?: string;
+  /** It can be taken at all (a library voice on a free account can't). */
+  choosable?: boolean;
 }
 
 /** One voice to listen to and to make NOVA's own. */
-export function VoiceRow({ name, badges, detail, chosen, playing, usable, onListen, onChoose, children }: VoiceRowProps) {
+export function VoiceRow({ name, badges, detail, chosen, playing, usable, onListen, onChoose, children, listenable = usable, chooseLabel = "Nehmen", choosable = true }: VoiceRowProps) {
   return (
     <li className={cn("flex items-center justify-between gap-3 rounded-[14px] border px-3 py-2 transition-colors", chosen ? "border-accent/50 bg-accent/[0.07]" : "border-line bg-white/[0.02]")}>
       <div className="min-w-0">
@@ -103,12 +120,12 @@ export function VoiceRow({ name, badges, detail, chosen, playing, usable, onList
         {detail && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-muted">{detail}</div>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <IconButton size="sm" label={playing ? `${name} stoppen` : `${name} anhören`} disabled={!usable} onClick={onListen} className={cn(playing && "bg-accent/15")}>
+        <IconButton size="sm" label={playing ? `${name} stoppen` : `${name} anhören`} disabled={!listenable} onClick={onListen} className={cn(playing && "bg-accent/15")}>
           {playing ? <Square size={11} className="text-accent-text" aria-hidden /> : <Play size={14} aria-hidden />}
         </IconButton>
-        {!chosen && (
+        {!chosen && choosable && (
           <Button size="sm" variant="ghost" disabled={!usable} data-records onClick={onChoose}>
-            Nehmen
+            {chooseLabel}
           </Button>
         )}
         {children}
@@ -127,15 +144,13 @@ interface OnlineVoiceListProps {
 
 /** Settings → Sprache auf diesem PC: the online voices beside NOVA's own, with their keys. */
 export function OnlineVoiceList({ current, playing, onChoose, onListen }: OnlineVoiceListProps) {
-  const { keys, elevenlabs } = useOnlineVoices();
+  const { keys } = useOnlineVoices();
   const problem = useVoice((s) => s.onlineVoiceProblem);
-  const services: readonly { service: Service; voices: readonly { id: string; name: string }[] }[] = [
-    { service: "gemini", voices: GEMINI_VOICES },
-    { service: "elevenlabs", voices: elevenlabs },
-  ];
+  // ElevenLabs has a card of its own (ElevenLabsCard).
+  const services: readonly { service: Service; voices: readonly { id: string; name: string }[] }[] = [{ service: "gemini", voices: GEMINI_VOICES }];
   return (
-    <SettingCard title="Online-Stimmen" description="Die natürlichsten Stimmen. Sie brauchen das Internet und einen kostenlosen Schlüssel. Fällt eine aus, springt NOVAs eigene Stimme ein." icon={Globe}>
-      {problem && isOnlineVoice(current) && (
+    <SettingCard title="Google Gemini" description="Natürliche Stimmen von Google, kostenlos mit einem Gemini-Schlüssel. Sie brauchen aber gut drei Sekunden pro Satz, für Gespräche ist ElevenLabs deutlich schneller." icon={Globe}>
+      {problem && isOnlineVoice(current) && current.startsWith("online:gemini:") && (
         <p role="alert" className="pb-3.5 text-[12px] text-warning">
           Die Online-Stimme hat nicht funktioniert, deshalb ist eine andere eingesprungen: {problem}
         </p>

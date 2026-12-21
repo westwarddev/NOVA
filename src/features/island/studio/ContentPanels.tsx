@@ -1,5 +1,6 @@
-import { AudioLines, Bell, CircleDashed, CircleOff, Clock, Cpu, Disc3, Hourglass, LayoutPanelLeft, ListOrdered, type LucideIcon, Music, Phone, Smartphone, Sparkles } from "lucide-react";
+import { AudioLines, Bell, CircleDashed, CircleOff, Clock, Cpu, Disc3, Hourglass, LayoutPanelLeft, ListOrdered, type LucideIcon, Music, Phone, Smartphone } from "lucide-react";
 import type { RefObject } from "react";
+import { NovaGlyph } from "@/components/icons";
 import { type Chip, DragChips, SegmentedControl, SettingCard, SettingLine, SortableList } from "@/components/settings-kit";
 import { Switch } from "@/components/ui/Switch";
 import { normalizeOrder, slotSupported } from "../priority";
@@ -25,7 +26,7 @@ const SLOT_CHIPS: readonly (Chip<SlotItem> & { glyph: LucideIcon })[] = [
   { value: "clock", label: "Uhrzeit", glyph: Clock },
   { value: "remaining", label: "Restzeit", glyph: Hourglass },
   { value: "progress", label: "Fortschrittsring", glyph: CircleDashed },
-  { value: "aiStatus", label: "KI-Status", glyph: Sparkles },
+  { value: "aiStatus", label: "KI-Status", glyph: NovaGlyph },
   { value: "none", label: "Nichts", glyph: CircleOff },
 ];
 
@@ -83,7 +84,7 @@ export function SlotEditor({ prefs, update, state, onState, pillRef, onHint }: S
 
 const MODULES: Record<ModuleKey, { label: string; description: string; icon: LucideIcon }> = {
   calls: { label: "Anrufe", description: "Ein klingelndes Handy lässt die Island wachsen. Annehmen und Ablehnen gibt es nur, wenn dein Handy das wirklich kann.", icon: Phone },
-  ai: { label: "NOVA AI", description: "Was NOVA gerade tut, der laufende Schritt und der Anfang der Antwort.", icon: Sparkles },
+  ai: { label: "NOVA AI", description: "Was NOVA gerade tut, der laufende Schritt und der Anfang der Antwort.", icon: NovaGlyph },
   notifications: { label: "Benachrichtigungen", description: "WhatsApp und jede andere App deines Handys, über NOVA Companion.", icon: Bell },
   music: { label: "Musik", description: "Was in Spotify, im Browser oder einem anderen Player läuft: Cover, Steuerung, Visualizer und Songtext.", icon: Music },
   system: { label: "System", description: "CPU, Grafikkarte, Arbeitsspeicher, Temperatur und Netzwerk. Fragt alle 2 Sekunden ab, solange es an ist.", icon: Cpu },

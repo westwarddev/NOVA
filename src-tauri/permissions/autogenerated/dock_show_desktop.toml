@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-show-desktop"
+description = "Enables the dock_show_desktop command without any pre-configured scope."
+commands.allow = ["dock_show_desktop"]
+
+[[permission]]
+identifier = "deny-dock-show-desktop"
+description = "Denies the dock_show_desktop command without any pre-configured scope."
+commands.deny = ["dock_show_desktop"]

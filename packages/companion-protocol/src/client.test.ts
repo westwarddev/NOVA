@@ -99,6 +99,28 @@ describe("session", () => {
     expect((await reply).type).toBe("status");
   });
 
+  // What a phone from before 2.0 does with "design.config", and this one with whatever comes next.
+  it("drops a message it doesn't know and keeps talking", async () => {
+    const tell = (socket: FakeSocket, channel: SecureChannel, value: unknown) => {
+      const frame = channel.frame(utf8(JSON.stringify(value)));
+      socket.deliver(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer);
+    };
+    let ready: [FakeSocket, SecureChannel] | null = null;
+    const connection = await Connection.open(["10.0.0.2:47621"], identity, scriptedPc((socket, channel) => (ready = [socket, channel])));
+    const heard: string[] = [];
+    const status = new Promise<void>((resolve) => {
+      connection.onMessage = (message) => {
+        heard.push(message.type);
+        if (message.type === "status") resolve();
+      };
+    });
+    tell(...ready!, { type: "something.from.2030", id: "x", ts: 1, accent: "#8fb6ff" });
+    connection.send({ type: "status.get", id: "s1", ts: 1 });
+    await status;
+    expect(heard).toEqual(["status"]);
+    expect(connection.open).toBe(true);
+  });
+
   it("refuses a PC that isn't the paired one", async () => {
     await expect(Connection.open(["10.0.0.2:47621"], identity, scriptedPc(() => {}, "someone-else"))).rejects.toMatchObject({ reason: "rejected" });
   });

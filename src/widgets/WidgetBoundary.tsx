@@ -28,10 +28,10 @@ export class WidgetBoundary extends Component<Props, State> {
     return (
       <div role="alert" className="glass flex h-full flex-col items-center justify-center gap-2 rounded-widget p-5 text-center">
         <TriangleAlert size={18} className="text-warning" aria-hidden />
-        <p className="text-[13px] font-medium text-fg">{this.props.name} stopped working</p>
+        <p className="text-[13px] font-medium text-fg">{this.props.name} funktioniert gerade nicht</p>
         <p className="max-w-60 text-[12px] text-fg-muted">{this.state.error.message}</p>
         <Button size="sm" onClick={() => this.setState({ error: null })}>
-          Reload widget
+          Widget neu laden
         </Button>
       </div>
     );

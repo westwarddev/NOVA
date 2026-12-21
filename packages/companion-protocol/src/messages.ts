@@ -349,4 +349,41 @@ export interface ModeConfig extends Base {
   replyTo: string | null;
 }
 
-export type PcMessage = Status | TaskEvent | TaskResult | ApprovalRequest | ApprovalClosed | Notices | Tasks | ErrorMessage | DeviceRevoked | CallAction | PowerResult | RemoteConfig | ModeConfig;
+export type DesignMaterial = "glass" | "frost" | "black";
+export type DesignMotion = "springy" | "soft" | "minimal";
+
+/**
+ * How NOVA looks on the PC (2.0), for phones that want to look the same: sent after every
+ * connect and whenever it changes. Only colours and numbers, never a picture or a path.
+ * Older phones don't know the type and drop it; older PCs never send it.
+ */
+export interface DesignConfig extends Base {
+  type: "design.config";
+  /** "#rrggbb", lower case. */
+  accent: string;
+  material: DesignMaterial;
+  /** Corners in percent of NOVA's own, 60 to 150. */
+  corners: number;
+  motion: DesignMotion;
+  /** The background's colours, 2 to 4; empty when the PC shows its wallpaper or an own picture. */
+  backdrop: string[];
+  glassTint: string | null;
+  /** How dense the glass is, 0 to 100. */
+  glassOpacity: number;
+}
+
+export type PcMessage =
+  | Status
+  | TaskEvent
+  | TaskResult
+  | ApprovalRequest
+  | ApprovalClosed
+  | Notices
+  | Tasks
+  | ErrorMessage
+  | DeviceRevoked
+  | CallAction
+  | PowerResult
+  | RemoteConfig
+  | ModeConfig
+  | DesignConfig;

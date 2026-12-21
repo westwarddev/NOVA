@@ -69,12 +69,12 @@ pub fn due(date: &str, time: &str, now_date: &str, now_time: &str) -> Due {
 
 /// Refuses times that are already over or too far ahead when the task arrives.
 pub fn check_new(date: &str, time: &str, now_date: &str, now_time: &str) -> Result<(), String> {
-    let (Some(at), Some(now)) = (absolute(date, time), absolute(now_date, now_time)) else { return Err("That time isn't valid".into()) };
+    let (Some(at), Some(now)) = (absolute(date, time), absolute(now_date, now_time)) else { return Err("Diese Uhrzeit gibt es nicht.".into()) };
     if now - at > LATE_MINUTES {
-        return Err("That time is already over".into());
+        return Err("Diese Zeit ist schon vorbei.".into());
     }
     if at - now > MOST_DAYS_AHEAD * 1440 {
-        return Err(format!("Tasks can be planned up to {MOST_DAYS_AHEAD} days ahead"));
+        return Err(format!("Planen kannst du höchstens {MOST_DAYS_AHEAD} Tage im Voraus."));
     }
     Ok(())
 }

@@ -221,17 +221,17 @@ fn mode_message(mode: ApprovalMode, reply_to: Option<&str>) -> PcMessage {
 fn set_mode<R: Runtime>(app: &AppHandle<R>, device_id: &str, message_id: &str, ts: u64, mode: ApprovalMode, proof: &str) {
     let valid = super::device_approval_key(device_id).is_some_and(|key| super::crypto::verify_mode(&key, message_id, mode.as_str(), ts, proof));
     if !valid {
-        return error_to(app, device_id, ErrorCode::BadProof, "The mode change couldn't be verified", Some(message_id));
+        return error_to(app, device_id, ErrorCode::BadProof, "Die Änderung ließ sich nicht bestätigen.", Some(message_id));
     }
     if let Err(error) = super::set_phone_mode(app, device_id, mode) {
         return error_to(app, device_id, ErrorCode::Invalid, &error, Some(message_id));
     }
     // Decided 2026-11-08: the PC shows when a phone changes something.
-    let name = super::device_for_session(app, device_id).map(|(_, name)| name).unwrap_or_else(|| "A phone".into());
+    let name = super::device_for_session(app, device_id).map(|(_, name)| name).unwrap_or_else(|| "Ein Handy".into());
     let said = match mode {
-        ApprovalMode::Manual => "asks for every change again",
-        ApprovalMode::Balanced => "now asks only before sending, deleting, ending, typing or shutting down",
-        ApprovalMode::Auto => "now lets NOVA act without asking (PowerShell, shutdown and restart are still asked)",
+        ApprovalMode::Manual => "fragt wieder bei jeder Änderung nach",
+        ApprovalMode::Balanced => "fragt jetzt nur noch nach, bevor NOVA etwas sendet, löscht, beendet, tippt oder herunterfährt",
+        ApprovalMode::Auto => "lässt NOVA jetzt ohne Nachfrage handeln (PowerShell, Mails, Herunterfahren und Neustart fragt NOVA weiter ab)",
     };
     crate::assistant::notify(app, "NOVA Companion", &format!("{name} {said}."));
     super::send_to(app, device_id, mode_message(mode, Some(message_id)));
@@ -245,7 +245,7 @@ fn create<R: Runtime>(app: &AppHandle<R>, device_id: &str, id: String, text: Str
         return;
     }
     if active_count(app, device_id) >= MOST_WAITING {
-        return error_to(app, device_id, ErrorCode::Busy, "Too many tasks are waiting", Some(&id));
+        return error_to(app, device_id, ErrorCode::Busy, "Es warten schon zu viele Aufträge.", Some(&id));
     }
     let (kind, run_date, run_time, state) = match &schedule {
         Schedule::At { date, time } => {
@@ -283,7 +283,7 @@ fn cancel<R: Runtime>(app: &AppHandle<R>, device_id: &str, message_id: &str, tas
             crate::agent::cancel_phone(app, task_id);
         }
         Some(_) => {}
-        None => error_to(app, device_id, ErrorCode::UnknownTask, "That task isn't known", Some(message_id)),
+        None => error_to(app, device_id, ErrorCode::UnknownTask, "Diesen Auftrag kennt NOVA nicht.", Some(message_id)),
     }
 }
 
@@ -293,18 +293,18 @@ fn answer<R: Runtime>(app: &AppHandle<R>, device_id: &str, message_id: &str, req
     let mut list = approvals();
     let Some(pending) = list.iter_mut().find(|p| p.request_id == request_id && p.device_id == device_id) else {
         drop(list);
-        return error_to(app, device_id, ErrorCode::UnknownRequest, "That approval is no longer waiting", Some(message_id));
+        return error_to(app, device_id, ErrorCode::UnknownRequest, "Diese Freigabe ist nicht mehr offen.", Some(message_id));
     };
     if protocol::now() > pending.expires_at {
         drop(list);
-        return error_to(app, device_id, ErrorCode::Expired, "That approval expired", Some(message_id));
+        return error_to(app, device_id, ErrorCode::Expired, "Diese Freigabe ist abgelaufen.", Some(message_id));
     }
     if approved {
         let key = super::device_approval_key(device_id);
         let valid = key.is_some_and(|key| proof.is_some_and(|proof| super::crypto::verify_approval(&key, request_id, pending.expires_at, proof)));
         if !valid {
             drop(list);
-            return error_to(app, device_id, ErrorCode::BadProof, "The approval couldn't be verified", Some(message_id));
+            return error_to(app, device_id, ErrorCode::BadProof, "Die Freigabe ließ sich nicht prüfen.", Some(message_id));
         }
     }
     if let Some(sender) = pending.answer.take() {
@@ -312,8 +312,17 @@ fn answer<R: Runtime>(app: &AppHandle<R>, device_id: &str, message_id: &str, req
     }
 }
 
+/// Whether the phone can show all of it. The phone counts as JavaScript does: an emoji is two.
+pub fn fits_the_question(title: &str, detail: Option<&str>) -> bool {
+    title.encode_utf16().count() <= 500 && detail.is_none_or(|detail| detail.encode_utf16().count() <= 2000)
+}
+
 /// Asks the phone and waits for its answer, the expiry, or a cancel.
 pub async fn request_approval<R: Runtime>(app: &AppHandle<R>, phone: &Phone, title: &str, detail: Option<&str>, risk: crate::agent::tools::Risk, cancel: Arc<Notify>) -> bool {
+    // SECURITY: a fingerprint never stands for words the phone left out (agent/mod.rs checks first).
+    if !fits_the_question(title, detail) {
+        return false;
+    }
     let request_id = protocol::new_id();
     let expires_at = protocol::now() + APPROVAL_LIFETIME_MS;
     let risk = match risk {
@@ -326,8 +335,8 @@ pub async fn request_approval<R: Runtime>(app: &AppHandle<R>, phone: &Phone, tit
         request_id: request_id.clone(),
         device_id: phone.device_id.clone(),
         task_id: phone.task_id.clone(),
-        title: title.chars().take(500).collect(),
-        detail: detail.map(|d| d.chars().take(2000).collect()),
+        title: title.to_string(),
+        detail: detail.map(str::to_string),
         risk,
         expires_at,
         answer: Some(sender),
@@ -336,7 +345,7 @@ pub async fn request_approval<R: Runtime>(app: &AppHandle<R>, phone: &Phone, tit
     approvals().push(pending);
     super::send_to(app, &phone.device_id, request);
     // Decided 2026-11-08: the PC shows when a phone is about to change something.
-    crate::assistant::notify(app, "NOVA Companion", &format!("Phone request from {}: {title}", phone.device_name));
+    crate::assistant::notify(app, "NOVA Companion", &format!("{} fragt um Erlaubnis: {title}", phone.device_name));
     super::changed(app);
 
     let outcome = tokio::select! {
@@ -409,7 +418,7 @@ fn next_queued<R: Runtime>(app: &AppHandle<R>) -> Option<Job> {
 }
 
 fn device_name<R: Runtime>(app: &AppHandle<R>, device_id: &str) -> String {
-    super::device_for_session(app, device_id).map(|(_, name)| name).unwrap_or_else(|| "Phone".into())
+    super::device_for_session(app, device_id).map(|(_, name)| name).unwrap_or_else(|| "Handy".into())
 }
 
 /// Starts the next waiting task if NOVA is free.
@@ -498,8 +507,8 @@ async fn run_job<R: Runtime>(app: &AppHandle<R>, job: Job) -> bool {
     let delivered = super::send_to(app, &job.device_id, result);
     if !delivered {
         let (kind, summary) = match state {
-            TaskState::Done => (NoticeKind::TaskDone, if text.is_empty() { "Done".to_string() } else { text.clone() }),
-            _ => (NoticeKind::TaskFailed, error.unwrap_or_else(|| "Stopped".into())),
+            TaskState::Done => (NoticeKind::TaskDone, if text.is_empty() { "Erledigt".to_string() } else { text.clone() }),
+            _ => (NoticeKind::TaskFailed, error.unwrap_or_else(|| "Gestoppt".into())),
         };
         notify(app, &job.device_id, kind, &summary, Some(&job.id));
     }
@@ -568,9 +577,9 @@ async fn screenshots<R: Runtime>(app: &AppHandle<R>) -> Vec<protocol::Screenshot
             let shot = PHONE_EDGES
                 .iter()
                 .filter_map(|edge| crate::capture::capture_for_person(&handle, x, y, width, height, *edge).ok())
-                .find(|shot| shot.png_base64.len() <= protocol::MAX_SCREENSHOT_CHARS);
+                .find(|shot| shot.data.len() <= protocol::MAX_SCREENSHOT_CHARS);
             let Some(shot) = shot else { continue };
-            total += shot.png_base64.len();
+            total += shot.data.len();
             if !shots.is_empty() && total > MOST_SCREENSHOT_CHARS {
                 break;
             }
@@ -586,14 +595,14 @@ async fn screenshots<R: Runtime>(app: &AppHandle<R>) -> Vec<protocol::Screenshot
             let _ = std::fs::create_dir_all(&dir);
             let now = storage::now_millis();
             for (i, shot) in shots.iter().enumerate() {
-                if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(&shot.png_base64) {
+                if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(&shot.data) {
                     let name = if i == 0 { format!("{now}.png") } else { format!("{now}-{}.png", i + 1) };
                     let _ = std::fs::write(dir.join(name), png);
                 }
             }
         }
     }
-    shots.into_iter().map(|shot| protocol::Screenshot { mime: "image/png".into(), width: shot.width, height: shot.height, data: shot.png_base64 }).collect()
+    shots.into_iter().map(|shot| protocol::Screenshot { mime: shot.mime.into(), width: shot.width, height: shot.height, data: shot.data }).collect()
 }
 
 /// Deletes kept screenshots older than `older_than`, or all of them.
@@ -614,7 +623,7 @@ pub fn delete_screenshots<R: Runtime>(app: &AppHandle<R>, older_than: Option<Dur
 
 /// At startup: a task that was running when NOVA closed didn't finish.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
-    let _ = app.state::<Database>().with(|c| Ok(c.execute("UPDATE companion_jobs SET state = 'failed', result = 'NOVA was closed while this ran' WHERE state = 'running'", [])?));
+    let _ = app.state::<Database>().with(|c| Ok(c.execute("UPDATE companion_jobs SET state = 'failed', result = 'NOVA wurde währenddessen beendet.' WHERE state = 'running'", [])?));
     delete_screenshots(app, Some(KEEP_SCREENSHOTS));
 }
 
@@ -638,9 +647,9 @@ pub fn tick<R: Runtime>(app: &AppHandle<R>) {
             Due::Wait => {}
             Due::Run => set_state(app, &id, TaskState::Queued, None),
             Due::Missed => {
-                set_state(app, &id, TaskState::Missed, Some("The PC was off at that time"));
+                set_state(app, &id, TaskState::Missed, Some("Der PC war zu dieser Zeit aus."));
                 let short: String = text.chars().take(80).collect();
-                notify(app, &device_id, NoticeKind::TaskMissed, &format!("Missed at {time}: {short}"), Some(&id));
+                notify(app, &device_id, NoticeKind::TaskMissed, &format!("Um {time} Uhr verpasst: {short}"), Some(&id));
             }
         }
     }

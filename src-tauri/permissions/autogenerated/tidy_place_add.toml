@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-place-add"
+description = "Enables the tidy_place_add command without any pre-configured scope."
+commands.allow = ["tidy_place_add"]
+
+[[permission]]
+identifier = "deny-tidy-place-add"
+description = "Denies the tidy_place_add command without any pre-configured scope."
+commands.deny = ["tidy_place_add"]

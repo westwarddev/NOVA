@@ -1,0 +1,203 @@
+/* Morse-Übersetzer and Römische Zahlen (morse-roman.tsx). In a tile 1em is a quarter of an icon;
+ * nothing here animates in a tile. Rules for buttons start with .nova-dock (the dock resets them). */
+
+.pk-morse-roman-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 50%;
+  color: #fbbf24;
+  background: radial-gradient(circle at 35% 30%, rgb(251 191 36 / 0.26), rgb(251 191 36 / 0.07));
+  box-shadow: inset 0 0 0 1px rgb(251 191 36 / 0.25);
+}
+.pk-morse-roman-glyph[data-tone="roman"] {
+  color: #c4b5fd;
+  background: radial-gradient(circle at 35% 30%, rgb(167 139 250 / 0.28), rgb(167 139 250 / 0.07));
+  box-shadow: inset 0 0 0 1px rgb(167 139 250 / 0.27);
+}
+.pk-morse-roman-code {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 1.15em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fde68a;
+}
+.pk-morse-roman-tile-roman {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 1.1em;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #ddd6fe;
+}
+.pk-morse-roman-tile-roman[data-s] {
+  font-size: 0.86em;
+  letter-spacing: 0;
+}
+.pk-morse-roman-center {
+  align-items: center;
+  text-align: center;
+}
+
+/* Cards */
+.pk-morse-roman-card .nova-w-chips {
+  flex-wrap: wrap;
+}
+.pk-morse-roman-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px 8px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  transition: box-shadow 140ms ease;
+}
+.pk-morse-roman-field:focus-within {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dock-accent) 65%, transparent);
+}
+.pk-morse-roman-field[data-result] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dock-accent) 15%, transparent), rgb(255 255 255 / 0.03));
+}
+.pk-morse-roman-field[data-bad] {
+  box-shadow: inset 0 0 0 1.5px rgb(248 113 113 / 0.55);
+}
+.pk-morse-roman-field > small {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-morse-roman-field textarea,
+.pk-morse-roman-field input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--dock-text);
+  background: none;
+  outline: none;
+  user-select: text;
+}
+.pk-morse-roman-field input {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.pk-morse-roman-out {
+  display: block;
+  min-height: 3.9em;
+  max-height: 7.8em;
+  margin: 0;
+  overflow-y: auto;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  word-break: break-word;
+  white-space: pre-wrap;
+  color: #fff;
+  user-select: text;
+}
+.pk-morse-roman-out[data-text] {
+  font-family: inherit;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+.pk-morse-roman-out[data-empty] {
+  color: var(--dock-muted);
+}
+.pk-morse-roman-big {
+  display: block;
+  min-height: 1.2em;
+  overflow: hidden;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fff;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--dock-accent) 40%, transparent);
+  user-select: text;
+}
+.pk-morse-roman-big[data-empty] {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--dock-muted);
+  text-shadow: none;
+}
+.pk-morse-roman-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: #fcd34d;
+}
+.pk-morse-roman-error {
+  margin: 0;
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+.pk-morse-roman-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pk-morse-roman-actions .nova-w-btn {
+  flex: 1;
+  min-width: 0;
+}
+.pk-morse-roman-keys {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.nova-dock .pk-morse-roman-key {
+  display: grid;
+  place-items: center;
+  gap: 0;
+  height: 40px;
+  border-radius: 10px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 15px !important;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.07) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-morse-roman-key small {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--dock-muted);
+}
+.nova-dock .pk-morse-roman-key:hover {
+  background: rgb(255 255 255 / 0.15) !important;
+}
+.nova-dock .pk-morse-roman-key:active {
+  transform: scale(0.92);
+}
+.pk-morse-roman-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}

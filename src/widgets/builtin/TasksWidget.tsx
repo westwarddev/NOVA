@@ -1,4 +1,4 @@
-import { ListTodo } from "lucide-react";
+import { TasksIcon } from "@/components/icons";
 import { useEffect, useMemo, useState } from "react";
 import { groupTasks, toISODate, type Task } from "@/features/productivity/model";
 import { useProductivity } from "@/features/productivity/store";
@@ -26,18 +26,18 @@ export function TasksWidget() {
 
   return (
     <WidgetFrame
-      title="Today's tasks"
-      icon={ListTodo}
+      title="Aufgaben heute"
+      icon={TasksIcon}
       actions={
         <button type="button" onClick={() => navigate("productivity")} className="text-[12px] font-medium text-accent-text hover:underline">
-          Open
+          Öffnen
         </button>
       }
     >
       <div className="flex h-full flex-col">
-        {showQuickAdd && <QuickAdd defaults={{ dueDate: toISODate(now) }} placeholder="Add for today" />}
+        {showQuickAdd && <QuickAdd defaults={{ dueDate: toISODate(now) }} placeholder="Für heute hinzufügen" />}
         {list.length === 0 ? (
-          <p className="flex flex-1 items-center justify-center text-[13px] text-fg-muted">{status === "ready" ? "Nothing due today." : "Loading…"}</p>
+          <p className="flex flex-1 items-center justify-center text-[13px] text-fg-muted">{status === "ready" ? "Heute ist nichts fällig." : "Lädt …"}</p>
         ) : (
           <ul className="-mx-2 min-h-0 flex-1 overflow-y-auto">
             {list.map((task) => (

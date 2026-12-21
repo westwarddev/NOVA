@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-frames-restore"
+description = "Enables the windows_frames_restore command without any pre-configured scope."
+commands.allow = ["windows_frames_restore"]
+
+[[permission]]
+identifier = "deny-windows-frames-restore"
+description = "Denies the windows_frames_restore command without any pre-configured scope."
+commands.deny = ["windows_frames_restore"]

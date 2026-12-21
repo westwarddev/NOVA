@@ -1,0 +1,91 @@
+/* NOVA's own symbols (src/components/icons). One colour, two tones: the line takes the
+ * text colour, the body the same colour softly. `icon-on` on a symbol, or on anything
+ * around it, is its chosen state: the body fills up. */
+
+.nova-icon {
+  --icon-soft: 0.13;
+  --icon-solid: 0;
+  flex-shrink: 0;
+}
+.nova-icon.icon-on,
+.icon-on .nova-icon {
+  --icon-soft: 0.34;
+  --icon-solid: 1;
+}
+
+/* The soft body, the parts that are always full, and the parts that fill up when chosen. */
+.nova-icon [data-tone] {
+  fill: currentColor;
+  stroke: none;
+}
+/* What lies behind a fold (NOVA's mark). */
+.nova-icon [data-tone="back"] {
+  opacity: 0.5;
+}
+.nova-icon [data-tone="soft"] {
+  opacity: var(--icon-soft);
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nova-icon [data-tone="solid"] {
+  opacity: var(--icon-solid);
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Parts of a level symbol (Wi-Fi arcs, sound waves): lit, or there but faint. */
+.nova-level [data-lit] {
+  transition: opacity 200ms ease;
+}
+.nova-level [data-lit="false"] {
+  opacity: 0.28;
+}
+.nova-level [data-fill] {
+  transition:
+    width 400ms cubic-bezier(0.22, 1, 0.36, 1),
+    fill 200ms ease;
+}
+
+/*
+ * A symbol on a small coloured tile, as in the Mac's settings: it helps the eye find a row.
+ * Four quiet colours around the design's accent, all equally dark, so the white symbol
+ * reads on any accent (also on white or lime) and nothing turns into a rainbow.
+ */
+.nova-icon-tile {
+  --tile-l: 0.56;
+  --tile-c: 0.1;
+  --tile-h: h;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background-color: #5873a8;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(0 0 0 / 0.1));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.12),
+    0 1px 2px rgb(0 0 0 / 0.28);
+}
+.nova-icon-tile[data-tone="accent"] {
+  background-color: oklch(from var(--nova-accent) 0.56 min(c, 0.13) h);
+}
+/* A step along the colour circle towards cooler: related to the accent, yet not the same. */
+.nova-icon-tile[data-tone="cool"] {
+  background-color: oklch(from var(--nova-accent) 0.54 min(c, 0.072) calc(h - 44));
+}
+.nova-icon-tile[data-tone="graphite"] {
+  background-color: oklch(from var(--nova-accent) 0.46 min(c, 0.022) h);
+}
+.nova-icon-tile[data-tone="safe"] {
+  background-color: oklch(0.55 0.09 160);
+}
+.nova-icon-tile .nova-icon {
+  --icon-soft: 0.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-icon [data-tone],
+  .nova-level [data-lit],
+  .nova-level [data-fill] {
+    transition: none;
+  }
+}

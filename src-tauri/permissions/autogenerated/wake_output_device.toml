@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wake-output-device"
+description = "Enables the wake_output_device command without any pre-configured scope."
+commands.allow = ["wake_output_device"]
+
+[[permission]]
+identifier = "deny-wake-output-device"
+description = "Denies the wake_output_device command without any pre-configured scope."
+commands.deny = ["wake_output_device"]

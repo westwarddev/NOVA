@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-arranged"
+description = "Enables the dock_arranged command without any pre-configured scope."
+commands.allow = ["dock_arranged"]
+
+[[permission]]
+identifier = "deny-dock-arranged"
+description = "Denies the dock_arranged command without any pre-configured scope."
+commands.deny = ["dock_arranged"]

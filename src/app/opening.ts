@@ -54,3 +54,9 @@ export function openingView(opening: Opening | undefined = window.__NOVA_OPENING
   }
   return { route: remembered ?? "home", settingsSection: null };
 }
+
+/** The part of that page Rust asks for ("duplicates" on Aufräumen); a section of Settings is `settingsSection`. */
+export function openingSpot(opening: Opening | undefined = window.__NOVA_OPENING__): string | null {
+  if (!opening?.reopened || !isRoute(opening.route) || opening.route === "settings") return null;
+  return typeof opening.section === "string" && opening.section ? opening.section : null;
+}

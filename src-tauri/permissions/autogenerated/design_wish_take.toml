@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-design-wish-take"
+description = "Enables the design_wish_take command without any pre-configured scope."
+commands.allow = ["design_wish_take"]
+
+[[permission]]
+identifier = "deny-design-wish-take"
+description = "Denies the design_wish_take command without any pre-configured scope."
+commands.deny = ["design_wish_take"]

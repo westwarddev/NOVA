@@ -72,6 +72,12 @@ export interface IslandPrefs {
   theme: IslandTheme;
   mode: IslandMode;
   dotInIsland: boolean;
+  /** NOVA 2.0: hangs from the top edge of the screen, black, instead of floating below it. */
+  edge: boolean;
+  /** With `edge`: slides into the edge while a window lies under it; the pointer brings it back. */
+  tuck: boolean;
+  /** Programs (name without ".exe", lower case) it never slides in for. */
+  tuckNever: string[];
   anchor: IslandAnchor;
   /** Shift along the top edge from the anchor (px, right is positive). */
   offset: number;
@@ -107,6 +113,7 @@ export const LIMITS = {
   minimizeAfter: { min: 3, max: 30 },
   notificationSeconds: { min: 3, max: 30 },
   presets: 12,
+  tuckNever: 40,
   presetName: 40,
 } as const;
 
@@ -140,6 +147,9 @@ export const DEFAULT_ISLAND_PREFS: IslandPrefs = {
   theme: "black",
   mode: "dotAndIsland",
   dotInIsland: true,
+  edge: true,
+  tuck: true,
+  tuckNever: [],
   anchor: "center",
   offset: 0,
   monitor: null,
@@ -186,9 +196,17 @@ export interface PhoneCall {
 export type PhoneEvent = ({ kind: "notification" } & PhoneNotice) | ({ kind: "call" } & PhoneCall);
 
 /** What `island_ready` hands the island's page. */
+/** A program with a window open, for "never slide in for"; mirrors `OpenApp`. */
+export interface OpenApp {
+  app: string;
+  title: string;
+}
+
 export interface IslandBoot {
   prefs: IslandPrefs;
   calls: PhoneCall[];
+  /** A window lies under the island on the edge right now. */
+  covered?: boolean;
 }
 
 /** A connected display, for choosing where the island lives; mirrors `MonitorInfo`. */
@@ -209,14 +227,6 @@ export interface IslandStatus {
   running: boolean;
 }
 
-/** What the panel tells the island about NOVA AI, besides the dot's activity. */
-export interface AiNote {
-  /** The latest reply, shortened; empty while none. */
-  reply: string;
-  /** The step NOVA is working on right now. */
-  task: string | null;
-}
-
 export interface AiActivity {
   state: AssistantState;
   level: number;
@@ -226,16 +236,16 @@ export interface AiActivity {
 export type SceneId = "idle" | "music" | "lyrics" | "notification" | "ringing" | "call" | "aiThinking" | "aiReply" | "system";
 
 export const ISLAND_EVENTS = {
-  /** â†’ island: its preferences changed. */
+  /** → island: its preferences changed. */
   prefs: "island://prefs",
-  /** â†’ island: a notification or call from the phone. */
+  /** → island: a notification or call from the phone. */
   phone: "island://phone",
-  /** â†’ island: the output's peak level (0â€“1) while the visualizer is on. */
+  /** → island: the output's peak level (0–1) while the visualizer is on. */
   level: "island://level",
-  /** panel â†’ island: the latest reply and the running step. */
-  ai: "island://ai",
-  /** â†’ island: the pointer is over the pill (`true`) or left it. */
+  /** → island: the pointer is over the pill (`true`) or left it. */
   hover: "island://hover",
-  /** â†’ island: play this scene from Island Studio for a moment (`null` ends it). */
+  /** → island: a window lies under the island on the edge (`true`), or no longer. */
+  covered: "island://covered",
+  /** → island: play this scene from Island Studio for a moment (`null` ends it). */
   preview: "island://preview",
 } as const;

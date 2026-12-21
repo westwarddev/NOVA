@@ -43,14 +43,14 @@ export default function AppsPage() {
     <Page>
       <PageHeader
         title="Apps"
-        description="Everything in your Start menu, plus apps you add. Launching only ever opens these entries."
+        description="Alles aus deinem Startmenü und was du selbst dazulegst. NOVA startet nur, was hier steht."
         actions={
           <>
             <Button size="sm" variant="ghost" icon={<RefreshCw size={14} className={rescan.isPending ? "animate-spin" : ""} />} onClick={() => rescan.mutate()} disabled={rescan.isPending}>
-              Rescan
+              Neu suchen
             </Button>
             <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setAdding(true)}>
-              Add app
+              App hinzufügen
             </Button>
           </>
         }
@@ -59,7 +59,7 @@ export default function AppsPage() {
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <label className="glass flex h-11 min-w-72 flex-1 items-center gap-2.5 rounded-full px-4 focus-within:border-line-strong">
           <Search size={17} className="text-fg-subtle" aria-hidden />
-          <span className="sr-only">Search apps</span>
+          <span className="sr-only">Apps suchen</span>
           <input
             autoFocus
             value={query}
@@ -71,20 +71,20 @@ export default function AppsPage() {
                 setQuery("");
               }
             }}
-            placeholder="Search apps — press Enter to open the top result"
+            placeholder="Apps suchen, Enter startet den ersten Treffer"
             className="h-full flex-1 bg-transparent text-[14px] text-fg outline-none select-text placeholder:text-fg-subtle"
           />
           {query && (
-            <IconButton size="sm" label="Clear search" onClick={() => setQuery("")}>
+            <IconButton size="sm" label="Suche leeren" onClick={() => setQuery("")}>
               <X size={14} />
             </IconButton>
           )}
         </label>
-        <div role="tablist" aria-label="App categories" className="flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="Arten von Apps" className="flex flex-wrap gap-1.5">
           {[
-            ["all", "All"],
-            ["favorites", "Favorites"],
-            ["recent", "Recent"],
+            ["all", "Alle"],
+            ["favorites", "Favoriten"],
+            ["recent", "Zuletzt"],
             ...categories.map((c) => [c, c]),
           ].map(([value, label]) => (
             <button
@@ -106,7 +106,7 @@ export default function AppsPage() {
 
       {error ? (
         <div className="glass rounded-widget p-10">
-          <StatusMessage error={error} subject="your apps" onRetry={() => void refetch()} />
+          <StatusMessage error={error} subject="deine Apps" onRetry={() => void refetch()} />
         </div>
       ) : isPending ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3">
@@ -120,12 +120,12 @@ export default function AppsPage() {
           {visible.length === 0 ? (
             <p className="glass rounded-widget py-16 text-center text-[13px] text-fg-muted">
               {query
-                ? `No apps match “${query}”.`
+                ? `Keine App passt zu „${query}“.`
                 : filter === "favorites"
-                  ? "Star apps to keep them here and in Quick launch."
+                  ? "Gib Apps einen Stern, dann stehen sie hier und im Schnellstart."
                   : filter === "recent"
-                    ? "Apps you open from NOVA show up here."
-                    : "Nothing here yet."}
+                    ? "Hier erscheinen Apps, die du über NOVA startest."
+                    : "Hier ist noch nichts."}
             </p>
           ) : (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3">
@@ -152,18 +152,18 @@ function AppTile({ app, favorite }: { app: AppEntry; favorite: boolean }) {
       <button
         type="button"
         onClick={() => launch.mutate(app)}
-        title={`Open ${app.name}`}
+        title={`${app.name} starten`}
         className="glass flex h-32 w-full flex-col items-center justify-center gap-2.5 rounded-[18px] px-3 text-center transition-[transform,background-color] duration-200 ease-nova hover:-translate-y-0.5 hover:bg-white/[0.07] active:scale-[0.97]"
       >
         <AppIcon id={app.id} name={app.name} size={44} className="drop-shadow-[0_6px_14px_rgb(0_0_0/0.35)]" />
-        <span className="line-clamp-2 text-[12.5px] leading-tight font-medium text-fg">{app.name}</span>
+        <span className="line-clamp-2 max-w-full wrap-break-word hyphens-auto text-[12.5px] leading-tight font-medium text-fg">{app.name}</span>
       </button>
       <div className="absolute top-1.5 right-1.5 flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-        <IconButton size="sm" label={favorite ? `Remove ${app.name} from favorites` : `Add ${app.name} to favorites`} onClick={() => toggleFavorite(app.id)}>
+        <IconButton size="sm" label={favorite ? `${app.name} aus den Favoriten entfernen` : `${app.name} zu den Favoriten`} onClick={() => toggleFavorite(app.id)}>
           <Star size={14} className={favorite ? "fill-current text-warning" : ""} />
         </IconButton>
         {app.source === "custom" && (
-          <IconButton size="sm" label={`Remove ${app.name}`} onClick={() => remove.mutate(app)} className="hover:text-danger">
+          <IconButton size="sm" label={`${app.name} entfernen`} onClick={() => remove.mutate(app)} className="hover:text-danger">
             <Trash size={14} />
           </IconButton>
         )}
@@ -177,8 +177,8 @@ function FavoritesStrip({ apps }: { apps: AppEntry[] }) {
   const launch = useLaunchApp();
   const moveFavorite = useAppPreferences((s) => s.moveFavorite);
   return (
-    <section aria-label="Favorites" className="mb-6">
-      <h2 className="mb-2.5 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Favorites</h2>
+    <section aria-label="Favoriten" className="mb-6">
+      <h2 className="mb-2.5 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Favoriten</h2>
       <ul className="flex flex-wrap gap-2.5">
         {apps.map((app, index) => (
           <li key={app.id} className="group glass flex items-center gap-1 rounded-full py-1 pr-1 pl-1.5">
@@ -187,10 +187,10 @@ function FavoritesStrip({ apps }: { apps: AppEntry[] }) {
               {app.name}
             </button>
             <span className="flex opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-              <IconButton size="sm" label={`Move ${app.name} left`} disabled={index === 0} onClick={() => moveFavorite(app.id, -1)}>
+              <IconButton size="sm" label={`${app.name} nach links`} disabled={index === 0} onClick={() => moveFavorite(app.id, -1)}>
                 <ChevronLeft size={14} />
               </IconButton>
-              <IconButton size="sm" label={`Move ${app.name} right`} disabled={index === apps.length - 1} onClick={() => moveFavorite(app.id, 1)}>
+              <IconButton size="sm" label={`${app.name} nach rechts`} disabled={index === apps.length - 1} onClick={() => moveFavorite(app.id, 1)}>
                 <ChevronRight size={14} />
               </IconButton>
             </span>
@@ -211,15 +211,15 @@ function AddAppDialog({ open: isOpen, onClose }: { open: boolean; onClose: () =>
       const selected = await open({
         multiple: false,
         directory: false,
-        title: "Choose an app",
-        filters: [{ name: "Apps and shortcuts", extensions: ["exe", "lnk", "url", "appref-ms", "msc"] }],
+        title: "App auswählen",
+        filters: [{ name: "Apps und Verknüpfungen", extensions: ["exe", "lnk", "url", "appref-ms", "msc"] }],
       });
       if (typeof selected === "string") {
         setPath(selected);
         if (!name) setName(selected.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "");
       }
     } catch (error) {
-      notifyError("The file picker couldn't open", error);
+      notifyError("Die Dateiauswahl ließ sich nicht öffnen", error);
     }
   };
 
@@ -233,28 +233,28 @@ function AddAppDialog({ open: isOpen, onClose }: { open: boolean; onClose: () =>
     <Dialog
       open={isOpen}
       onClose={close}
-      title="Add an app"
-      description="Pick a program or shortcut. NOVA stores the path and opens it only when you click it."
+      title="App hinzufügen"
+      description="Wähl ein Programm oder eine Verknüpfung. NOVA merkt sich den Pfad und startet es nur, wenn du es anklickst."
       footer={
         <>
           <Button size="sm" variant="ghost" onClick={close}>
-            Cancel
+            Abbrechen
           </Button>
           <Button size="sm" variant="primary" disabled={!path || add.isPending} onClick={() => add.mutate({ name, path }, { onSuccess: close })}>
-            Add app
+            Hinzufügen
           </Button>
         </>
       }
     >
       <div className="space-y-4">
         <div>
-          <p className="mb-1.5 text-[13px] font-medium text-fg">Program</p>
+          <p className="mb-1.5 text-[13px] font-medium text-fg">Programm</p>
           <div className="flex gap-2">
             <p className="flex h-10 min-w-0 flex-1 items-center truncate rounded-control border border-line bg-black/25 px-3 text-[13px] text-fg-muted" title={path}>
-              {path || "No file selected"}
+              {path || "Noch nichts ausgewählt"}
             </p>
             <Button size="md" variant="secondary" onClick={() => void pick()} data-autofocus>
-              Browse…
+              Auswählen …
             </Button>
           </div>
         </div>

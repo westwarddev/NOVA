@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-taskbar-set"
+description = "Enables the windows_taskbar_set command without any pre-configured scope."
+commands.allow = ["windows_taskbar_set"]
+
+[[permission]]
+identifier = "deny-windows-taskbar-set"
+description = "Denies the windows_taskbar_set command without any pre-configured scope."
+commands.deny = ["windows_taskbar_set"]

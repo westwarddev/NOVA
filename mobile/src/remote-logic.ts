@@ -160,12 +160,12 @@ function field(value: unknown, name: string): unknown {
 export function relayErrorText(status: number, body: unknown): string {
   const said = field(body, "error");
   if (typeof said === "string" && said.trim()) return said.trim().slice(0, 300);
-  if (status === 401 || status === 403) return "Der Relay hat dieses Handy abgelehnt. Öffne die App einmal im Heimnetz, damit dein PC es dort wieder einträgt.";
-  if (status === 404) return "Der Relay kennt diesen Weg nicht. Ist NOVA-Relay auf dem neuesten Stand?";
+  if (status === 401 || status === 403) return "Das Relay hat dieses Handy abgelehnt. Öffne die App einmal im Heimnetz, damit dein PC es dort wieder einträgt.";
+  if (status === 404) return "Das Relay kennt diesen Weg nicht. Ist NOVA-Relay auf dem neuesten Stand?";
   if (status === 409) return "Zum Wecken fehlt ein Weck-Helfer im Heimnetz.";
   if (status === 429) return "Zu viele Versuche kurz hintereinander. Warte einen Moment.";
-  if (status >= 500) return `Der Relay hat gerade ein Problem (Fehler ${status}).`;
-  return `Der Relay hat mit Fehler ${status} geantwortet.`;
+  if (status >= 500) return `Das Relay hat gerade ein Problem (Fehler ${status}).`;
+  return `Das Relay hat mit Fehler ${status} geantwortet.`;
 }
 
 export function relayErrorFrom(status: number, body: unknown): RelayError {
@@ -175,7 +175,7 @@ export function relayErrorFrom(status: number, body: unknown): RelayError {
 
 /** A request that never got an answer. */
 export function fetchErrorText(timedOut: boolean): string {
-  return timedOut ? "Der Relay hat nicht rechtzeitig geantwortet." : "Der Relay ist nicht erreichbar. Hat dein Handy gerade Internet?";
+  return timedOut ? "Das Relay hat nicht rechtzeitig geantwortet." : "Das Relay ist nicht erreichbar. Hat dein Handy gerade Internet?";
 }
 
 export interface RelayPc {
@@ -448,7 +448,7 @@ export function reduceRemote(view: RemoteView, event: RemoteEvent): RemoteView {
         return { ...view, phase: "offline", since: null, until: null, sawDown: false, note: "Dein PC ist aus.", hint: null };
       }
       if (view.phase === "stopping" && view.until !== null && at > view.until + RESTART_TIMEOUT_MS) {
-        return { ...view, phase: "failed", since: null, until: null, sawDown: false, note: "Dein PC antwortet nicht mehr, aber der Relay meldet ihn noch als an. Ob er aus ist, ist unklar.", hint: null };
+        return { ...view, phase: "failed", since: null, until: null, sawDown: false, note: "Dein PC antwortet nicht mehr, aber das Relay meldet ihn noch als an. Ob er aus ist, ist unklar.", hint: null };
       }
       return view;
     }
@@ -470,7 +470,7 @@ export function phaseText(phase: RemotePhase): string {
 }
 
 export function pathText(path: RemotePath | null): string | null {
-  return path === "lan" ? "im Heimnetz" : path === "relay" ? "über den Relay" : null;
+  return path === "lan" ? "im Heimnetz" : path === "relay" ? "über das Relay" : null;
 }
 
 /** "3 Std. 12 Min.", "2 Tg. 4 Std.", "5 Min.", "unter einer Minute". */

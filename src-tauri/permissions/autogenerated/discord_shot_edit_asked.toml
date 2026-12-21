@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discord-shot-edit-asked"
+description = "Enables the discord_shot_edit_asked command without any pre-configured scope."
+commands.allow = ["discord_shot_edit_asked"]
+
+[[permission]]
+identifier = "deny-discord-shot-edit-asked"
+description = "Denies the discord_shot_edit_asked command without any pre-configured scope."
+commands.deny = ["discord_shot_edit_asked"]

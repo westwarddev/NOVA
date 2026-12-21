@@ -80,7 +80,7 @@ fn this_program() -> Result<String, String> {
     let exe = exe.to_string_lossy().to_string();
     // A quote would end the argument early; Windows paths never contain one.
     if exe.contains('"') {
-        return Err("NOVA's path can't be used in a firewall rule".into());
+        return Err("NOVAs Ordner lässt sich nicht in eine Firewall-Regel schreiben.".into());
     }
     Ok(exe)
 }
@@ -151,9 +151,9 @@ mod platform {
             if let Err(error) = unsafe { ShellExecuteExW(&mut info) } {
                 // ERROR_CANCELLED: the user said no to Windows' question.
                 return Err(if error.code().0 as u32 == 0x8007_04C7 {
-                    "Windows asked for permission and it wasn't given. Nothing was changed.".into()
+                    "Du hast die Nachfrage von Windows abgelehnt. Es wurde nichts geändert.".into()
                 } else {
-                    format!("Windows couldn't change the firewall: {}", error.message())
+                    format!("Windows konnte die Firewall nicht ändern: {}", error.message())
                 });
             }
             if info.hProcess.is_invalid() {
@@ -167,8 +167,8 @@ mod platform {
                 let _ = CloseHandle(info.hProcess);
                 match (finished, read, code) {
                     (true, true, 0) => Ok(()),
-                    (false, _, _) => Err("Windows' firewall didn't answer in time.".into()),
-                    (_, _, code) => Err(format!("Windows' firewall refused the rule (netsh ended with {code}).")),
+                    (false, _, _) => Err("Die Windows-Firewall hat nicht rechtzeitig geantwortet.".into()),
+                    (_, _, code) => Err(format!("Die Windows-Firewall hat die Regel nicht angenommen (netsh, Code {code}).")),
                 }
             }
         })
@@ -188,7 +188,7 @@ mod platform {
     }
 
     pub fn run_elevated(_arguments: &str, _owner: Option<isize>) -> Result<(), String> {
-        Err("This requires Windows".into())
+        Err("Das geht nur unter Windows.".into())
     }
 }
 

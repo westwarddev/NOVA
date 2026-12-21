@@ -1,0 +1,381 @@
+/* Periodensystem und Naturkonstanten (periodic-constants.tsx). In a tile 1em is a quarter of an
+ * icon; tiles do not animate. Rules that style a button start with .nova-dock (the dock resets
+ * buttons with that weight). */
+
+/* ---------------------------------------------------------------------------
+ * Shared
+ * ------------------------------------------------------------------------- */
+
+.pk-periodic-constants-glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 0.8em;
+  color: var(--pk, var(--dock-accent));
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--pk, var(--dock-accent)) 30%, transparent), color-mix(in srgb, var(--pk, var(--dock-accent)) 7%, transparent));
+  box-shadow: inset 0 0 0 0.05em color-mix(in srgb, var(--pk, var(--dock-accent)) 32%, transparent);
+}
+.pk-periodic-constants-glyph b {
+  font-size: 1.22em;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.pk-periodic-constants-glyph b[data-long] {
+  font-size: 0.82em;
+}
+.pk-periodic-constants-glyph b sub {
+  font-size: 0.62em;
+  line-height: 0;
+  vertical-align: baseline;
+  position: relative;
+  top: 0.28em;
+}
+.pk-periodic-constants-glyph small {
+  position: absolute;
+  top: 0.22em;
+  left: 0.3em;
+  font-size: 0.5em;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.pk-periodic-constants-tile-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.pk-periodic-constants-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pk-periodic-constants-search > svg {
+  position: absolute;
+  left: 11px;
+  color: var(--dock-faint);
+  pointer-events: none;
+}
+.pk-periodic-constants-search input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px 0 32px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  color-scheme: dark;
+  user-select: text;
+  transition: border-color 140ms ease;
+}
+.pk-periodic-constants-search input:focus {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-periodic-constants-search input::placeholder {
+  color: var(--dock-faint);
+}
+
+.nova-dock .pk-periodic-constants-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.08);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-periodic-constants-icon:hover {
+  background: rgb(255 255 255 / 0.15);
+}
+.nova-dock .pk-periodic-constants-icon:active {
+  transform: scale(0.92);
+}
+.nova-dock .pk-periodic-constants-icon:disabled {
+  opacity: 0.35;
+}
+.nova-dock .pk-periodic-constants-icon[data-on] {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+
+/* ---------------------------------------------------------------------------
+ * Periodensystem
+ * ------------------------------------------------------------------------- */
+
+.pk-periodic-constants-table {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(0, 1fr));
+  grid-template-rows: repeat(7, auto) 6px repeat(2, auto);
+  gap: 2px;
+}
+.nova-dock .pk-periodic-constants-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--pk);
+  background: color-mix(in srgb, var(--pk) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pk) 24%, transparent);
+  transition:
+    transform 140ms var(--dock-spring),
+    opacity 160ms ease,
+    background-color 140ms ease;
+}
+.nova-dock .pk-periodic-constants-cell:hover {
+  z-index: 1;
+  background: color-mix(in srgb, var(--pk) 32%, transparent);
+  transform: scale(1.18);
+}
+.nova-dock .pk-periodic-constants-cell[data-dim] {
+  opacity: 0.2;
+}
+.nova-dock .pk-periodic-constants-cell[data-hit] {
+  background: color-mix(in srgb, var(--pk) 34%, transparent);
+}
+.nova-dock .pk-periodic-constants-cell[data-sel] {
+  z-index: 2;
+  color: #0b0d12;
+  background: var(--pk);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85);
+  transform: scale(1.14);
+}
+.pk-periodic-constants-hint {
+  grid-row: 1 / span 3;
+  grid-column: 3 / span 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 4px 10px;
+  padding: 0 4px;
+}
+.pk-periodic-constants-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 550;
+  color: var(--dock-muted);
+}
+.pk-periodic-constants-legend-item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--pk);
+}
+
+.pk-periodic-constants-detail {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pk) 16%, transparent), rgb(255 255 255 / 0.04));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pk) 22%, transparent);
+  animation: pk-periodic-constants-rise 260ms var(--dock-ease) both;
+}
+@keyframes pk-periodic-constants-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+.pk-periodic-constants-detail .pk-periodic-constants-glyph {
+  width: 56px;
+  height: 56px;
+  font-size: 14px;
+  border-radius: 16px;
+}
+.pk-periodic-constants-detail .pk-periodic-constants-glyph b {
+  font-size: 1.9em;
+}
+.pk-periodic-constants-detail .pk-periodic-constants-glyph small {
+  font-size: 0.8em;
+}
+.pk-periodic-constants-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.pk-periodic-constants-title strong {
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-periodic-constants-title span {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--pk) 80%, var(--dock-text));
+}
+.pk-periodic-constants-nav {
+  display: flex;
+  gap: 5px;
+}
+.pk-periodic-constants-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.pk-periodic-constants-facts > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-periodic-constants-facts dt {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-periodic-constants-facts dd {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-periodic-constants-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Naturkonstanten
+ * ------------------------------------------------------------------------- */
+
+.pk-periodic-constants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 264px;
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+.pk-periodic-constants-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.nova-dock .pk-periodic-constants-copy {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 10px 7px 7px;
+  border-radius: 12px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.05);
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-periodic-constants-copy:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+.nova-dock .pk-periodic-constants-copy:active {
+  transform: scale(0.985);
+}
+.pk-periodic-constants-copy .pk-periodic-constants-glyph {
+  width: 42px;
+  height: 36px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+.pk-periodic-constants-copy .pk-periodic-constants-glyph b {
+  font-size: 1.25em;
+}
+.pk-periodic-constants-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+.pk-periodic-constants-text > span {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--dock-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-periodic-constants-text > span em {
+  margin-left: 6px;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dock-accent);
+}
+.pk-periodic-constants-text > b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-periodic-constants-text > b i {
+  margin-left: 5px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--dock-muted);
+}
+.pk-periodic-constants-copy > svg {
+  flex: none;
+  color: var(--dock-faint);
+  transition: color 140ms ease;
+}
+.pk-periodic-constants-copy:hover > svg {
+  color: var(--dock-text);
+}
+.pk-periodic-constants-copy[data-done] > svg {
+  color: var(--dock-accent);
+}
+.pk-periodic-constants-empty {
+  padding: 18px 0;
+  font-size: 12.5px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-periodic-constants-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--dock-muted);
+}

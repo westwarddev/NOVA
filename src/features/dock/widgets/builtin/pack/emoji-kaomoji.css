@@ -1,0 +1,376 @@
+/* Emoji-Auswahl und Kaomoji: both copy with one click. Classes are prefixed pk-emoji-kaomoji-. */
+
+/* ---------------------------------------------------------------------------
+ * Tiles
+ * ------------------------------------------------------------------------- */
+
+.pk-emoji-kaomoji-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1.45em);
+  grid-auto-rows: 1.45em;
+  gap: 0.12em;
+}
+.pk-emoji-kaomoji-grid[data-size="m"] {
+  grid-template-columns: repeat(4, 1.85em);
+  grid-auto-rows: 1.85em;
+  gap: 0.22em;
+}
+.pk-emoji-kaomoji-grid[data-size="l"] {
+  grid-template-columns: repeat(6, 1.9em);
+  grid-auto-rows: 1.9em;
+  gap: 0.26em;
+}
+.pk-emoji-kaomoji-grid i {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 0.38em;
+  font-size: 0.98em;
+  font-style: normal;
+  line-height: 1;
+  background: rgb(255 255 255 / 0.08);
+}
+.pk-emoji-kaomoji-grid[data-size="m"] i,
+.pk-emoji-kaomoji-grid[data-size="l"] i {
+  font-size: 1.2em;
+  border-radius: 0.3em;
+}
+
+.pk-emoji-kaomoji-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.28em;
+  width: 100%;
+  min-width: 0;
+}
+.pk-emoji-kaomoji-lines i {
+  display: block;
+  overflow: hidden;
+  padding: 0.24em 0.4em;
+  border-radius: 0.5em;
+  font-size: 0.92em;
+  font-style: normal;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: rgb(255 255 255 / 0.08);
+}
+.pk-emoji-kaomoji-lines[data-size="s"] {
+  gap: 0;
+}
+.pk-emoji-kaomoji-lines[data-size="s"] i {
+  padding: 0 0.1em;
+  font-size: 0.8em;
+  background: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Cards
+ * ------------------------------------------------------------------------- */
+
+.pk-emoji-kaomoji-card {
+  gap: 10px;
+}
+.pk-emoji-kaomoji-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06);
+  transition: border-color 140ms ease;
+}
+.pk-emoji-kaomoji-search:focus-within {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.pk-emoji-kaomoji-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dock-text);
+  background: none;
+  outline: none;
+  user-select: text;
+}
+.nova-dock .pk-emoji-kaomoji-search button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 99px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-dock .pk-emoji-kaomoji-search button:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.16);
+}
+.pk-emoji-kaomoji-label {
+  grid-column: 1 / -1;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--dock-faint);
+}
+.pk-emoji-kaomoji-recent {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 30px;
+  padding: 0 4px 0 9px;
+  overflow: hidden;
+  border-radius: 11px;
+  background: rgb(255 255 255 / 0.04);
+}
+.pk-emoji-kaomoji-recent .pk-emoji-kaomoji-label {
+  flex: none;
+  margin-right: 4px;
+}
+.pk-emoji-kaomoji-tabs {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+.nova-dock .pk-emoji-kaomoji-tabs button {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  border-radius: 9px;
+  font-size: 15px;
+  line-height: 1;
+  filter: grayscale(0.55);
+  opacity: 0.72;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease,
+    filter 140ms ease;
+}
+.nova-dock .pk-emoji-kaomoji-tabs button:hover {
+  opacity: 1;
+  filter: none;
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-dock .pk-emoji-kaomoji-tabs button[aria-selected="true"] {
+  opacity: 1;
+  filter: none;
+  background: rgb(255 255 255 / 0.16);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 50%, transparent);
+}
+.pk-emoji-kaomoji-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.nova-dock .pk-emoji-kaomoji-pills button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.nova-dock .pk-emoji-kaomoji-pills button:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.11);
+}
+.nova-dock .pk-emoji-kaomoji-pills button[aria-selected="true"] {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.pk-emoji-kaomoji-list {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  align-content: start;
+  gap: 3px;
+  height: 188px;
+  margin-right: -6px;
+  padding-right: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pk-emoji-kaomoji-list[data-faces] {
+  grid-template-columns: repeat(2, 1fr);
+}
+.nova-dock .pk-emoji-kaomoji-cell {
+  display: grid;
+  place-items: center;
+  height: 33px;
+  min-width: 0;
+  border-radius: 9px;
+  font-size: 20px;
+  line-height: 1;
+  background: rgb(255 255 255 / 0.04);
+  transition:
+    background-color 120ms ease,
+    transform 160ms var(--dock-spring);
+}
+.pk-emoji-kaomoji-recent .pk-emoji-kaomoji-cell {
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+  background: none;
+}
+.nova-dock .pk-emoji-kaomoji-list[data-faces] .pk-emoji-kaomoji-cell {
+  height: 34px;
+  padding: 0 8px;
+  overflow: hidden;
+  font-size: 13.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.nova-dock .pk-emoji-kaomoji-cell:hover {
+  background: rgb(255 255 255 / 0.13);
+  transform: scale(1.06);
+}
+.nova-dock .pk-emoji-kaomoji-cell:active {
+  transform: scale(0.94);
+}
+.nova-dock .pk-emoji-kaomoji-cell[data-copied] {
+  background: color-mix(in srgb, var(--dock-accent) 32%, transparent);
+  animation: pk-emoji-kaomoji-pop 380ms var(--dock-spring);
+}
+@keyframes pk-emoji-kaomoji-pop {
+  40% {
+    transform: scale(1.18);
+  }
+}
+.pk-emoji-kaomoji-none {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 18px 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-emoji-kaomoji-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.04);
+}
+.pk-emoji-kaomoji-foot .nova-w-stack {
+  flex: 1;
+}
+.pk-emoji-kaomoji-foot .nova-w-stack b {
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-emoji-kaomoji-foot .nova-w-small {
+  font-size: 11px;
+}
+.pk-emoji-kaomoji-big {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 22px;
+  line-height: 1;
+  background: rgb(255 255 255 / 0.07);
+}
+.pk-emoji-kaomoji-foot[data-faces] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 10px;
+}
+.pk-emoji-kaomoji-foot[data-faces] .pk-emoji-kaomoji-big {
+  width: auto;
+  height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  font-size: 17px;
+  white-space: nowrap;
+  background: none;
+}
+.pk-emoji-kaomoji-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pk-emoji-kaomoji-ok {
+  flex: none;
+  color: #4ade80;
+  animation: pk-emoji-kaomoji-pop 380ms var(--dock-spring);
+}
+.nova-dock .pk-emoji-kaomoji-star {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.07);
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+.nova-dock .pk-emoji-kaomoji-star:hover:not(:disabled) {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.15);
+}
+.nova-dock .pk-emoji-kaomoji-star[aria-pressed="true"] {
+  color: #fbbf24;
+}
+.nova-dock .pk-emoji-kaomoji-star:disabled {
+  opacity: 0.35;
+}
+.pk-emoji-kaomoji-skins {
+  display: flex;
+  gap: 4px;
+}
+.nova-dock .pk-emoji-kaomoji-skins button {
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  background: var(--skin);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
+  opacity: 0.7;
+  transition:
+    opacity 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-emoji-kaomoji-skins button:hover {
+  opacity: 1;
+  transform: scale(1.15);
+}
+.nova-dock .pk-emoji-kaomoji-skins button[aria-checked="true"] {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.25),
+    0 0 0 2px var(--dock-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-dock .pk-emoji-kaomoji-cell[data-copied],
+  :root:not([data-motion="full"]) .pk-emoji-kaomoji-ok {
+    animation: none;
+  }
+}

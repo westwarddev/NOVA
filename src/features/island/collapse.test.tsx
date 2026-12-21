@@ -10,7 +10,7 @@ import { sceneById } from "./scenes";
 import { DEFAULT_ISLAND_PREFS } from "./types";
 
 function actions(): IslandActions {
-  return { mediaControl: vi.fn(), lyrics: vi.fn(async () => []), callAction: vi.fn(), talk: vi.fn(), openAssistant: vi.fn(), menu: vi.fn() };
+  return { mediaControl: vi.fn(), lyrics: vi.fn(async () => []), callAction: vi.fn(), talk: vi.fn(), send: vi.fn(), command: vi.fn(), menu: vi.fn() };
 }
 
 const on = actions();

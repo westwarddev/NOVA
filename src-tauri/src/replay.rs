@@ -144,7 +144,7 @@ fn command(program: &Path) -> Command {
 
 /// Runs ffmpeg to the end, or stops it after `limit`.
 fn run(mut command: Command, limit: Duration) -> Result<(), String> {
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg didn't start: {e}"))?;
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg ist nicht gestartet: {e}"))?;
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -152,13 +152,13 @@ fn run(mut command: Command, limit: Duration) -> Result<(), String> {
                 return Ok(());
             }
             let mut text = String::new();
-            let _ = std::io::Read::read_to_string(&mut child.stderr.take().ok_or("no output")?, &mut text);
-            return Err(text.lines().last().unwrap_or("ffmpeg failed").trim().to_string());
+            let _ = std::io::Read::read_to_string(&mut child.stderr.take().ok_or("ffmpeg hat nichts gemeldet")?, &mut text);
+            return Err(text.lines().last().unwrap_or("ffmpeg hat nicht geklappt").trim().to_string());
         }
         if started.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("ffmpeg took too long".into());
+            return Err("ffmpeg hat zu lange gebraucht".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -304,9 +304,9 @@ fn record(ffmpeg: &Path, dir: &Path, display: (u32, u32), encoder: &Encoder) -> 
         .args(["-c:a", "aac", "-b:a", "160k"])
         .args(["-f", "segment", "-segment_time", &PIECE_SECONDS.to_string(), "-segment_wrap", PIECES, "-reset_timestamps", "1"])
         .arg(dir.join("piece%02d.ts"));
-    let mut child = recorder.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log).spawn().map_err(|e| format!("ffmpeg didn't start: {e}"))?;
+    let mut child = recorder.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log).spawn().map_err(|e| format!("ffmpeg ist nicht gestartet: {e}"))?;
     let stop = Arc::new(AtomicBool::new(false));
-    let sink = child.stdin.take().ok_or("ffmpeg has no input")?;
+    let sink = child.stdin.take().ok_or("ffmpeg nimmt nichts an")?;
     let audio_stop = stop.clone();
     std::thread::spawn(move || feed_audio(sink, audio_stop));
     Ok(Recorder { child, stop, dir: dir.to_path_buf() })
@@ -336,7 +336,7 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>, active: bool) {
                 return;
             }
             let log = std::fs::read_to_string(recorder.dir.join("ffmpeg.log")).unwrap_or_default();
-            inner.error = Some(log.lines().last().map_or("The recording stopped.".to_string(), |line| format!("The recording stopped: {}", line.trim())));
+            inner.error = Some(log.lines().last().map_or("Die Aufnahme ist stehen geblieben.".to_string(), |line| format!("Die Aufnahme ist stehen geblieben: {}", line.trim())));
             inner.recorder = None;
             inner.failures += 1;
         }
@@ -353,7 +353,7 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>, active: bool) {
         let mut inner = state.lock();
         inner.encoder = Some(encoder);
         match started {
-            None => inner.error = Some("No video encoder works on this PC, so NOVA can't record clips.".into()),
+            None => inner.error = Some("Auf diesem PC läuft kein Videoencoder, darum kann NOVA keine Clips aufnehmen.".into()),
             Some(Err(error)) => {
                 inner.failures += 1;
                 inner.error = Some(error);
@@ -403,15 +403,15 @@ fn stamp() -> String {
 /// Why there is nothing to clip right now, or `None` when the recording runs.
 fn not_recording(inner: &Inner, installed: bool) -> Option<String> {
     if !inner.prefs.enabled {
-        return Some("Clips are off. The user can turn on \"Clip das\" under Settings → Games & clips; nothing was saved.".into());
+        return Some("Es wurde nichts gespeichert: Clips sind aus. Einschalten kannst du „Clip das“ unter Einstellungen → Spiele & Clips.".into());
     }
     if !installed {
-        return Some("Clips are on, but ffmpeg isn't downloaded yet (Settings → Games & clips).".into());
+        return Some("Clips sind an, aber ffmpeg ist noch nicht geladen (Einstellungen → Spiele & Clips).".into());
     }
     if inner.recorder.is_none() {
         return Some(match &inner.error {
-            Some(error) => format!("Nothing was saved. {error}"),
-            None => "Nothing was saved: NOVA only records while a game runs in fullscreen, and for two minutes after.".into(),
+            Some(error) => format!("Es wurde nichts gespeichert. {error}"),
+            None => "Es wurde nichts gespeichert: NOVA nimmt nur auf, während ein Spiel im Vollbild läuft, und zwei Minuten danach.".into(),
         });
     }
     None
@@ -423,10 +423,10 @@ pub fn clip_problem_words<R: Runtime>(app: &AppHandle<R>, de: bool) -> &'static 
     let state = app.state::<ReplayState>();
     let inner = state.lock();
     match (inner.prefs.enabled, installed, inner.recorder.is_some()) {
-        (false, ..) if de => "Clips sind noch aus. Du schaltest sie in den Einstellungen unter Games & clips ein.",
-        (false, ..) => "Clips are off. Turn them on in Settings under Games & clips.",
-        (true, false, _) if de => "Für Clips muss ich erst ffmpeg herunterladen, in den Einstellungen unter Games & clips.",
-        (true, false, _) => "For clips I need to download ffmpeg first, in Settings under Games & clips.",
+        (false, ..) if de => "Clips sind noch aus. Du schaltest sie in den Einstellungen unter Spiele & Clips ein.",
+        (false, ..) => "Clips are off. Turn them on in Settings under Spiele & Clips.",
+        (true, false, _) if de => "Für Clips muss ich erst ffmpeg herunterladen, in den Einstellungen unter Spiele & Clips.",
+        (true, false, _) => "For clips I need to download ffmpeg first, in Settings under Spiele & Clips.",
         (true, true, false) if de => "Ich nehme gerade nichts auf. Clips gehen, während ein Spiel im Vollbild läuft.",
         (true, true, false) => "I'm not recording right now. Clips work while a game runs in fullscreen.",
         _ if de => "Der Clip hat nicht geklappt.",
@@ -444,18 +444,18 @@ pub fn clip<R: Runtime>(app: &AppHandle<R>, seconds: u64, name: Option<&str>, ga
         if let Some(reason) = not_recording(&inner, tool.is_some()) {
             return Err(reason);
         }
-        inner.recorder.as_ref().map(|r| r.dir.clone()).ok_or("Nothing was saved.")?
+        inner.recorder.as_ref().map(|r| r.dir.clone()).ok_or("Es wurde nichts gespeichert.")?
     };
-    let tool = tool.ok_or("ffmpeg is missing")?;
+    let tool = tool.ok_or("ffmpeg fehlt")?;
     let pieces = recent_pieces(&dir, seconds, SystemTime::now());
     if pieces.is_empty() {
-        return Err("The recording only just started; nothing to clip yet.".into());
+        return Err("Die Aufnahme hat gerade erst angefangen; es gibt noch nichts zu clippen.".into());
     }
     let list = dir.join("clip.txt");
     let lines: String = pieces.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''"))).collect();
     std::fs::write(&list, lines).map_err(|e| e.to_string())?;
     let folder = clips_folder();
-    std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't create {}: {e}", folder.display()))?;
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{} ließ sich nicht anlegen: {e}", folder.display()))?;
     let title = name.or(game).map(file_name).filter(|n| !n.is_empty()).unwrap_or_else(|| "Clip".into());
     let mut path = folder.join(format!("{title} {}.mp4", stamp()));
     for n in 2.. {
@@ -466,7 +466,7 @@ pub fn clip<R: Runtime>(app: &AppHandle<R>, seconds: u64, name: Option<&str>, ga
     }
     let mut join = command(&tool);
     join.args(["-f", "concat", "-safe", "0", "-i"]).arg(&list).args(["-c", "copy", "-movflags", "+faststart"]).arg(&path);
-    run(join, Duration::from_secs(60)).map_err(|e| format!("The clip couldn't be saved: {e}"))?;
+    run(join, Duration::from_secs(60)).map_err(|e| format!("Der Clip ließ sich nicht speichern: {e}"))?;
     let length = (pieces.len() as u64 * PIECE_SECONDS).min(seconds + PIECE_SECONDS);
     app.state::<ReplayState>().lock().last_clip = Some((path.clone(), length));
     Ok(path)
@@ -479,6 +479,11 @@ pub fn last_clip<R: Runtime>(app: &AppHandle<R>) -> Option<(PathBuf, u64)> {
 pub fn discord_name<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     let name = app.state::<ReplayState>().lock().prefs.discord_name.clone();
     (credentials_set() && !name.trim().is_empty()).then_some(name)
+}
+
+/// The clips' webhook, for a screenshot (discord_shot.rs). It is a key: never shown, never logged.
+pub(crate) fn clip_webhook() -> Option<String> {
+    crate::credentials::get(WEBHOOK_TARGET).ok().flatten().filter(|address| valid_webhook(address))
 }
 
 fn credentials_set() -> bool {
@@ -518,14 +523,14 @@ fn shrink(tool: &Path, clip: &Path, seconds: u64, codec: &str) -> Result<PathBuf
 
 /// Sends the latest clip to the user's Discord channel.
 pub async fn send_to_discord<R: Runtime>(app: &AppHandle<R>, message: &str) -> Result<String, String> {
-    let webhook = crate::credentials::get(WEBHOOK_TARGET)?.ok_or("No Discord channel is set up. The user adds one under Settings → Games & clips.")?;
+    let webhook = crate::credentials::get(WEBHOOK_TARGET)?.ok_or("Es ist noch kein Discord-Kanal eingerichtet. Das geht im Discord-Tab.")?;
     if !valid_webhook(&webhook) {
-        return Err("The saved Discord address isn't a Discord webhook.".into());
+        return Err("Die gespeicherte Adresse ist kein Discord-Webhook.".into());
     }
-    let (clip, seconds) = last_clip(app).ok_or("There's no clip to send yet. Say \"Clip das\" first.")?;
+    let (clip, seconds) = last_clip(app).ok_or("Es gibt noch keinen Clip zum Senden. Sag erst „Clip das“.")?;
     let size = std::fs::metadata(&clip).map_err(|e| e.to_string())?.len();
     let file = if size > DISCORD_LIMIT {
-        let tool = ffmpeg(app).ok_or("ffmpeg is missing")?;
+        let tool = ffmpeg(app).ok_or("ffmpeg fehlt")?;
         let codec = app.state::<ReplayState>().lock().encoder.flatten().map_or("h264_mf", |i| ENCODERS[i].codec);
         let (clip, codec) = (clip.clone(), codec.to_string());
         tauri::async_runtime::spawn_blocking(move || shrink(&tool, &clip, seconds, &codec)).await.map_err(|e| e.to_string())??
@@ -534,7 +539,7 @@ pub async fn send_to_discord<R: Runtime>(app: &AppHandle<R>, message: &str) -> R
     };
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > DISCORD_LIMIT {
-        return Err("The clip is too big for Discord even after making it smaller. Try a shorter one.".into());
+        return Err("Der Clip ist auch verkleinert zu groß für Discord. Versuch es mit einem kürzeren.".into());
     }
     let boundary = format!("nova{}", crate::storage::now_millis());
     let name = clip.file_name().map_or("clip.mp4".into(), |n| n.to_string_lossy().replace('"', ""));
@@ -552,7 +557,7 @@ pub async fn send_to_discord<R: Runtime>(app: &AppHandle<R>, message: &str) -> R
         .await
         .map_err(crate::http::describe)?;
     if !response.status().is_success() {
-        return Err(format!("Discord didn't take the clip ({}).", response.status()));
+        return Err(format!("Discord hat den Clip nicht angenommen ({}).", response.status()));
     }
     Ok(name)
 }
@@ -666,7 +671,7 @@ pub async fn replay_install<R: Runtime>(app: AppHandle<R>) -> CommandResult<Repl
             let mut inner = state.lock();
             inner.downloading = None;
             if let Err(error) = outcome {
-                inner.error = Some(format!("ffmpeg couldn't be downloaded: {error}"));
+                inner.error = Some(format!("ffmpeg ließ sich nicht laden: {error}"));
             }
         }
         emit_status(&handle);
@@ -690,7 +695,7 @@ pub async fn replay_discord_set<R: Runtime>(app: AppHandle<R>, webhook: String) 
     } else if valid_webhook(webhook) {
         crate::credentials::set(WEBHOOK_TARGET, webhook)?;
     } else {
-        return Err("That isn't a Discord webhook address. In Discord: channel settings → Integrations → Webhooks → Copy Webhook URL.".into());
+        return Err("Das ist keine Webhook-Adresse von Discord. In Discord: Kanal bearbeiten → Integrationen → Webhooks → Webhook-URL kopieren.".into());
     }
     emit_status(&app);
     Ok(status(&app))

@@ -1,0 +1,253 @@
+/* NOVA's orb: in the island's NOVA views, its closed line and the NOVA mark. Its own file
+   (imported at the top of island.css), so its look can change without touching the rest.
+
+   A dark glass ball with three veils of colored light inside (magenta, NOVA's blue, cyan).
+   They overlap additively, so where they cross the light runs white-hot, and in the active
+   states they circle around one another at their own pace. At rest nothing moves: the ball
+   only holds its light. Each state brings its own palette; waiting for an OK is warm
+   (amber, orange, rose gold) and breathes slowly.
+
+   Markup (modules.tsx, Orb): .island-orb > .orb-ball > .orb-veil × 3 + .orb-core. */
+
+/* -- The ball and its light ----------------------------------------------------- */
+
+.island-orb {
+  --orb: 22px;
+  --c1: #ff3fd2;
+  --c2: color-mix(in srgb, var(--nova-accent) 45%, #4a6bff);
+  --c3: #2fdcff;
+  --core: #ffffff;
+  --orb-glow: color-mix(in srgb, var(--c2) 60%, var(--c1));
+  /* How tight the veils circle (1 is the ball's own size). */
+  --orb-span: 1;
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: var(--orb);
+  height: var(--orb);
+  border-radius: 50%;
+  box-shadow: 0 0 calc(var(--orb) * 0.42 + var(--voice, 0) * var(--orb) * 0.55) calc(var(--orb) * -0.1) color-mix(in srgb, var(--orb-glow) 75%, transparent);
+  transform: scale(calc(1 + var(--voice, 0) * 0.1));
+  transition: transform 110ms linear, box-shadow 220ms linear;
+}
+
+.orb-ball {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  /* The blend modes stay inside the ball. */
+  isolation: isolate;
+  background: radial-gradient(circle at 50% 60%, #15112e 0%, #07060f 58%, #000 100%);
+  box-shadow:
+    inset 0 0 0 max(1px, calc(var(--orb) * 0.025)) rgb(255 255 255 / 0.12),
+    inset 0 0 calc(var(--orb) * 0.14) color-mix(in srgb, var(--c2) 38%, transparent),
+    inset 0 calc(var(--orb) * -0.08) calc(var(--orb) * 0.22) rgb(0 0 0 / 0.5);
+}
+
+/* Glass: a soft highlight on the upper left, over everything inside. */
+.orb-ball::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 30% 10% at 44% 9%, rgb(255 255 255 / 0.3), transparent 78%),
+    radial-gradient(ellipse 60% 22% at 50% 96%, rgb(255 255 255 / 0.08), transparent 70%);
+  mix-blend-mode: screen;
+}
+
+/* One veil: an off-center ribbon of one color that fades into the dark. */
+.orb-veil {
+  --r: 0deg;
+  position: absolute;
+  inset: -14%;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  filter: blur(max(0.4px, calc(var(--orb) * 0.03)));
+  rotate: var(--r);
+  scale: calc(var(--orb-span) * (0.94 + var(--voice, 0) * 0.24));
+  /* Bright in the middle, fading towards the glass: the light sits inside the ball. */
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 42%, rgb(0 0 0 / 0.45) 70%, transparent 86%);
+  mask-image: radial-gradient(circle closest-side, #000 42%, rgb(0 0 0 / 0.45) 70%, transparent 86%);
+  transition: scale 140ms linear, opacity 480ms ease;
+}
+.orb-veil[data-veil="1"] {
+  --r: 24deg;
+  background:
+    radial-gradient(circle at 14% 82%, transparent 0 40%, color-mix(in srgb, var(--c1) 55%, transparent) 44.5%, var(--c1) 48%, color-mix(in srgb, var(--c1) 55%, transparent) 52%, transparent 57%),
+    radial-gradient(ellipse 36% 58% at 41% 50%, color-mix(in srgb, var(--c1) 38%, transparent), transparent 70%);
+}
+.orb-veil[data-veil="2"] {
+  --r: -38deg;
+  background:
+    radial-gradient(circle at 88% 16%, transparent 0 39%, color-mix(in srgb, var(--c2) 55%, transparent) 43.5%, var(--c2) 47.5%, color-mix(in srgb, var(--c2) 55%, transparent) 51.5%, transparent 57%),
+    radial-gradient(ellipse 66% 34% at 52% 58%, color-mix(in srgb, var(--c2) 40%, transparent), transparent 70%);
+}
+.orb-veil[data-veil="3"] {
+  --r: 118deg;
+  background:
+    radial-gradient(circle at 84% 88%, transparent 0 38%, color-mix(in srgb, var(--c3) 55%, transparent) 42.5%, var(--c3) 46.5%, color-mix(in srgb, var(--c3) 55%, transparent) 50.5%, transparent 56%),
+    radial-gradient(ellipse 34% 56% at 60% 46%, color-mix(in srgb, var(--c3) 36%, transparent), transparent 70%);
+}
+
+/* Where the veils cross: a white-hot center that brightens with the voice. */
+.orb-core {
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle, color-mix(in srgb, var(--core) 92%, transparent) 0%, color-mix(in srgb, var(--core) 30%, transparent) 42%, transparent 72%);
+  filter: blur(max(0.5px, calc(var(--orb) * 0.05)));
+  opacity: calc(0.72 + var(--voice, 0) * 0.28);
+  transition: opacity 120ms linear;
+}
+
+/* The halo, ring or tick a state draws around or over the ball. */
+.island-orb::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 320ms ease;
+}
+
+/* The veils circle around one another, each at its own pace and in its own direction. */
+@keyframes orb-circle {
+  from { rotate: var(--r); }
+  to { rotate: calc(var(--r) + 360deg); }
+}
+@keyframes orb-breathe {
+  0%, 100% { scale: 1; }
+  50% { scale: 1.06; }
+}
+
+/* -- States ------------------------------------------------------------------------ */
+
+/* Listening: the veils drift and swell with the voice; a halo follows it. */
+.island-orb[data-state="listening"] { --orb-glow: color-mix(in srgb, var(--c3) 65%, var(--c2)); }
+.island-orb:is([data-state="listening"], [data-state="speaking"]) .orb-veil { animation: orb-circle 9s linear infinite; }
+.island-orb:is([data-state="listening"], [data-state="speaking"]) .orb-veil[data-veil="2"] { animation-duration: 12.5s; animation-direction: reverse; }
+.island-orb:is([data-state="listening"], [data-state="speaking"]) .orb-veil[data-veil="3"] { animation-duration: 7.2s; }
+.island-orb[data-state="listening"]::after {
+  opacity: calc(0.35 + var(--voice, 0) * 0.6);
+  inset: calc(var(--orb) * -0.16);
+  border: 1.5px solid color-mix(in srgb, var(--c3) 70%, transparent);
+  transform: scale(calc(1 + var(--voice, 0) * 0.18));
+  transition: opacity 120ms linear, transform 110ms linear;
+  animation: orb-halo 2.4s ease-in-out infinite;
+}
+@keyframes orb-halo {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c3) 38%, transparent); }
+  55% { box-shadow: 0 0 0 calc(var(--orb) * 0.16) transparent; }
+}
+
+/* At work: the veils draw close and circle fast, and a ring of their colors runs around. */
+.island-orb:is([data-state="thinking"], [data-state="processing"], [data-state="searching"], [data-state="analyzingScreen"], [data-state="executing"], [data-state="activating"]) {
+  --orb-span: 0.82;
+  --core: #f4f0ff;
+}
+.island-orb:is([data-state="thinking"], [data-state="processing"], [data-state="searching"], [data-state="analyzingScreen"], [data-state="executing"], [data-state="activating"]) .orb-veil {
+  animation: orb-circle 2.6s linear infinite;
+}
+.island-orb:is([data-state="thinking"], [data-state="processing"], [data-state="searching"], [data-state="analyzingScreen"], [data-state="executing"], [data-state="activating"]) .orb-veil[data-veil="2"] {
+  animation-duration: 3.4s;
+  animation-direction: reverse;
+}
+.island-orb:is([data-state="thinking"], [data-state="processing"], [data-state="searching"], [data-state="analyzingScreen"], [data-state="executing"], [data-state="activating"]) .orb-veil[data-veil="3"] {
+  animation-duration: 1.9s;
+}
+.island-orb:is([data-state="thinking"], [data-state="processing"], [data-state="searching"], [data-state="analyzingScreen"], [data-state="executing"], [data-state="activating"])::after {
+  opacity: 1;
+  inset: calc(var(--orb) * -0.15);
+  background: conic-gradient(from 0deg, transparent 0 30%, color-mix(in srgb, var(--c1) 85%, transparent) 56%, var(--c2) 76%, var(--c3) 90%, transparent);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: island-spin 1.1s linear infinite;
+}
+
+/* Speaking: it glows and pulses with what it says. */
+.island-orb[data-state="speaking"] { --orb-glow: color-mix(in srgb, var(--c2) 55%, var(--c1)); }
+
+/* Waiting for an OK: the same flowing light in warm colors, breathing slowly and patiently. */
+.island-orb[data-state="confirm"] {
+  --c1: #ff8a3d;
+  --c2: #ffb52e;
+  --c3: #ff9fb6;
+  --core: #fff4de;
+  --orb-glow: #ffa53a;
+}
+.island-orb[data-state="confirm"] .orb-ball { background: radial-gradient(circle at 50% 60%, #2a1406 0%, #0d0603 58%, #000 100%); animation: orb-breathe 3.2s ease-in-out infinite; }
+.island-orb[data-state="confirm"] .orb-veil { animation: orb-circle 16s linear infinite; }
+.island-orb[data-state="confirm"] .orb-veil[data-veil="2"] { animation-duration: 21s; animation-direction: reverse; }
+.island-orb[data-state="confirm"] .orb-veil[data-veil="3"] { animation-duration: 12s; }
+.island-orb[data-state="confirm"]::after {
+  opacity: 1;
+  inset: calc(var(--orb) * -0.16);
+  border: 1.5px solid color-mix(in srgb, #ffb547 70%, transparent);
+  animation: orb-wait 3.2s ease-in-out infinite;
+}
+@keyframes orb-wait {
+  0%, 100% { transform: scale(1); opacity: 0.7; }
+  50% { transform: scale(1.14); opacity: 0.12; }
+}
+
+/* Done: green light pops and a tick draws itself over it. */
+.island-orb[data-state="completed"] {
+  --c1: #3ee6a0;
+  --c2: #22c55e;
+  --c3: #5eead4;
+  --core: #effff6;
+  --orb-glow: #34d399;
+  animation: orb-pop 560ms var(--island-spring) both;
+}
+.island-orb[data-state="completed"] .orb-ball { background: radial-gradient(circle at 50% 60%, #06261a 0%, #03120c 58%, #000 100%); }
+.island-orb[data-state="completed"] .orb-veil { animation: orb-circle 1.2s cubic-bezier(0.2, 0.7, 0.3, 1) 1 both; }
+.island-orb[data-state="completed"]::after {
+  opacity: 1;
+  inset: auto;
+  z-index: 3;
+  left: 34%;
+  top: 22%;
+  width: 27%;
+  height: 46%;
+  border: solid #fff;
+  border-width: 0 calc(var(--orb) * 0.09) calc(var(--orb) * 0.09) 0;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  filter: drop-shadow(0 0 calc(var(--orb) * 0.08) rgb(255 255 255 / 0.7));
+  animation: orb-tick 380ms 140ms var(--island-ease) both;
+}
+@keyframes orb-pop {
+  0% { transform: scale(0.72); }
+  60% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+@keyframes orb-tick {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+/* Something went wrong: muted red, still. */
+.island-orb[data-state="error"] {
+  --c1: #ff5a5a;
+  --c2: #c2263a;
+  --c3: #ff9a8a;
+  --core: #ffe3e0;
+  --orb-glow: #ef4444;
+  filter: saturate(0.8);
+}
+.island-orb[data-state="error"] .orb-ball { background: radial-gradient(circle at 50% 60%, #2a0a0d 0%, #110405 58%, #000 100%); }
+
+@keyframes island-spin { to { transform: rotate(1turn); } }
+
+/* Less motion asked for: the light stays where it is. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .island-orb .orb-veil,
+  :root:not([data-motion="full"]) .island-orb .orb-ball {
+    animation: none !important;
+  }
+}

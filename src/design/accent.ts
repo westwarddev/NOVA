@@ -15,11 +15,11 @@ export interface AccentPreset {
 }
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
-  { id: "purple", name: "Electric Purple", color: "#8b5cf6" },
-  { id: "blue", name: "Electric Blue", color: "#3d7bff" },
+  { id: "purple", name: "Violett", color: "#8b5cf6" },
+  { id: "blue", name: "Blau", color: "#3d7bff" },
   { id: "cyan", name: "Cyan", color: "#22d3ee" },
-  { id: "emerald", name: "Emerald", color: "#10b981" },
-  { id: "amber", name: "Amber", color: "#f59e0b" },
+  { id: "emerald", name: "Smaragd", color: "#10b981" },
+  { id: "amber", name: "Bernstein", color: "#f59e0b" },
 ];
 
 /**

@@ -1,21 +1,17 @@
 import * as LocalAuthentication from "expo-local-authentication";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle } from "react-native-svg";
 import { haptic } from "../../src/haptics";
 import { RISK } from "../../src/risk";
 import { useCompanion } from "../../src/store";
-import { fonts, radius, space, themed, useTheme } from "../../src/theme";
+import { space, themed, useTheme } from "../../src/theme";
 import { toast } from "../../src/toast";
-import { Button, Card, EmptyState, goBack, Icon, IconButton, OfflineBanner, Screen, Text, useNow } from "../../src/ui";
+import { BigNumber, Button, Card, clockText, EmptyState, goBack, Icon, IconButton, OfflineBanner, Ring, Screen, Text, useNow } from "../../src/ui";
 
 /** The PC gives every approval two minutes (tasks.rs, APPROVAL_LIFETIME_MS). */
 const LIFETIME_S = 120;
-const RING = 132;
-const RING_R = 60;
-const RING_LENGTH = 2 * Math.PI * RING_R;
 
 /** Says "Fingerabdruck" only on a phone that has a fingerprint reader. */
 function useBiometricWord(): string {
@@ -41,6 +37,9 @@ export default function ApprovalScreen() {
   const approve = useCompanion((s) => s.approve);
   const decline = useCompanion((s) => s.decline);
   const biometric = useBiometricWord();
+  // On a small screen, or with large type, the words need the room more than the clock does.
+  const { height, fontScale } = useWindowDimensions();
+  const ring = height < 740 || fontScale > 1.15 ? 136 : 172;
   const now = useNow(1000) + offset;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +65,7 @@ export default function ApprovalScreen() {
 
   const risk = RISK[request.risk];
   const tint = colors.tints[risk.tint];
+  const high = request.risk === "high";
 
   const confirm = async () => {
     setBusy(true);
@@ -96,40 +96,25 @@ export default function ApprovalScreen() {
   return (
     <Screen style={{ paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.lg }}>
       <View style={styles.bar}>
+        <Text variant="callout" style={[styles.fill, { color: high ? tint.fg : colors.warning }]}>
+          NOVA braucht dein Ja
+        </Text>
         <IconButton icon="x" label="Schließen, ohne zu antworten" onPress={goBack} />
       </View>
-      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false} fadingEdgeLength={28}>
         <View style={styles.hero}>
           {/* The time left as a ring that empties: the approval's two minutes at a glance. */}
-          <View style={styles.ring} accessible accessibilityLabel={`Noch ${left} Sekunden`}>
-            <Svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} style={styles.ringSvg}>
-              <Circle cx={RING / 2} cy={RING / 2} r={RING_R} fill="none" stroke={colors.surfaceHigh} strokeWidth={5} />
-              <Circle
-                cx={RING / 2}
-                cy={RING / 2}
-                r={RING_R}
-                fill="none"
-                stroke={left < 30 ? colors.warning : tint.fg}
-                strokeWidth={5}
-                strokeLinecap="round"
-                strokeDasharray={RING_LENGTH}
-                strokeDashoffset={RING_LENGTH * (1 - Math.min(1, left / LIFETIME_S))}
-              />
-            </Svg>
-            <Text variant="title" style={styles.ringTime}>
-              {`${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}
-            </Text>
-            <Text variant="footnote">übrig</Text>
+          <View accessible accessibilityLabel={`Noch ${left} Sekunden`}>
+            <Ring size={ring} share={left / LIFETIME_S} color={high || left < 30 ? colors.alarm : colors.confirm}>
+              <BigNumber value={clockText(left)} size={ring / 3.1} />
+            </Ring>
           </View>
-          <Text variant="footnote" center style={[styles.ask, { color: tint.fg }]}>
-            NOVA fragt um Erlaubnis
-          </Text>
           <Text variant="display" center accessibilityRole="header" style={styles.title}>
             {request.title}
           </Text>
         </View>
 
-        <Card danger={request.risk === "high"} style={styles.card}>
+        <Card danger={high} style={styles.card}>
           <View style={styles.riskTop}>
             <Icon name={risk.icon} size={20} color={tint.fg} />
             <Text variant="headline" style={[styles.fill, { color: tint.fg }]}>
@@ -164,27 +149,23 @@ export default function ApprovalScreen() {
         ) : null}
       </ScrollView>
       <View style={styles.footer}>
-        <Button label={`Mit ${biometric} freigeben`} icon="fingerprint" busy={busy} disabled={!online} haptic={false} onPress={() => void confirm()} />
+        <Button label={`Mit ${biometric} freigeben`} icon="fingerprint" kind="confirm" busy={busy} disabled={!online} haptic={false} onPress={() => void confirm()} />
         <Button label="Ablehnen" kind="secondary" disabled={busy} haptic={false} onPress={refuse} />
       </View>
     </Screen>
   );
 }
 
-const useStyles = themed(() => ({
+const useStyles = themed(({ design, radius }) => ({
   fill: { flex: 1 },
   gone: { flex: 1, paddingHorizontal: space.page, justifyContent: "center", gap: space.lg },
-  bar: { paddingHorizontal: space.page, alignItems: "flex-end" },
-  page: { paddingHorizontal: space.page, paddingBottom: space.lg, gap: space.lg },
-  hero: { alignItems: "center", gap: space.xs },
-  ring: { width: RING, height: RING, alignItems: "center", justifyContent: "center", marginBottom: space.lg },
-  ringSvg: { position: "absolute", transform: [{ rotate: "-90deg" }] },
-  ringTime: { fontSize: 30, lineHeight: 34 },
-  ask: { fontFamily: fonts.semibold },
-  title: { fontSize: 27, lineHeight: 33, letterSpacing: -0.8 },
+  bar: { flexDirection: "row", alignItems: "center", paddingHorizontal: space.page, gap: space.md },
+  page: { paddingHorizontal: space.page, paddingBottom: space.lg, gap: space.md },
+  hero: { alignItems: "center", gap: space.xl, paddingTop: space.sm, paddingBottom: space.lg },
+  title: design.plain ? { fontSize: 26, lineHeight: 32 } : { fontSize: 28, lineHeight: 35, letterSpacing: -0.8 },
   card: { gap: space.sm + 2 },
   riskTop: { flexDirection: "row", alignItems: "center", gap: space.sm + 2 },
   meter: { flexDirection: "row", gap: 4 },
-  meterBar: { width: 14, height: 6, borderRadius: radius.pill },
+  meterBar: { width: 14, height: 5, borderRadius: radius.pill },
   footer: { paddingHorizontal: space.page, paddingTop: space.sm, gap: space.sm + 2 },
 }));

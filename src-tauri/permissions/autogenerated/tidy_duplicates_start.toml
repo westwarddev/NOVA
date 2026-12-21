@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-duplicates-start"
+description = "Enables the tidy_duplicates_start command without any pre-configured scope."
+commands.allow = ["tidy_duplicates_start"]
+
+[[permission]]
+identifier = "deny-tidy-duplicates-start"
+description = "Denies the tidy_duplicates_start command without any pre-configured scope."
+commands.deny = ["tidy_duplicates_start"]

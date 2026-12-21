@@ -78,9 +78,9 @@ export function useSaveKey() {
       void client.invalidateQueries({ queryKey: aiKeys.models(provider) });
       // Who answers and which online voices can be used depend on the keys.
       void client.invalidateQueries({ queryKey: ["assistant"] });
-      notify(`${providerInfo(provider).name} key saved to Windows Credential Manager`, { kind: "success" });
+      notify(`Schlüssel für ${providerInfo(provider).name} liegt jetzt im Windows-Tresor`, { kind: "success" });
     },
-    onError: (error) => notifyError("Couldn't save the key", error),
+    onError: (error) => notifyError("Der Schlüssel ließ sich nicht speichern", error),
   });
 }
 

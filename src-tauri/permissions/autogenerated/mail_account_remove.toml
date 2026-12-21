@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-account-remove"
+description = "Enables the mail_account_remove command without any pre-configured scope."
+commands.allow = ["mail_account_remove"]
+
+[[permission]]
+identifier = "deny-mail-account-remove"
+description = "Denies the mail_account_remove command without any pre-configured scope."
+commands.deny = ["mail_account_remove"]

@@ -42,28 +42,28 @@ export default function FilesPage() {
 
   const pickFavorite = async () => {
     try {
-      const selected = await open({ directory: true, multiple: false, title: "Choose a folder to add to favorites" });
+      const selected = await open({ directory: true, multiple: false, title: "Ordner für deine Favoriten auswählen" });
       if (typeof selected === "string") addFavorite(selected);
     } catch (error) {
-      notifyError("The folder picker couldn't open", error);
+      notifyError("Die Ordnerauswahl ließ sich nicht öffnen", error);
     }
   };
 
   return (
     <Page>
       <PageHeader
-        title="Files"
-        description="Your folders, favorites and recent files. NOVA only reads these locations and never changes or deletes files."
+        title="Dateien"
+        description="Deine Ordner, Favoriten und zuletzt benutzten Dateien. NOVA liest hier nur und ändert oder löscht nichts."
         actions={
           <Button size="sm" variant="secondary" icon={<FolderPlus size={14} />} onClick={() => void pickFavorite()}>
-            Add favorite folder
+            Ordner zu Favoriten
           </Button>
         }
       />
 
       <label className="glass mb-5 flex h-11 items-center gap-2.5 rounded-full px-4 focus-within:border-line-strong">
         <Search size={17} className="text-fg-subtle" aria-hidden />
-        <span className="sr-only">Search files</span>
+        <span className="sr-only">Dateien suchen</span>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -73,11 +73,11 @@ export default function FilesPage() {
               setQuery("");
             }
           }}
-          placeholder="Search your standard folders and favorites by name"
+          placeholder="Deine Ordner und Favoriten nach Namen durchsuchen"
           className="h-full flex-1 bg-transparent text-[14px] text-fg outline-none select-text placeholder:text-fg-subtle"
         />
         {query && (
-          <IconButton size="sm" label="Clear search" onClick={() => setQuery("")}>
+          <IconButton size="sm" label="Suche leeren" onClick={() => setQuery("")}>
             <X size={14} />
           </IconButton>
         )}
@@ -87,10 +87,10 @@ export default function FilesPage() {
         <SearchResults query={query} />
       ) : (
         <div className="grid grid-cols-12 gap-4">
-          <section aria-label="Quick access" className="col-span-12">
-            <h2 className="mb-2.5 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Quick access</h2>
+          <section aria-label="Schnellzugriff" className="col-span-12">
+            <h2 className="mb-2.5 text-[12px] font-semibold tracking-wider text-fg-subtle uppercase">Schnellzugriff</h2>
             {knownError ? (
-              <StatusMessage error={knownError} subject="folders" compact />
+              <StatusMessage error={knownError} subject="deine Ordner" compact />
             ) : knownPending ? (
               <div className="grid grid-cols-6 gap-3">
                 {Array.from({ length: 6 }, (_, i) => (
@@ -123,9 +123,9 @@ export default function FilesPage() {
 
           <div className="col-span-4 flex flex-col gap-4">
             <div className="h-64">
-              <WidgetFrame title="Favorites" icon={Star}>
+              <WidgetFrame title="Favoriten" icon={Star}>
                 {favorites.length === 0 ? (
-                  <p className="text-[13px] text-fg-muted">Add project folders you use often — they become browsable and searchable here.</p>
+                  <p className="text-[13px] text-fg-muted">Leg hier Ordner ab, die du oft brauchst. Du kannst sie dann ansehen und durchsuchen.</p>
                 ) : (
                   <ul className="h-full space-y-1 overflow-y-auto">
                     {favorites.map((fav) => (
@@ -139,7 +139,7 @@ export default function FilesPage() {
                           <FolderOpen size={15} className="shrink-0 text-accent-text" aria-hidden />
                           <span className="truncate text-[13px] text-fg">{fav.name}</span>
                         </button>
-                        <IconButton size="sm" label={`Remove ${fav.name} from favorites`} onClick={() => removeFavorite(fav.path)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+                        <IconButton size="sm" label={`${fav.name} aus den Favoriten entfernen`} onClick={() => removeFavorite(fav.path)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
                           <X size={13} />
                         </IconButton>
                       </li>
@@ -159,8 +159,8 @@ export default function FilesPage() {
             ) : (
               <div className="glass flex h-full flex-col items-center justify-center gap-2 rounded-widget text-center">
                 <FolderOpen size={26} className="text-fg-subtle" aria-hidden />
-                <p className="text-[14px] font-medium text-fg">Choose a folder</p>
-                <p className="max-w-xs text-[13px] text-fg-muted">Pick a quick-access or favorite folder to browse it. Double-click opens a file with its usual app.</p>
+                <p className="text-[14px] font-medium text-fg">Wähl einen Ordner</p>
+                <p className="max-w-xs text-[13px] text-fg-muted">Klick links einen Ordner an, um ihn zu öffnen. Ein Doppelklick öffnet eine Datei mit ihrer üblichen App.</p>
               </div>
             )}
           </div>
@@ -180,8 +180,8 @@ function FileRow({ entry, onOpenFolder }: { entry: FileEntry; onOpenFolder?: (en
         {entry.name}
       </button>
       <span className="w-20 shrink-0 text-right text-[11.5px] text-fg-subtle tabular-nums">{entry.isDir ? "" : formatBytes(entry.size)}</span>
-      <span className="w-24 shrink-0 text-right text-[11.5px] text-fg-subtle tabular-nums">{entry.modifiedMs ? new Date(entry.modifiedMs).toLocaleDateString() : ""}</span>
-      <IconButton size="sm" label={`Show ${entry.name} in Explorer`} onClick={() => void revealItem(entry)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+      <span className="w-24 shrink-0 text-right text-[11.5px] text-fg-subtle tabular-nums">{entry.modifiedMs ? new Date(entry.modifiedMs).toLocaleDateString("de-DE") : ""}</span>
+      <IconButton size="sm" label={`${entry.name} im Explorer zeigen`} onClick={() => void revealItem(entry)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
         <ExternalLink size={13} />
       </IconButton>
     </li>
@@ -202,8 +202,8 @@ function FolderBrowser({ location, onNavigate }: { location: Location; onNavigat
   }, [location]);
 
   return (
-    <section aria-label="Folder contents" className="glass flex h-full flex-col rounded-widget p-4">
-      <nav aria-label="Breadcrumb" className="mb-3 flex items-center gap-1 overflow-hidden text-[13px]">
+    <section aria-label="Inhalt des Ordners" className="glass flex h-full flex-col rounded-widget p-4">
+      <nav aria-label="Pfad" className="mb-3 flex items-center gap-1 overflow-hidden text-[13px]">
         {crumbs.map((crumb, i) => (
           <span key={crumb.path} className="flex min-w-0 items-center gap-1">
             {i > 0 && <ChevronRight size={13} className="shrink-0 text-fg-subtle" aria-hidden />}
@@ -219,12 +219,12 @@ function FolderBrowser({ location, onNavigate }: { location: Location; onNavigat
         ))}
         <span className="ml-auto shrink-0">
           <Button size="sm" variant="ghost" icon={<ExternalLink size={13} />} onClick={() => void openItem({ path: location.path, name: folderName(location.path) })} className="h-7">
-            Open in Explorer
+            Im Explorer öffnen
           </Button>
         </span>
       </nav>
       {error ? (
-        <StatusMessage error={error} subject="this folder" onRetry={() => void refetch()} />
+        <StatusMessage error={error} subject="diesen Ordner" onRetry={() => void refetch()} />
       ) : isPending ? (
         <div className="space-y-2">
           {Array.from({ length: 8 }, (_, i) => (
@@ -232,7 +232,7 @@ function FolderBrowser({ location, onNavigate }: { location: Location; onNavigat
           ))}
         </div>
       ) : data.length === 0 ? (
-        <p className="flex flex-1 items-center justify-center text-[13px] text-fg-muted">This folder is empty.</p>
+        <p className="flex flex-1 items-center justify-center text-[13px] text-fg-muted">Dieser Ordner ist leer.</p>
       ) : (
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {data.map((entry) => (
@@ -247,13 +247,13 @@ function FolderBrowser({ location, onNavigate }: { location: Location; onNavigat
 function RecentFiles() {
   const { data, error, isPending } = useRecentFiles();
   return (
-    <WidgetFrame title="Recent" icon={Clock}>
+    <WidgetFrame title="Zuletzt benutzt" icon={Clock}>
       {error ? (
-        <StatusMessage error={error} subject="recent files" compact />
+        <StatusMessage error={error} subject="die zuletzt benutzten Dateien" compact />
       ) : isPending ? (
         <Skeleton className="h-full" />
       ) : data.length === 0 ? (
-        <p className="text-[13px] text-fg-muted">Files you open in Windows appear here.</p>
+        <p className="text-[13px] text-fg-muted">Hier erscheinen Dateien, die du in Windows öffnest.</p>
       ) : (
         <ul className="-mx-2 h-full overflow-y-auto">
           {data.map((entry) => {
@@ -264,11 +264,11 @@ function RecentFiles() {
                   type="button"
                   onClick={() => void openItem(entry)}
                   className="flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left hover:bg-white/[0.05]"
-                  title={`Open ${entry.name}`}
+                  title={`${entry.name} öffnen`}
                 >
                   <Icon size={15} className="shrink-0 text-fg-subtle" aria-hidden />
                   <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{entry.name}</span>
-                  <span className="shrink-0 text-[11px] text-fg-subtle">{new Date(entry.modifiedMs).toLocaleDateString()}</span>
+                  <span className="shrink-0 text-[11px] text-fg-subtle">{new Date(entry.modifiedMs).toLocaleDateString("de-DE")}</span>
                 </button>
               </li>
             );
@@ -282,12 +282,12 @@ function RecentFiles() {
 function SearchResults({ query }: { query: string }) {
   const { data, error, isFetching } = useFileSearch(query);
   return (
-    <section aria-label="Search results" className="glass rounded-widget p-4">
+    <section aria-label="Suchergebnisse" className="glass rounded-widget p-4">
       <p className="mb-2 px-2 text-[12px] text-fg-subtle">
-        {isFetching ? "Searching…" : data ? `${data.length}${data.length === 100 ? "+" : ""} ${data.length === 1 ? "result" : "results"}` : ""}
+        {isFetching ? "Sucht …" : data ? `${data.length}${data.length === 100 ? "+" : ""} Treffer` : ""}
       </p>
       {error ? (
-        <StatusMessage error={error} subject="search results" compact />
+        <StatusMessage error={error} subject="die Suchergebnisse" compact />
       ) : (
         <ul>
           {(data ?? []).map((entry) => (
@@ -295,7 +295,7 @@ function SearchResults({ query }: { query: string }) {
           ))}
         </ul>
       )}
-      {data?.length === 0 && !isFetching && <p className="py-8 text-center text-[13px] text-fg-muted">No files or folders named like “{query}”.</p>}
+      {data?.length === 0 && !isFetching && <p className="py-8 text-center text-[13px] text-fg-muted">Keine Datei und kein Ordner heißt so ähnlich wie „{query}“.</p>}
     </section>
   );
 }

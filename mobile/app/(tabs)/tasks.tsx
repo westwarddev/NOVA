@@ -8,20 +8,36 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { haptic } from "../../src/haptics";
 import { type TaskRow, taskRows } from "../../src/logic";
 import { useCompanion } from "../../src/store";
-import { motion, radius, space, TAB_BAR_ROOM, themed, type TintName, useTheme } from "../../src/theme";
+import { space, TAB_BAR_ROOM, themed, type TintName, useTheme } from "../../src/theme";
 import { toast } from "../../src/toast";
-import { Badge, Card, EmptyState, Icon, IconButton, type IconName, IconTile, OfflineBanner, ScreenHeader, SkeletonScreen, TabScene, Text, useNow } from "../../src/ui";
+import { ApprovalBanner, Badge, Card, EmptyState, Icon, IconButton, type IconName, IconTile, OfflineBanner, ScreenHeader, SectionHeader, SkeletonScreen, TabScene, Text, useNow } from "../../src/ui";
 
 const STATE: Record<TaskState | "outbox", { label: string; icon: IconName; tint: TintName }> = {
   outbox: { label: "Wartet auf deinen PC", icon: "clock", tint: "amber" },
   queued: { label: "Wartet", icon: "clock", tint: "amber" },
-  scheduled: { label: "Geplant", icon: "clock", tint: "violet" },
-  running: { label: "Läuft", icon: "bolt", tint: "cyan" },
+  scheduled: { label: "Geplant", icon: "clock", tint: "neutral" },
+  running: { label: "Läuft", icon: "bolt", tint: "accent" },
   done: { label: "Erledigt", icon: "check", tint: "green" },
   failed: { label: "Nicht erledigt", icon: "x", tint: "red" },
-  cancelled: { label: "Abgebrochen", icon: "x", tint: "slate" },
-  missed: { label: "Verpasst", icon: "x", tint: "slate" },
+  cancelled: { label: "Abgebrochen", icon: "x", tint: "neutral" },
+  missed: { label: "Verpasst", icon: "x", tint: "neutral" },
 };
+
+const GROUPS: readonly { title: string; states: readonly TaskRow["state"][] }[] = [
+  { title: "Läuft und wartet", states: ["running", "queued", "outbox"] },
+  { title: "Geplant", states: ["scheduled"] },
+  { title: "Fertig", states: ["done", "failed", "cancelled", "missed"] },
+];
+
+type Item = { title: string } | TaskRow;
+
+/** The rows under their headings, in the order the list had them; empty groups vanish. */
+function grouped(rows: readonly TaskRow[]): Item[] {
+  return GROUPS.flatMap(({ title, states }) => {
+    const own = rows.filter((row) => states.includes(row.state));
+    return own.length ? [{ title }, ...own] : [];
+  });
+}
 
 /**
  * What swiping (or the button) does to a row: cancel what is still to come or running,
@@ -33,7 +49,7 @@ function removal(row: TaskRow): { label: string; icon: IconName } {
 
 const Row = memo(function Row({ row, onRemove }: { row: TaskRow; onRemove: (row: TaskRow) => void }) {
   const styles = useStyles();
-  const { colors } = useTheme();
+  const { colors, motion } = useTheme();
   const reduced = useReducedMotion();
   const state = STATE[row.state];
   const action = removal(row);
@@ -41,7 +57,7 @@ const Row = memo(function Row({ row, onRemove }: { row: TaskRow; onRemove: (row:
     <Card style={styles.card}>
       {/* Keyed by state: when a task flips to "Erledigt" its check mark pops in. */}
       <Animated.View key={row.state} entering={reduced ? undefined : ZoomIn.duration(motion.base)}>
-        <IconTile name={state.icon} tint={state.tint} size={36} />
+        <IconTile name={state.icon} tint={state.tint} size={38} />
       </Animated.View>
       <View style={styles.body}>
         <Text numberOfLines={4}>{row.text}</Text>
@@ -75,7 +91,7 @@ const Row = memo(function Row({ row, onRemove }: { row: TaskRow; onRemove: (row:
 
 export default function TasksScreen() {
   const styles = useStyles();
-  const { colors } = useTheme();
+  const { colors, motion } = useTheme();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const tasks = useCompanion((s) => s.tasks);
@@ -88,7 +104,7 @@ export default function TasksScreen() {
   // Rows taken away while their toast still offers "Rückgängig".
   const [leaving, setLeaving] = useState<readonly string[]>([]);
 
-  const rows = useMemo(() => taskRows(tasks, outbox, hidden, new Date(now)).filter((row) => !leaving.includes(row.taskId)), [tasks, outbox, hidden, now, leaving]);
+  const items = useMemo(() => grouped(taskRows(tasks, outbox, hidden, new Date(now)).filter((row) => !leaving.includes(row.taskId))), [tasks, outbox, hidden, now, leaving]);
 
   const remove = useCallback((row: TaskRow) => {
     const back = () => setLeaving((ids) => ids.filter((id) => id !== row.taskId));
@@ -115,13 +131,14 @@ export default function TasksScreen() {
   return (
     <TabScene>
       <FlatList
-        data={rows}
-        keyExtractor={(row) => row.taskId}
+        data={items}
+        keyExtractor={(item) => ("title" in item ? item.title : item.taskId)}
         contentContainerStyle={[styles.page, { paddingTop: insets.top + 18, paddingBottom: TAB_BAR_ROOM + insets.bottom }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} tintColor={colors.text} colors={[colors.accent]} progressBackgroundColor={colors.raised} />}
         ListHeaderComponent={
           <View style={styles.head}>
-            <ScreenHeader eyebrow="Von deinem Handy" title="Aufgaben" right={<IconButton icon="plus" label="Neuer Auftrag" onPress={() => router.push("/capture")} />} />
+            <ScreenHeader title="Aufgaben" right={<IconButton icon="plus" label="Neuer Auftrag" onPress={() => router.push("/capture")} />} />
+            <ApprovalBanner />
             <OfflineBanner />
           </View>
         }
@@ -138,17 +155,21 @@ export default function TasksScreen() {
             />
           )
         }
-        renderItem={({ item }) => (
-          <Animated.View entering={reduced ? undefined : FadeIn.duration(motion.base)}>
-            <Row row={item} onRemove={remove} />
-          </Animated.View>
-        )}
+        renderItem={({ item }) =>
+          "title" in item ? (
+            <SectionHeader title={item.title} />
+          ) : (
+            <Animated.View entering={reduced ? undefined : FadeIn.duration(motion.base)}>
+              <Row row={item} onRemove={remove} />
+            </Animated.View>
+          )
+        }
       />
     </TabScene>
   );
 }
 
-const useStyles = themed(() => ({
+const useStyles = themed(({ radius }) => ({
   page: { paddingHorizontal: space.page, gap: space.md },
   head: { gap: space.md },
   card: { flexDirection: "row", alignItems: "flex-start", gap: space.md, padding: space.lg, paddingRight: space.sm },

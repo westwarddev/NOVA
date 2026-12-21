@@ -32,8 +32,8 @@ pub struct MediaState {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VolumeState {
-    level: f32,
-    muted: bool,
+    pub(crate) level: f32,
+    pub(crate) muted: bool,
 }
 
 /// A program's own volume in the Windows mixer, all its sessions together.
@@ -63,18 +63,22 @@ pub struct LyricLine {
     text: String,
 }
 
+/// What Windows' own sounds are called in the list of programs, and what the user reads there.
+pub const SYSTEM_SOUNDS: (&str, &str) = ("system sounds", "Systemklänge");
+
 /// The program `wanted` means: its exact name, or the only one containing it.
 pub fn pick_audio_app<'a>(apps: &'a [AudioApp], wanted: &str) -> Result<&'a AudioApp, String> {
     let lower = wanted.trim().to_lowercase();
     let lower = lower.strip_suffix(".exe").unwrap_or(&lower);
+    let lower = if lower == SYSTEM_SOUNDS.1.to_lowercase() { SYSTEM_SOUNDS.0 } else { lower };
     if let Some(app) = apps.iter().find(|app| app.name == lower) {
         return Ok(app);
     }
     let similar: Vec<&AudioApp> = apps.iter().filter(|app| app.name.contains(lower)).collect();
     match similar.as_slice() {
         [one] => Ok(*one),
-        [] => Err(format!("“{wanted}” isn't making sound right now. These can be changed: {}.", apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>().join(", "))),
-        many => Err(format!("That could be {}.", many.iter().map(|app| app.name.as_str()).collect::<Vec<_>>().join(", "))),
+        [] => Err(format!("„{wanted}“ macht gerade keinen Ton. Einstellen lassen sich: {}.", apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>().join(", "))),
+        many => Err(format!("Das könnte eins von diesen sein: {}.", many.iter().map(|app| app.name.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
 
@@ -212,16 +216,21 @@ impl MediaState {
         self.position_ms.zip(self.duration_ms)
     }
 
-    /// "Song by Artist".
+    /// "Song · Artist".
     pub(crate) fn track(&self) -> String {
-        if self.artist.is_empty() { self.title.clone() } else { format!("{} by {}", self.title, self.artist) }
+        if self.artist.is_empty() { self.title.clone() } else { format!("{} · {}", self.title, self.artist) }
     }
 
-    /// "Song by Artist (Spotify, playing)", for NOVA AI.
+    /// "Song · Artist (Spotify, läuft)", for the assistant's card and NOVA AI.
     pub(crate) fn describe(&self) -> String {
         let source = if self.source_app_id.to_lowercase().contains("spotify") { "Spotify" } else { self.source_app_id.as_str() };
-        let by = if self.artist.is_empty() { String::new() } else { format!(" by {}", self.artist) };
-        format!("{}{by} ({source}, {})", self.title, self.status)
+        let status = match self.status {
+            "playing" => "läuft",
+            "paused" => "angehalten",
+            "stopped" => "gestoppt",
+            other => other,
+        };
+        format!("{} ({source}, {status})", self.track())
     }
 }
 
@@ -231,7 +240,7 @@ impl VolumeState {
     }
 
     pub(crate) fn describe(&self) -> String {
-        format!("Volume {} %{}", (self.level * 100.0).round(), if self.muted { ", muted" } else { "" })
+        format!("Lautstärke {} %{}", (self.level * 100.0).round(), if self.muted { ", stumm" } else { "" })
     }
 }
 
@@ -362,7 +371,7 @@ pub(crate) mod platform {
 
     pub fn control(action: &str) -> CommandResult<()> {
         with_com(false, || {
-            let session = current_session()?.ok_or("Nothing is playing")?;
+            let session = current_session()?.ok_or("Es läuft nichts")?;
             let controls = session.GetPlaybackInfo().map_err(err)?.Controls().map_err(err)?;
             let (supported, operation) = match action {
                 "toggle" => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
@@ -370,16 +379,16 @@ pub(crate) mod platform {
                 "pause" => (controls.IsPauseEnabled().unwrap_or(false), session.TryPauseAsync()),
                 "next" => (controls.IsNextEnabled().unwrap_or(false), session.TrySkipNextAsync()),
                 "previous" => (controls.IsPreviousEnabled().unwrap_or(false), session.TrySkipPreviousAsync()),
-                other => return Err(format!("Unknown media action “{other}”")),
+                other => return Err(format!("Die Wiedergabe kennt „{other}“ nicht")),
             };
             if !supported {
-                return Err("The current player doesn't support this control".into());
+                return Err("Das kann dieser Player nicht".into());
             }
             let accepted = operation.map_err(err)?.join().map_err(err)?;
             if accepted {
                 Ok(())
             } else {
-                Err("The player ignored the request".into())
+                Err("Der Player reagiert nicht darauf".into())
             }
         })
     }
@@ -387,9 +396,9 @@ pub(crate) mod platform {
     /// Jumps to a position in what is playing.
     pub fn seek(position_ms: u64) -> CommandResult<()> {
         with_com(false, || {
-            let session = current_session()?.ok_or("Nothing is playing")?;
+            let session = current_session()?.ok_or("Es läuft nichts")?;
             let accepted = session.TryChangePlaybackPositionAsync(position_ms as i64 * 10_000).map_err(err)?.join().map_err(err)?;
-            if accepted { Ok(()) } else { Err("This player doesn't let NOVA jump around in it".into()) }
+            if accepted { Ok(()) } else { Err("In diesem Player kann NOVA nicht springen".into()) }
         })
     }
 
@@ -465,7 +474,7 @@ pub(crate) mod platform {
 
     fn program_of(pid: u32, names: &[(u32, String)]) -> Option<String> {
         if pid == 0 {
-            return Some("system sounds".into());
+            return Some(super::SYSTEM_SOUNDS.0.into());
         }
         names.iter().find(|(id, _)| *id == pid).map(|(_, name)| name.clone())
     }
@@ -484,7 +493,7 @@ pub(crate) mod platform {
                 }
                 Ok(())
             })?;
-            apps.sort_by(|a, b| (a.name == "system sounds").cmp(&(b.name == "system sounds")).then(a.name.cmp(&b.name)));
+            apps.sort_by(|a, b| (a.name == super::SYSTEM_SOUNDS.0).cmp(&(b.name == super::SYSTEM_SOUNDS.0)).then(a.name.cmp(&b.name)));
             Ok(apps)
         })
     }
@@ -531,7 +540,7 @@ pub(crate) mod platform {
                 for index in 0..devices.GetCount().map_err(err)? {
                     let Ok(device) = devices.Item(index) else { continue };
                     let Ok(id) = device.GetId().map(take) else { continue };
-                    let name = device.OpenPropertyStore(STGM_READ).and_then(|store| store.GetValue(&PKEY_Device_FriendlyName)).and_then(|value| PropVariantToStringAlloc(&value)).map(take).unwrap_or_else(|_| "Unknown device".into());
+                    let name = device.OpenPropertyStore(STGM_READ).and_then(|store| store.GetValue(&PKEY_Device_FriendlyName)).and_then(|value| PropVariantToStringAlloc(&value)).map(take).unwrap_or_else(|_| "Unbekanntes Gerät".into());
                     found.push(OutputDevice { default: default.as_deref() == Some(id.as_str()), id, name });
                 }
                 Ok(found)
@@ -569,7 +578,7 @@ pub(crate) mod platform {
             }
             Ok(())
         })?;
-        if output_devices()?.iter().any(|device| device.default && device.id == id) { Ok(()) } else { Err("Windows didn't switch the output".into()) }
+        if output_devices()?.iter().any(|device| device.default && device.id == id) { Ok(()) } else { Err("Windows hat die Ausgabe nicht umgestellt".into()) }
     }
 
     fn endpoint_volume() -> CommandResult<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> {
@@ -578,7 +587,7 @@ pub(crate) mod platform {
         // SAFETY: called with COM initialized; interfaces are reference counted by the bindings.
         unsafe {
             let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(err)?;
-            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).map_err(|_| "No audio output device".to_string())?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).map_err(|_| "Es ist keine Tonausgabe angeschlossen".to_string())?;
             device.Activate(CLSCTX_ALL, None).map_err(err)
         }
     }
@@ -617,7 +626,7 @@ pub(crate) mod platform {
 #[cfg(not(windows))]
 pub(crate) mod platform {
     use super::*;
-    const UNSUPPORTED: &str = "Media controls require Windows";
+    const UNSUPPORTED: &str = "Die Mediensteuerung geht nur unter Windows";
     pub fn state() -> CommandResult<Option<MediaState>> {
         Err(UNSUPPORTED.into())
     }
@@ -752,7 +761,7 @@ mod tests {
         assert_eq!(pick_audio_app(&apps, "discord.exe").unwrap().name, "discord");
         assert_eq!(pick_audio_app(&apps, "fortnite").unwrap().name, "fortniteclient-win64-shipping");
         assert_eq!(pick_audio_app(&apps, "opera").unwrap().name, "opera", "exact beats similar");
-        assert!(pick_audio_app(&apps, "oper").unwrap_err().contains("could be"));
+        assert!(pick_audio_app(&apps, "oper").unwrap_err().contains("könnte eins"));
         assert!(pick_audio_app(&apps, "spotify").unwrap_err().contains("discord"));
     }
 
@@ -823,7 +832,7 @@ mod tests {
     #[test]
     fn rejects_unknown_actions() {
         if let Err(message) = platform::control("explode") {
-            assert!(message.contains("Unknown") || message.contains("Nothing is playing"));
+            assert!(message.contains("kennt") || message.contains("Es läuft nichts"));
         }
     }
 }

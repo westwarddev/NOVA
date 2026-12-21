@@ -1,0 +1,178 @@
+/* Grafikspeicher and GPU-Lüfter (vram-gpuclock.tsx). In a tile 1em is a quarter of an icon.
+ * Motion only in the open card (the fan turns there); tiles stay still. */
+
+.pk-vram-gpuclock-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.pk-vram-gpuclock-stats > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-vram-gpuclock-stats small {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-vram-gpuclock-stats b {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.pk-vram-gpuclock-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-vram-gpuclock-hint i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone, var(--dock-accent));
+}
+.pk-vram-gpuclock-others {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pk-vram-gpuclock-label {
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.pk-vram-gpuclock-empty {
+  margin: 0;
+  padding: 14px 4px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--dock-muted);
+}
+
+/* A thin bar inside a large tile. */
+.pk-vram-gpuclock-mini {
+  position: relative;
+  flex: 1;
+  min-width: 2.4em;
+  height: 0.5em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.13);
+}
+.pk-vram-gpuclock-mini i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--tone, var(--dock-accent));
+  transition: width 500ms var(--dock-ease);
+}
+
+/* The fan card */
+.pk-vram-gpuclock-fanbox {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-vram-gpuclock-plate {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  color: var(--tone, var(--dock-accent));
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--tone, var(--dock-accent)) 22%, transparent), rgb(255 255 255 / 0.04) 70%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+.pk-vram-gpuclock-rotor {
+  display: block;
+}
+.pk-vram-gpuclock-rotor[data-spin] {
+  animation: pk-vram-gpuclock-spin var(--spin, 1s) linear infinite;
+}
+@keyframes pk-vram-gpuclock-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+.pk-vram-gpuclock-rpm {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.pk-vram-gpuclock-rpm b {
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-vram-gpuclock-rpm span {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-vram-gpuclock-rpm em {
+  font-style: normal;
+  font-weight: 650;
+  color: var(--tone, var(--dock-text));
+}
+.pk-vram-gpuclock-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-vram-gpuclock-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-vram-gpuclock-row b {
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-vram-gpuclock-row .nova-w-bar {
+  grid-column: 1 / -1;
+  height: 5px;
+}
+.pk-vram-gpuclock-row .nova-w-bar i {
+  background: var(--tone, var(--dock-accent));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-vram-gpuclock-rotor[data-spin] {
+    animation: none;
+  }
+  :root:not([data-motion="full"]) .pk-vram-gpuclock-mini i {
+    transition: none;
+  }
+}

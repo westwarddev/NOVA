@@ -31,9 +31,9 @@ pub struct PiperConfig {
 
 impl PiperConfig {
     pub fn parse(json: &str) -> Result<Self, String> {
-        let value: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("The voice's settings are damaged: {e}"))?;
+        let value: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("Die Einstellungen der Stimme sind beschädigt: {e}"))?;
         let mut ids = HashMap::new();
-        for (phoneme, list) in value["phoneme_id_map"].as_object().ok_or("The voice has no phoneme table")? {
+        for (phoneme, list) in value["phoneme_id_map"].as_object().ok_or("Der Stimme fehlt die Lauttabelle")? {
             let mut chars = phoneme.chars();
             let (Some(c), None) = (chars.next(), chars.next()) else { continue };
             ids.insert(c, list.as_array().map(|l| l.iter().filter_map(|v| v.as_i64()).collect()).unwrap_or_default());
@@ -83,7 +83,7 @@ impl Piper {
         let config = PiperConfig::parse(&std::fs::read_to_string(config).map_err(|e| e.to_string())?)?;
         let session = runtime::session_cached(runtime, model, device)?;
         let speaker = (config.num_speakers > 1).then(|| speaker.and_then(|s| config.speakers.get(s).copied()).unwrap_or(0));
-        let output = session.outputs().first().map(|o| o.name().to_string()).ok_or("The voice has no output")?;
+        let output = session.outputs().first().map(|o| o.name().to_string()).ok_or("Die Stimme hat nichts ausgegeben")?;
         Ok(Self { session, output, config, speaker, espeak: espeak.to_path_buf(), device: device.clone() })
     }
 

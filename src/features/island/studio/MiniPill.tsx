@@ -15,7 +15,7 @@ export function MiniPill({ look, width = 112 }: { look: PresetLook; width?: numb
       // The stage is sized for a window; here it only carries the variables.
       style={{ ...islandVariables(look), "--island-scale": 1, "--level": 0.7, width: "auto", height: "auto", padding: 0 } as CSSProperties}
     >
-      <span className="island" data-theme={look.theme} data-tone={islandTone(look)} style={{ width, height, borderRadius: `calc(var(--island-radius) * 0.74)`, display: "flex", alignItems: "center", gap: 6, padding: "0 8px" }}>
+      <span className="island" data-theme={look.theme} data-tone={islandTone({ theme: look.theme, look: look.look })} style={{ width, height, borderRadius: `calc(var(--island-radius) * 0.74)`, display: "flex", alignItems: "center", gap: 6, padding: "0 8px" }}>
         <i className="island-art island-art--empty" style={{ width: height - 10, height: height - 10, borderRadius: 4, background: "linear-gradient(135deg, var(--nova-accent), #22d3ee)" }} />
         <i style={{ flex: 1, height: 4, borderRadius: 4, background: "var(--muted)", opacity: 0.55 }} />
         <span className="island-bars" data-playing="true">

@@ -1,0 +1,323 @@
+/* Minesweeper and Galgenraten. Tiles size in em (1em is a quarter of an icon), cards in px.
+ * Every rule for a button starts with .nova-dock (its button reset would win otherwise). */
+
+/* Shared: a little figure in the head of a card */
+.pk-minesweeper-hangman-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 2px;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-minesweeper-hangman-stat svg {
+  color: var(--dock-accent);
+}
+.pk-minesweeper-hangman-card {
+  gap: 10px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Minesweeper
+ * ------------------------------------------------------------------------- */
+
+/* Tile: nine fields, a mine in the middle */
+.pk-minesweeper-hangman-art {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1.02em);
+  grid-auto-rows: 1.02em;
+  gap: 0.14em;
+}
+.pk-minesweeper-hangman-art i {
+  display: grid;
+  place-items: center;
+  border-radius: 0.24em;
+  font-size: 0.8em;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1;
+}
+.pk-minesweeper-hangman-art i[data-k="c"] {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.34), rgb(255 255 255 / 0.17));
+  box-shadow: inset 0 0.06em 0 rgb(255 255 255 / 0.3);
+}
+.pk-minesweeper-hangman-art i[data-k="n"],
+.pk-minesweeper-hangman-art i[data-k="e"] {
+  background: rgb(0 0 0 / 0.26);
+}
+.pk-minesweeper-hangman-art i[data-k="b"] {
+  color: #fb7185;
+  background: rgb(251 113 133 / 0.22);
+  box-shadow: inset 0 0 0 0.07em rgb(251 113 133 / 0.5);
+}
+.pk-minesweeper-hangman-art i[data-n="1"] {
+  color: #7dd3fc;
+}
+.pk-minesweeper-hangman-art i[data-n="2"] {
+  color: #86efac;
+}
+
+/* Card: the board */
+.pk-minesweeper-hangman-board {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), 28px);
+  grid-auto-rows: 28px;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px 0;
+  user-select: none;
+}
+.nova-dock .pk-minesweeper-hangman-cell {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.11));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    filter 120ms ease;
+}
+.nova-dock .pk-minesweeper-hangman-cell:not([data-open]):not(:disabled):hover {
+  filter: brightness(1.28);
+}
+.nova-dock .pk-minesweeper-hangman-cell:disabled {
+  cursor: default;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-open] {
+  cursor: default;
+  background: rgb(0 0 0 / 0.26);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  animation: pk-minesweeper-hangman-pop 170ms var(--dock-spring) both;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-open][data-n]:not([data-n=""]) {
+  cursor: pointer;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-flag] {
+  color: #fbbf24;
+  background: linear-gradient(180deg, rgb(251 191 36 / 0.26), rgb(251 191 36 / 0.12));
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-mine] {
+  color: #fb7185;
+  background: rgb(251 113 133 / 0.22);
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-wrong] {
+  color: #fb7185;
+  opacity: 0.7;
+}
+.pk-minesweeper-hangman-board[data-over="won"] .pk-minesweeper-hangman-cell[data-flag] {
+  color: #4ade80;
+  background: rgb(74 222 128 / 0.18);
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="1"] {
+  color: #7dd3fc;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="2"] {
+  color: #86efac;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="3"] {
+  color: #fda4af;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="4"] {
+  color: #c4b5fd;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="5"] {
+  color: #fdba74;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="6"] {
+  color: #5eead4;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="7"] {
+  color: #f9a8d4;
+}
+.nova-dock .pk-minesweeper-hangman-cell[data-n="8"] {
+  color: #cbd5e1;
+}
+@keyframes pk-minesweeper-hangman-pop {
+  from {
+    opacity: 0.4;
+    transform: scale(0.86);
+  }
+}
+.pk-minesweeper-hangman-status {
+  min-height: 1.3em;
+  margin: 0;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-minesweeper-hangman-status[data-state="won"] {
+  color: #4ade80;
+}
+.pk-minesweeper-hangman-status[data-state="lost"] {
+  color: #fb7185;
+}
+
+/* ---------------------------------------------------------------------------
+ * Galgenraten
+ * ------------------------------------------------------------------------- */
+
+.pk-minesweeper-hangman-gallows {
+  flex: none;
+  display: block;
+  width: 5.1em;
+  height: 5.6em;
+  overflow: visible;
+}
+.pk-minesweeper-hangman-gallows g {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pk-minesweeper-hangman-wood {
+  stroke: rgb(255 255 255 / 0.62);
+}
+.pk-minesweeper-hangman-man {
+  stroke: var(--dock-accent);
+}
+.pk-minesweeper-hangman-gallows[data-lost] .pk-minesweeper-hangman-man {
+  stroke: #fb7185;
+}
+.pk-minesweeper-hangman-card .pk-minesweeper-hangman-gallows path,
+.pk-minesweeper-hangman-card .pk-minesweeper-hangman-gallows circle {
+  animation: pk-minesweeper-hangman-draw 260ms ease both;
+}
+@keyframes pk-minesweeper-hangman-draw {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Tile */
+.pk-minesweeper-hangman-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1em;
+}
+.pk-minesweeper-hangman-tile .pk-minesweeper-hangman-gallows {
+  width: 2.7em;
+  height: 2.95em;
+}
+.pk-minesweeper-hangman-tile:has(.pk-minesweeper-hangman-streak) .pk-minesweeper-hangman-gallows {
+  width: 2.3em;
+  height: 2.5em;
+}
+.pk-minesweeper-hangman-streak {
+  font-size: 0.9em;
+  font-weight: 750;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card */
+.pk-minesweeper-hangman-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.pk-minesweeper-hangman-stage .pk-minesweeper-hangman-gallows {
+  width: 78px;
+  height: 86px;
+}
+.pk-minesweeper-hangman-side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.pk-minesweeper-hangman-state {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+.pk-minesweeper-hangman-state[data-state="won"] {
+  color: #4ade80;
+}
+.pk-minesweeper-hangman-state[data-state="lost"] {
+  color: #fb7185;
+}
+.pk-minesweeper-hangman-word {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 3px;
+}
+.pk-minesweeper-hangman-slot {
+  display: grid;
+  place-items: end center;
+  width: 19px;
+  height: 28px;
+  border-bottom: 2px solid rgb(255 255 255 / 0.3);
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.25;
+}
+.pk-minesweeper-hangman-slot[data-known] {
+  border-bottom-color: var(--dock-accent);
+}
+.pk-minesweeper-hangman-slot[data-missed] {
+  color: #fb7185;
+  border-bottom-color: #fb7185;
+}
+.pk-minesweeper-hangman-keys {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+}
+.nova-dock .pk-minesweeper-hangman-key {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1);
+  transition:
+    background-color 120ms ease,
+    transform 140ms var(--dock-spring),
+    opacity 120ms ease;
+}
+.nova-dock .pk-minesweeper-hangman-key:not(:disabled):hover {
+  background: rgb(255 255 255 / 0.2);
+}
+.nova-dock .pk-minesweeper-hangman-key:not(:disabled):active {
+  transform: scale(0.92);
+}
+.nova-dock .pk-minesweeper-hangman-key:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.nova-dock .pk-minesweeper-hangman-key[data-state="hit"] {
+  opacity: 1;
+  color: #0b0d12;
+  background: #4ade80;
+}
+.nova-dock .pk-minesweeper-hangman-key[data-state="miss"] {
+  opacity: 0.5;
+  color: #fb7185;
+  background: rgb(251 113 133 / 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-dock .pk-minesweeper-hangman-cell[data-open],
+  .pk-minesweeper-hangman-card .pk-minesweeper-hangman-gallows path,
+  .pk-minesweeper-hangman-card .pk-minesweeper-hangman-gallows circle {
+    animation: none;
+  }
+}

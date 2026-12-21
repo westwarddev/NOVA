@@ -71,15 +71,15 @@ fn normalize(name: &str) -> String {
 /// With nothing asked for and only one channel of that kind, that one.
 pub fn pick<'a>(aliases: &'a [Alias], wanted: &str, kind: Kind) -> Result<&'a Alias, String> {
     let of_kind: Vec<&Alias> = aliases.iter().filter(|a| a.kind == kind).collect();
-    let what = if kind == Kind::Text { "text channel" } else { "voice channel" };
+    let what = if kind == Kind::Text { "Textkanal" } else { "Sprachkanal" };
     if of_kind.is_empty() {
-        return Err(format!("No Discord {what} is set up in NOVA yet. The user adds one under Settings → Spiele & Clips → NOVA-Relay."));
+        return Err(format!("In NOVA ist noch kein {what} eingerichtet. Das geht im Discord-Tab."));
     }
     let wanted = normalize(wanted);
     if wanted.is_empty() {
         return match of_kind.as_slice() {
             [only] => Ok(only),
-            _ => Err(format!("Which {what}? The user named these: {}.", names(&of_kind))),
+            _ => Err(format!("Welcher {what}? Zur Wahl stehen: {}.", names(&of_kind))),
         };
     }
     of_kind
@@ -87,11 +87,11 @@ pub fn pick<'a>(aliases: &'a [Alias], wanted: &str, kind: Kind) -> Result<&'a Al
         .find(|a| normalize(&a.name) == wanted)
         .or_else(|| of_kind.iter().find(|a| normalize(&a.channel) == wanted))
         .copied()
-        .ok_or_else(|| format!("There's no {what} called “{wanted}”. The user named these: {}.", names(&of_kind)))
+        .ok_or_else(|| format!("Einen {what} „{wanted}“ gibt es nicht. Zur Wahl stehen: {}.", names(&of_kind)))
 }
 
 fn names(aliases: &[&Alias]) -> String {
-    aliases.iter().map(|a| format!("“{}”", a.name)).collect::<Vec<_>>().join(", ")
+    aliases.iter().map(|a| format!("„{}“", a.name)).collect::<Vec<_>>().join(", ")
 }
 
 /// Cleans what the settings page sends: names trimmed and unique, IDs valid.
@@ -104,10 +104,10 @@ fn clean_aliases(list: Vec<Alias>) -> Result<Vec<Alias>, String> {
             continue;
         }
         if !valid_id(&alias.channel_id) {
-            return Err(format!("“{}” has no valid channel.", alias.name));
+            return Err(format!("„{}“ hat keinen gültigen Kanal.", alias.name));
         }
         if !seen.insert((normalize(&alias.name), alias.kind)) {
-            return Err(format!("The name “{}” is used twice.", alias.name));
+            return Err(format!("Den Namen „{}“ gibt es doppelt.", alias.name));
         }
         alias.channel = alias.channel.trim().chars().take(100).collect();
         alias.server = alias.server.trim().chars().take(100).collect();
@@ -116,14 +116,25 @@ fn clean_aliases(list: Vec<Alias>) -> Result<Vec<Alias>, String> {
     Ok(out)
 }
 
-/// The relay's own error sentence, or a plain one by status.
+/// What went wrong at the relay, in the user's words. The relay speaks English except about
+/// its pauses; a sentence NOVA has no words for is passed on as the relay's own.
 fn explain(status: reqwest::StatusCode, body: &str) -> String {
     let said = serde_json::from_str::<Value>(body).ok().and_then(|v| v["error"].as_str().map(str::to_string));
     match (status.as_u16(), said) {
-        (401, _) => "The relay doesn't know this key. Ask whoever runs it for a new one.".into(),
-        (_, Some(message)) => message,
-        (code, None) => format!("The relay answered {code}."),
+        (401, _) => "Das Relay kennt deinen Schlüssel nicht. Frag den, der es betreibt, nach einem neuen.".into(),
+        (403, Some(message)) if missing_right(&message).is_some() => format!("{} Wer den Server verwaltet, kann es ihm geben.", missing_right(&message).unwrap_or_default()),
+        (429, Some(message)) if message.contains("Schutz vor Spam") => message,
+        (429, _) => "Das waren gerade viele Nachrichten. Warte eine Minute.".into(),
+        (503, _) => "Der Bot ist gerade nicht mit Discord verbunden. Versuch es in einer Minute noch mal.".into(),
+        (_, Some(message)) => format!("Das Relay sagt: {message}"),
+        (code, None) => format!("Das Relay antwortet mit {code}."),
     }
+}
+
+/// "The bot needs “Speak” in #Lobby." → "Dem Bot fehlt das Recht „Speak“ in #Lobby."
+fn missing_right(said: &str) -> Option<String> {
+    let (right, rest) = said.split_once('“')?.1.split_once('”')?;
+    Some(format!("Dem Bot fehlt das Recht „{right}“{}.", rest.trim_end_matches('.')))
 }
 
 fn saved() -> Option<(String, String)> {
@@ -133,7 +144,7 @@ fn saved() -> Option<(String, String)> {
 }
 
 fn connection() -> Result<(String, String), String> {
-    saved().ok_or_else(|| "NOVA-Relay isn't set up yet. The user adds its address and key under Settings → Spiele & Clips.".into())
+    saved().ok_or_else(|| "NOVA-Relay ist noch nicht eingerichtet. Adresse und Schlüssel trägst du im Discord-Tab ein.".into())
 }
 
 /// Whether an address and a key are saved.
@@ -176,13 +187,13 @@ pub fn cooling(kind: Kind) -> Option<u64> {
     Some(left.as_secs().div_ceil(60).max(1))
 }
 
-/// What NOVA tells the AI while a cooldown runs.
+/// What NOVA says while a cooldown runs.
 pub fn cooling_message(kind: Kind, minutes: u64) -> String {
     let (what, every) = match kind {
-        Kind::Text => ("The next Discord message", "one every 20 minutes"),
-        Kind::Voice => ("The next announcement in a call", "one every 30 minutes"),
+        Kind::Text => ("Die nächste Nachricht an Discord", "eine alle 20 Minuten"),
+        Kind::Voice => ("Die nächste Ansage in einem Anruf", "eine alle 30 Minuten"),
     };
-    format!("{what} is possible in {minutes} minute{} (spam protection: {every}). Nothing was sent; tell the user.", if minutes == 1 { "" } else { "s" })
+    format!("{what} geht in {} (Schutz vor Spam: {every}). Es wurde nichts gesendet.", if minutes == 1 { "1 Minute".to_string() } else { format!("{minutes} Minuten") })
 }
 
 fn note_used(kind: Kind) {
@@ -200,13 +211,23 @@ fn dev_header() -> reqwest::header::HeaderMap {
     headers
 }
 
+/// Address, key and headers for a picture, which discord_shot.rs sends itself.
+pub(crate) fn picture_access() -> Option<(String, String, reqwest::header::HeaderMap)> {
+    saved().map(|(base, key)| (base, key, dev_header()))
+}
+
+/// A picture went out: for the pause it counts as a message, as on the relay.
+pub(crate) fn note_message() {
+    note_used(Kind::Text);
+}
+
 async fn finish(response: reqwest::Response) -> Result<Value, String> {
     let status = response.status();
     let body = response.text().await.map_err(crate::http::describe)?;
     if !status.is_success() {
         return Err(explain(status, &body));
     }
-    serde_json::from_str(&body).map_err(|_| "The relay sent an answer NOVA doesn't understand.".to_string())
+    serde_json::from_str(&body).map_err(|_| "Das Relay hat etwas geantwortet, das NOVA nicht versteht.".to_string())
 }
 
 async fn get(path: &str) -> Result<Value, String> {
@@ -279,7 +300,7 @@ pub async fn announce_with(channel_id: Option<&str>, wav: Vec<u8>, stay: bool) -
     note_used(Kind::Voice);
     let text = |value: &Value| value.as_str().map(str::to_string);
     Ok(Announced {
-        place: text(&answer["channel"]).unwrap_or_else(|| "the call".into()),
+        place: text(&answer["channel"]).unwrap_or_else(|| "dem Anruf".into()),
         // Only a session id the relay could really have made: 16 hex digits.
         session: text(&answer["session"]).filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit())),
         server: text(&answer["server"]["name"]).unwrap_or_default(),
@@ -289,7 +310,7 @@ pub async fn announce_with(channel_id: Option<&str>, wav: Vec<u8>, stay: bool) -
 
 fn session_path(session: &str, action: &str) -> Result<String, String> {
     if session.len() != 16 || !session.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("That isn't a closing round of the relay.".into());
+        return Err("Das ist keine Abschlussrunde des Relays.".into());
     }
     Ok(format!("/v1/voice/sessions/{session}/{action}"))
 }
@@ -385,7 +406,7 @@ pub async fn one_busy_call() -> Result<(), String> {
     let calls = busy_calls(&get("/v1/channels").await?);
     if calls.len() > 1 {
         return Err(format!(
-            "Several Discord calls have people in them: {}. Nothing was said. Ask the user which one; it has to be one they named under Discord in NOVA.",
+            "In mehreren Discord-Anrufen sind Leute: {}. Es wurde nichts gesagt. Welcher ist gemeint? Es geht nur einer, der im Discord-Tab einen Namen hat.",
             calls.join(", ")
         ));
     }
@@ -421,10 +442,10 @@ pub async fn relay_set<R: Runtime>(app: AppHandle<R>, address: String, key: Stri
         return Ok(status(&app));
     }
     if !valid_url(address) {
-        return Err("That isn't an https address, e.g. https://nova.example.com.".into());
+        return Err("Das ist keine Adresse mit https, z. B. https://nova.example.com.".into());
     }
     if !plausible_key(key) {
-        return Err("That doesn't look like a relay key. It starts with nova_ and is about 60 characters long.".into());
+        return Err("Das sieht nicht nach einem Relay-Schlüssel aus. Er beginnt mit nova_ und ist etwa 60 Zeichen lang.".into());
     }
     credentials::set(URL_TARGET, &base_url(address))?;
     credentials::set(KEY_TARGET, key)?;
@@ -508,11 +529,11 @@ mod tests {
         assert_eq!(pick(&list, "Die Jungs", Kind::Text).unwrap().name, "die Jungs");
         assert_eq!(pick(&list, "#familie", Kind::Text).unwrap().name, "Mama");
         assert_eq!(pick(&list, "", Kind::Voice).unwrap().name, "Zocken");
-        assert!(pick(&list, "", Kind::Text).unwrap_err().contains("“die Jungs”, “Mama”"));
-        assert!(pick(&list, "Oma", Kind::Text).unwrap_err().contains("no text channel called “oma”"));
+        assert!(pick(&list, "", Kind::Text).unwrap_err().contains("„die Jungs“, „Mama“"));
+        assert!(pick(&list, "Oma", Kind::Text).unwrap_err().contains("Einen Textkanal „oma“ gibt es nicht"));
         // A voice channel isn't a text channel.
         assert!(pick(&list, "Zocken", Kind::Text).is_err());
-        assert!(pick(&[], "x", Kind::Voice).unwrap_err().contains("No Discord voice channel"));
+        assert!(pick(&[], "x", Kind::Voice).unwrap_err().contains("kein Sprachkanal"));
     }
 
     #[test]
@@ -520,7 +541,7 @@ mod tests {
         let clean = clean_aliases(vec![alias("  die Jungs ", "allgemein", Kind::Text), alias("", "x", Kind::Text)]).unwrap();
         assert_eq!(clean.len(), 1);
         assert_eq!(clean[0].name, "die Jungs");
-        assert!(clean_aliases(vec![alias("A", "x", Kind::Text), alias("a", "y", Kind::Text)]).unwrap_err().contains("twice"));
+        assert!(clean_aliases(vec![alias("A", "x", Kind::Text), alias("a", "y", Kind::Text)]).unwrap_err().contains("doppelt"));
         // The same name for a text and a voice channel is fine.
         assert!(clean_aliases(vec![alias("Jungs", "x", Kind::Text), alias("Jungs", "y", Kind::Voice)]).is_ok());
         let mut bad = alias("B", "x", Kind::Text);
@@ -541,8 +562,10 @@ mod tests {
 
     #[test]
     fn errors_use_the_relays_sentence() {
-        assert_eq!(explain(reqwest::StatusCode::FORBIDDEN, r#"{"error":"The bot needs “Speak” in #Lobby."}"#), "The bot needs “Speak” in #Lobby.");
-        assert!(explain(reqwest::StatusCode::UNAUTHORIZED, "{}").contains("doesn't know this key"));
-        assert_eq!(explain(reqwest::StatusCode::BAD_GATEWAY, "<html>"), "The relay answered 502.");
+        assert_eq!(explain(reqwest::StatusCode::FORBIDDEN, r#"{"error":"The bot needs “Speak” in #Lobby."}"#), "Dem Bot fehlt das Recht „Speak“ in #Lobby. Wer den Server verwaltet, kann es ihm geben.");
+        assert_eq!(explain(reqwest::StatusCode::CONFLICT, r#"{"error":"Nobody is there."}"#), "Das Relay sagt: Nobody is there.", "its own words, when NOVA has none");
+        assert_eq!(explain(reqwest::StatusCode::TOO_MANY_REQUESTS, r#"{"error":"Schutz vor Spam: noch 12 Minuten."}"#), "Schutz vor Spam: noch 12 Minuten.");
+        assert!(explain(reqwest::StatusCode::UNAUTHORIZED, "{}").contains("kennt deinen Schlüssel nicht"));
+        assert_eq!(explain(reqwest::StatusCode::BAD_GATEWAY, "<html>"), "Das Relay antwortet mit 502.");
     }
 }

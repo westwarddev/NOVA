@@ -1,22 +1,22 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "assistant",
-  "description": "NOVA AI dot and panel: show, expand and collapse, converse, confirm actions, take screenshots the user asks for, attach a file the user picks, and open NOVA. File and system access happens only through NOVA AI's validated tools in Rust; no direct file, system or settings-write access.",
+  "description": "NOVA AI engine page (the panel window, hidden in NOVA 2.0): start and end a conversation, converse, confirm actions, take screenshots the user asks for, attach a file the user picks, and open NOVA. File and system access happens only through NOVA AI's validated tools in Rust; no direct file, system or settings-write access.",
   "windows": [
-    "dot",
     "assistant"
   ],
   "permissions": [
     "core:default",
+    "allow-nova-live-start",
+    "allow-nova-live-stop",
+    "allow-nova-live-status",
     "core:window:allow-start-dragging",
     "allow-assistant-status",
     "allow-assistant-toggle",
     "allow-assistant-collapse",
     "allow-assistant-panel-hidden",
-    "allow-assistant-dot-ready",
     "allow-assistant-panel-ready",
     "allow-assistant-panel-retire",
-    "allow-assistant-dot-menu",
     "allow-assistant-open-main",
     "allow-open-url",
     "allow-assistant-appearance",
@@ -37,7 +37,6 @@
     "allow-finder-pick-folder",
     "allow-finder-add-all-drives",
     "allow-assistant-panel-pin",
-    "allow-assistant-panel-unmove",
     "allow-assistant-timer-cancel",
     "allow-assistant-power-cancel",
     "allow-media-state",
@@ -51,16 +50,22 @@
     "allow-tts-status",
     "allow-tts-install",
     "allow-tts-speak",
+    "allow-tts-stream",
     "allow-tts-cancel",
     "allow-pronunciation-list",
     "allow-scan-status",
     "allow-scan-cancel",
     "allow-scan-open-security",
     "allow-assistant-headless-done",
+    "allow-island-nova",
     "allow-wake-status",
     "allow-wake-set-speaking",
     "allow-voice-report-turn",
     "allow-speech-status",
-    "allow-speech-warm"
+    "allow-speech-warm",
+    "allow-speech-setup",
+    "allow-speech-prepare",
+    "allow-speech-prepare-cancel",
+    "allow-discord-shot-edit-asked"
   ]
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-island-open-apps"
+description = "Enables the island_open_apps command without any pre-configured scope."
+commands.allow = ["island_open_apps"]
+
+[[permission]]
+identifier = "deny-island-open-apps"
+description = "Denies the island_open_apps command without any pre-configured scope."
+commands.deny = ["island_open_apps"]

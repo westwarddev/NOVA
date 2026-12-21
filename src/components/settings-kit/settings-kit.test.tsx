@@ -46,6 +46,22 @@ describe("ChoiceCards", () => {
     expect(onChange).toHaveBeenLastCalledWith("glass");
     fireEvent.keyDown(cards[0]!, { key: "ArrowRight" });
     expect(onChange).toHaveBeenLastCalledWith("white");
+    // A shortcut with an arrow is not for the cards.
+    onChange.mockClear();
+    expect(fireEvent.keyDown(cards[0]!, { key: "ArrowRight", altKey: true })).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("lets the arrow keys only go to the cards where choosing throws something away", () => {
+    const onChange = vi.fn();
+    render(<ChoiceCards label="Hintergrund" value="black" options={options} onChange={onChange} focusOnly />);
+    const cards = screen.getAllByRole("radio");
+    cards[0]!.focus();
+    fireEvent.keyDown(cards[0]!, { key: "ArrowRight" });
+    expect(cards[1]).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(cards[1]!);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("white");
   });
 });
 
@@ -63,6 +79,17 @@ describe("ColorPicker", () => {
     expect(hex.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(hex, { target: { value: "#FFAA00" } });
     expect(onChange).toHaveBeenLastCalledWith("#ffaa00");
+  });
+
+  it("lets a full hex be typed although three digits are a colour already", () => {
+    function Typed() {
+      const [value, setValue] = useState<string | null>("#8b5cf6");
+      return <ColorPicker label="Akzent" value={value} swatches={["#8b5cf6"]} onChange={setValue} />;
+    }
+    render(<Typed />);
+    const hex = screen.getByLabelText("Hex") as HTMLInputElement;
+    for (const typed of ["#3", "#3a", "#3a7", "#3a7b", "#3a7b2", "#3a7b2c"]) fireEvent.change(hex, { target: { value: typed } });
+    expect(hex.value).toBe("#3a7b2c");
   });
 
   it("calls a swatch by its name when it has one", () => {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-duplicates-cancel"
+description = "Enables the tidy_duplicates_cancel command without any pre-configured scope."
+commands.allow = ["tidy_duplicates_cancel"]
+
+[[permission]]
+identifier = "deny-tidy-duplicates-cancel"
+description = "Denies the tidy_duplicates_cancel command without any pre-configured scope."
+commands.deny = ["tidy_duplicates_cancel"]

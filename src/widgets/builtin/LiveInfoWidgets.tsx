@@ -1,4 +1,5 @@
-import { CloudSun, Hourglass, Newspaper } from "lucide-react";
+import { CloudSun, Hourglass } from "lucide-react";
+import { NewsIcon } from "@/components/icons";
 import { MeterBar } from "@/components/ui/Meter";
 import { NewsList, WeatherCard } from "@/features/live/LiveWidgets";
 import { useNow } from "@/lib/time";
@@ -6,7 +7,7 @@ import { WidgetFrame } from "../WidgetFrame";
 
 export function WeatherWidget() {
   return (
-    <WidgetFrame title="Weather" icon={CloudSun}>
+    <WidgetFrame title="Wetter" icon={CloudSun}>
       <WeatherCard compact />
     </WidgetFrame>
   );
@@ -14,7 +15,7 @@ export function WeatherWidget() {
 
 export function NewsWidget() {
   return (
-    <WidgetFrame title="Headlines" icon={Newspaper}>
+    <WidgetFrame title="Schlagzeilen" icon={NewsIcon}>
       <NewsList limit={12} compact />
     </WidgetFrame>
   );
@@ -38,21 +39,21 @@ export function ProgressWidget() {
   const now = useNow(60_000);
   const progress = progressOf(now);
   const rows = [
-    ["Today", progress.day],
-    ["This week", progress.week],
-    ["This month", progress.month],
+    ["Heute", progress.day],
+    ["Diese Woche", progress.week],
+    ["Dieser Monat", progress.month],
     [String(now.getFullYear()), progress.year],
   ] as const;
   return (
-    <WidgetFrame title="Progress" icon={Hourglass}>
+    <WidgetFrame title="Fortschritt" icon={Hourglass}>
       <ul className="flex h-full flex-col justify-center gap-3.5">
         {rows.map(([label, value]) => (
           <li key={label}>
             <div className="mb-1.5 flex justify-between text-[12.5px]">
               <span className="text-fg-muted">{label}</span>
-              <span className="font-semibold text-fg tabular-nums">{value.toFixed(1)}%</span>
+              <span className="font-semibold text-fg tabular-nums">{value.toFixed(1).replace(".", ",")} %</span>
             </div>
-            <MeterBar percent={value} label={`${label} progress`} />
+            <MeterBar percent={value} label={`Fortschritt: ${label}`} />
           </li>
         ))}
       </ul>

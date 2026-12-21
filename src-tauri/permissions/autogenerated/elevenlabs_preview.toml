@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-elevenlabs-preview"
+description = "Enables the elevenlabs_preview command without any pre-configured scope."
+commands.allow = ["elevenlabs_preview"]
+
+[[permission]]
+identifier = "deny-elevenlabs-preview"
+description = "Denies the elevenlabs_preview command without any pre-configured scope."
+commands.deny = ["elevenlabs_preview"]

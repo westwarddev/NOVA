@@ -22,7 +22,7 @@ export function PlacePicker({ onPicked }: { onPicked?: () => void }) {
     try {
       setResults(await searchPlaces(query));
     } catch (error) {
-      notifyError("Couldn't search places", error);
+      notifyError("Die Suche nach Orten hat nicht geklappt", error);
     } finally {
       setBusy(false);
     }
@@ -33,16 +33,16 @@ export function PlacePicker({ onPicked }: { onPicked?: () => void }) {
       <form onSubmit={search} className="flex gap-2">
         <label className="flex h-10 flex-1 items-center gap-2 rounded-control border border-line bg-black/25 px-3 focus-within:border-line-strong">
           <Search size={15} className="text-fg-subtle" aria-hidden />
-          <span className="sr-only">City</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search for a city" className="h-full flex-1 bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
+          <span className="sr-only">Stadt</span>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Stadt suchen" className="h-full flex-1 bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
         </label>
         <Button type="submit" size="md" variant="secondary" disabled={busy || query.trim().length < 2}>
-          {busy ? "Searching…" : "Search"}
+          {busy ? "Sucht …" : "Suchen"}
         </Button>
       </form>
       {results && (
         <ul className="mt-2 space-y-1">
-          {results.length === 0 && <li className="px-2 py-2 text-[13px] text-fg-muted">No places found.</li>}
+          {results.length === 0 && <li className="px-2 py-2 text-[13px] text-fg-muted">Keinen Ort gefunden.</li>}
           {results.map((place) => (
             <li key={`${place.latitude},${place.longitude}`}>
               <button
@@ -62,7 +62,7 @@ export function PlacePicker({ onPicked }: { onPicked?: () => void }) {
           ))}
         </ul>
       )}
-      <p className="mt-3 text-[11.5px] text-fg-subtle">Weather comes from Open-Meteo. Only the chosen place's coordinates are sent; no account or key is needed.</p>
+      <p className="mt-3 text-[11.5px] text-fg-subtle">Das Wetter kommt von Open-Meteo. Dorthin gehen nur die Koordinaten des Ortes, ohne Konto und ohne Schlüssel.</p>
     </div>
   );
 }
@@ -74,12 +74,12 @@ export function WeatherCard({ compact = false }: { compact?: boolean }) {
 
   if (!place) {
     return compact ? (
-      <p className="flex h-full items-center justify-center text-center text-[13px] text-fg-muted">Choose a location in Live Information to see the weather.</p>
+      <p className="flex h-full items-center justify-center text-center text-[13px] text-fg-muted">Wähl unter Live-Infos einen Ort, dann siehst du hier das Wetter.</p>
     ) : (
       <PlacePicker />
     );
   }
-  if (error) return <StatusMessage error={error} subject="the weather" onRetry={() => void refetch()} compact={compact} />;
+  if (error) return <StatusMessage error={error} subject="das Wetter" onRetry={() => void refetch()} compact={compact} />;
   if (isPending) return <Skeleton className="h-full min-h-24" />;
 
   const now = describeWeather(data.current.weatherCode, data.current.isDay);
@@ -100,7 +100,7 @@ export function WeatherCard({ compact = false }: { compact?: boolean }) {
             </span>
           </p>
           <p className="mt-1 text-[13px] text-fg-muted">
-            {now.label} · feels {Math.round(data.current.apparentTemperature)}°
+            {now.label} · gefühlt {Math.round(data.current.apparentTemperature)}°
           </p>
         </div>
         <Icon size={compact ? 40 : 64} strokeWidth={1.4} className="shrink-0 text-accent-text drop-shadow-[0_8px_24px_var(--nova-accent-glow)]" aria-hidden />
@@ -108,7 +108,7 @@ export function WeatherCard({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <div className="mt-4 flex gap-5 text-[12px] text-fg-muted tabular-nums">
           <span className="flex items-center gap-1.5">
-            <Droplets size={13} aria-hidden /> {Math.round(data.current.humidity)}%
+            <Droplets size={13} aria-hidden /> {Math.round(data.current.humidity)} %
           </span>
           <span className="flex items-center gap-1.5">
             <Wind size={13} aria-hidden /> {Math.round(data.current.windSpeed)} {data.windUnit}
@@ -125,7 +125,7 @@ export function WeatherCard({ compact = false }: { compact?: boolean }) {
         {days.map((day, i) => {
           const d = describeWeather(day.weatherCode);
           const DayIcon = d.icon;
-          const label = !compact && i === 0 ? "Today" : new Intl.DateTimeFormat(locale, { weekday: "short" }).format(new Date(`${day.date}T12:00`));
+          const label = !compact && i === 0 ? "Heute" : new Intl.DateTimeFormat(locale, { weekday: "short" }).format(new Date(`${day.date}T12:00`));
           return (
             <li key={day.date} className="flex flex-col items-center gap-1 rounded-[12px] bg-white/[0.035] py-2 text-[12px]" title={d.label}>
               <span className="text-fg-subtle">{label}</span>
@@ -133,12 +133,12 @@ export function WeatherCard({ compact = false }: { compact?: boolean }) {
               <span className="text-fg tabular-nums">
                 {Math.round(day.max)}° <span className="text-fg-subtle">{Math.round(day.min)}°</span>
               </span>
-              {!compact && day.precipitationProbability !== null && <span className="text-[11px] text-fg-subtle tabular-nums">{day.precipitationProbability}%</span>}
+              {!compact && day.precipitationProbability !== null && <span className="text-[11px] text-fg-subtle tabular-nums">{day.precipitationProbability} %</span>}
             </li>
           );
         })}
       </ul>
-      {!compact && <p className="mt-3 text-[11px] text-fg-subtle">Updated {new Date(data.fetchedAtMs).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })} · {unit}</p>}
+      {!compact && <p className="mt-3 text-[11px] text-fg-subtle">Stand {new Date(data.fetchedAtMs).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })} · {unit}</p>}
     </div>
   );
 }
@@ -147,7 +147,7 @@ export function NewsList({ limit = 40, compact = false }: { limit?: number; comp
   const feeds = useSettings((s) => s.newsFeeds);
   const results = useFeeds(feeds);
   if (feeds.length === 0) {
-    return <p className="flex h-full items-center justify-center text-center text-[13px] text-fg-muted">Add RSS or Atom feeds in Live Information to see headlines.</p>;
+    return <p className="flex h-full items-center justify-center text-center text-[13px] text-fg-muted">Leg unter Live-Infos RSS- oder Atom-Feeds an, dann siehst du hier Schlagzeilen.</p>;
   }
   const items = mergeFeeds(feeds, results.map((r) => r.data), limit);
   const failed = results.filter((r) => r.error).length;
@@ -174,7 +174,7 @@ export function NewsList({ limit = 40, compact = false }: { limit?: number; comp
           </li>
         ))}
       </ul>
-      {failed > 0 && <p className="mt-2 text-[11px] text-warning">{failed} feed{failed > 1 ? "s" : ""} couldn't be loaded.</p>}
+      {failed > 0 && <p className="mt-2 text-[11px] text-warning">{failed === 1 ? "1 Quelle ließ" : `${failed} Quellen ließen`} sich nicht laden.</p>}
     </div>
   );
 }
@@ -193,10 +193,10 @@ export function FeedManager() {
       // Validate by fetching once, so broken addresses are caught right away.
       const feed = await fetchFeed(url.trim());
       addFeed({ url: url.trim(), title: feed.title || new URL(url.trim()).hostname });
-      notify(`Added ${feed.title || "feed"}`, { kind: "success", body: `${feed.items.length} articles` });
+      notify(`${feed.title || "Die Quelle"} ist dabei`, { kind: "success", body: `${feed.items.length} Artikel` });
       setUrl("");
     } catch (error) {
-      notifyError("Couldn't add this feed", error);
+      notifyError("Die Quelle ließ sich nicht hinzufügen", error);
     } finally {
       setBusy(false);
     }
@@ -212,7 +212,7 @@ export function FeedManager() {
               <span className="block truncate text-[13px] text-fg">{feed.title}</span>
               <span className="block truncate text-[11px] text-fg-subtle">{feed.url}</span>
             </span>
-            <IconButton size="sm" label={`Remove ${feed.title}`} onClick={() => removeFeed(feed.url)} className="opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100">
+            <IconButton size="sm" label={`${feed.title} entfernen`} onClick={() => removeFeed(feed.url)} className="opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100">
               <Trash size={13} />
             </IconButton>
           </li>
@@ -221,11 +221,11 @@ export function FeedManager() {
       {feeds.length < MAX_NEWS_FEEDS && (
         <form onSubmit={add} className="flex gap-2">
           <label className="flex h-10 flex-1 items-center rounded-control border border-line bg-black/25 px-3 focus-within:border-line-strong">
-            <span className="sr-only">Feed address</span>
+            <span className="sr-only">Adresse des Feeds</span>
             <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/feed.xml" className="h-full flex-1 bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
           </label>
           <Button type="submit" size="md" variant="secondary" icon={<Plus size={14} />} disabled={busy || !/^https?:\/\/\S+\.\S+/i.test(url.trim())}>
-            {busy ? "Checking…" : "Add feed"}
+            {busy ? "Prüft …" : "Hinzufügen"}
           </Button>
         </form>
       )}

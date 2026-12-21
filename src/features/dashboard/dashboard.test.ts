@@ -33,7 +33,7 @@ describe("layout helpers", () => {
     const copy = createLayout("Copy", "duplicate", source);
     expect(copy.widgets.map((w) => w.widgetId)).toEqual(source.widgets.map((w) => w.widgetId));
     expect(copy.widgets.some((w, i) => w.instanceId === source.widgets[i]!.instanceId)).toBe(false);
-    expect(createLayout("  ", "empty").name).toBe("Untitled layout");
+    expect(createLayout("  ", "empty").name).toBe("Unbenanntes Layout");
   });
 
   it("drops malformed widgets but keeps the layout", () => {
@@ -94,8 +94,10 @@ describe("dashboard store", () => {
 
   it("creates and persists a default layout on first run", async () => {
     await flushDashboardSaves();
-    expect(active().name).toBe("Default");
-    expect(active().widgets.map((w) => w.widgetId)).toEqual(["welcome", "calendar", "cpu", "memory", "device", "storage"]);
+    expect(active().name).toBe("Standard");
+    expect(active().widgets.map((w) => w.widgetId)).toEqual(["welcome", "calendar", "system-overview", "routines", "device"]);
+    // The greeting leaves the PC's numbers to the overview right below it.
+    expect(active().widgets[0]).toMatchObject({ w: 8, h: 3, config: { showPulse: false } });
     expect(storedLayouts()).toHaveLength(1);
   });
 
@@ -118,7 +120,7 @@ describe("dashboard store", () => {
   it("removes a widget and can undo it in place", async () => {
     const target = active().widgets[2]!;
     useDashboard.getState().removeWidget(target.instanceId);
-    expect(active().widgets).toHaveLength(5);
+    expect(active().widgets).toHaveLength(4);
 
     useDashboard.getState().undoRemove();
     expect(active().widgets[2]).toEqual(target);
@@ -134,7 +136,7 @@ describe("dashboard store", () => {
 
     useDashboard.getState().renameLayout(emptyId, "Deep focus");
     await flushDashboardSaves();
-    expect(storedLayouts().map((l) => l.name)).toEqual(["Default", "Deep focus"]);
+    expect(storedLayouts().map((l) => l.name)).toEqual(["Standard", "Deep focus"]);
 
     // A fresh session restores both layouts and the active one.
     await freshStore();

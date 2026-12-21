@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-system-open"
+description = "Enables the dock_system_open command without any pre-configured scope."
+commands.allow = ["dock_system_open"]
+
+[[permission]]
+identifier = "deny-dock-system-open"
+description = "Denies the dock_system_open command without any pre-configured scope."
+commands.deny = ["dock_system_open"]

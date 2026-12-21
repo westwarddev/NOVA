@@ -11,7 +11,7 @@ export default function MetricChartCanvas({ samples, series, percent = true, for
   const gradientId = useId();
   const tokens = useAccentTokens();
   const colorOf = (tone: ChartSeries["tone"]) => (tone === "secondary" ? tokens.accentSecondary : tokens.accent);
-  const formatValue = format ?? ((v: number) => `${Math.round(v)}%`);
+  const formatValue = format ?? ((v: number) => `${Math.round(v)} %`);
 
   return (
     <ResponsiveContainer width="100%" height="100%" debounce={120}>
@@ -40,7 +40,7 @@ export default function MetricChartCanvas({ samples, series, percent = true, for
           <Tooltip
             cursor={{ stroke: "rgb(255 255 255 / 0.15)" }}
             contentStyle={{ background: "rgb(20 25 40 / 0.95)", border: "1px solid rgb(255 255 255 / 0.12)", borderRadius: 12, fontSize: 12 }}
-            labelFormatter={(t) => new Date(Number(t)).toLocaleTimeString()}
+            labelFormatter={(t) => new Date(Number(t)).toLocaleTimeString("de-DE")}
             formatter={(value, name) => [formatValue(Number(value)), series.find((s) => s.key === name)?.label ?? String(name)]}
           />
         )}

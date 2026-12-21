@@ -54,6 +54,7 @@ export function megabytes(bytes: number): string {
 }
 
 const processes = (count: number) => (count === 1 ? "1 Prozess" : `${count} Prozesse`);
+const inProcesses = (count: number) => (count === 1 ? "einem Prozess" : `${count} Prozessen`);
 
 function MemoryReadout({ report }: { report: MemoryReport }) {
   return (
@@ -61,7 +62,7 @@ function MemoryReadout({ report }: { report: MemoryReport }) {
       <p className="flex items-baseline gap-2" aria-live="off">
         <span className="text-[28px] leading-none font-semibold text-fg tabular-nums">{megabytes(report.privateBytes)}</span>
         <span className="text-[12px] text-fg-muted">
-          in {processes(report.processes)} · davon gerade im RAM: {megabytes(report.workingBytes)}
+          in {inProcesses(report.processes)} · davon gerade im RAM: {megabytes(report.workingBytes)}
         </span>
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/[0.07]" role="img" aria-label={report.parts.map((p) => `${PARTS[p.part].label} ${megabytes(p.privateBytes)}`).join(", ")}>
@@ -171,8 +172,8 @@ export function PerformanceSettings() {
           <Switch label="Hauptfenster beim Schließen freigeben" checked={prefs.releaseMainWindow} onChange={(releaseMainWindow) => save({ ...prefs, releaseMainWindow })} />
         </SettingLine>
         <SliderRow
-          label="NOVA-AI-Fenster freigeben nach"
-          description={`So lange bleibt das geschlossene NOVA-AI-Fenster im Speicher. Die Unterhaltung ist danach wieder da.${timings.panelOpenMs !== null ? ` Zuletzt neu geöffnet in ${timings.panelOpenMs.toLocaleString("de-DE")} ms.` : ""}`}
+          label="NOVA im Hintergrund schlafen legen nach"
+          description={`So lange bleibt NOVAs Gesprächsteil nach dem letzten Gespräch im Speicher. Danach gibt er ihn frei, und beim nächsten Mal ist euer Gespräch wieder da.${timings.panelOpenMs !== null ? ` Zuletzt neu geöffnet in ${timings.panelOpenMs.toLocaleString("de-DE")} ms.` : ""}`}
           value={prefs.panelIdleMinutes}
           min={0}
           max={60}
@@ -187,7 +188,7 @@ export function PerformanceSettings() {
           label="Sprach-Prozesse"
           description={
             <>
-              {speech ? `Gerade geladen: ${megabytes(speech.privateBytes)} in ${processes(speech.processes)}.` : "Gerade ist nichts geladen."} Die Stimme bleibt nach dem letzten Satz 20 Minuten, die Erkennung 5 Minuten (im
+              {speech ? `Gerade geladen: ${megabytes(speech.privateBytes)} in ${inProcesses(speech.processes)}.` : "Gerade ist nichts geladen."} Die Stimme bleibt nach dem letzten Satz 20 Minuten, die Erkennung 5 Minuten (im
               Sparmodus 2 Minuten und 20 Sekunden). Hört „Hey NOVA“ mit der Offline-Erkennung zu, bleibt sie geladen – rund 700 MB.
             </>
           }

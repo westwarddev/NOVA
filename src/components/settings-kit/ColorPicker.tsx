@@ -20,8 +20,9 @@ interface ColorPickerProps {
 export function ColorPicker({ label, value, swatches, swatchName = (swatch) => swatch, autoLabel, disabled = false, onChange }: ColorPickerProps) {
   const hexId = useId();
   const [hex, setHex] = useState(value ?? "");
-  // Follows a color chosen elsewhere (a swatch, a preset, undo).
-  useEffect(() => setHex(value ?? ""), [value]);
+  // Follows a color chosen elsewhere (a swatch, a preset, undo), but not one typed here: "#3a7"
+  // is a color already, and turning it into "#33aa77" would stop the typing at three digits.
+  useEffect(() => setHex((typed) => (value && isHexColor(typed) && normalizeHex(typed) === normalizeHex(value) ? typed : (value ?? ""))), [value]);
 
   const current = value ? normalizeHex(value) : null;
   const custom = current !== null && !swatches.some((swatch) => normalizeHex(swatch) === current);

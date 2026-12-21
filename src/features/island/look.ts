@@ -60,7 +60,13 @@ export function paneTone(background: string): "dark" | "light" {
 }
 
 /** The pane's tone for a set of preferences: only a custom background can change it. */
-export function islandTone(prefs: Pick<IslandPrefs, "theme" | "look">): "dark" | "light" {
+/** On the edge the island is always black: it has to run on into the screen's bezel. */
+export function shownTheme(prefs: Pick<IslandPrefs, "theme" | "edge">): IslandPrefs["theme"] {
+  return prefs.edge ? "black" : prefs.theme;
+}
+
+export function islandTone(prefs: Pick<IslandPrefs, "theme" | "look"> & Partial<Pick<IslandPrefs, "edge">>): "dark" | "light" {
+  if (prefs.edge) return "dark";
   if (prefs.theme === "white") return "light";
   return prefs.theme === "custom" ? paneTone(prefs.look.background) : "dark";
 }

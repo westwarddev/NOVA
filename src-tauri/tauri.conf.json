@@ -41,12 +41,17 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "shortDescription": "Your Personal Command Center",
+    "shortDescription": "Dein PC, dein Stil",
     "longDescription": "NOVA brings system monitoring, launchers, productivity and AI tools together in one local-first desktop command center.",
     "createUpdaterArtifacts": true,
     "externalBin": [
       "binaries/nova-phonemize"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/uninstall-hooks.nsh"
+      }
+    }
   },
   "plugins": {
     "updater": {

@@ -1,0 +1,170 @@
+/* Pomodoro and Intervall-Timer: their own bits. The rest comes from the shared widget styles. */
+
+/* A round button in a tile (play / pause): it doesn't open the card. */
+.nova-dock .pk-pomodoro-interval-go {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  color: var(--dock-text);
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-pomodoro-interval-go:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+.nova-dock .pk-pomodoro-interval-go:active {
+  transform: scale(0.88);
+}
+
+/* A phase just ended: the tile keeps a soft glow until it is looked at (it stands still). */
+.pk-pomodoro-interval-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+.pk-pomodoro-interval-glow[data-on] {
+  opacity: 0.85;
+  background: radial-gradient(circle, color-mix(in srgb, var(--w-color, #fbbf24) 50%, transparent), transparent 72%);
+}
+
+.pk-pomodoro-interval-card {
+  gap: 11px;
+}
+.pk-pomodoro-interval-card .nova-w-chips button {
+  flex: 1 1 auto;
+}
+.pk-pomodoro-interval-steppers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  transition: opacity 200ms ease;
+}
+.pk-pomodoro-interval-lock {
+  transition: opacity 200ms ease;
+}
+.pk-pomodoro-interval-lock[data-locked],
+.pk-pomodoro-interval-steppers[data-locked] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.pk-pomodoro-interval-steppers .nova-w-stepper {
+  min-width: 0;
+  gap: 3px;
+  padding-left: 9px;
+}
+.pk-pomodoro-interval-steppers .nova-w-stepper-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pk-pomodoro-interval-steppers .nova-w-stepper b {
+  min-width: 38px;
+}
+
+/* The round's dots / segments under the ring */
+.pk-pomodoro-interval-cycle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 10px;
+}
+.pk-pomodoro-interval-cycle i {
+  width: 9px;
+  height: 9px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.16);
+  transition: background-color 300ms ease;
+}
+.pk-pomodoro-interval-cycle[data-many] i {
+  width: 7px;
+  height: 7px;
+  border-radius: 3px;
+}
+.pk-pomodoro-interval-cycle i[data-on] {
+  background: var(--w-color, var(--dock-accent));
+}
+.pk-pomodoro-interval-cycle i[data-now] {
+  background: color-mix(in srgb, var(--w-color, var(--dock-accent)) 45%, transparent);
+  box-shadow: 0 0 0 1.5px var(--w-color, var(--dock-accent));
+}
+
+/* What was done: today, this week, the week's bars */
+.pk-pomodoro-interval-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-pomodoro-interval-stats[data-two] {
+  grid-template-columns: 1fr 1fr;
+}
+.pk-pomodoro-interval-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-pomodoro-interval-stat b {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-pomodoro-interval-stat span:last-child {
+  font-variant-numeric: tabular-nums;
+}
+.pk-pomodoro-interval-week {
+  display: grid;
+  grid-template-columns: repeat(7, 10px);
+  gap: 3px;
+  height: 44px;
+}
+.pk-pomodoro-interval-week > span {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 2px;
+  min-height: 0;
+}
+.pk-pomodoro-interval-week i {
+  align-self: end;
+  min-height: 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--w-color, var(--dock-accent)) 45%, transparent);
+  transition: height 500ms var(--dock-ease);
+}
+.pk-pomodoro-interval-week > span[data-today] i {
+  background: var(--w-color, var(--dock-accent));
+}
+.pk-pomodoro-interval-week em {
+  font-size: 8.5px;
+  font-style: normal;
+  font-weight: 650;
+  line-height: 1;
+  text-align: center;
+  color: var(--dock-faint);
+}
+.pk-pomodoro-interval-week > span[data-today] em {
+  color: var(--dock-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-pomodoro-interval-week i,
+  :root:not([data-motion="full"]) .pk-pomodoro-interval-glow,
+  :root:not([data-motion="full"]) .pk-pomodoro-interval-cycle i {
+    transition: none;
+  }
+}

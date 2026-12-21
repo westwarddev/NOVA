@@ -1,4 +1,4 @@
-import { ChevronRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useId, useMemo } from "react";
 import { type NavItem, resolveSidebar, type RouteId } from "@/app/navigation";
@@ -115,15 +115,32 @@ export function MiniNova({ page, onPage }: MiniNovaProps) {
   const navOrder = useSettings((s) => s.navOrder);
   const navHidden = useSettings((s) => s.navHidden);
   const name = useSettings((s) => s.displayName.trim());
-  const items = useMemo(() => resolveSidebar(navOrder, navHidden).workspace.slice(0, SHOWN), [navOrder, navHidden]);
+  // The same order as the real sidebar: the fixed sections first, then what lies under "Mehr".
+  const items = useMemo(() => {
+    const groups = resolveSidebar(navOrder, navHidden);
+    return [...groups.main, ...groups.more].slice(0, SHOWN);
+  }, [navOrder, navHidden]);
   const current = items.find((item) => item.id === page) ?? items[0];
   if (!current) return null;
 
   return (
-    <div className="relative flex h-[208px] w-[500px] max-w-full overflow-hidden rounded-[14px] border border-white/15 bg-canvas shadow-[0_30px_70px_-25px_rgb(0_0_0/0.9)]">
+    <div className="relative flex h-[208px] w-[500px] max-w-full flex-col overflow-hidden rounded-[14px] border border-white/15 bg-canvas shadow-[0_30px_70px_-25px_rgb(0_0_0/0.9)]">
       <Backdrop />
-      <nav aria-label="Seiten der Vorschau" className="glass relative z-10 my-1.5 ml-1.5 flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-[calc(var(--radius-widget)*0.5)] py-2">
-        <NovaMark size={18} className="mb-1.5" />
+      <div aria-hidden className="glass relative z-10 mx-1.5 mt-1.5 flex h-[22px] shrink-0 items-center gap-1.5 rounded-full pr-1.5 pl-1.5">
+        <NovaMark size={13} />
+        <span className="text-[7px] font-semibold tracking-[0.2em] text-fg">NOVA</span>
+        <span className="mx-auto flex h-[14px] w-36 items-center gap-1 rounded-full border border-white/10 px-1.5 text-[6.5px] text-fg-subtle">
+          <Search size={7} /> Befehl suchen oder ausführen …
+        </span>
+        <span className="accent-gradient size-[11px] rounded-full" />
+        <span className="flex items-center gap-[3px] pl-0.5">
+          {["bg-window-minimize", "bg-window-maximize", "bg-window-close"].map((tone) => (
+            <span key={tone} className={cn("size-[5px] rounded-full", tone)} />
+          ))}
+        </span>
+      </div>
+      <div className="relative z-10 flex min-h-0 flex-1">
+      <nav aria-label="Seiten der Vorschau" className="glass relative z-10 my-1.5 ml-1.5 flex w-9 shrink-0 flex-col items-center gap-0.5 self-start rounded-[calc(var(--radius-widget)*0.5)] py-1.5">
         {items.map((item) => {
           const Icon = item.icon;
           const active = item.id === current.id;
@@ -138,27 +155,12 @@ export function MiniNova({ page, onPage }: MiniNovaProps) {
               className={cn("relative flex size-6 items-center justify-center rounded-[calc(var(--radius-control)*0.6)] transition-colors", active ? "text-fg" : "text-fg-muted hover:text-fg")}
             >
               {active && <motion.span layoutId={pill} className="glass-pill absolute inset-0 rounded-[calc(var(--radius-control)*0.6)]" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
-              <Icon size={12} className={cn("relative", active && "text-accent-text")} aria-hidden />
+              <Icon size={13} className={cn("relative", active && "icon-on text-accent-text")} aria-hidden />
             </button>
           );
         })}
       </nav>
-      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        <div aria-hidden className="grid h-8 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-2.5">
-          <span className="flex min-w-0 items-center gap-0.5 text-[8px] text-fg-muted">
-            NOVA <ChevronRight size={8} /> <span className="truncate font-medium">{current.label}</span>
-          </span>
-          <span className="glass flex h-[18px] w-36 items-center gap-1 rounded-full px-2 text-[7.5px] text-fg-subtle">
-            <Search size={8} /> Search NOVA …
-          </span>
-          <span className="flex items-center justify-end gap-2.5 text-fg-muted">
-            {["M0 3h6", "M0.5 0.5h5v5h-5z", "M0.5 0.5l5 5M5.5 0.5l-5 5"].map((path) => (
-              <svg key={path} width="6" height="6" viewBox="0 0 6 6" fill="none" stroke="currentColor" strokeWidth="0.8">
-                <path d={path} />
-              </svg>
-            ))}
-          </span>
-        </div>
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col pt-1.5">
         <div className="min-h-0 flex-1">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={current.id} className="h-full" {...PAGE_MOTION}>
@@ -166,6 +168,7 @@ export function MiniNova({ page, onPage }: MiniNovaProps) {
             </motion.div>
           </AnimatePresence>
         </div>
+      </div>
       </div>
     </div>
   );

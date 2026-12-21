@@ -1,0 +1,477 @@
+/* Flaggenquiz und Rätsel des Tages. Tiles size in em (1em is a quarter of an icon), cards in px.
+ * Every rule for a button starts with .nova-dock (its button reset would win otherwise). Motion
+ * is one-shot and only inside an open card. */
+
+/* ---------------------------------------------------------------------------
+ * A flag (emoji, or drawn where the system has no flag emoji)
+ * ------------------------------------------------------------------------- */
+
+.pk-flags-riddle-flag {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1em;
+  line-height: 1;
+}
+.pk-flags-riddle-flag[data-kind="emoji"] {
+  filter: drop-shadow(0 0.04em 0.07em rgb(0 0 0 / 0.45));
+}
+.pk-flags-riddle-flag[data-kind="emoji"] > span {
+  display: block;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  font-size: 1em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pk-flags-riddle-flag[data-kind="drawn"] > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0.1em;
+  box-shadow:
+    0 0 0 0.02em rgb(255 255 255 / 0.16),
+    0 0.06em 0.16em rgb(0 0 0 / 0.4);
+}
+
+/* ---------------------------------------------------------------------------
+ * Tiles
+ * ------------------------------------------------------------------------- */
+
+.pk-flags-riddle-flagtile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2em;
+}
+.pk-flags-riddle-flagtile .pk-flags-riddle-flag {
+  font-size: 1.95em;
+  transform: rotate(-5deg);
+  transition: transform 500ms var(--dock-spring);
+}
+.nova-dock-widget:hover .pk-flags-riddle-flagtile .pk-flags-riddle-flag {
+  transform: rotate(3deg) scale(1.06);
+}
+.pk-flags-riddle-flagtile-best {
+  font-size: 0.82em;
+  font-weight: 750;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.pk-flags-riddle-flagtile:has(.pk-flags-riddle-flagtile-best) .pk-flags-riddle-flag {
+  font-size: 1.6em;
+}
+.pk-flags-riddle-flagrow {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  min-width: 0;
+}
+.pk-flags-riddle-flagrow .pk-flags-riddle-flag {
+  font-size: 1.85em;
+  transform: rotate(-5deg);
+}
+
+.pk-flags-riddle-qtile {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.pk-flags-riddle-qtile svg {
+  flex: none;
+  color: #c4b5fd;
+  filter: drop-shadow(0 0 0.32em rgb(167 139 250 / 0.6));
+  transition: transform 500ms var(--dock-spring);
+}
+.nova-dock-widget:hover .pk-flags-riddle-qtile svg {
+  transform: rotate(-12deg) scale(1.08);
+}
+.pk-flags-riddle-qdot {
+  position: absolute;
+  top: -0.05em;
+  right: -0.35em;
+  width: 0.62em;
+  height: 0.62em;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 0 0.14em rgb(251 191 36 / 0.25);
+}
+.pk-flags-riddle-qrow {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-width: 0;
+}
+.pk-flags-riddle-qrow .pk-flags-riddle-qtile svg {
+  width: 1.9em;
+  height: 1.9em;
+}
+
+/* ---------------------------------------------------------------------------
+ * Flaggenquiz card
+ * ------------------------------------------------------------------------- */
+
+.nova-w-card.pk-flags-riddle-card {
+  gap: 10px;
+}
+.pk-flags-riddle-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 2px;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pk-flags-riddle-count svg {
+  color: #fb923c;
+}
+.pk-flags-riddle-dots {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+.pk-flags-riddle-dots i {
+  width: 19px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+  transition:
+    background-color 300ms ease,
+    transform 300ms var(--dock-spring);
+}
+.pk-flags-riddle-dots i[data-state="now"] {
+  background: var(--dock-accent);
+  transform: scaleY(1.35);
+}
+.pk-flags-riddle-dots i[data-state="right"] {
+  background: #4ade80;
+}
+.pk-flags-riddle-dots i[data-state="wrong"] {
+  background: #fb7185;
+}
+.pk-flags-riddle-stage {
+  display: grid;
+  place-items: center;
+  padding: 18px 10px 16px;
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 130% at 50% 0%, color-mix(in srgb, #fb923c 20%, transparent), transparent 70%),
+    rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  animation: pk-flags-riddle-in 340ms var(--dock-spring);
+}
+.pk-flags-riddle-stage .pk-flags-riddle-flag {
+  font-size: 62px;
+}
+@keyframes pk-flags-riddle-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.97);
+  }
+}
+.pk-flags-riddle-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.nova-dock .pk-flags-riddle-opts button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 42px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.07);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    opacity 260ms ease,
+    transform 160ms var(--dock-spring),
+    box-shadow 200ms ease;
+}
+.nova-dock .pk-flags-riddle-opts button:not([data-state]):hover {
+  background: rgb(255 255 255 / 0.13);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 45%, transparent);
+}
+.nova-dock .pk-flags-riddle-opts button:active {
+  transform: scale(0.96);
+}
+.nova-dock .pk-flags-riddle-opts button[data-state="right"] {
+  color: #dcfce7;
+  background: rgb(74 222 128 / 0.22);
+  box-shadow:
+    inset 0 0 0 1.5px #4ade80,
+    0 0 16px rgb(74 222 128 / 0.25);
+}
+.nova-dock .pk-flags-riddle-opts button[data-state="wrong"] {
+  color: #ffe4e6;
+  background: rgb(251 113 133 / 0.2);
+  box-shadow: inset 0 0 0 1.5px #fb7185;
+  animation: pk-flags-riddle-shake 380ms ease;
+}
+.nova-dock .pk-flags-riddle-opts button[data-state="off"] {
+  opacity: 0.4;
+}
+@keyframes pk-flags-riddle-shake {
+  25% {
+    transform: translateX(-4px);
+  }
+  60% {
+    transform: translateX(4px);
+  }
+}
+.nova-w-foot.pk-flags-riddle-foot {
+  min-height: 15px;
+  text-align: center;
+}
+.nova-w-foot.pk-flags-riddle-foot[data-state="right"] {
+  font-weight: 700;
+  color: #4ade80;
+}
+.nova-w-foot.pk-flags-riddle-foot[data-state="wrong"] {
+  font-weight: 600;
+  color: #fda4af;
+}
+
+.pk-flags-riddle-intro,
+.pk-flags-riddle-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 2px 0;
+  text-align: center;
+}
+.pk-flags-riddle-intro > b {
+  font-size: 16px;
+  font-weight: 700;
+}
+.pk-flags-riddle-intro > span,
+.pk-flags-riddle-stats {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+.pk-flags-riddle-fan {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 70px;
+  margin: 2px 0 4px;
+}
+.pk-flags-riddle-fan .pk-flags-riddle-flag {
+  font-size: 38px;
+  margin: 0 -6px;
+}
+.pk-flags-riddle-fan .pk-flags-riddle-flag:nth-child(1) {
+  transform: rotate(-12deg) translateY(4px);
+}
+.pk-flags-riddle-fan .pk-flags-riddle-flag:nth-child(2) {
+  z-index: 1;
+  font-size: 46px;
+  transform: translateY(-3px);
+}
+.pk-flags-riddle-fan .pk-flags-riddle-flag:nth-child(3) {
+  transform: rotate(12deg) translateY(4px);
+}
+.pk-flags-riddle-intro .nova-w-btn,
+.pk-flags-riddle-result .nova-w-btn {
+  margin-top: 2px;
+}
+.pk-flags-riddle-score {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-flags-riddle-score small {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.pk-flags-riddle-verdict {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+.pk-flags-riddle-record {
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+.pk-flags-riddle-learn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  list-style: none;
+  background: rgb(255 255 255 / 0.045);
+}
+.pk-flags-riddle-learn li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.pk-flags-riddle-learn .pk-flags-riddle-flag {
+  font-size: 17px;
+}
+.pk-flags-riddle-intro .nova-w-chips,
+.pk-flags-riddle-result .nova-w-chips {
+  justify-content: center;
+}
+
+/* ---------------------------------------------------------------------------
+ * Rätsel des Tages card
+ * ------------------------------------------------------------------------- */
+
+.nova-w-card.pk-flags-riddle-rcard {
+  gap: 11px;
+}
+.pk-flags-riddle-puzzle {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 14px 15px;
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 120% at 0% 0%, rgb(167 139 250 / 0.2), transparent 65%),
+    rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  animation: pk-flags-riddle-in 340ms var(--dock-spring);
+}
+.pk-flags-riddle-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #ddd6fe;
+  background: rgb(167 139 250 / 0.2);
+}
+.pk-flags-riddle-q {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+  text-wrap: pretty;
+}
+.pk-flags-riddle-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #fde68a;
+}
+.pk-flags-riddle-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgb(74 222 128 / 0.16), rgb(74 222 128 / 0.07));
+  box-shadow:
+    inset 0 0 0 1.5px rgb(74 222 128 / 0.55),
+    0 0 18px rgb(74 222 128 / 0.12);
+  animation: pk-flags-riddle-pop 380ms var(--dock-spring);
+}
+.pk-flags-riddle-answer span {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #86efac;
+}
+.pk-flags-riddle-answer b {
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.25;
+  color: #dcfce7;
+}
+.pk-flags-riddle-answer p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dock-muted);
+}
+@keyframes pk-flags-riddle-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+.pk-flags-riddle-ask {
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.pk-flags-riddle-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-flags-riddle-done {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: center;
+}
+.pk-flags-riddle-done[data-state="yes"] {
+  color: #4ade80;
+}
+.pk-flags-riddle-done[data-state="no"] {
+  color: var(--dock-muted);
+}
+.pk-flags-riddle-tally {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pk-flags-riddle-tally b {
+  color: var(--dock-text);
+  font-weight: 700;
+}
+.pk-flags-riddle-tally svg {
+  vertical-align: -2px;
+  color: #fb923c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-flags-riddle-stage,
+  :root:not([data-motion="full"]) .pk-flags-riddle-puzzle,
+  :root:not([data-motion="full"]) .pk-flags-riddle-answer,
+  :root:not([data-motion="full"]) .nova-dock .pk-flags-riddle-opts button[data-state] {
+    animation: none !important;
+  }
+  :root:not([data-motion="full"]) .pk-flags-riddle-flagtile .pk-flags-riddle-flag,
+  :root:not([data-motion="full"]) .pk-flags-riddle-qtile svg {
+    transition: none !important;
+  }
+  :root:not([data-motion="full"]) .nova-dock-widget:hover .pk-flags-riddle-flagtile .pk-flags-riddle-flag,
+  :root:not([data-motion="full"]) .nova-dock-widget:hover .pk-flags-riddle-qtile svg {
+    transform: none;
+  }
+}

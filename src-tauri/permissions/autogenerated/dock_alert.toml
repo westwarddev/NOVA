@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-alert"
+description = "Enables the dock_alert command without any pre-configured scope."
+commands.allow = ["dock_alert"]
+
+[[permission]]
+identifier = "deny-dock-alert"
+description = "Denies the dock_alert command without any pre-configured scope."
+commands.deny = ["dock_alert"]

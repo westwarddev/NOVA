@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-account-update"
+description = "Enables the mail_account_update command without any pre-configured scope."
+commands.allow = ["mail_account_update"]
+
+[[permission]]
+identifier = "deny-mail-account-update"
+description = "Denies the mail_account_update command without any pre-configured scope."
+commands.deny = ["mail_account_update"]

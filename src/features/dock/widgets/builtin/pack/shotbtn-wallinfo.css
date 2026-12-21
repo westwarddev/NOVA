@@ -1,0 +1,211 @@
+/* Screenshot-Knopf and Hintergrundbild. Everything is prefixed with pk-shotbtn-wallinfo-. */
+
+/* The whole tile is the button: one click, one screenshot. */
+.nova-dock .pk-shotbtn-wallinfo-hit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  padding: 0 0.45em;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+.nova-dock button.pk-shotbtn-wallinfo-hit:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-dock button.pk-shotbtn-wallinfo-hit:active .pk-shotbtn-wallinfo-pic {
+  transform: scale(0.93);
+}
+.nova-dock .pk-shotbtn-wallinfo-hit[data-state="done"] {
+  background: color-mix(in srgb, var(--dock-accent) 22%, transparent);
+}
+.nova-dock .pk-shotbtn-wallinfo-hit[data-state="failed"] {
+  background: rgb(248 113 113 / 0.18);
+}
+
+.pk-shotbtn-wallinfo-pic {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.3em;
+  height: 2.5em;
+  overflow: hidden;
+  border-radius: 0.5em;
+  color: var(--dock-text);
+  background: linear-gradient(140deg, #2b3242, #171b25);
+  box-shadow:
+    0 0.12em 0.4em rgb(0 0 0 / 0.35),
+    inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  transition: transform 160ms var(--dock-spring);
+}
+.pk-shotbtn-wallinfo-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.nova-dock-widget[data-size="s"] .pk-shotbtn-wallinfo-pic,
+.nova-dock[data-vertical] .pk-shotbtn-wallinfo-pic {
+  position: absolute;
+  inset: 0.32em;
+  width: auto;
+  height: auto;
+  border-radius: 0.8em;
+}
+/* The camera badge on the picture: this is a button, not a picture to look at. */
+.pk-shotbtn-wallinfo-badge {
+  position: absolute;
+  right: 0.2em;
+  bottom: 0.2em;
+  display: grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  color: #fff;
+  background: color-mix(in srgb, var(--dock-accent) 80%, #000);
+  box-shadow:
+    0 0.1em 0.3em rgb(0 0 0 / 0.5),
+    0 0 0 0.12em rgb(20 22 28 / 0.7);
+}
+.pk-shotbtn-wallinfo-big {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--dock-text);
+}
+.pk-shotbtn-wallinfo-folder {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.1em;
+  height: 2.1em;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.pk-shotbtn-wallinfo-folder:hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.pk-shotbtn-wallinfo-folder:active {
+  transform: scale(0.9);
+}
+/* The folder button sits above the whole-tile button. */
+.pk-shotbtn-wallinfo-wide {
+  position: absolute;
+  right: 0.5em;
+  top: 50%;
+  margin-top: -1.05em;
+  z-index: 1;
+}
+.nova-dock .pk-shotbtn-wallinfo-hit[data-wide] {
+  justify-content: flex-start;
+  padding-right: 3em;
+}
+
+/* Hintergrundbild: the tile shows it small. */
+.pk-shotbtn-wallinfo-wall {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 4.2em;
+  height: 2.5em;
+  overflow: hidden;
+  border-radius: 0.5em;
+  color: var(--dock-muted);
+  background: linear-gradient(140deg, #2b3242, #171b25);
+  box-shadow:
+    0 0.12em 0.4em rgb(0 0 0 / 0.35),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.pk-shotbtn-wallinfo-wall img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pk-shotbtn-wallinfo-wall[data-big] {
+  width: 5.6em;
+  height: 3.15em;
+}
+.nova-dock-widget[data-size="s"] .pk-shotbtn-wallinfo-wall,
+.nova-dock[data-vertical] .pk-shotbtn-wallinfo-wall {
+  position: absolute;
+  inset: 0.32em;
+  width: auto;
+  height: auto;
+  border-radius: 0.8em;
+}
+
+/* The card. */
+.pk-shotbtn-wallinfo-view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 12px;
+  color: var(--dock-muted);
+  background: linear-gradient(140deg, #2b3242, #171b25);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+.pk-shotbtn-wallinfo-view img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pk-shotbtn-wallinfo-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pk-shotbtn-wallinfo-name b {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-shotbtn-wallinfo-name small {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-shotbtn-wallinfo-facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 0;
+}
+.pk-shotbtn-wallinfo-facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.07);
+}
+.pk-shotbtn-wallinfo-facts dt {
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.pk-shotbtn-wallinfo-facts dd {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}

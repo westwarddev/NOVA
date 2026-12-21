@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-bounds"
+description = "Enables the dock_bounds command without any pre-configured scope."
+commands.allow = ["dock_bounds"]
+
+[[permission]]
+identifier = "deny-dock-bounds"
+description = "Denies the dock_bounds command without any pre-configured scope."
+commands.deny = ["dock_bounds"]

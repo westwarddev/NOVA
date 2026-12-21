@@ -1,5 +1,6 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
+import { NAV_ITEMS } from "@/app/navigation";
 import { isDesktop } from "@/lib/native";
 import { useSettings } from "@/stores/settings";
 import { useUi } from "@/stores/ui";
@@ -16,8 +17,7 @@ export function useAssistantBridge(): void {
   const displayName = useSettings((s) => s.displayName);
   const backdropGradient = useSettings((s) => s.backdropGradient);
   const uiFont = useSettings((s) => s.uiFont);
-  const openSettings = useUi((s) => s.openSettings);
-  const navigate = useUi((s) => s.navigate);
+  const openAt = useUi((s) => s.openAt);
 
   useEffect(() => {
     if (!isDesktop()) return;
@@ -27,9 +27,10 @@ export function useAssistantBridge(): void {
   useEffect(() => {
     if (!isDesktop()) return;
     const unlisten = listen<{ route?: unknown; section?: unknown }>(ASSISTANT_EVENTS.navigate, ({ payload }) => {
-      if (payload.route === "settings" && typeof payload.section === "string") openSettings(payload.section);
-      if (payload.route === "productivity" || payload.route === "routines" || payload.route === "media") navigate(payload.route);
+      // Any of NOVA's pages: the assistant, the tray, the phone and the dock's search all ask this way.
+      const item = NAV_ITEMS.find(({ id }) => id === payload.route);
+      if (item) openAt(item.id, typeof payload.section === "string" ? payload.section : undefined);
     });
     return () => void unlisten.then((stop) => stop());
-  }, [openSettings, navigate]);
+  }, [openAt]);
 }

@@ -1,23 +1,29 @@
-# NOVA — Your Personal Command Center
+# NOVA — Dein PC, dein Stil.
 
-_Everything. Connected._
+NOVA makes a Windows 11 PC look and work the way you want: your own dock or a nicer taskbar, an island at the top of the screen, widgets and glass icons on the desktop, and an assistant you talk to. It is local-first, speaks German, and every change it makes to Windows can be taken back.
 
-NOVA is a local-first Windows desktop command center with a macOS-inspired "liquid glass" interface. It combines a customizable widget dashboard, real-time system monitoring, an app launcher, media controls, tasks and notes, a multi-provider AI assistant, a file hub and live information in one app.
-
-**Status:** Version 1.12.0. All eight roadmap milestones and the eight NOVA AI assistant milestones are complete; see [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+**Status:** Version 2.0.0. What is new is in [CHANGELOG.md](CHANGELOG.md), what comes next in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 
 | Area | What it does |
 | --- | --- |
-| **Home** | Drag-and-drop dashboard with resizable widgets, multiple layouts, per-widget settings, and keyboard editing. |
+| **Gestalten (design)** | Six ready designs (NOVA 2.0, Nebelglas, Graphit, Kiln, Aurora, Klassisch) that dress the window, the dock and the island at once; everything can be changed on a live stage and saved as your own. Or describe it (“Mach alles gemütlicher”) and NOVA shows suggestions (needs a connected AI). |
+| **Dock** | Replaces the taskbar if you want: apps, open windows with previews, search over programs, files and settings, the tray, and 74 widgets. Switched off, the Windows taskbar is back at once. Without the dock, NOVA sets up the normal Windows taskbar: alignment, search, colour, badges and more. |
+| **Desktop** | Clocks and widgets behind your windows, shortcuts as glass icons in six looks, hidden shortcut arrows, coloured folders with signs. Every part has an “Original”. |
+| **Windows** | Coloured frame around the window in front, corners and title bars for almost every program, with exceptions. |
+| **Start** | Six start pages: Lounge, Konsole, Minimal, Kiln, Karussell and the overview with your own widgets. |
 | **System** | Live CPU (per core), memory, GPU utilization and VRAM (when the driver reports them), network throughput, storage, temperatures (only if exposed) and processes. |
 | **Apps** | Start menu discovery with real icons, search, favorites, recents, custom apps added through the native picker, and one-click launch. |
 | **NOVA AI** | Anthropic, OpenAI and Google Gemini behind one interface. Streaming replies, Markdown and code blocks, conversation history. Keys are stored in Windows Credential Manager. |
-| **NOVA AI assistant** | A small dot in the taskbar opens NOVA AI from anywhere: click it, press Ctrl+Alt+N, say “Hey NOVA” or clap twice (both opt-in, recognized on the PC). Its look — style, size, color, visibility, glow — is up to you. Talk or type: it finds files (NOVA Finder), opens apps and files, tells you what slows your PC down and ends programs, works your other apps (tabs, buttons, keys), writes PDF/TXT/Markdown/HTML documents, looks at your screen when you share it, and speaks its answers — sentence by sentence while they are still being written, with its own offline German voices (Piper; Kokoro experimental). Speech recognition uses Windows or, offline, NVIDIA Parakeet. Voices and recognition run on the processor or any DirectX 12 graphics card (NVIDIA, AMD, Intel), whichever was measured to be faster on your PC. Changes wait for your OK; everything it does is logged locally. Without an AI key it still finds files and opens apps. See [the assistant roadmap](docs/ROADMAP.md#nova-ai--the-desktop-assistant). |
-| **Nova Island** | A small island at the top of the screen that grows when something happens: music (cover, controls, a visualizer from the real output level, lyrics), the phone's notifications and calls (answer and decline when the phone can), NOVA AI's state and reply, and optionally CPU, GPU, memory, temperature and network. At most two at once, in the order you set. Designed in Island Studio (Settings → Nova Island): a live stage with the real island to drag, side slots, presets and a look of your own. See [docs/island/PLAN.md](docs/island/PLAN.md). |
+| **NOVA AI assistant** | Lives in the island: click it, press Ctrl+Alt+N, say “Hey NOVA” or clap twice (both opt-in, recognized on the PC). Talk or type: it finds files (NOVA Finder), opens apps and files, tells you what slows your PC down and ends programs, works your other apps (tabs, buttons, keys), writes PDF/TXT/Markdown/HTML documents, looks at your screen when you share it, and speaks its answers — sentence by sentence while they are still being written, with its own offline German voices (Piper; Kokoro experimental). Speech recognition uses Windows or, offline, NVIDIA Parakeet. Voices and recognition run on the processor or any DirectX 12 graphics card (NVIDIA, AMD, Intel), whichever was measured to be faster on your PC. Changes wait for your OK; everything it does is logged locally. Without an AI key it still finds files and opens apps. See [the assistant roadmap](docs/ROADMAP.md#nova-ai--the-desktop-assistant). |
+| **NOVA Island** | A small island at the top of the screen that grows when something happens: music (cover, controls, a visualizer from the real output level, lyrics), the phone's notifications and calls, and optionally CPU, GPU, memory, temperature and network. It is also where NOVA listens, thinks and answers. At most two at once, in the order you set. See [docs/island/PLAN.md](docs/island/PLAN.md). |
 | **Phone (NOVA Companion)** | An Android app (iOS later) as a channel to NOVA AI on your PC: ask “Wie lange geht der Steam-Download noch?” and get the answer with a screenshot, send “Öffne Fortnite, ich komme gleich” now, as soon as the PC is on, or at a set time, and “Sag Bescheid, wenn der Download fertig ist”. Pairing by QR code, everything end-to-end encrypted on your local network, changes approved with your fingerprint on the phone. Comes as the plugin “NOVA Companion” from Plugins → Available, which adds the page “Phone” with a QR code for the app. See [docs/mobile/PLAN.md](docs/mobile/PLAN.md) and [mobile/README.md](mobile/README.md). |
 | **Games** | Say “Clip das” while you play and NOVA saves the last 30 seconds with sound, recorded on the graphics card through Windows' screen capture (opt-in; only while a game runs in fullscreen). “Schick das an die Jungs” sends it to a Discord channel you set up. NOVA also knows how long you've been playing and what made the PC stutter in the last two minutes. |
+| **Aufräumen (tidy up)** | Finds duplicate files, sorts the desktop into folders (with undo), shows what takes up space, clears leftovers. Your own files go to the recycle bin. |
+| **Routinen** | Build routines from steps and run them by hand, at a time, after the PC starts or when something happens (a program starts, downloads are done, the disk gets full). |
+| **Mail** | Gmail, Proton (through Bridge) and other IMAP mailboxes. Short summaries and drafts on request; every letter is shown in full before it goes out and can be called back for ten seconds. Warns about unconfirmed senders and misleading links and loads no remote pictures. |
+| **Discord** | Write to your channels, send clips, and share a screenshot after cropping and blacking out private parts. |
 | **Productivity** | Tasks with priorities, due dates, reminders and projects; Markdown notes; calendar; daily overview. |
 | **Media** | Whatever Windows reports as playing (Spotify, browsers, Media Player…): artwork, position, the controls that player supports, system volume, and history. |
 | **Files** | Standard folders, favorite folders, recent files, a scoped browser and search. Files open with their Windows associations. Read-only. |
@@ -77,7 +83,8 @@ src/                         React + TypeScript frontend
 │  ├─ productivity, ai       Stores, models and pages
 │  ├─ files, live, studio    Pages and helpers
 │  ├─ profiles, settings     Workspace profiles; settings sections
-│  ├─ nova-assistant         Dot and panel (own entries: dot.html, assistant.html), conversation, voice, settings
+│  ├─ nova-assistant         Conversation, voice, panel (own entry: assistant.html), settings
+│  ├─ dock, desktop, design  Dock (dock.html), widgets behind the windows (desktop.html), the Gestalten studio
 │  ├─ island                 Nova Island (own entry: island.html): one view for its window and for Island Studio's stage, priorities, looks, presets
 │  └─ notifications, desktop Notification center, toasts; tray/startup sync
 ├─ widgets/                  Registry (15 widgets), config schemas, frame, boundary

@@ -28,7 +28,7 @@ export function ConsentDialog() {
   const answer = (accepted: boolean) => {
     decide.mutate(accepted, {
       // Couldn't be saved: nothing is sent, and it asks again at the next start.
-      onError: (error) => notifyError("NOVA couldn't save your decision", error),
+      onError: (error) => notifyError("Deine Entscheidung ließ sich nicht speichern", error),
       onSettled: () => setOpen(false),
     });
   };
@@ -71,7 +71,7 @@ export function ConsentDialog() {
           <ShieldCheck size={14} className="mt-0.5 shrink-0" aria-hidden />
           <span>
             Du kannst jederzeit unter Einstellungen → Datenschutz widerrufen. NOVA funktioniert auch ohne Zustimmung vollständig.{" "}
-            <button type="button" className="text-accent-text underline underline-offset-2" onClick={() => status && void callNative("open_url", { url: status.privacyUrl }).catch((error: unknown) => notifyError("Couldn't open the page", error))}>
+            <button type="button" className="text-accent-text underline underline-offset-2" onClick={() => status && void callNative("open_url", { url: status.privacyUrl }).catch((error: unknown) => notifyError("Die Seite ließ sich nicht öffnen", error))}>
               Datenschutzhinweis
             </button>
           </span>

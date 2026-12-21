@@ -9,7 +9,6 @@ import { previewIsland } from "../api";
 import { EMPTY_DATA, type IslandActions, type IslandData, layoutOf } from "../data";
 import { useDemoLevel, useMedia } from "../hooks";
 import { IslandView } from "../IslandView";
-import { Orb } from "../modules";
 import { DEMO_LYRICS, SCENE_MODULE, SCENES, sceneById } from "../scenes";
 import type { IslandAnchor, IslandPrefs, SceneId } from "../types";
 import { clampCenter, magnet, restCenter, settle, SIDE_GAP } from "./position";
@@ -60,8 +59,8 @@ interface View {
 
 /**
  * Island Studio's stage: the top of a desktop with the real island on it. Drag the
- * island along the edge, drag the NOVA dot in or out, click the island to open it,
- * and play every scene with the transitions the real one makes.
+ * island along the edge, click it to open it, and play every scene with the
+ * transitions the real one makes.
  */
 export function Stage({ prefs, update, playing, onScene, pillRef, slotHint, desktop }: StageProps) {
   const [backdrop, setBackdrop] = useState<StageBackdrop>("nova");
@@ -104,7 +103,8 @@ export function Stage({ prefs, update, playing, onScene, pillRef, slotHint, desk
       // The stage answers its own made-up call.
       callAction: (_callId, action) => onScene(action === "accept" ? "call" : "idle"),
       talk: () => {},
-      openAssistant: () => {},
+      send: () => {},
+      command: () => {},
       menu: () => {},
     }),
     [playing.id, playing.startedAt, onScene],
@@ -187,8 +187,8 @@ export function Stage({ prefs, update, playing, onScene, pillRef, slotHint, desk
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    // Buttons on the island keep their clicks; the island's own dot has its own drag.
-    if (event.button !== 0 || target.closest("button, .island-lyrics")) return;
+    // Buttons and fields on the island keep their clicks.
+    if (event.button !== 0 || target.closest("button, input, .island-input, .island-lyrics")) return;
     press.current = { startX: event.clientX, startY: event.clientY, base: x.get(), moved: false };
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -249,42 +249,6 @@ export function Stage({ prefs, update, playing, onScene, pillRef, slotHint, desk
     }
   };
 
-  // ------------------------------------------------------------------------
-  // Dragging the NOVA dot into the island or out of it
-  // ------------------------------------------------------------------------
-  const [dot, setDot] = useState<{ from: "desk" | "island"; x: number; y: number; over: boolean } | null>(null);
-  const dotInIsland = prefs.mode === "islandOnly" && prefs.dotInIsland;
-
-  const startDotDrag = (from: "desk" | "island", event: ReactPointerEvent) => {
-    if (event.button !== 0) return;
-    const start = { x: event.clientX, y: event.clientY };
-    let moved = false;
-    const overIsland = (clientX: number, clientY: number) => {
-      const rect = pillRef.current?.getBoundingClientRect();
-      return Boolean(rect && clientX >= rect.left - 12 && clientX <= rect.right + 12 && clientY >= rect.top - 12 && clientY <= rect.bottom + 12);
-    };
-    const onMove = (move: PointerEvent) => {
-      if (!moved && Math.hypot(move.clientX - start.x, move.clientY - start.y) < DRAG_START) return;
-      moved = true;
-      setDot({ from, x: move.clientX, y: move.clientY, over: overIsland(move.clientX, move.clientY) });
-    };
-    const onUp = (up: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      setDot(null);
-      if (!moved) return;
-      const over = overIsland(up.clientX, up.clientY);
-      if (from === "desk" && over) update((now) => ({ ...now, mode: "islandOnly", dotInIsland: true }), "dot");
-      if (from === "island" && !over) update((now) => ({ ...now, mode: "dotAndIsland" }), "dot");
-      swallowClick.current = true;
-      setTimeout(() => {
-        swallowClick.current = false;
-      }, 0);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
   // Tall enough for whatever the island grows to, at its size setting.
   const [pillHeight, setPillHeight] = useState(38);
   const onSize = useCallback((size: { height: number }) => setPillHeight(size.height), []);
@@ -322,15 +286,14 @@ export function Stage({ prefs, update, playing, onScene, pillRef, slotHint, desk
             ))}
           <motion.div
             ref={wrapper}
-            style={{ x }}
+            // On the edge the pill hangs from the stage's top like from the screen's: the window's
+            // shadow room above it is off the screen too.
+            style={{ x, top: shown.edge ? -10 : 0 }}
             className={cn("pointer-events-none absolute inset-0 px-[14px] [&_.island]:pointer-events-auto", dragging ? "[&_.island]:cursor-grabbing" : "[&_.island]:cursor-grab")}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
-            onPointerDownCapture={(event) => {
-              if ((event.target as HTMLElement).closest(".island-dot")) startDotDrag("island", event);
-            }}
             onClickCapture={(event) => {
               if (swallowClick.current) {
                 event.stopPropagation();
@@ -351,36 +314,11 @@ export function Stage({ prefs, update, playing, onScene, pillRef, slotHint, desk
               pillRef={pillRef}
               onSize={onSize}
               slotHint={slotHint}
-              dropHint={dot?.from === "desk" && dot.over}
             />
           </motion.div>
 
-          {/* The dot's place on the desktop, beside the taskbar's corner. */}
-          <div className="absolute right-4 bottom-12 flex items-center gap-2">
-            {dotInIsland || dot?.from === "desk" ? (
-              <span aria-hidden className={cn("flex size-9 items-center justify-center rounded-full border border-dashed transition-colors", dot?.from === "island" && !dot.over ? "border-accent-text bg-accent/20" : "border-white/25")} />
-            ) : (
-              <button
-                type="button"
-                aria-label={prefs.mode === "dotAndIsland" ? "NOVA-Punkt in die Island legen" : "NOVA-Punkt einschalten und in die Island legen"}
-                title="In die Island ziehen"
-                onPointerDown={(event) => startDotDrag("desk", event)}
-                onClick={() => !swallowClick.current && update((now) => ({ ...now, mode: "islandOnly", dotInIsland: true }), "dot")}
-                className={cn("flex size-9 cursor-grab items-center justify-center rounded-full transition-transform hover:scale-110 active:cursor-grabbing", prefs.mode === "islandOnly" && "opacity-40")}
-              >
-                <Orb state="idle" size={22} />
-              </button>
-            )}
-          </div>
         </div>
       </PreviewStage>
-
-      {/* The dot while it is being carried. */}
-      {dot && (
-        <span aria-hidden className="pointer-events-none fixed z-50" style={{ left: dot.x - 13, top: dot.y - 13 }}>
-          <Orb state="listening" size={26} />
-        </span>
-      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <div role="radiogroup" aria-label="Szene" className="flex min-w-0 flex-1 flex-wrap gap-1.5">

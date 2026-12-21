@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-design-ask"
+description = "Enables the design_ask command without any pre-configured scope."
+commands.allow = ["design_ask"]
+
+[[permission]]
+identifier = "deny-design-ask"
+description = "Denies the design_ask command without any pre-configured scope."
+commands.deny = ["design_ask"]

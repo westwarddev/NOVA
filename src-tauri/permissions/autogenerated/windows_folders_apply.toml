@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-windows-folders-apply"
+description = "Enables the windows_folders_apply command without any pre-configured scope."
+commands.allow = ["windows_folders_apply"]
+
+[[permission]]
+identifier = "deny-windows-folders-apply"
+description = "Denies the windows_folders_apply command without any pre-configured scope."
+commands.deny = ["windows_folders_apply"]

@@ -8,9 +8,6 @@ import type {
   AssistantPrefsUpdate,
   AssistantStatus,
   AttachmentView,
-  CaptureTarget,
-  CaptureTargets,
-  DotView,
   FinderStatus,
   PanelView,
 } from "./types";
@@ -29,8 +26,6 @@ export const prewarmAssistant = () => callNative<void>("assistant_prewarm").catc
 export const cancelRequest = () => callNative<void>("assistant_cancel");
 export const answerConfirmation = (id: string, approved: boolean) => callNative<void>("assistant_confirm", { id, approved });
 export const resetConversation = () => callNative<void>("assistant_reset");
-export const captureTargets = () => callNative<CaptureTargets>("assistant_capture_targets");
-export const captureScreen = (target: CaptureTarget) => callNative<AttachmentView[]>("assistant_capture", { target });
 export const attachFile = () => callNative<AttachmentView[]>("assistant_attach_file");
 export const clearAttachments = () => callNative<void>("assistant_clear_attachments");
 export const openPath = (path: string, reveal = false) => callNative<void>("assistant_open_path", { path, reveal });
@@ -47,29 +42,27 @@ export const finderSetContent = (enabled: boolean) => callNative<FinderStatus>("
 export const finderAddAllDrives = () => callNative<FinderStatus>("finder_add_all_drives");
 export const finderReindex = () => callNative<FinderStatus>("finder_reindex");
 
-/** The query the dot's status lives under, for every page of Settings that shows the dot. */
+/** The query the assistant's status lives under, for every page of Settings that shows it. */
 export const ASSISTANT_STATUS_KEY = ["assistant", "status"] as const;
 export const assistantStatus = () => callNative<AssistantStatus>("assistant_status");
 export const configureAssistant = (update: AssistantPrefsUpdate) => callNative<AssistantStatus>("assistant_configure", { update });
-export const resetDotPosition = () => callNative<AssistantStatus>("assistant_reset_position");
 
-export const pinPanel = (pinned: boolean) => callNative<AssistantStatus>("assistant_panel_pin", { pinned });
-/** Puts the panel back beside the dot. */
-export const unmovePanel = () => callNative<AssistantStatus>("assistant_panel_unmove");
 export const cancelTimer = (id: number) => callNative<void>("assistant_timer_cancel", { id });
 export const cancelPower = () => callNative<boolean>("assistant_power_cancel");
+/** The screenshot in NOVA's question opens in the Discord tab, to black things out first. */
+export const editAskedPicture = () => callNative<void>("discord_shot_edit_asked");
 
 /** Opens or closes the panel. */
 export const toggleAssistant = () => callNative<void>("assistant_toggle");
-/** Asks the panel to animate out; it reports back with `panelHidden`. */
+/** Ends the conversation; the engine's page reports back with `panelHidden`. */
 export const collapseAssistant = () => callNative<void>("assistant_collapse");
 export const panelHidden = (generation: number) => callNative<void>("assistant_panel_hidden", { generation });
 
-export const dotReady = () => callNative<DotView>("assistant_dot_ready");
 export const panelReady = () => callNative<PanelView>("assistant_panel_ready");
 /** Ends this panel's window and page; `snapshot` is its conversation, for the next panel. */
 export const retirePanel = (snapshot: string) => callNative<void>("assistant_panel_retire", { snapshot });
+/** NOVA's right-click menu (Nova Island opens it; the command keeps the old dot's name). */
 export const openDotMenu = () => callNative<void>("assistant_dot_menu");
 /** Shows NOVA's main window, optionally at Settings → NOVA AI assistant or AI providers. */
-export const openNova = (section?: "assistant" | "ai" | "productivity" | "routines" | "media") => callNative<void>("assistant_open_main", { section: section ?? null });
+export const openNova = (section?: "assistant" | "assistant-brain" | "ai" | "finder" | "productivity" | "routines" | "media") => callNative<void>("assistant_open_main", { section: section ?? null });
 export const openWebPage = (url: string) => callNative<void>("open_url", { url });

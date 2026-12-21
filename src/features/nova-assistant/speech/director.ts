@@ -1,4 +1,5 @@
 import type { ReplyEvent } from "../conversation";
+import { aiProblem } from "../problems";
 import type { AgentPrefs } from "../types";
 import {
   createReplySpeaker,
@@ -13,6 +14,7 @@ import {
   useVoice,
   voiceLine,
 } from "../voice";
+import { speechClock } from "./clock";
 import { normalizeGerman } from "./normalize.de";
 import { SentenceSegmenter } from "./segment";
 import type { ReplySpeaker } from "./streamingSpeaker";
@@ -64,6 +66,9 @@ export class ReplyDirector {
         break;
       case "confirmRequired":
         this.say(reply, reply.segmenter.boundary());
+        // It's the user's turn now: "one moment" would be the wrong thing to say.
+        if (reply.ackTimer) clearTimeout(reply.ackTimer);
+        reply.ackTimer = null;
         if (reply.voice && !reply.confirmAsked) {
           reply.confirmAsked = true;
           this.line(reply, "confirm");
@@ -74,7 +79,11 @@ export class ReplyDirector {
         this.finish(reply, reply.voice && reply.prefs.keepListening && !reply.unasked);
         break;
       case "failed":
-        if (reply.voice) this.line(reply, "failed");
+        // In German what went wrong and what helps, as the island shows it.
+        if (reply.voice) {
+          if (speaksGerman(reply.prefs.language)) this.enqueue(reply, aiProblem(event.error).message, "line");
+          else this.line(reply, "failed");
+        }
         this.finish(reply);
         break;
       case "stopped":
@@ -91,12 +100,14 @@ export class ReplyDirector {
     if (reply.ackTimer) clearTimeout(reply.ackTimer);
     reply.speaker?.cancel();
     setActiveReply(null);
+    speechClock.reset();
     mark("replyStopped");
     endTurn();
   }
 
   private start(id: string, voice: boolean, ack: string | null, prefs: AgentPrefs | null | undefined, unasked: boolean) {
     this.cancel();
+    speechClock.reset();
     if (!prefs || !(voice || prefs.speakReplies)) return;
     nextSpeechTurn();
     const reply: Reply = {
@@ -134,9 +145,11 @@ export class ReplyDirector {
     const { speaker, nova } = this.makeSpeaker(sample, reply.prefs, {
       label: "speech",
       german: speaksGerman(reply.prefs.language),
-      onPiece: (tag, text, delayMs) => {
+      onPiece: (tag, text, delayMs, durationMs) => {
         if (this.reply !== reply) return;
         const at = Date.now() + delayMs;
+        // The island's "how long still": only the reply itself counts, not "one moment".
+        if (tag === "reply") speechClock.scheduled(text.length, at, durationMs);
         if (tag === "reply" && !reply.replyReady) {
           reply.replyReady = true;
           if (reply.ackTimer) clearTimeout(reply.ackTimer);
@@ -160,6 +173,7 @@ export class ReplyDirector {
     const text = reply.nova ? normalizeGerman(spoken) : spoken;
     // Fixed lines are split like the ones made ahead of time, so they play at once.
     const pieces = tag === "reply" ? [text] : speechChunks(text);
+    if (tag === "reply") speechClock.handed(text.length);
     pieces.forEach((piece, i) => speaker.enqueue(piece, { tag, first: first && i === 0 }));
   }
 
@@ -180,10 +194,13 @@ export class ReplyDirector {
   private finish(reply: Reply, listenAgain = false) {
     if (reply.ackTimer) clearTimeout(reply.ackTimer);
     reply.ackTimer = null;
+    // All of the reply is with the voice now: the island can show how long it still takes.
+    speechClock.finish();
     const end = () => {
       if (this.reply !== reply) return;
       this.reply = null;
       setActiveReply(null);
+      speechClock.reset();
       replySpoken();
       mark("replyEnd");
       endTurn();

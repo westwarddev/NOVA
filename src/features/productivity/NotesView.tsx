@@ -32,17 +32,17 @@ export function NotesView({ projectId }: { projectId: string | null }) {
     <div className="grid h-[calc(100vh-13rem)] min-h-[460px] grid-cols-[190px_minmax(0,1fr)] gap-3 xl:grid-cols-[280px_minmax(0,1fr)] xl:gap-4">
       <div className="glass flex flex-col rounded-widget p-3">
         <div className="mb-2 flex gap-2">
-          <label className="flex h-9 flex-1 items-center gap-2 rounded-control border border-line bg-black/20 px-2.5 focus-within:border-line-strong">
-            <Search size={14} className="text-fg-subtle" aria-hidden />
-            <span className="sr-only">Search notes</span>
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search notes" className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
+          <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control border border-line bg-black/20 px-2.5 focus-within:border-line-strong">
+            <Search size={14} className="shrink-0 text-fg-subtle" aria-hidden />
+            <span className="sr-only">Notizen suchen</span>
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Suchen" className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none select-text placeholder:text-fg-subtle" />
           </label>
-          <IconButton label="New note" onClick={() => void create()} className="border border-line">
+          <IconButton label="Neue Notiz" onClick={() => void create()} className="border border-line">
             <Plus size={16} />
           </IconButton>
         </div>
         <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-          {visible.length === 0 && <li className="px-2 py-6 text-center text-[12.5px] text-fg-muted">{query ? "No matching notes." : "No notes yet."}</li>}
+          {visible.length === 0 && <li className="px-2 py-6 text-center text-[12.5px] text-fg-muted">{query ? "Keine passende Notiz." : "Noch keine Notizen."}</li>}
           {visible.map((note) => (
             <li key={note.id}>
               <button
@@ -55,11 +55,11 @@ export function NotesView({ projectId }: { projectId: string | null }) {
                 )}
               >
                 <span className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                  {note.pinned && <Pin size={11} className="shrink-0 text-accent-text" aria-label="Pinned" />}
+                  {note.pinned && <Pin size={11} className="shrink-0 text-accent-text" aria-label="Angeheftet" />}
                   <span className="truncate">{noteTitle(note)}</span>
                 </span>
                 <span className="mt-0.5 block truncate text-[11.5px] text-fg-subtle">
-                  {new Date(note.updatedAt || Date.now()).toLocaleDateString()} · {note.body.replace(/[#*`>\-\n]+/g, " ").trim().slice(0, 60) || "Empty"}
+                  {new Date(note.updatedAt || Date.now()).toLocaleDateString("de-DE")} · {note.body.replace(/[#*`>\-\n]+/g, " ").trim().slice(0, 60) || "Leer"}
                 </span>
               </button>
             </li>
@@ -71,9 +71,9 @@ export function NotesView({ projectId }: { projectId: string | null }) {
       ) : (
         <div className="glass flex flex-col items-center justify-center gap-3 rounded-widget text-center">
           <StickyNote size={28} className="text-fg-subtle" aria-hidden />
-          <p className="text-[14px] font-medium text-fg">Capture an idea</p>
+          <p className="text-[14px] font-medium text-fg">Halt eine Idee fest</p>
           <Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={() => void create()}>
-            New note
+            Neue Notiz
           </Button>
         </div>
       )}
@@ -90,16 +90,31 @@ function NoteEditor({ note }: { note: Note }) {
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(draft);
   latest.current = draft;
+  // Something typed here that isn't saved yet.
+  const dirty = useRef(false);
 
   // Autosave shortly after typing stops, and flush on unmount.
   const schedule = (next: Note) => {
+    dirty.current = true;
     setDraft(next);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void saveNote(next), 600);
+    timer.current = window.setTimeout(() => {
+      dirty.current = false;
+      void saveNote(next);
+    }, 600);
   };
+  // The note changed elsewhere (the dock's Notizzettel, NOVA's AI): shown here, unless something
+  // typed here still waits to be saved.
+  useEffect(() => {
+    if (dirty.current) return;
+    setDraft((now) => (now.title === note.title && now.body === note.body && now.pinned === note.pinned ? now : note));
+  }, [note]);
   useEffect(() => {
     const flush = async () => {
       window.clearTimeout(timer.current);
+      // Only what was typed here: never an old copy over a newer note.
+      if (!dirty.current) return;
+      dirty.current = false;
       const pending = latest.current;
       // Against the store: a deleted note stays deleted, and what was saved isn't saved twice.
       const saved = useProductivity.getState().notes.find((n) => n.id === pending.id);
@@ -121,38 +136,38 @@ function NoteEditor({ note }: { note: Note }) {
           onChange={(e) => schedule({ ...draft, title: e.target.value })}
           placeholder={noteTitle(draft)}
           maxLength={200}
-          aria-label="Note title"
+          aria-label="Titel der Notiz"
           className="min-w-0 flex-1 bg-transparent text-[18px] font-semibold text-fg outline-none select-text placeholder:text-fg-subtle"
         />
-        <IconButton label={preview ? "Edit note" : "Preview note"} onClick={() => setPreview((p) => !p)}>
+        <IconButton label={preview ? "Notiz bearbeiten" : "Vorschau der Notiz"} onClick={() => setPreview((p) => !p)}>
           {preview ? <Pencil size={15} /> : <Eye size={15} />}
         </IconButton>
-        <IconButton label={draft.pinned ? "Unpin note" : "Pin note"} onClick={() => schedule({ ...draft, pinned: !draft.pinned })}>
+        <IconButton label={draft.pinned ? "Notiz lösen" : "Notiz anheften"} onClick={() => schedule({ ...draft, pinned: !draft.pinned })}>
           {draft.pinned ? <PinOff size={15} /> : <Pin size={15} />}
         </IconButton>
-        <IconButton label="Delete note" onClick={() => setConfirmDelete(true)} className="hover:text-danger">
+        <IconButton label="Notiz löschen" onClick={() => setConfirmDelete(true)} className="hover:text-danger">
           <Trash size={15} />
         </IconButton>
       </div>
       {preview ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-[14px] text-fg-muted select-text">
-          {draft.body.trim() ? <Markdown source={draft.body} /> : <p className="text-fg-subtle">Nothing to preview.</p>}
+          {draft.body.trim() ? <Markdown source={draft.body} /> : <p className="text-fg-subtle">Noch nichts geschrieben.</p>}
         </div>
       ) : (
         <textarea
           value={draft.body}
           onChange={(e) => schedule({ ...draft, body: e.target.value })}
-          placeholder="Write in Markdown — # headings, - lists, **bold**, `code`…"
-          aria-label="Note text"
+          placeholder="Schreib in Markdown: # Überschrift, - Liste, **fett**, `Code` …"
+          aria-label="Text der Notiz"
           maxLength={200000}
           className="min-h-0 flex-1 resize-none bg-transparent px-6 py-5 font-mono text-[13.5px] leading-relaxed text-fg outline-none select-text placeholder:text-fg-subtle"
         />
       )}
       <ConfirmDialog
         open={confirmDelete}
-        title="Delete this note?"
-        description={`“${noteTitle(draft)}” will be removed permanently.`}
-        confirmLabel="Delete note"
+        title="Diese Notiz löschen?"
+        description={`„${noteTitle(draft)}“ wird endgültig gelöscht.`}
+        confirmLabel="Notiz löschen"
         danger
         onConfirm={() => deleteNote(note.id)}
         onClose={() => setConfirmDelete(false)}

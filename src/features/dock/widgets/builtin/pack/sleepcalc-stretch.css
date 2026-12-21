@@ -1,0 +1,156 @@
+/* Schlafrechner + Dehnpause */
+
+.pk-sleepcalc-stretch-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5em;
+  height: 2.5em;
+  border-radius: 50%;
+  color: var(--dock-accent);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--dock-accent) 28%, transparent), color-mix(in srgb, var(--dock-accent) 8%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 30%, transparent);
+}
+.pk-sleepcalc-stretch-tile-s {
+  flex-direction: column;
+  gap: 0.3em;
+}
+.pk-sleepcalc-stretch-tile-s > svg {
+  color: var(--dock-accent);
+}
+.pk-sleepcalc-stretch-times {
+  display: flex;
+  gap: 0.7em;
+}
+.pk-sleepcalc-stretch-times > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-sleepcalc-stretch-times b {
+  font-size: 1.15em;
+  font-weight: 650;
+}
+.pk-sleepcalc-stretch-times small {
+  font-size: 0.78em;
+  color: var(--dock-muted);
+}
+
+.pk-sleepcalc-stretch-results {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pk-sleepcalc-stretch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 13px;
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+.pk-sleepcalc-stretch-row[data-best] {
+  background: color-mix(in srgb, var(--dock-accent) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 50%, transparent);
+}
+.pk-sleepcalc-stretch-row b {
+  min-width: 3.4em;
+  font-size: 1.45em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.pk-sleepcalc-stretch-row span {
+  min-width: 0;
+  flex: 1;
+  font-size: 0.92em;
+  color: var(--dock-muted);
+}
+.pk-sleepcalc-stretch-row em {
+  font-style: normal;
+  font-size: 0.8em;
+  font-weight: 650;
+  color: var(--dock-accent);
+}
+.pk-sleepcalc-stretch-steppers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-sleepcalc-stretch-note {
+  font-size: 0.85em;
+  line-height: 1.35;
+  color: var(--dock-muted);
+}
+
+.pk-sleepcalc-stretch-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0 2px;
+  text-align: center;
+}
+.pk-sleepcalc-stretch-name {
+  font-size: 1.3em;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.pk-sleepcalc-stretch-hint {
+  max-width: 22em;
+  font-size: 0.95em;
+  line-height: 1.35;
+  color: var(--dock-muted);
+}
+.pk-sleepcalc-stretch-secs {
+  font-size: 1.5em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pk-sleepcalc-stretch-dots {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+.pk-sleepcalc-stretch-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.18);
+  transition: background-color 200ms ease;
+}
+.pk-sleepcalc-stretch-dots i[data-done] {
+  background: color-mix(in srgb, var(--dock-accent) 55%, transparent);
+}
+.pk-sleepcalc-stretch-dots i[data-now] {
+  background: var(--dock-accent);
+  box-shadow: 0 0 6px var(--dock-accent);
+}
+.pk-sleepcalc-stretch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 150px;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.pk-sleepcalc-stretch-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 0.95em;
+}
+.pk-sleepcalc-stretch-list li:nth-child(odd) {
+  background: rgb(255 255 255 / 0.04);
+}
+.pk-sleepcalc-stretch-list span {
+  color: var(--dock-muted);
+  white-space: nowrap;
+}

@@ -151,13 +151,13 @@ fn spotify_window() -> Option<pc::WindowInfo> {
 /// elements only fills after it has been asked for once, so that's waited for too.
 fn open_spotify() -> Result<Target, String> {
     if spotify_window().is_none() {
-        crate::shell::open_system_link("spotify:").map_err(|_| "Spotify isn't installed on this PC.".to_string())?;
+        crate::shell::open_system_link("spotify:").map_err(|_| "Spotify ist auf diesem PC nicht installiert.".to_string())?;
     }
     let found = wait_for(STARTING, || Ok(spotify_window()))?;
-    found.ok_or("Spotify didn't open in time.")?;
+    found.ok_or("Spotify ist nicht rechtzeitig aufgegangen.")?;
     let target = pc::pick_window(&pc::windows(), "spotify")?;
     let ready = wait_for(STARTING, || Ok(read(&target)?.iter().any(|(kind, ..)| kind == "slider").then_some(())))?;
-    ready.ok_or("Spotify didn't get ready in time. Is someone logged in?")?;
+    ready.ok_or("Spotify war nicht rechtzeitig bereit. Bist du dort angemeldet?")?;
     Ok(target)
 }
 
@@ -203,9 +203,9 @@ fn first_result(elements: &[Element], kind: Kind) -> Option<String> {
 }
 
 /// Whether the song that kept playing can be what was asked for, as when it's
-/// asked for twice: its title (before " by ") is part of the search.
+/// asked for twice: its title (before " · ") is part of the search.
 fn fits_search(track: &str, query: &str) -> bool {
-    let title = letters(track.split(" by ").next().unwrap_or(track));
+    let title = letters(track.split(" · ").next().unwrap_or(track));
     !title.is_empty() && letters(query).contains(&title)
 }
 
@@ -278,8 +278,8 @@ fn judge(change: &Change, query: Option<&str>) -> Result<(How, String), String> 
         Change::Paused(track) => Ok((How::AlreadyOn, track.clone())),
         // A song asked for again while it plays.
         Change::Same(track) if query.is_some_and(|query| fits_search(track, query)) => Ok((How::AlreadyOn, track.clone())),
-        Change::Same(track) => Err(format!("Spotify kept playing {track}; the press changed nothing. Try again.")),
-        Change::Silent => Err("NOVA pressed play, but Spotify doesn't report playing yet. On a free account an ad may be running first.".into()),
+        Change::Same(track) => Err(format!("Spotify spielt weiter {track}; das hat nichts geändert. Versuch es noch mal.")),
+        Change::Silent => Err("NOVA hat auf Abspielen gedrückt, aber Spotify spielt noch nicht. Ohne Premium läuft vielleicht erst Werbung.".into()),
     }
 }
 
@@ -343,7 +343,7 @@ fn confirm_playing(before: Option<&Now>, asked: &Asked) -> Result<Played, String
     let (how, mut track) = judge(&change, query)?;
     if let Change::Paused(_) = change {
         // The press paused what was already on; play it on from where it is.
-        crate::media::platform::control("play").map_err(|e| format!("{track} was already playing, the press paused it, and NOVA couldn't resume it: {e}"))?;
+        crate::media::platform::control("play").map_err(|e| format!("{track} lief schon und ist jetzt angehalten; weiterspielen ging nicht: {e}"))?;
         if let Some(now) = wait_for(Duration::from_secs(3), || Ok(spotify_now()?.filter(|now| now.playing)))? {
             track = now.track;
         }
@@ -366,23 +366,23 @@ pub fn play(query: &str, kind: Kind) -> Result<Played, String> {
         }
         if shown.is_none() {
             let field = read(target)?.into_iter().find(|(kind, ..)| kind == "dropdown").and_then(|element| element.2);
-            return Err(format!("Spotify didn't show the search in time (its search field says {field:?})."));
+            return Err(format!("Spotify hat die Suche nicht rechtzeitig gezeigt (im Suchfeld steht {field:?})."));
         }
         // The search field changes before the results do, and pressing now would
         // start something from the search before. The same search gives the same
         // first result, so this only waits so long.
         let replaced = wait_for(RESULTS_CHANGE, || Ok(first_result(&read(target)?, Kind::Song).filter(|result| Some(result) != old_result.as_ref())))?;
         if replaced.is_none() && first_result(&read(target)?, Kind::Song).is_none() {
-            return Err(format!("Spotify found no songs for “{query}”."));
+            return Err(format!("Spotify hat zu „{query}“ keine Lieder gefunden."));
         }
         // New results still settle for a moment; the first one can move.
         std::thread::sleep(Duration::from_millis(400));
         if let Some(tab) = kind.tab() {
-            press(target, &|elements| pick_tab(elements, tab))?.ok_or("Spotify's search looks different than NOVA expects.")?;
+            press(target, &|elements| pick_tab(elements, tab))?.ok_or("Die Suche in Spotify sieht anders aus, als NOVA sie kennt.")?;
             std::thread::sleep(Duration::from_millis(1500));
         }
         let pressed = wait_for(RESULTS, || press(target, &|elements| pick_result(elements, kind)))?;
-        pressed.ok_or_else(|| format!("Spotify found nothing of that kind for “{query}”."))?;
+        pressed.ok_or_else(|| format!("Spotify hat zu „{query}“ nichts dieser Art gefunden."))?;
         confirm_playing(before.as_ref(), &Asked { kind: Some(kind), name: query })
     })
 }
@@ -390,7 +390,7 @@ pub fn play(query: &str, kind: Kind) -> Result<Played, String> {
 /// Presses shuffle, repeat or add-to-library in the player bar. Says how the button reads now.
 pub fn control(action: Control) -> Result<String, String> {
     with_spotify(|target| {
-        press(target, &|elements| pick_control(elements, action))?.ok_or("Spotify's player bar isn't showing. Is something loaded?")?;
+        press(target, &|elements| pick_control(elements, action))?.ok_or("Die Wiedergabeleiste von Spotify ist nicht zu sehen. Ist etwas geladen?")?;
         std::thread::sleep(Duration::from_millis(700));
         let elements = read(target)?;
         Ok(pick_control(&elements, action).map_or_else(String::new, |index| elements[index].1.clone()))
@@ -406,9 +406,9 @@ pub fn library_items() -> Result<Vec<String>, String> {
 pub fn play_from_library(wanted: &str) -> Result<Played, String> {
     let before = spotify_now().ok().flatten();
     with_spotify(|target| {
-        press(target, &|elements| pick_library(elements, wanted))?.ok_or_else(|| format!("“{wanted}” isn't in the Spotify library. Check spotify_library."))?;
+        press(target, &|elements| pick_library(elements, wanted))?.ok_or_else(|| format!("„{wanted}“ ist nicht in deiner Spotify-Bibliothek."))?;
         let pressed = wait_for(RESULTS, || press(target, &|elements| pick_page_play(elements, wanted)))?;
-        pressed.ok_or_else(|| format!("Spotify opened “{wanted}”, but NOVA found no play button on it."))?;
+        pressed.ok_or_else(|| format!("Spotify hat „{wanted}“ geöffnet, aber NOVA findet dort keinen Knopf zum Abspielen."))?;
         confirm_playing(before.as_ref(), &Asked { kind: None, name: wanted })
     })
 }
@@ -573,9 +573,9 @@ mod tests {
 
     #[test]
     fn the_old_song_only_counts_if_it_was_asked_for() {
-        assert!(fits_search("Thriller by Michael Jackson", "Thriller Michael Jackson"));
-        assert!(fits_search("Thriller by Michael Jackson", "thriller"));
-        assert!(!fits_search("Thriller by Michael Jackson", "Numb Linkin Park"));
+        assert!(fits_search("Thriller · Michael Jackson", "Thriller Michael Jackson"));
+        assert!(fits_search("Thriller · Michael Jackson", "thriller"));
+        assert!(!fits_search("Thriller · Michael Jackson", "Numb Linkin Park"));
         assert!(!fits_search("", "Numb"));
     }
 
@@ -583,7 +583,7 @@ mod tests {
         Now { track: track.into(), playing }
     }
 
-    const TOUGH: &str = "Tough by Quavo, Lil Durk";
+    const TOUGH: &str = "Tough · Quavo, Lil Durk";
 
     #[test]
     fn a_paused_playlist_that_resumes_counts_as_playing() {
@@ -602,13 +602,13 @@ mod tests {
     #[test]
     fn a_new_track_counts_whatever_it_is() {
         for before in [None, Some(now(TOUGH, false)), Some(now(TOUGH, true))] {
-            let change = Change::between(before.as_ref(), Some(&now("Numb by Linkin Park", true)));
-            assert_eq!(change, Change::New("Numb by Linkin Park".into()));
+            let change = Change::between(before.as_ref(), Some(&now("Numb · Linkin Park", true)));
+            assert_eq!(change, Change::New("Numb · Linkin Park".into()));
             assert_eq!(judge(&change, Some("Rap Mix")).unwrap().0, How::Started, "a playlist can start with any of its songs");
         }
-        let said = Asked { kind: Some(Kind::Album), name: "Hybrid Theory" }.say(How::Started, "Papercut by Linkin Park");
-        assert_eq!(said, "The album “Hybrid Theory” plays, starting with: Papercut by Linkin Park.");
-        assert_eq!(Asked { kind: Some(Kind::Song), name: "Numb" }.say(How::Started, "Numb by Linkin Park"), "Now playing: Numb by Linkin Park.");
+        let said = Asked { kind: Some(Kind::Album), name: "Hybrid Theory" }.say(How::Started, "Papercut · Linkin Park");
+        assert_eq!(said, "The album “Hybrid Theory” plays, starting with: Papercut · Linkin Park.");
+        assert_eq!(Asked { kind: Some(Kind::Song), name: "Numb" }.say(How::Started, "Numb · Linkin Park"), "Now playing: Numb · Linkin Park.");
     }
 
     #[test]

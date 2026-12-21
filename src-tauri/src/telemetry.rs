@@ -422,7 +422,7 @@ fn handle_failure<R: Runtime>(app: &AppHandle<R>, failure: Failure) {
         // The server no longer knows this installation: start over with a new id.
         Failure::Rejected => {
             let _ = credentials::delete(TOKEN_TARGET);
-            lock(&state).failed("The statistics service no longer knew this installation".into());
+            lock(&state).failed("Der Statistik-Dienst kannte diese Installation nicht mehr".into());
         }
         Failure::Other(error) => lock(&state).failed(error),
     }
@@ -447,7 +447,7 @@ async fn post(token: &str, path: &str, body: Vec<u8>) -> Result<Value, Failure> 
         return Err(Failure::Rejected);
     }
     if !status.is_success() {
-        return Err(Failure::Other(format!("The statistics service answered with HTTP {}", status.as_u16())));
+        return Err(Failure::Other(format!("Der Statistik-Dienst antwortet mit HTTP {}", status.as_u16())));
     }
     let bytes = crate::http::read_limited(response, 64 * 1024).await.map_err(Failure::Other)?;
     Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
@@ -469,7 +469,7 @@ async fn register<R: Runtime>(app: &AppHandle<R>) {
     };
     let status = response.status();
     if !status.is_success() {
-        return lock(&state).failed(format!("The statistics service answered with HTTP {}", status.as_u16()));
+        return lock(&state).failed(format!("Der Statistik-Dienst antwortet mit HTTP {}", status.as_u16()));
     }
     let bytes = match crate::http::read_limited(response, 4096).await {
         Ok(bytes) => bytes,
@@ -477,7 +477,7 @@ async fn register<R: Runtime>(app: &AppHandle<R>) {
     };
     let reply: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let (Some(id), Some(token)) = (reply["installId"].as_str(), reply["token"].as_str()) else {
-        return lock(&state).failed("The statistics service sent an unexpected reply".into());
+        return lock(&state).failed("Der Statistik-Dienst hat etwas Unerwartetes geantwortet".into());
     };
     // Withdrawn while this was on its way: the new registration goes straight to the delete list.
     if !state.sending.load(Ordering::SeqCst) {
@@ -722,7 +722,7 @@ pub async fn telemetry_set_name<R: Runtime>(app: AppHandle<R>, name: Option<Stri
     let consent = {
         let mut inner = lock(&state);
         inner.last_heartbeat = 0;
-        let Some(consent) = inner.consent.as_mut() else { return Err("Decide about the statistics first".into()) };
+        let Some(consent) = inner.consent.as_mut() else { return Err("Entscheide zuerst über die Statistik".into()) };
         consent.display_name = clean_name(name);
         consent.clone()
     };

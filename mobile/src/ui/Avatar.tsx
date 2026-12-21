@@ -10,8 +10,8 @@ function initials(name: string): string {
   return letters.toUpperCase();
 }
 
-/** A round picture for a PC or an app; without a picture, its initials on a tint. */
-export function Avatar({ name, image, size = 40, tint = "violet" }: { name: string; image?: string | null; size?: number; tint?: TintName }) {
+/** A round picture for an app; without a picture, its initials on a tint. */
+export function Avatar({ name, image, size = 40, tint = "neutral" }: { name: string; image?: string | null; size?: number; tint?: TintName }) {
   const { colors } = useTheme();
   const t = colors.tints[tint];
   return (
@@ -19,7 +19,7 @@ export function Avatar({ name, image, size = 40, tint = "violet" }: { name: stri
       {image ? (
         <Image source={{ uri: image }} style={{ width: size, height: size }} contentFit="cover" />
       ) : (
-        <Text allowFontScaling={false} style={{ fontFamily: fonts.semibold, fontSize: size * 0.38, lineHeight: size * 0.5, color: t.fg }}>
+        <Text allowFontScaling={false} style={{ fontFamily: fonts.medium, fontSize: size * 0.38, lineHeight: size * 0.5, color: t.fg }}>
           {initials(name)}
         </Text>
       )}

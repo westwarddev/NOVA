@@ -1,0 +1,554 @@
+/* ---------------------------------------------------------------------------
+ * Haustier + Glückskeks (everything is prefixed pk-pet-fortune-)
+ * Nothing moves in a tile: motion lives in the open card only.
+ * ------------------------------------------------------------------------- */
+
+/* The creature (drawn in SVG, coloured by --pk-pet-fortune-c) */
+.pk-pet-fortune-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.pk-pet-fortune-fur {
+  fill: var(--pk-pet-fortune-c);
+  stroke: color-mix(in srgb, var(--pk-pet-fortune-c) 50%, #2a1a2e);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.pk-pet-fortune-tail {
+  fill: none;
+  stroke: var(--pk-pet-fortune-c);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+.pk-pet-fortune-inner {
+  fill: color-mix(in srgb, var(--pk-pet-fortune-c) 40%, #ff9db8);
+}
+.pk-pet-fortune-belly {
+  fill: color-mix(in srgb, var(--pk-pet-fortune-c) 38%, white);
+}
+.pk-pet-fortune-cheek {
+  fill: #ff8fa8;
+  opacity: 0.4;
+}
+.pk-pet-fortune-art[data-face="happy"] .pk-pet-fortune-cheek,
+.pk-pet-fortune-art[data-face="love"] .pk-pet-fortune-cheek {
+  opacity: 0.75;
+}
+.pk-pet-fortune-ink {
+  fill: none;
+  stroke: #2a1a2e;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pk-pet-fortune-thin {
+  stroke-width: 1.2;
+  opacity: 0.4;
+}
+.pk-pet-fortune-dot {
+  fill: #2a1a2e;
+}
+.pk-pet-fortune-shine {
+  fill: #fff;
+}
+.pk-pet-fortune-mouth {
+  fill: #5b1e33;
+}
+.pk-pet-fortune-tongue {
+  fill: #ff8fa8;
+}
+.pk-pet-fortune-tear {
+  fill: #7cc4ff;
+}
+.pk-pet-fortune-sprout {
+  fill: #7fe0a0;
+  stroke: #2f8a5a;
+  stroke-width: 1.4;
+}
+.pk-pet-fortune-zzz {
+  font: 700 11px system-ui, sans-serif;
+  fill: var(--dock-accent);
+}
+
+/* Pet tile */
+.pk-pet-fortune-pet {
+  position: relative;
+  flex: none;
+  width: 2.9em;
+  height: 2.9em;
+  margin-top: -0.15em;
+}
+.pk-pet-fortune-pet[data-big] {
+  width: 3.2em;
+  height: 3.2em;
+  margin-top: 0;
+}
+.pk-pet-fortune-mini {
+  position: absolute;
+  right: 0.75em;
+  bottom: 0.3em;
+  left: 0.75em;
+  height: 0.26em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+}
+.pk-pet-fortune-mini i,
+.pk-pet-fortune-thinbar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 500ms var(--dock-ease);
+}
+.pk-pet-fortune-thinbar {
+  position: relative;
+  height: 0.28em;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+}
+.pk-pet-fortune-bars {
+  display: grid;
+  gap: 0.3em;
+  margin-top: 0.2em;
+}
+
+/* Pet card */
+.pk-pet-fortune-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 156px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.045);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.pk-pet-fortune-glow {
+  position: absolute;
+  inset: auto 0 0;
+  height: 70%;
+  background: radial-gradient(60% 90% at 50% 100%, color-mix(in srgb, var(--pk-pet-fortune-c) 34%, transparent), transparent 72%);
+  pointer-events: none;
+}
+.nova-dock button.pk-pet-fortune-pat {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.nova-dock button.pk-pet-fortune-pat:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: 2px;
+}
+.pk-pet-fortune-bob {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 92%;
+  animation: pk-pet-fortune-breathe 3.8s ease-in-out infinite;
+}
+.pk-pet-fortune-bob[data-react="pet"] {
+  animation: pk-pet-fortune-wiggle 640ms ease-in-out;
+}
+.pk-pet-fortune-bob[data-react="feed"] {
+  animation: pk-pet-fortune-hop 560ms cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.pk-pet-fortune-stage[data-mood="sleep"] .pk-pet-fortune-bob {
+  animation-duration: 6s;
+}
+.pk-pet-fortune-heart {
+  position: absolute;
+  top: 34%;
+  left: calc(50% - 7px);
+  color: #ff7ea0;
+  opacity: 0;
+  pointer-events: none;
+  animation: pk-pet-fortune-heart 1.25s ease-out forwards;
+  animation-delay: var(--d, 0ms);
+}
+.pk-pet-fortune-food {
+  position: absolute;
+  top: 6%;
+  left: calc(50% - 0.6em);
+  font-size: 22px;
+  line-height: 1;
+  pointer-events: none;
+  animation: pk-pet-fortune-food 900ms ease-in forwards;
+}
+.pk-pet-fortune-name {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.pk-pet-fortune-name b {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.pk-pet-fortune-name span {
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-pet-fortune-meters {
+  display: grid;
+  gap: 9px;
+}
+.pk-pet-fortune-meter {
+  display: grid;
+  grid-template-columns: 64px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-pet-fortune-meter > span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pk-pet-fortune-meter .nova-w-bar {
+  height: 7px;
+}
+.pk-pet-fortune-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pk-pet-fortune-facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.pk-pet-fortune-facts span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 7px 4px;
+  border-radius: 11px;
+  font-size: 10.5px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-pet-fortune-facts b {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--dock-text);
+  font-variant-numeric: tabular-nums;
+}
+.pk-pet-fortune-tune {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-pet-fortune-swatches {
+  display: flex;
+  gap: 8px;
+}
+.nova-dock button.pk-pet-fortune-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  background: var(--sw);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
+  transition: transform 160ms var(--dock-spring);
+}
+.nova-dock button.pk-pet-fortune-swatch:hover {
+  transform: scale(1.12);
+}
+.nova-dock button.pk-pet-fortune-swatch[aria-checked="true"] {
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.25),
+    0 0 0 2px var(--dock-accent);
+}
+
+@keyframes pk-pet-fortune-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.025, 0.972);
+  }
+}
+@keyframes pk-pet-fortune-wiggle {
+  0% {
+    transform: rotate(0) scale(1);
+  }
+  25% {
+    transform: rotate(-5deg) scale(1.05);
+  }
+  55% {
+    transform: rotate(4deg) scale(1.05);
+  }
+  100% {
+    transform: rotate(0) scale(1);
+  }
+}
+@keyframes pk-pet-fortune-hop {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  30% {
+    transform: translateY(-12px) scale(0.97, 1.04);
+  }
+  60% {
+    transform: translateY(0) scale(1.05, 0.95);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+@keyframes pk-pet-fortune-heart {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.5);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x, 0), -62px) scale(1.15);
+  }
+}
+@keyframes pk-pet-fortune-food {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(1);
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(58px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(70px) scale(0.2);
+  }
+}
+
+/* The cookie */
+.pk-pet-fortune-cookie {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.pk-pet-fortune-dough {
+  fill: #e9b457;
+  stroke: #b4771f;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.pk-pet-fortune-crumb {
+  fill: none;
+  stroke: #f8dc9a;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.pk-pet-fortune-crease {
+  fill: none;
+  stroke: #b4771f;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  transition: opacity 200ms ease;
+}
+.pk-pet-fortune-half-l,
+.pk-pet-fortune-half-r {
+  transition: transform 520ms cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.pk-pet-fortune-half-l {
+  transform-origin: 8px 62px;
+}
+.pk-pet-fortune-half-r {
+  transform-origin: 92px 62px;
+}
+.pk-pet-fortune-cookie[data-open] .pk-pet-fortune-half-l {
+  transform: translate(-6px, 2px) rotate(-15deg);
+}
+.pk-pet-fortune-cookie[data-open] .pk-pet-fortune-half-r {
+  transform: translate(6px, 2px) rotate(15deg);
+}
+.pk-pet-fortune-cookie[data-open] .pk-pet-fortune-crease {
+  opacity: 0;
+}
+.pk-pet-fortune-slip {
+  opacity: 0;
+  transform-origin: 50px 44px;
+  transform: scaleX(0.3);
+  transition:
+    opacity 260ms ease 120ms,
+    transform 420ms cubic-bezier(0.3, 1.3, 0.5, 1) 120ms;
+}
+.pk-pet-fortune-cookie[data-open] .pk-pet-fortune-slip {
+  opacity: 1;
+  transform: scaleX(1);
+}
+.pk-pet-fortune-slip rect {
+  fill: #fff8e6;
+  stroke: #d8c79c;
+  stroke-width: 1;
+}
+.pk-pet-fortune-slip path {
+  fill: none;
+  stroke: #c9b48a;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+/* Cookie tile */
+.pk-pet-fortune-cookie-tile {
+  flex: none;
+  width: 3.3em;
+  height: 2.64em;
+}
+.pk-pet-fortune-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.82em;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: normal;
+  color: var(--dock-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* Cookie card */
+.pk-pet-fortune-oven {
+  display: grid;
+  place-items: center;
+  height: 118px;
+}
+.nova-dock button.pk-pet-fortune-crack {
+  width: 148px;
+  height: 118px;
+  cursor: pointer;
+  transition: transform 220ms var(--dock-spring);
+}
+.nova-dock button.pk-pet-fortune-crack:hover {
+  transform: scale(1.05) rotate(-3deg);
+}
+.nova-dock button.pk-pet-fortune-crack:active {
+  transform: scale(0.96);
+}
+.nova-dock button.pk-pet-fortune-crack:focus-visible {
+  outline: 2px solid var(--dock-accent);
+  outline-offset: 2px;
+  border-radius: 14px;
+}
+.pk-pet-fortune-cookie-card {
+  width: 148px;
+  height: 118px;
+}
+.pk-pet-fortune-paper {
+  padding: 14px 16px 12px;
+  border-radius: 6px;
+  text-align: center;
+  color: #3a2c18;
+  background: linear-gradient(180deg, #fffaf0, #f6ecd2);
+  box-shadow:
+    0 6px 18px rgb(0 0 0 / 0.3),
+    inset 0 0 0 1px rgb(120 90 40 / 0.18);
+}
+.pk-pet-fortune-paper[data-fresh] {
+  transform-origin: 50% 0;
+  animation: pk-pet-fortune-unfold 560ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+.pk-pet-fortune-paper p {
+  margin: 0;
+  font:
+    italic 500 15px/1.42 Georgia,
+    "Times New Roman",
+    serif;
+  text-wrap: balance;
+  user-select: text;
+}
+.pk-pet-fortune-lucky {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgb(120 90 40 / 0.4);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #7a6238;
+}
+.pk-pet-fortune-lucky b {
+  margin: 0 3px;
+  font-weight: 700;
+  color: #8a3b2a;
+  font-variant-numeric: tabular-nums;
+}
+.pk-pet-fortune-wait {
+  margin: 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--dock-muted);
+}
+.pk-pet-fortune-shelf {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-pet-fortune-old {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--dock-muted);
+}
+.pk-pet-fortune-old span:last-child {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--dock-text);
+  opacity: 0.85;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pk-pet-fortune-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--dock-muted);
+}
+
+@keyframes pk-pet-fortune-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-26px) scaleY(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .pk-pet-fortune-bob,
+  :root:not([data-motion="full"]) .pk-pet-fortune-heart,
+  :root:not([data-motion="full"]) .pk-pet-fortune-food,
+  :root:not([data-motion="full"]) .pk-pet-fortune-paper[data-fresh] {
+    animation: none !important;
+  }
+  :root:not([data-motion="full"]) .pk-pet-fortune-heart,
+  :root:not([data-motion="full"]) .pk-pet-fortune-food {
+    display: none;
+  }
+  :root:not([data-motion="full"]) .pk-pet-fortune-half-l,
+  :root:not([data-motion="full"]) .pk-pet-fortune-half-r,
+  :root:not([data-motion="full"]) .pk-pet-fortune-slip {
+    transition: none;
+  }
+}

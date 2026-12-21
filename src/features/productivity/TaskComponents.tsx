@@ -31,7 +31,7 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: (task: Task) => 
         type="button"
         role="checkbox"
         aria-checked={done}
-        aria-label={done ? `Mark “${task.title}” as not done` : `Complete “${task.title}”`}
+        aria-label={done ? `„${task.title}“ wieder öffnen` : `„${task.title}“ abhaken`}
         onClick={() => toggleTask(task.id)}
         className={cn(
           "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
@@ -46,7 +46,7 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: (task: Task) => 
           <span className="mt-0.5 flex items-center gap-2 text-[11.5px] text-fg-subtle">
             {due && (
               <span className={cn("flex items-center gap-1", overdue && "font-medium text-danger")}>
-                {task.remind && <Bell size={11} aria-label="Reminder set" />}
+                {task.remind && <Bell size={11} aria-label="Mit Erinnerung" />}
                 {due}
               </span>
             )}
@@ -60,10 +60,10 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: (task: Task) => 
           </span>
         )}
       </button>
-      {task.priority > 0 && !done && <Flag size={13} className={PRIORITY_TEXT[task.priority]} aria-label={`${PRIORITY_LABELS[task.priority]} priority`} />}
+      {task.priority > 0 && !done && <Flag size={13} className={PRIORITY_TEXT[task.priority]} aria-label={`Priorität: ${PRIORITY_LABELS[task.priority]}`} />}
       <IconButton
         size="sm"
-        label={`Delete “${task.title}”`}
+        label={`„${task.title}“ löschen`}
         onClick={() => deleteTask(task.id)}
         className="opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100"
       >
@@ -73,8 +73,8 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: (task: Task) => 
   );
 }
 
-/** Inline "add a task" field; defaults (due date, project) come from the current view. */
-export function QuickAdd({ defaults, placeholder = "Add a task" }: { defaults: Partial<Task>; placeholder?: string }) {
+/** Inline "Neue Aufgabe" field; defaults (due date, project) come from the current view. */
+export function QuickAdd({ defaults, placeholder = "Neue Aufgabe" }: { defaults: Partial<Task>; placeholder?: string }) {
   const saveTask = useProductivity((s) => s.saveTask);
   const [title, setTitle] = useState("");
   const submit = (event: FormEvent) => {
@@ -95,12 +95,12 @@ export function QuickAdd({ defaults, placeholder = "Add a task" }: { defaults: P
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         maxLength={200}
-        placeholder={`${placeholder} — press Enter`}
+        placeholder={`${placeholder}, dann Enter`}
         className="h-full flex-1 bg-transparent text-[13.5px] text-fg outline-none select-text placeholder:text-fg-subtle"
       />
       {title.trim() && (
         <Button size="sm" variant="primary" type="submit" className="h-8 rounded-full">
-          Add
+          Hinzufügen
         </Button>
       )}
     </form>
@@ -145,19 +145,19 @@ export function TaskDialog({ task, onClose }: { task: Task | null; onClose: () =
       <Dialog
         open={task !== null}
         onClose={onClose}
-        title={task?.createdAt ? "Edit task" : "New task"}
+        title={task?.createdAt ? "Aufgabe bearbeiten" : "Neue Aufgabe"}
         footer={
           <>
             {task?.createdAt ? (
               <Button size="sm" variant="ghost" icon={<Trash size={14} />} onClick={() => setConfirmDelete(true)} className="mr-auto hover:text-danger">
-                Delete
+                Löschen
               </Button>
             ) : null}
             <Button size="sm" variant="ghost" onClick={onClose}>
-              Cancel
+              Abbrechen
             </Button>
             <Button size="sm" variant="primary" type="submit" form={formId} disabled={!draft?.title.trim()}>
-              Save
+              Speichern
             </Button>
           </>
         }
@@ -165,11 +165,11 @@ export function TaskDialog({ task, onClose }: { task: Task | null; onClose: () =
         {draft && (
           <form id={formId} onSubmit={submit} className="space-y-4">
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-medium text-fg">Title</span>
+              <span className="mb-1.5 block text-[13px] font-medium text-fg">Titel</span>
               <input data-autofocus value={draft.title} maxLength={200} onChange={(e) => update({ title: e.target.value })} className={field} />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-medium text-fg">Notes</span>
+              <span className="mb-1.5 block text-[13px] font-medium text-fg">Notizen</span>
               <textarea
                 value={draft.notes}
                 rows={3}
@@ -180,11 +180,11 @@ export function TaskDialog({ task, onClose }: { task: Task | null; onClose: () =
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="mb-1.5 block text-[13px] font-medium text-fg">Due date</span>
+                <span className="mb-1.5 block text-[13px] font-medium text-fg">Fällig am</span>
                 <input type="date" value={draft.dueDate ?? ""} onChange={(e) => update({ dueDate: e.target.value || null })} className={field} />
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-[13px] font-medium text-fg">Time</span>
+                <span className="mb-1.5 block text-[13px] font-medium text-fg">Uhrzeit</span>
                 <input
                   type="time"
                   value={draft.dueTime ?? ""}
@@ -196,19 +196,19 @@ export function TaskDialog({ task, onClose }: { task: Task | null; onClose: () =
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[13px] font-medium text-fg">Remind me</p>
-                <p className="text-[12px] text-fg-muted">Notifies you at the due time while NOVA is running.</p>
+                <p className="text-[13px] font-medium text-fg">Erinnern</p>
+                <p className="text-[12px] text-fg-muted">Zur Uhrzeit bekommst du eine Meldung, solange NOVA läuft.</p>
               </div>
-              <Switch label="Remind me" checked={draft.remind} disabled={!draft.dueDate || !draft.dueTime} onChange={(remind) => update({ remind })} />
+              <Switch label="Erinnern" checked={draft.remind} disabled={!draft.dueDate || !draft.dueTime} onChange={(remind) => update({ remind })} />
             </div>
             <div>
-              <p className="mb-1.5 text-[13px] font-medium text-fg">Priority</p>
-              <SegmentedControl label="Priority" value={draft.priority} options={PRIORITY_OPTIONS} onChange={(priority) => update({ priority })} />
+              <p className="mb-1.5 text-[13px] font-medium text-fg">Priorität</p>
+              <SegmentedControl label="Priorität" value={draft.priority} options={PRIORITY_OPTIONS} onChange={(priority) => update({ priority })} />
             </div>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] font-medium text-fg">Project</span>
+              <span className="mb-1.5 block text-[13px] font-medium text-fg">Projekt</span>
               <select value={draft.projectId ?? ""} onChange={(e) => update({ projectId: e.target.value || null })} className={cn(field, "bg-canvas-raised")}>
-                <option value="">No project</option>
+                <option value="">Kein Projekt</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -221,9 +221,9 @@ export function TaskDialog({ task, onClose }: { task: Task | null; onClose: () =
       </Dialog>
       <ConfirmDialog
         open={confirmDelete}
-        title="Delete this task?"
-        description={`“${task?.title ?? ""}” will be removed permanently.`}
-        confirmLabel="Delete task"
+        title="Diese Aufgabe löschen?"
+        description={`„${task?.title ?? ""}“ wird endgültig gelöscht.`}
+        confirmLabel="Aufgabe löschen"
         danger
         onConfirm={() => {
           if (task) deleteTask(task.id);

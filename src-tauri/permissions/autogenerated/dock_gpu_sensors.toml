@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-gpu-sensors"
+description = "Enables the dock_gpu_sensors command without any pre-configured scope."
+commands.allow = ["dock_gpu_sensors"]
+
+[[permission]]
+identifier = "deny-dock-gpu-sensors"
+description = "Denies the dock_gpu_sensors command without any pre-configured scope."
+commands.deny = ["dock_gpu_sensors"]

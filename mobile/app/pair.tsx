@@ -9,11 +9,13 @@ import { haptic } from "../src/haptics";
 import { ConnectionHelp, RestrictedSettingsHint } from "../src/hints";
 import { openAppSettings, usePermissions } from "../src/permissions";
 import { failureText, useCompanion } from "../src/store";
-import { fonts, radius, space, themed, type TintName, useTheme } from "../src/theme";
-import { Badge, Button, Card, ErrorState, goBack, type IconName, IconTile, ListGroup, ListRow, Orb, Screen, Skeleton, Text, TextField } from "../src/ui";
+import { space, themed, TOUCH, useTheme } from "../src/theme";
+import { Badge, Button, Card, ErrorState, goBack, type IconName, IconTile, ListGroup, ListRow, Orb, Screen, SectionHeader, Skeleton, Text, TextField } from "../src/ui";
 
 const STEPS = ["Willkommen", "Verbinden", "Berechtigungen"] as const;
 const FALLBACK_NAME = "Mein Handy";
+/** The camera's picture and the frame drawn into its corners share one curve. */
+const CAMERA_CORNER = 36;
 
 /** Where the user is in the three steps: bars and "Schritt 2 von 3". */
 function Progress({ step }: { step: number }) {
@@ -27,17 +29,17 @@ function Progress({ step }: { step: number }) {
         ))}
       </View>
       <Text variant="caption">
-        Schritt {step + 1} von {STEPS.length} · {STEPS[step]}
+        {step + 1} von {STEPS.length} · {STEPS[step]}
       </Text>
     </View>
   );
 }
 
-function Point({ icon, tint, title, text }: { icon: IconName; tint: TintName; title: string; text: string }) {
+function Point({ icon, title, text }: { icon: IconName; title: string; text: string }) {
   const styles = useStyles();
   return (
     <View style={styles.point}>
-      <IconTile name={icon} tint={tint} size={38} />
+      <IconTile name={icon} tint="accent" size={40} />
       <View style={styles.fill}>
         <Text variant="headline">{title}</Text>
         <Text variant="footnote">{text}</Text>
@@ -50,9 +52,9 @@ function Welcome({ onNext }: { onNext: () => void }) {
   const styles = useStyles();
   return (
     <>
-      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false} fadingEdgeLength={28}>
         <View style={styles.hero}>
-          <Orb size={92} active />
+          <Orb size={132} active />
           <Text variant="display" center accessibilityRole="header">
             NOVA auf dem Handy
           </Text>
@@ -61,10 +63,10 @@ function Welcome({ onNext }: { onNext: () => void }) {
           </Text>
         </View>
         <Card style={styles.points}>
-          <Point icon="bolt" tint="violet" title="Aufträge schicken" text="Jetzt, später oder sobald dein PC an ist. NOVA antwortet im Chat, mit Screenshot, wenn du willst." />
-          <Point icon="fingerprint" tint="green" title="Mit Fingerabdruck freigeben" text="Will NOVA etwas auf deinem PC ändern, fragt es hier. Wie oft, stellst du unter Einstellungen → Freigaben ein." />
-          <Point icon="island" tint="cyan" title="Nova Island" text="Benachrichtigungen und Anrufe erscheinen oben auf deinem PC-Bildschirm, wenn du das einschaltest." />
-          <Point icon="lock" tint="slate" title="Bleibt bei dir" text="Alles läuft Ende-zu-Ende verschlüsselt in deinem Heimnetz. Kein Konto, kein Server, keine Auswertung." />
+          <Point icon="bolt" title="Aufträge schicken" text="Jetzt, später oder sobald dein PC an ist. NOVA antwortet im Chat, mit Screenshot, wenn du willst." />
+          <Point icon="fingerprint" title="Mit Fingerabdruck freigeben" text="Will NOVA etwas auf deinem PC ändern, fragt sie hier. Wie oft, stellst du unter Einstellungen → Freigaben ein." />
+          <Point icon="island" title="NOVA Island" text="Benachrichtigungen und Anrufe erscheinen oben auf deinem PC-Bildschirm, wenn du das einschaltest." />
+          <Point icon="lock" title="Bleibt bei dir" text="Alles läuft Ende-zu-Ende verschlüsselt in deinem Heimnetz. Kein Konto, kein Server, keine Auswertung." />
         </Card>
       </ScrollView>
       <View style={styles.footer}>
@@ -79,10 +81,10 @@ function Corners() {
   const styles = useStyles();
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <View style={[styles.corner, { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 40 }]} />
-      <View style={[styles.corner, { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 40 }]} />
-      <View style={[styles.corner, { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 40 }]} />
-      <View style={[styles.corner, { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 40 }]} />
+      <View style={[styles.corner, { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: CAMERA_CORNER }]} />
+      <View style={[styles.corner, { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: CAMERA_CORNER }]} />
+      <View style={[styles.corner, { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: CAMERA_CORNER }]} />
+      <View style={[styles.corner, { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: CAMERA_CORNER }]} />
       <View style={styles.scanLine} />
     </View>
   );
@@ -161,8 +163,8 @@ function Connect({ onPaired }: { onPaired: () => void }) {
   if (phase === "waiting") {
     return (
       <View style={styles.center}>
-        <Orb size={88} active />
-        <Text variant="title" center>
+        <Orb size={132} active tone="confirm" />
+        <Text variant="display" center accessibilityRole="header">
           Bestätige am PC
         </Text>
         <Text variant="callout" center>
@@ -174,7 +176,7 @@ function Connect({ onPaired }: { onPaired: () => void }) {
 
   if (phase === "error") {
     return (
-      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false} fadingEdgeLength={28}>
         <Card>
           <ErrorState
             title="Kopplung nicht abgeschlossen"
@@ -203,13 +205,13 @@ function Connect({ onPaired }: { onPaired: () => void }) {
           <Text variant="display" accessibilityRole="header">
             Mit dem PC verbinden
           </Text>
-          <Text variant="callout">Öffne in NOVA am PC unter Plugins „NOVA Companion“, schalte auf der Seite „Phone“ „Phone connection“ ein und klicke auf „Show code“.</Text>
+          <Text variant="callout">Öffne in NOVA am PC unter „Mehr“ die Seite „Handy“, schalte dort die Verbindung ein und klicke auf „Code zeigen“. Fehlt die Seite? Dann hol dir unter „Plugins“ erst „NOVA Companion“.</Text>
         </View>
 
         <View style={styles.nearby} accessibilityLiveRegion="polite">
-          {nearby === "searching" ? <Skeleton width={90} height={26} radius={radius.pill} /> : <Badge label={nearby === "found" ? "PC im Netzwerk gefunden" : "Noch kein PC gefunden"} dot={nearby === "found" ? colors.success : colors.warning} />}
+          {nearby === "searching" ? <Skeleton width={90} height={26} /> : <Badge label={nearby === "found" ? "PC im Netzwerk gefunden" : "Noch kein PC gefunden"} dot={nearby === "found" ? colors.success : colors.warning} />}
           <Text variant="footnote" style={styles.fill}>
-            {nearby === "searching" ? "Ich suche NOVA in deinem Netzwerk …" : nearby === "found" ? "NOVA ist erreichbar. Scanne jetzt den Code." : "Läuft NOVA, und ist „Phone connection“ an? Der Code funktioniert oft trotzdem."}
+            {nearby === "searching" ? "Ich suche NOVA im Netzwerk\u00a0…" : nearby === "found" ? "NOVA ist erreichbar. Scanne jetzt den Code." : "Läuft NOVA, und ist auf der Seite „Handy“ die Verbindung an? Der Code funktioniert oft trotzdem."}
           </Text>
         </View>
 
@@ -220,11 +222,13 @@ function Connect({ onPaired }: { onPaired: () => void }) {
           </View>
         ) : (
           <Card style={styles.cameraAsk}>
-            <IconTile name="camera" tint="violet" size={52} />
+            <IconTile name="camera" size={56} />
             <Text variant="callout" center>
               Zum Scannen braucht die App die Kamera. Sie wird nur für den Code benutzt.
             </Text>
-            <Button label={permission && !permission.canAskAgain ? "In den Einstellungen erlauben" : "Kamera erlauben"} size="sm" stretch={false} onPress={camera} />
+            <View>
+              <Button label={permission && !permission.canAskAgain ? "In den Einstellungen erlauben" : "Kamera erlauben"} size="sm" stretch={false} onPress={camera} />
+            </View>
           </Card>
         )}
         <Text variant="footnote" center>
@@ -244,7 +248,7 @@ function Connect({ onPaired }: { onPaired: () => void }) {
             autoCorrect={false}
             maxLength={21}
             error={hostError}
-            helper="Steht am PC auf der Seite „Phone“. Die App versucht sie zusätzlich zu den Adressen im Code."
+            helper="Steht am PC auf der Seite „Handy“ unter „So klappt die Verbindung“. Die App versucht sie zusätzlich zu den Adressen im Code."
           />
         ) : (
           <Button label="PC-Adresse von Hand eingeben" icon="link" kind="ghost" size="sm" onPress={() => setManual(true)} />
@@ -268,7 +272,7 @@ function Permissions({ onDone }: { onDone: () => void }) {
 
   return (
     <>
-      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false} fadingEdgeLength={28}>
         <View style={styles.titleBlock}>
           <Text variant="display" accessibilityRole="header">
             Was die App darf
@@ -279,7 +283,6 @@ function Permissions({ onDone }: { onDone: () => void }) {
         <ListGroup>
           <ListRow
             icon="bell"
-            tint="violet"
             title="Benachrichtigungen"
             subtitle="Damit du von einer neuen Freigabe erfährst (sie gilt nur zwei Minuten) und wenn ein Auftrag fertig ist. Ohne Inhalt auf dem Sperrbildschirm."
             right={granted(states.notifications)}
@@ -287,33 +290,26 @@ function Permissions({ onDone }: { onDone: () => void }) {
           />
           <ListRow
             icon="mic"
-            tint="cyan"
             title="Mikrofon"
             subtitle="Zum Diktieren von Aufträgen. Die Spracherkennung macht dein Handy; an den PC geht nur der Text."
             right={granted(states.microphone)}
             onPress={states.microphone ? undefined : () => void ask("microphone")}
-            last
           />
         </ListGroup>
 
-        <Text variant="caption" style={styles.sectionTitle}>
-          Nova Island (optional)
-        </Text>
+        <SectionHeader title="NOVA Island (freiwillig)" />
         <ListGroup>
           <ListRow
             icon="island"
-            tint="violet"
             title="Benachrichtigungen an den PC"
             subtitle="Zeigt Benachrichtigungen deiner Apps oben am PC-Bildschirm. Nichts wird gespeichert."
             toggle={{ value: settings.notifications, disabled: !bridgeAvailable, onChange: (notifications) => void setSettings({ notifications }) }}
           />
           <ListRow
             icon="phone"
-            tint="green"
             title="Anrufe an den PC"
             subtitle="Zeigt, wer anruft. Annehmen und Ablehnen geht am PC nur, wenn dein Handy es zulässt."
             toggle={{ value: settings.calls, disabled: !bridgeAvailable, onChange: (calls) => void setSettings({ calls }) }}
-            last={!settings.notifications && !settings.calls}
           />
           {(settings.notifications || settings.calls) && (
             <ListRow
@@ -323,7 +319,6 @@ function Permissions({ onDone }: { onDone: () => void }) {
               subtitle="Erlaubst du in Androids Einstellungen. Wähle dort NOVA Companion."
               right={granted(states.notificationAccess)}
               onPress={openNotificationAccess}
-              last
             />
           )}
         </ListGroup>
@@ -332,7 +327,7 @@ function Permissions({ onDone }: { onDone: () => void }) {
             <RestrictedSettingsHint />
           </Card>
         )}
-        {!bridgeAvailable && <Text variant="footnote">Nova Island braucht die installierte App (nicht Expo Go).</Text>}
+        {!bridgeAvailable && <Text variant="footnote">NOVA Island braucht die installierte App (nicht Expo Go).</Text>}
       </ScrollView>
       <View style={styles.footer}>
         <Button label="Fertig" icon="check" onPress={onDone} />
@@ -362,25 +357,24 @@ export default function PairScreen() {
   );
 }
 
-const useStyles = themed(({ colors }) => ({
+const useStyles = themed(({ colors, radius }) => ({
   fill: { flex: 1 },
   top: { paddingHorizontal: space.page, gap: space.xs, marginBottom: space.sm },
-  back: { minHeight: 44, justifyContent: "center", marginLeft: -space.md },
+  back: { minHeight: TOUCH, justifyContent: "center", marginLeft: -space.md },
   progress: { gap: space.sm },
   bars: { flexDirection: "row", gap: 6 },
   bar: { flex: 1, height: 4, borderRadius: radius.pill },
   page: { paddingHorizontal: space.page, paddingBottom: space.xl, gap: space.lg },
-  hero: { alignItems: "center", gap: space.md, marginTop: space.lg },
+  hero: { alignItems: "center", gap: space.lg, marginTop: space.lg, marginBottom: space.sm },
   lead: { maxWidth: 330 },
   points: { gap: space.lg },
   point: { flexDirection: "row", gap: space.md, alignItems: "flex-start" },
   titleBlock: { gap: space.sm },
   nearby: { flexDirection: "row", alignItems: "center", gap: space.md },
-  camera: { aspectRatio: 1, borderRadius: 40, overflow: "hidden", backgroundColor: "#000000" },
+  camera: { aspectRatio: 1, borderRadius: CAMERA_CORNER, overflow: "hidden", backgroundColor: "#000000" },
   corner: { position: "absolute", width: 58, height: 58, borderColor: "#FFFFFF" },
   scanLine: { position: "absolute", left: 30, right: 30, top: "47%", height: 2, borderRadius: 1, backgroundColor: colors.accentText, shadowColor: colors.accent, shadowOpacity: 1, shadowRadius: 10, shadowOffset: { width: 0, height: 0 }, elevation: 4 },
   cameraAsk: { gap: space.md, alignItems: "center", paddingVertical: space.xxl },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.md, paddingHorizontal: space.xxl },
-  sectionTitle: { fontFamily: fonts.semibold, paddingHorizontal: space.xs },
   footer: { paddingHorizontal: space.page, paddingTop: space.sm },
 }));

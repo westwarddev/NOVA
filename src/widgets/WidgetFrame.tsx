@@ -16,7 +16,7 @@ export function WidgetFrame({ title, icon: Icon, live, actions, className, child
   return (
     <section aria-label={title} className={cn("glass flex h-full flex-col overflow-hidden rounded-widget p-5", className)}>
       <header className="mb-2.5 flex h-7 shrink-0 items-center gap-2">
-        <Icon size={15} strokeWidth={1.8} className="text-fg-subtle" aria-hidden />
+        <Icon size={16} strokeWidth={1.9} className="text-fg-muted" aria-hidden />
         <h2 className="truncate text-[13px] font-medium text-fg-muted">{title}</h2>
         {live && (
           <span className="ml-1 flex items-center gap-1.5 text-[11px] font-medium text-fg-subtle">

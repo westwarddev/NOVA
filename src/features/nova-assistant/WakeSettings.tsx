@@ -5,11 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { PreviewStage, SegmentedControl, SettingCard, SettingLine } from "@/components/settings-kit";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
+import { notifyError } from "@/features/notifications/store";
 import { MoreOptions, PrivacyNote, SettingsNotice, SettingsSection } from "@/features/settings/SettingsLayout";
 import { cn } from "@/lib/cn";
 import { isDesktop } from "@/lib/native";
-import { ASSISTANT_STATUS_KEY, assistantStatus } from "./api";
 import { NovaDot } from "./components/NovaDot";
+import { roundSize } from "./problems";
+import { prepareSpeech, SPEECH_EVENTS, type SpeechSetup, speechSetup } from "./speech/api";
 import { ASSISTANT_EVENTS, DEFAULT_DOT_LOOK, type DotLook } from "./types";
 import { openVoiceSettings } from "./voice";
 import { type AfterWake, configureWake, describeHeard, type Heard, listenerLabel, testWake, type WakeListener, type WakePrefs, type WakeSensitivity, type WakeStatus, wakeStatus } from "./wake";
@@ -95,14 +97,9 @@ export function WakeSettings() {
           label="Nach dem Wecken"
           description={
             prefs?.afterWake === "listen" && status && !status.dictation ? (
-              <span>
-                Zuhören braucht die Online-Spracherkennung von Windows, und die ist aus. Bis dahin öffnet sich NOVA AI bereit zum Tippen.{" "}
-                <button type="button" className="font-medium text-accent-text hover:underline" onClick={() => openVoiceSettings("privacy-speech")}>
-                  Einschalten
-                </button>
-              </span>
+              <MissingHearing onReady={() => void client.invalidateQueries({ queryKey: WAKE_STATUS_KEY })} />
             ) : (
-              "NOVA AI öffnet sich neben dem Punkt."
+              "NOVA meldet sich in der Island."
             )
           }
         >
@@ -123,6 +120,42 @@ export function WakeSettings() {
         Solange eins von beiden an ist, bleibt das Mikrofon offen, und Windows zeigt sein Mikrofon-Symbol. Der Ton wird auf diesem PC geprüft, während er ankommt, und nie aufgenommen, gespeichert oder gesendet. „Hey NOVA“ erkennt Windows offline. Ist der PC gesperrt, pausiert das Zuhören.
       </PrivacyNote>
     </SettingsSection>
+  );
+}
+
+/** Nothing on this PC can listen yet: what is missing, and both ways out of it. */
+function MissingHearing({ onReady }: { onReady: () => void }) {
+  const [setup, setSetup] = useState<SpeechSetup | null>(null);
+  const ready = useRef(onReady);
+  ready.current = onReady;
+  useEffect(() => {
+    let alive = true;
+    const take = (next: SpeechSetup) => {
+      if (!alive) return;
+      setSetup(next);
+      if (next.hears) ready.current();
+    };
+    speechSetup().then(take, () => {});
+    const stop = listen<SpeechSetup>(SPEECH_EVENTS.setup, ({ payload }) => take(payload));
+    return () => {
+      alive = false;
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
+  const work = setup?.work;
+  if (work?.state === "loading") return <span role="status">Das Offline-Gehör lädt, {work.percent} %. Danach hört NOVA dir zu.</span>;
+  const link = "font-medium text-accent-text hover:underline";
+  return (
+    <span>
+      {work?.state === "failed" ? work.message : "Noch kann NOVA dich nicht verstehen: Die Spracherkennung von Windows ist aus, und das Offline-Gehör fehlt."}{" "}
+      <button type="button" className={link} onClick={() => void prepareSpeech("hearing").then(setSetup, (error: unknown) => notifyError("Der Download ließ sich nicht starten", error))}>
+        Offline-Gehör laden{setup?.hearingBytes ? ` (${roundSize(setup.hearingBytes)})` : ""}
+      </button>{" "}
+      oder{" "}
+      <button type="button" className={link} onClick={() => openVoiceSettings("privacy-speech")}>
+        Windows-Einstellung öffnen
+      </button>
+    </span>
   );
 }
 
@@ -149,7 +182,7 @@ function ListenerLine({ listener, on, onResume }: { listener: WakeListener | und
 
 /** How long a test runs; the listener ends it on the Rust side. */
 const TEST_MS = 120_000;
-/** How long the dot shows that it would have woken. */
+/** How long the mark shows that it would have woken. */
 const WOKEN_MS = 1300;
 
 /** "1:05" for 65 seconds. */
@@ -169,18 +202,15 @@ interface LogLine {
 const TONE_ICON = { good: CircleCheck, muted: Minus, warn: TriangleAlert } as const;
 const TONE_CLASS = { good: "font-medium text-success", muted: "text-fg-muted", warn: "text-warning" } as const;
 
-/** The user's own dot, large enough to watch from across the desk, with its ring always shown. */
-function stageLook(look: DotLook | undefined): DotLook {
-  return { ...(look ?? DEFAULT_DOT_LOOK), diameter: 56, idleOpacity: 100, activity: true };
-}
+/** NOVA's mark, large enough to watch from across the desk, with its ring always shown. */
+const STAGE_LOOK: DotLook = { ...DEFAULT_DOT_LOOK, diameter: 56, idleOpacity: 100, activity: true };
 
 /**
- * Two minutes of "what NOVA hears", on a stage: the dot follows the microphone and
+ * Two minutes of "what NOVA hears", on a stage: NOVA's mark follows the microphone and
  * shows when it would have woken, and nothing opens meanwhile.
  */
 function WakeTest({ testing, clap }: { testing: boolean; clap: boolean }) {
   const client = useQueryClient();
-  const { data: assistant } = useQuery({ queryKey: ASSISTANT_STATUS_KEY, queryFn: assistantStatus });
   const [level, setLevel] = useState(0);
   const [log, setLog] = useState<LogLine[]>([]);
   const [now, setNow] = useState(0);
@@ -251,9 +281,9 @@ function WakeTest({ testing, clap }: { testing: boolean; clap: boolean }) {
         }
       >
         <div className="flex h-full flex-col items-center justify-center gap-4 px-6 pb-8 text-center">
-          {/* A picture of the dot at work: nothing to click, so it is no stop for the keyboard. */}
+          {/* A picture of NOVA's mark at work: nothing to click, so it is no stop for the keyboard. */}
           <div inert className="flex">
-            <NovaDot look={stageLook(assistant?.look)} open={false} state={woken ? "completed" : testing ? "listening" : "idle"} level={Math.min(1, Math.sqrt(level))} onToggle={() => {}} onMenu={() => {}} onDragStart={() => {}} />
+            <NovaDot look={STAGE_LOOK} open={false} state={woken ? "completed" : testing ? "listening" : "idle"} level={Math.min(1, Math.sqrt(level))} onToggle={() => {}} onMenu={() => {}} onDragStart={() => {}} />
           </div>
           <p className={cn("max-w-md text-[13px] leading-relaxed", testing && latest ? TONE_CLASS[latest.tone] : "text-white/75")}>
             {testing ? (latest?.text ?? "Sag „Hey NOVA“ oder klatsch zweimal. Oder rede und tipp, um zu sehen, was überhört wird.") : "Zwei Minuten lang siehst du hier, was NOVA hört. Dabei öffnet sich nichts."}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-tray"
+description = "Enables the dock_tray command without any pre-configured scope."
+commands.allow = ["dock_tray"]
+
+[[permission]]
+identifier = "deny-dock-tray"
+description = "Denies the dock_tray command without any pre-configured scope."
+commands.deny = ["dock_tray"]

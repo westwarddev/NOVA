@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-extras-folders"
+description = "Enables the dock_extras_folders command without any pre-configured scope."
+commands.allow = ["dock_extras_folders"]
+
+[[permission]]
+identifier = "deny-dock-extras-folders"
+description = "Denies the dock_extras_folders command without any pre-configured scope."
+commands.deny = ["dock_extras_folders"]

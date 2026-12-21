@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { callNative } from "@/lib/native";
 import { normalizeGerman } from "./speech/normalize.de";
 import { loadPronunciations } from "./speech/pronunciation";
-import { type ReplySpeaker, type SpeakerHooks, StreamingSpeaker, WindowsSpeaker } from "./speech/streamingSpeaker";
+import { pcm16, type ReplySpeaker, type SpeakerHooks, StreamingSpeaker, WindowsSpeaker } from "./speech/streamingSpeaker";
 import { addTime, count, mark, note } from "./speech/timings";
 import type { AgentPrefs } from "./types";
 import { setSpeaking } from "./wake";
@@ -13,11 +13,17 @@ import { setSpeaking } from "./wake";
 export type VoiceEvent =
   | { type: "listening"; language: string }
   | { type: "level"; value: number }
+  /** Somebody began to speak; the words follow. */
+  | { type: "speech" }
   | { type: "hypothesis"; text: string }
   | { type: "processing" }
   | { type: "result"; text: string }
   | { type: "noSpeech"; heard: boolean; switching: boolean; microphone: string | null }
-  | { type: "error"; message: string; settings: "privacy-speech" | "privacy-microphone" | "speech" | null };
+  /** `kind`: `Trouble` in voice.rs. `offlineBytes`: NOVA's offline hearing gets around it and still has to be loaded. */
+  | { type: "error"; kind?: string; message: string; settings: VoiceSettingsPage | null; offlineBytes?: number | null };
+
+/** The Windows settings pages that fix a voice problem (voice.rs opens no others). */
+export type VoiceSettingsPage = "privacy-speech" | "privacy-microphone" | "speech" | "sound";
 
 /** Mirrors `VoiceInstall` in src-tauri/src/tts.rs: NOVA's own voice on this PC. */
 export type NovaVoiceStatus = { state: "missing" } | { state: "downloading"; percent: number } | { state: "ready" } | { state: "failed"; message: string };
@@ -26,12 +32,24 @@ interface VoiceState {
   mode: "idle" | "listening" | "processing" | "speaking";
   /** The microphone is open (listening starts a moment after `mode` says so). */
   ready: boolean;
+  /** NOVA was called: chime and greeting, the microphone opens right after (see talk.ts). */
+  waking: boolean;
+  /** The microphone opened by itself after a reply, in case there is more to say. */
+  followUp: boolean;
+  /** Somebody has begun to speak in this turn. */
+  spoke: boolean;
+  /** The microphone stayed open after a reply and nobody had more to say: the conversation is over. */
+  over: boolean;
+  /** Nothing was understood, but somebody else listens from now on: the same turn is worth another try. */
+  again: boolean;
   /** Microphone level (listening) or speech activity (speaking), 0–1. */
   level: number;
   transcript: string;
   error: string | null;
   /** The Windows settings page that fixes `error`, if any. */
-  errorSettings: "privacy-speech" | "privacy-microphone" | "speech" | null;
+  errorSettings: VoiceSettingsPage | null;
+  /** NOVA's own offline hearing would fix `error`; this much is to be downloaded for it. */
+  offlineBytes: number | null;
   /** NOVA's own voice: null until known. */
   novaVoice: NovaVoiceStatus | null;
   /** What NOVA just said around a spoken turn (a greeting, "one moment"), shown in the panel. */
@@ -46,10 +64,16 @@ interface VoiceState {
 export const useVoice = create<VoiceState>()((set) => ({
   mode: "idle",
   ready: false,
+  waking: false,
+  followUp: false,
+  spoke: false,
+  over: false,
+  again: false,
   level: 0,
   transcript: "",
   error: null,
   errorSettings: null,
+  offlineBytes: null,
   novaVoice: null,
   line: null,
   followUps: 0,
@@ -59,37 +83,65 @@ export const useVoice = create<VoiceState>()((set) => ({
 
 const NO_WORDS = {
   de: {
-    heard: "Ich habe dich gehört, aber keine Wörter verstanden. Sprich etwas näher am Mikrofon und versuch es noch mal.",
-    silent: "Ich habe nichts gehört. Ist in Windows das richtige Mikrofon als Standard eingestellt?",
-    switching: "Die Windows-Spracherkennung hört dich, liefert aber keine Wörter. Ab jetzt nutze ich meine eigene Offline-Erkennung; falls sie noch fehlt, lade ich sie einmalig (etwa 670 MB, Fortschritt unter Einstellungen → Sprache auf diesem PC). Sag es danach bitte noch mal.",
-    listening: (microphone: string) => ` Gehört habe ich über: ${microphone}.`,
+    heard: "Ich habe dich gehört, aber kein Wort verstanden. Sag es noch mal, näher am Mikrofon.",
+    silent: (microphone: string | null) => (microphone ? `Ich habe nichts gehört. Ist „${shortDevice(microphone)}“ das richtige Mikrofon?` : "Ich habe nichts gehört. Ist das richtige Mikrofon eingestellt?"),
+    again: "Das habe ich nicht verstanden. Sag es bitte noch mal.",
+    stuck: "Mein Gehör kommt gerade nicht in Gang. Versuch es gleich noch mal.",
   },
   en: {
-    heard: "I heard you but couldn't make out any words. Move a little closer to the microphone and try again.",
-    silent: "I didn't hear anything. Is the right microphone set as the default in Windows?",
-    switching: "Windows speech recognition hears you but returns no words. From now on I use my own offline recognizer; if it's missing I download it once (about 670 MB, progress in Settings → Sprache auf diesem PC). Please say it again after that.",
-    listening: (microphone: string) => ` I was listening through: ${microphone}.`,
+    heard: "I heard you but didn't catch a word. Say it again, closer to the microphone.",
+    silent: (microphone: string | null) => (microphone ? `I didn't hear anything. Is “${shortDevice(microphone)}” the right microphone?` : "I didn't hear anything. Is the right microphone selected?"),
+    again: "I didn't catch that. Please say it again.",
+    stuck: "I can't get my hearing started right now. Try again in a moment.",
   },
 } as const;
+
+/** "Mikrofon (fifine Microphone)" → "fifine Microphone": the part that tells one device from another. */
+function shortDevice(name: string): string {
+  const inner = /\(([^()]{3,})\)\s*$/.exec(name)?.[1] ?? name;
+  return inner.length > 34 ? `${inner.slice(0, 33).trimEnd()}…` : inner;
+}
+
+/** The turn the microphone is open for; what an older one still reports is nobody's business any more. */
+let hearing: { turn: number; letGo: () => void } | null = null;
+/** Like `turn` below: grows across reloads, so Rust can tell a late "stop" from the next turn. */
+let hearingTurn = Date.now();
+/** The microphone should be open by now, even if a model had to be loaded first. */
+const OPENS_WITHIN_MS = 25_000;
 
 /**
  * One spoken turn: opens the microphone until the user stops speaking (or
  * calls `stopListening`). Resolves with the recognized text, or null.
  * `quiet`: the microphone opened by itself, so silence is no problem to report.
+ * One at a time: a turn still running is dropped first.
  */
 export async function listen(german = false, onTranscript?: (text: string) => void, quiet = false): Promise<string | null> {
+  if (hearing) stopListening(true);
   stopSpeaking();
   mark("listenCall");
-  useVoice.setState({ mode: "listening", ready: false, level: 0, transcript: "", error: null, errorSettings: null });
+  const mine = ++hearingTurn;
+  const words = NO_WORDS[german ? "de" : "en"];
+  const dropped = new Promise<void>((resolve) => (hearing = { turn: mine, letGo: resolve }));
+  const current = () => hearing?.turn === mine;
+  useVoice.setState({ mode: "listening", ready: false, waking: false, followUp: quiet, spoke: false, over: false, again: false, level: 0, transcript: "", error: null, errorSettings: null, offlineBytes: null });
   let result: string | null = null;
+  const stuck = setTimeout(() => {
+    if (!current()) return;
+    stopListening(true);
+    useVoice.setState({ error: words.stuck });
+  }, OPENS_WITHIN_MS);
   const channel = new Channel<VoiceEvent>();
   channel.onmessage = (event) => {
+    if (!current()) return;
     switch (event.type) {
       case "level":
         useVoice.setState({ level: event.value });
         break;
+      case "speech":
+        useVoice.setState({ spoke: true });
+        break;
       case "hypothesis":
-        useVoice.setState({ transcript: event.text });
+        useVoice.setState({ transcript: event.text, spoke: true });
         onTranscript?.(event.text);
         break;
       case "processing":
@@ -102,38 +154,57 @@ export async function listen(german = false, onTranscript?: (text: string) => vo
         useVoice.setState({ transcript: event.text });
         break;
       case "noSpeech":
-        if (!quiet || event.heard) {
-          const words = NO_WORDS[german ? "de" : "en"];
-          const where = event.microphone && !event.switching ? words.listening(event.microphone) : "";
-          useVoice.setState({ error: words[event.switching ? "switching" : event.heard ? "heard" : "silent"] + where });
-        }
+        // Nobody asked NOVA to listen: a cough or the TV is no reason to speak up.
+        if (quiet) break;
+        if (event.switching) useVoice.setState({ again: true, line: words.again });
+        else if (event.heard) useVoice.setState({ error: words.heard });
+        else useVoice.setState({ error: words.silent(event.microphone), errorSettings: "sound" });
         break;
       case "error":
-        useVoice.setState({ error: event.message, errorSettings: event.settings });
+        clearTimeout(stuck);
+        useVoice.setState({ error: event.message, errorSettings: event.settings, offlineBytes: event.offlineBytes ?? null });
         break;
       case "listening":
+        clearTimeout(stuck);
         mark("micReady");
         // Also back from "processing": Windows may have given up and the offline recognizer took over.
         useVoice.setState({ mode: "listening", ready: true });
         break;
     }
   };
-  try {
-    await callNative("voice_listen", { onEvent: channel, quiet });
-  } catch (error) {
-    useVoice.setState({ error: error instanceof Error ? error.message : String(error) });
-  }
-  useVoice.setState({ mode: "idle", ready: false, level: 0 });
+  const running = callNative("voice_listen", { onEvent: channel, quiet, turn: mine }).catch((error: unknown) => {
+    console.warn("NOVA voice_listen:", error);
+    if (current()) useVoice.setState({ error: words.stuck });
+  });
+  await Promise.race([running, dropped]);
+  clearTimeout(stuck);
+  if (!current()) return null;
+  hearing = null;
+  useVoice.setState({ mode: "idle", ready: false, followUp: false, level: 0 });
   return result;
 }
 
-export function openVoiceSettings(page: NonNullable<VoiceState["errorSettings"]>): void {
+export function openVoiceSettings(page: VoiceSettingsPage): void {
   void callNative("voice_open_settings", { page }).catch(() => {});
 }
 
-/** `discard`: cancelled or closed, so nothing said so far is sent or complained about. */
+/**
+ * Closes the microphone. What was said so far is still understood; with `discard`
+ * (cancelled or closed) the turn is over at once and says nothing any more.
+ */
 export function stopListening(discard = false): void {
-  void callNative("voice_stop", { discard }).catch(() => {});
+  const turn = hearing?.turn;
+  void callNative("voice_stop", { discard, turn }).catch(() => {});
+  if (!discard || !hearing) return;
+  const { letGo } = hearing;
+  hearing = null;
+  useVoice.setState({ mode: "idle", ready: false, followUp: false, again: false, level: 0, transcript: "" });
+  letGo();
+}
+
+/** Forgets what went wrong: something new begins. */
+export function clearVoiceError(): void {
+  useVoice.setState({ error: null, errorSettings: null, offlineBytes: null });
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +300,9 @@ type SpeechPrefs = Pick<AgentPrefs, "voice" | "speechRate" | "speechVolume">;
 /** Faster than this, a line came from the disk and not from the online service. */
 const ONLINE_CACHE_MS = 300;
 const ONLINE_LINE_PAUSE_MS = 20_000;
+/** An online voice that refused isn't asked again for this long: NOVA's own voice speaks at once. */
+const ONLINE_REST_MS = 60_000;
+let onlineRestsUntil = 0;
 let preparing = 0;
 
 /** NOVA's fixed lines (greetings, "one moment") made ahead, so they play at once. */
@@ -249,6 +323,37 @@ function synthesizeChunk(text: string, rate: number, voice: string): Promise<Arr
   const ready = madeAhead.get(aheadKey(voice, text, rate));
   // Playing detaches the buffer: hand out a copy.
   return ready ? Promise.resolve(ready.slice(0)) : callNative<ArrayBuffer>("tts_speak", { text, rate, voice, turn });
+}
+
+/** ElevenLabs streams its audio; Gemini answers in one piece. */
+export function streamsVoice(voice: string): boolean {
+  return voice.startsWith("online:elevenlabs:");
+}
+
+/** ElevenLabs' streamed audio: 16-bit mono PCM at this rate (STREAM_RATE in online_voice.rs). */
+const STREAM_RATE = 24_000;
+
+/** One piece from ElevenLabs, part by part as it is made; a problem is shown and passed on. */
+async function streamOnline(text: string, rate: number, voice: string, german: boolean, onAudio: (samples: Float32Array, sampleRate: number) => void): Promise<void> {
+  const started = performance.now();
+  let first = true;
+  const channel = new Channel<ArrayBuffer>();
+  channel.onmessage = (bytes) => {
+    if (first) {
+      first = false;
+      addTime("synthMs", performance.now() - started);
+    }
+    onAudio(pcm16(bytes), STREAM_RATE);
+  };
+  try {
+    const language = usesNovaVoice(text, "", german) ? "de" : "en";
+    await callNative<number>("tts_stream", { text, rate, voice, turn, language, onAudio: channel });
+    useVoice.setState({ onlineVoiceProblem: null });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (reason !== "Cancelled") useVoice.setState({ onlineVoiceProblem: reason });
+    throw error;
+  }
 }
 
 /** One piece from an online voice; a problem is shown and passed on, so another voice takes over. */
@@ -340,8 +445,8 @@ export interface ReplySpeakerOptions {
   label?: string;
   /** NOVA talks German now (its language setting). */
   german?: boolean;
-  /** Pieces that go through `onPiece` (for shown lines and timings). */
-  onPiece?: (tag: string, text: string, delayMs: number) => void;
+  /** Pieces that go through `onPiece` (for shown lines and timings); `durationMs` when the voice knows it. */
+  onPiece?: (tag: string, text: string, delayMs: number, durationMs?: number) => void;
 }
 
 /**
@@ -353,6 +458,8 @@ export function createReplySpeaker(sample: string, prefs: SpeechPrefs, options: 
   // The user's pronunciations, for the Windows voices (NOVA's own and online voices get them in the backend).
   void loadPronunciations();
   const label = options.label ?? "reply";
+  // Trying a voice in Settings asks it every time.
+  if (isOnlineVoice(prefs.voice) && label !== "test" && Date.now() < onlineRestsUntil) return createReplySpeaker(sample, { ...prefs, voice: "" }, options);
   let fallback: ReplySpeaker | null = null;
   const hooks: SpeakerHooks = {
     onAudio: (playing) => {
@@ -368,9 +475,9 @@ export function createReplySpeaker(sample: string, prefs: SpeechPrefs, options: 
     onFirstAudio: () => mark(`${label}FirstAudio`),
     onLevel: (level) => useVoice.setState({ level }),
     onGap: (ms) => addTime("audioGapMs", ms),
-    onPiece: (tag, text, delayMs) => {
+    onPiece: (tag, text, delayMs, durationMs) => {
       count("pieces");
-      options.onPiece?.(tag, text, delayMs);
+      options.onPiece?.(tag, text, delayMs, durationMs);
     },
   };
   const windows = (text: string, more: SpeakerHooks = hooks) =>
@@ -410,6 +517,9 @@ export function createReplySpeaker(sample: string, prefs: SpeechPrefs, options: 
           return wav;
         });
       },
+      // ElevenLabs streams: NOVA starts talking ~150 ms after asking, not after the whole sentence.
+      // Fixed lines are made whole once and kept, so they still go through `synth`.
+      stream: (text, onAudio) => (streamsVoice(voice) && !FIXED_LINES.has(text) ? streamOnline(text, prefs.speechRate, voice, options.german ?? false, onAudio) : null),
       cached: (text) => madeAhead.get(aheadKey(voice, text, prefs.speechRate))?.slice(0) ?? null,
       context: () => context,
     },
@@ -418,6 +528,7 @@ export function createReplySpeaker(sample: string, prefs: SpeechPrefs, options: 
       ...hooks,
       onFailed: (unsaid) => {
         count("voiceFailures");
+        if (online) onlineRestsUntil = Date.now() + ONLINE_REST_MS;
         if (!fallback && online) {
           const local = createReplySpeaker(unsaid.join(" "), { ...prefs, voice: "" }, options);
           fallback = local.speaker;
@@ -570,23 +681,23 @@ const LINES = {
     greet: ["Hey! Was kann ich für dich tun?", "Ich bin da. Was liegt an?", "Was kann ich heute für dich tun?", "Hi! Womit kann ich dir helfen?", "Schön, dich zu hören. Was brauchst du?"],
     // Short: they only play when the answer takes a moment, and the answer waits until they are said.
     ack: ["Einen Moment.", "Alles klar, Moment.", "Mach ich.", "Okay, Moment.", "Geht klar."],
-    confirm: ["Bitte bestätige das kurz im Fenster."],
+    confirm: ["Dafür brauche ich kurz dein OK."],
     failed: ["Da ist leider etwas schiefgegangen."],
     code: ["Den Code findest du im Chat."],
     scanClean: ["Der Virenscan ist fertig. Alles sauber."],
     scanThreats: ["Der Virenscan hat etwas gefunden. Schau bitte kurz in die Windows-Sicherheit."],
-    scanFailed: ["Der Virenscan konnte nicht laufen. Den Grund siehst du bei mir im Fenster."],
+    scanFailed: ["Der Virenscan konnte nicht laufen. Schau bitte kurz in die Windows-Sicherheit."],
     bye: ["Alles klar, wir fangen neu an."],
   },
   en: {
     greet: ["Hey! What can I do for you?", "I'm here. What's up?", "What can I do for you today?", "Hi! How can I help?", "Good to hear you. What do you need?"],
     ack: ["One moment.", "On it.", "Sure, one sec.", "Okay, one moment.", "Got it."],
-    confirm: ["Please confirm that in the window."],
+    confirm: ["I need your okay for that."],
     failed: ["Sorry, something went wrong."],
     code: ["You'll find the code in the chat."],
     scanClean: ["The virus scan is finished. All clean."],
     scanThreats: ["The virus scan found something. Please take a look at Windows Security."],
-    scanFailed: ["The virus scan couldn't run. You'll see why in my window."],
+    scanFailed: ["The virus scan couldn't run. Please take a look at Windows Security."],
     bye: ["Okay, starting fresh."],
   },
 } as const;
@@ -596,22 +707,77 @@ const STOP_PHRASES = new Set([
   "danke das wars", "danke das war s", "neuer chat", "neues gespräch", "fang neu an", "new chat", "that s all", "goodbye",
 ]);
 
-/** "Nova, Stopp", "Tschüss" or "Neuer Chat": the whole utterance, nothing else, ends the conversation. */
-export function isStopCommand(text: string): boolean {
-  const words = text
+/** What was said, without punctuation, case and NOVA's name around it ("Hey NOVA, Stopp!" → "stopp"). */
+function bareCommand(text: string): string {
+  return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/^(?:(?:hey|hallo|hi|okay|ok) )?nova /, "")
     .replace(/ nova$/, "");
-  return STOP_PHRASES.has(words);
+}
+
+/** "Nova, Stopp", "Tschüss" or "Neuer Chat": the whole utterance, nothing else, ends the conversation. */
+export function isStopCommand(text: string): boolean {
+  return STOP_PHRASES.has(bareCommand(text));
+}
+
+// How the recognizer writes "live" (measured with NOVA's own voice: "Laif" → "Live", "Leif" →
+// "Life", "Hey Nova, live" → "Heinova, live"), and the words that may stand around it in a
+// request to start NOVA Live. Kept the same as `is_live_start` in nova_live/command.rs.
+const LIVE_WORDS = new Set(["live", "life", "leif", "laif", "lajf", "lyfe", "livemodus", "lifemodus"]);
+const LIVE_FILLERS = new Set([
+  "hey", "hallo", "hi", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "jetzt", "doch", "du", "ich", "will", "möchte", "würde", "gern", "gerne", "kannst", "könntest", "den", "die", "das", "dem", "der", "einen", "in", "im", "zum", "zur", "modus", "mode", "an", "ein", "starte", "start", "starten", "aktiviere", "aktivieren", "mach", "mache", "machen", "schalte", "schalten", "einschalten", "geh", "gehe", "gehen", "go", "wechsel", "wechsle", "wechseln", "geht", "los", "lass", "uns", "nach", "auf", "äh", "ähm", "also", "und",
+  "öffne", "öffnen", "oeffne", "anmachen", "anschalten", "beginne", "beginnen",
+]);
+
+/**
+ * "Live", "Hey NOVA, live", "Starte bitte den Live-Modus", "Kannst du in den Live-Modus gehen":
+ * a short request with "live" in it and nothing else that means something starts NOVA Live.
+ * "Live-Musik" or "Spiel Live-Videos von …" are requests for NOVA AI like any other.
+ */
+export function isLiveCommand(text: string): boolean {
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.length === 0 || words.length > 8) return false;
+  // A single letter is the recognizer's noise ("D life").
+  const plain = words.some((w) => LIVE_WORDS.has(w)) && words.every((w) => LIVE_WORDS.has(w) || LIVE_FILLERS.has(w) || [...w].length === 1);
+  return plain || liveMisheard(words);
+}
+
+// What "NOVA" and "NOVA Live" become (measured 2026-12-21: "Öffne nur live", "Öffnen nur bei
+// live", "Öffne Manova Live", "Öffne Nova Leibe"). The same as `live_misheard` in
+// nova_live/command.rs; both are checked against live-phrases.json.
+const NAME_MISHEARD = new Set(["nur", "nora", "noah", "noa", "nover", "nower", "nowa", "nofa", "nuva", "nova", "novar", "nowar", "norwa", "nava", "manova", "innova", "inova", "genova"]);
+const NAME_REST = new Set(["bei", "ver", "wer", "war", "va", "wa", "over"]);
+const OPENS = new Set(["öffne", "öffnen", "öffnet", "offne", "offen", "oeffne", "starte", "start", "starten", "aktiviere", "mach"]);
+const NOT_NOW = new Set(["nicht", "nie", "kein", "keine", "ohne", "aus", "zu", "beende", "beenden", "stopp", "stop", "schließ", "schließe", "schließen", "was", "wie", "wann", "wo", "wer", "warum", "wieso", "ist", "war", "hat", "über", "von", "erzähl", "erklär", "what", "how", "about", "is"]);
+const LIVE_TAIL = new Set(["modus", "mode", "auf", "an", "öffnen", "starten", "bitte"]);
+
+function liveMisheard(words: readonly string[]): boolean {
+  const said = [...words];
+  while (said.length > 0 && LIVE_TAIL.has(said[said.length - 1]!)) said.pop();
+  const last = said.pop();
+  if (!last) return false;
+  if (said.length > 1 && NAME_REST.has(said[said.length - 1]!) && NAME_MISHEARD.has(said[said.length - 2]!)) said.pop();
+  const name = said.pop();
+  if (!name || !NAME_MISHEARD.has(name) || said.some((w) => NOT_NOW.has(w))) return false;
+  const live = LIVE_WORDS.has(last);
+  const opens = said.some((w) => OPENS.has(w));
+  const known = said.every((w) => OPENS.has(w) || LIVE_FILLERS.has(w) || w === "mir" || [...w].length === 1);
+  // The name is clear, so little is needed of the rest.
+  if (name.endsWith("nova")) return (live && said.length <= 4) || (/^l[aeiy].{0,3}$/u.test(last) && opens && known);
+  return live && known && (opens || said.length === 0);
 }
 
 const FIXED_LINES: ReadonlySet<string> = new Set(Object.values(LINES).flatMap((lines) => Object.values(lines).flat()));
 
-/** German when NOVA listens in German (or "auto" on a German system). */
-export function speaksGerman(language: string, systemLanguage = typeof navigator === "undefined" ? "en" : navigator.language): boolean {
-  return language.toLowerCase().startsWith("de") || (language === "auto" && systemLanguage.toLowerCase().startsWith("de"));
+/**
+ * NOVA talks German. Only a language the user picked on purpose (English in
+ * the voice settings) changes that; "auto" stays German on every system.
+ */
+export function speaksGerman(language: string): boolean {
+  const tag = language.toLowerCase();
+  return tag === "auto" || tag === "" || tag.startsWith("de");
 }
 
 /**

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-nova-ask"
+description = "Enables the dock_nova_ask command without any pre-configured scope."
+commands.allow = ["dock_nova_ask"]
+
+[[permission]]
+identifier = "deny-dock-nova-ask"
+description = "Denies the dock_nova_ask command without any pre-configured scope."
+commands.deny = ["dock_nova_ask"]

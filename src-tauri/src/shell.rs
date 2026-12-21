@@ -42,7 +42,7 @@ fn explorer_allowed(path: &Path) -> Result<bool, String> {
     match explorer_request(&mut RECENT.lock().unwrap_or_else(|p| p.into_inner()), Instant::now(), path) {
         Explorer::Open => Ok(true),
         Explorer::AlreadyOpen => Ok(false),
-        Explorer::TooMany => Err("File Explorer was opened several times just now, so NOVA isn't opening more windows".into()),
+        Explorer::TooMany => Err("Der Explorer wurde gerade mehrmals geöffnet, darum öffnet NOVA keine weiteren Fenster".into()),
     }
 }
 
@@ -74,7 +74,7 @@ pub fn open_path(path: &Path) -> Result<(), String> {
 
     // Store apps have no file to check: see `apps::packaged_apps`.
     if !path.starts_with(crate::apps::PACKAGED_PREFIX) && !path.exists() {
-        return Err(format!("{} no longer exists", path.display()));
+        return Err(format!("{} gibt es nicht mehr", path.display()));
     }
     if opens_explorer(path) && !explorer_allowed(path)? {
         return Ok(());
@@ -95,27 +95,46 @@ pub fn open_path(path: &Path) -> Result<(), String> {
 /// Opens an already validated http(s) URL in the default browser.
 #[cfg(windows)]
 pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Es gehen nur Links ins Web".into());
+    }
+    shell_open(url)
+}
+
+/// The Microsoft Store, at its start page or a search (NOVA Live): only its own links.
+#[cfg(windows)]
+pub fn open_store(url: &str) -> Result<(), String> {
+    if !(url == "ms-windows-store://home" || url.starts_with("ms-windows-store://search/?query=")) {
+        return Err("Das ist kein Link in den Microsoft Store".into());
+    }
+    shell_open(url)
+}
+
+#[cfg(windows)]
+fn shell_open(url: &str) -> Result<(), String> {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("Only web links can be opened".into());
-    }
     with_com(true, || {
         // SAFETY: valid NUL-terminated wide strings for the duration of the call.
         let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
         if result.0 as isize > 32 {
             Ok(())
         } else {
-            Err("Windows could not open the link".into())
+            Err("Windows konnte den Link nicht öffnen".into())
         }
     })
 }
 
 #[cfg(not(windows))]
+pub fn open_store(_url: &str) -> Result<(), String> {
+    Err("Den Microsoft Store gibt es nur unter Windows".into())
+}
+
+#[cfg(not(windows))]
 pub fn open_url(_url: &str) -> Result<(), String> {
-    Err("Opening links requires Windows".into())
+    Err("Links öffnen geht nur unter Windows".into())
 }
 
 /// Opens one of Windows' own pages by its fixed link (never one that came from outside).
@@ -126,13 +145,13 @@ pub fn open_system_link(link: &'static str) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub fn open_system_link(_link: &'static str) -> Result<(), String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 /// A link to Spotify or a game launcher NOVA built itself, with its parts encoded by `encode_query`.
 pub fn open_system_link_owned(link: &str) -> Result<(), String> {
     if !["spotify:", "steam://rungameid/", "com.epicgames.launcher://apps/"].iter().any(|start| link.starts_with(start)) {
-        return Err("Only Spotify and game launcher links can be opened this way".into());
+        return Err("So lassen sich nur Links zu Spotify und zu Spiele-Launchern öffnen".into());
     }
     run_program(link, "")
 }
@@ -150,14 +169,14 @@ pub fn run_program(program: &str, arguments: &str) -> Result<(), String> {
         if result.0 as isize > 32 {
             Ok(())
         } else {
-            Err(format!("Windows couldn't start it (error {})", result.0 as isize))
+            Err(format!("Windows konnte das nicht starten (Fehler {})", result.0 as isize))
         }
     })
 }
 
 #[cfg(not(windows))]
 pub fn run_program(_program: &str, _arguments: &str) -> Result<(), String> {
-    Err("This requires Windows".into())
+    Err("Das geht nur unter Windows".into())
 }
 
 /// Percent-encodes a search so it stays one harmless part of a link.
@@ -188,14 +207,14 @@ pub fn open_spotify_search(query: &str) -> Result<bool, String> {
 
 #[cfg(not(windows))]
 pub fn open_spotify_search(_query: &str) -> Result<bool, String> {
-    Err("Opening Spotify requires Windows".into())
+    Err("Spotify öffnen geht nur unter Windows".into())
 }
 
 /// Opens Explorer with the item selected.
 #[cfg(windows)]
 pub fn reveal_path(path: &Path) -> Result<(), String> {
     if !path.exists() {
-        return Err(format!("{} no longer exists", path.display()));
+        return Err(format!("{} gibt es nicht mehr", path.display()));
     }
     if !explorer_allowed(path)? {
         return Ok(());
@@ -205,7 +224,7 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
         .arg(format!("/select,{}", path.display()))
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Could not open Explorer: {e}"))
+        .map_err(|e| format!("Der Explorer ließ sich nicht öffnen: {e}"))
 }
 
 /// Renders the shell icon of any file system item as a PNG data URL.
@@ -245,7 +264,7 @@ unsafe fn read_bitmap(bitmap: windows::Win32::Graphics::Gdi::HBITMAP) -> Result<
     let mut info_bitmap = BITMAP::default();
     let read = GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut info_bitmap as *mut BITMAP as *mut c_void));
     if read == 0 {
-        return Err("Could not read icon bitmap".into());
+        return Err("Das Symbol ließ sich nicht lesen".into());
     }
     let width = info_bitmap.bmWidth;
     let height = info_bitmap.bmHeight.abs();
@@ -266,7 +285,7 @@ unsafe fn read_bitmap(bitmap: windows::Win32::Graphics::Gdi::HBITMAP) -> Result<
     let lines = GetDIBits(dc, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as *mut c_void), &mut info, DIB_RGB_COLORS);
     let _ = DeleteDC(dc);
     if lines == 0 {
-        return Err("Could not copy icon pixels".into());
+        return Err("Das Symbol ließ sich nicht kopieren".into());
     }
     bgra_premultiplied_to_rgba(&mut pixels);
     Ok((width as u32, height as u32, pixels))
@@ -301,17 +320,17 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
 
 #[cfg(not(windows))]
 pub fn open_path(_path: &Path) -> Result<(), String> {
-    Err("Opening items requires Windows".into())
+    Err("Öffnen geht nur unter Windows".into())
 }
 
 #[cfg(not(windows))]
 pub fn reveal_path(_path: &Path) -> Result<(), String> {
-    Err("Revealing items requires Windows".into())
+    Err("Im Explorer zeigen geht nur unter Windows".into())
 }
 
 #[cfg(not(windows))]
 pub fn icon_data_url(_path: &Path, _size: i32) -> Result<String, String> {
-    Err("Icons require Windows".into())
+    Err("Symbole gibt es nur unter Windows".into())
 }
 
 #[cfg(test)]

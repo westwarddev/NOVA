@@ -9,6 +9,14 @@ import { commit, type History, redo, startHistory, undo } from "./history";
 /** How long a change waits before it is saved, so a dragged slider saves once. */
 const SAVE_AFTER_MS = 300;
 
+/**
+ * On the edge the island is black. Choosing another design means wanting to see it, so
+ * the island leaves the edge and floats again (switching the edge back on keeps the design).
+ */
+export function offTheEdgeFor(before: IslandPrefs, after: IslandPrefs): IslandPrefs {
+  return after.edge && after.theme !== "black" && after.theme !== before.theme ? { ...after, edge: false } : after;
+}
+
 export type UpdatePrefs = (change: (prefs: IslandPrefs) => IslandPrefs, tag?: string) => void;
 
 export interface StudioPrefs {
@@ -74,7 +82,7 @@ export function useStudioPrefs(): StudioPrefs {
     [desktop, save],
   );
 
-  const update = useCallback<UpdatePrefs>((change, tag) => setHistory((now) => (now ? commit(now, change(now.present), tag ?? null, Date.now()) : now)), []);
+  const update = useCallback<UpdatePrefs>((change, tag) => setHistory((now) => (now ? commit(now, offTheEdgeFor(now.present, change(now.present)), tag ?? null, Date.now()) : now)), []);
   const back = useCallback(() => setHistory((now) => (now ? undo(now) : now)), []);
   const forward = useCallback(() => setHistory((now) => (now ? redo(now) : now)), []);
 

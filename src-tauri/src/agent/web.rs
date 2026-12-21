@@ -31,14 +31,14 @@ fn is_public(ip: IpAddr) -> bool {
 /// Checks an address without touching the network.
 pub fn check_url(raw: &str) -> Result<Url, String> {
     if raw.len() > MAX_URL {
-        return Err("That web address is too long".into());
+        return Err("Diese Webadresse ist zu lang".into());
     }
-    let url = Url::parse(raw.trim()).map_err(|_| "That isn't a valid web address".to_string())?;
+    let url = Url::parse(raw.trim()).map_err(|_| "Das ist keine gültige Webadresse".to_string())?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("Only http(s) web pages can be read".into());
+        return Err("Es lassen sich nur Webseiten mit http(s) lesen".into());
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("Web addresses with a login can't be read".into());
+        return Err("Webadressen mit Anmeldung darin liest NOVA nicht".into());
     }
     let public = match url.host() {
         Some(Host::Ipv4(ip)) => is_public(ip.into()),
@@ -50,7 +50,7 @@ pub fn check_url(raw: &str) -> Result<Url, String> {
         None => false,
     };
     if !public {
-        return Err("NOVA AI only reads public web pages, not addresses in your own network".into());
+        return Err("NOVA AI liest nur öffentliche Webseiten, keine Adressen in deinem eigenen Netz".into());
     }
     Ok(url)
 }
@@ -75,22 +75,22 @@ pub fn read(url: &Url) -> Result<Page, String> {
     tauri::async_runtime::block_on(async {
         let mut current = url.clone();
         for _ in 0..=MAX_REDIRECTS {
-            let addresses = public_addresses(&current).ok_or("NOVA AI only reads public web pages, not addresses in your own network")?;
+            let addresses = public_addresses(&current).ok_or("NOVA AI liest nur öffentliche Webseiten, keine Adressen in deinem eigenen Netz")?;
             let client = crate::http::checked_client(current.host_str().unwrap_or_default(), &addresses)?;
             let mut response = client.get(current.clone()).timeout(Duration::from_secs(20)).send().await.map_err(crate::http::describe)?;
             if response.status().is_redirection() {
-                let location = response.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).ok_or("The page redirected nowhere")?;
-                let next = current.join(location).map_err(|_| "The page redirected to an invalid address".to_string())?;
+                let location = response.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).ok_or("Die Seite leitet ins Leere weiter")?;
+                let next = current.join(location).map_err(|_| "Die Seite leitet auf eine ungültige Adresse weiter".to_string())?;
                 current = check_url(next.as_str())?;
                 continue;
             }
             if !response.status().is_success() {
-                return Err(format!("The page answered with HTTP {}", response.status().as_u16()));
+                return Err(format!("Die Seite antwortet mit HTTP {}", response.status().as_u16()));
             }
             let kind = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|c| c.to_str().ok()).unwrap_or("text/html").to_lowercase();
             let html = kind.contains("html");
             if !(html || kind.starts_with("text/") || kind.contains("json") || kind.contains("xml")) {
-                return Err(format!("That isn't a readable page ({kind}). Open it in the browser instead."));
+                return Err(format!("Das ist keine lesbare Seite ({kind}). Öffne sie lieber im Browser."));
             }
             // Long pages are cut, not refused: the start is what matters.
             let mut body = Vec::new();
@@ -104,7 +104,7 @@ pub fn read(url: &Url) -> Result<Page, String> {
             let (title, text) = if html { html_to_text(&raw) } else { (None, tidy(&raw)) };
             return Ok(Page { url: current.to_string(), title, text: shorten(text) });
         }
-        Err("The page redirected too many times".to_string())
+        Err("Die Seite leitet zu oft weiter".to_string())
     })
 }
 

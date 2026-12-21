@@ -1,4 +1,4 @@
-import { Cpu } from "lucide-react";
+import { ChipIcon } from "@/components/icons";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusMessage } from "@/components/ui/StatusMessage";
 import { useSystemInfo, useSystemSnapshot } from "@/features/system/api";
@@ -15,9 +15,9 @@ export function CpuWidget() {
   const samples = useMetricHistory((s) => s.samples);
 
   return (
-    <WidgetFrame title="Processor" icon={Cpu} live={snapshot.isSuccess}>
+    <WidgetFrame title="Prozessor" icon={ChipIcon} live={snapshot.isSuccess}>
       {snapshot.error ? (
-        <StatusMessage error={snapshot.error} subject="CPU data" onRetry={() => void snapshot.refetch()} />
+        <StatusMessage error={snapshot.error} subject="die Prozessordaten" onRetry={() => void snapshot.refetch()} />
       ) : snapshot.isPending ? (
         <div className="flex h-full flex-col gap-3">
           <Skeleton className="h-10 w-24" />
@@ -31,10 +31,10 @@ export function CpuWidget() {
             <span className="text-lg font-medium text-fg-muted">%</span>
           </p>
           <p className="mt-1.5 truncate text-[12px] text-fg-subtle" title={info?.cpuBrand ?? undefined}>
-            {info?.cpuBrand ? prettifyCpuBrand(info.cpuBrand) : "Processor"}
+            {info?.cpuBrand ? prettifyCpuBrand(info.cpuBrand) : "Prozessor"}
           </p>
           {showChart ? (
-            <div className="mt-3 min-h-0 flex-1" aria-label="CPU usage over this session">
+            <div className="mt-3 min-h-0 flex-1" aria-label="Auslastung des Prozessors in dieser Sitzung">
               <UsageChart samples={samples} metric="cpu" />
             </div>
           ) : (
@@ -42,8 +42,8 @@ export function CpuWidget() {
           )}
           <div className="mt-3 flex items-center justify-between text-[12px] text-fg-muted tabular-nums">
             <span>
-              {info?.physicalCores ? `${info.physicalCores} cores · ` : ""}
-              {info ? `${info.logicalCores} threads` : ""}
+              {info?.physicalCores ? `${info.physicalCores} Kerne · ` : ""}
+              {info ? `${info.logicalCores} Threads` : ""}
             </span>
             {snapshot.data.cpuFrequencyMhz !== null && <span>{formatFrequency(snapshot.data.cpuFrequencyMhz)}</span>}
           </div>

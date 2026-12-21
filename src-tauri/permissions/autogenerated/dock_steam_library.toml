@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-steam-library"
+description = "Enables the dock_steam_library command without any pre-configured scope."
+commands.allow = ["dock_steam_library"]
+
+[[permission]]
+identifier = "deny-dock-steam-library"
+description = "Denies the dock_steam_library command without any pre-configured scope."
+commands.deny = ["dock_steam_library"]

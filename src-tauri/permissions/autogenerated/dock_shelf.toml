@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-shelf"
+description = "Enables the dock_shelf command without any pre-configured scope."
+commands.allow = ["dock_shelf"]
+
+[[permission]]
+identifier = "deny-dock-shelf"
+description = "Denies the dock_shelf command without any pre-configured scope."
+commands.deny = ["dock_shelf"]

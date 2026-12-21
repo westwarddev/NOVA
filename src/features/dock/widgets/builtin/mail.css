@@ -1,0 +1,108 @@
+/* Mail: how much is waiting, and the newest three. */
+.nova-w-mail-glyph {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--dock-muted);
+}
+.nova-w-mail-glyph[data-new] {
+  color: var(--dock-text);
+}
+.nova-w-mail-glyph b {
+  position: absolute;
+  top: -0.55em;
+  left: 58%;
+  min-width: 1.55em;
+  padding: 0 0.4em;
+  border-radius: 99px;
+  background: var(--dock-accent);
+  color: #fff;
+  font-size: 0.82em;
+  font-weight: 700;
+  line-height: 1.55em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-mail-words {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.25;
+}
+.nova-w-mail-words > * {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-mail-words b {
+  color: var(--dock-text);
+  font-size: 1em;
+  font-weight: 650;
+}
+.nova-w-mail-words span {
+  color: var(--dock-muted);
+  font-size: 0.88em;
+}
+
+.nova-w-mail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.nova-dock .nova-w-mail-list button {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border-radius: 10px;
+  color: var(--dock-muted);
+  text-align: left;
+  transition: background 160ms ease;
+}
+.nova-dock .nova-w-mail-list button:hover,
+.nova-dock .nova-w-mail-list button:focus-visible {
+  background: rgb(255 255 255 / 0.07);
+}
+.nova-w-mail-from {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nova-w-mail-from b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 550;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-mail-from time {
+  flex: none;
+  color: var(--dock-faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-mail-subject {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-mail-list button[data-unread] b {
+  color: var(--dock-text);
+  font-weight: 680;
+}
+.nova-w-mail-list button[data-unread] .nova-w-mail-subject {
+  color: var(--dock-text);
+}
+.nova-w-mail-list button[data-unread] time {
+  color: var(--dock-accent);
+}

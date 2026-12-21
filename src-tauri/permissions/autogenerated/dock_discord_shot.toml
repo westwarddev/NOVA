@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-discord-shot"
+description = "Enables the dock_discord_shot command without any pre-configured scope."
+commands.allow = ["dock_discord_shot"]
+
+[[permission]]
+identifier = "deny-dock-discord-shot"
+description = "Denies the dock_discord_shot command without any pre-configured scope."
+commands.deny = ["dock_discord_shot"]

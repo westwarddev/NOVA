@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-ping"
+description = "Enables the dock_ping command without any pre-configured scope."
+commands.allow = ["dock_ping"]
+
+[[permission]]
+identifier = "deny-dock-ping"
+description = "Denies the dock_ping command without any pre-configured scope."
+commands.deny = ["dock_ping"]

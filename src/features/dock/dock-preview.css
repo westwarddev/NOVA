@@ -1,0 +1,231 @@
+/* An app's windows over its icon (DockPreview.tsx): a pane with a tile per window. The numbers
+ * for the tiles' room (6, 30, 4, 46, 32 px) are the ones the page counts with there. */
+
+.nova-dock-preview {
+  position: absolute;
+  z-index: 7;
+  box-sizing: border-box;
+  display: flex;
+  gap: 4px;
+  width: max-content;
+  padding: 6px;
+  border-radius: 16px;
+  color: var(--dock-text);
+  /* Outside the card only: nothing of it lies behind the pictures. */
+  box-shadow:
+    0 22px 50px rgb(0 0 0 / 0.48),
+    0 4px 12px rgb(0 0 0 / 0.28);
+  left: var(--at);
+  /* Past the icon under the pointer, which has grown. */
+  bottom: calc(100% + var(--dock-icon) * 0.5 + 12px);
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  translate: var(--nudge-x, 0px) var(--nudge-y, 0px);
+  animation: nova-dock-pop 200ms var(--dock-spring) both;
+}
+.nova-dock[data-position="left"] .nova-dock-preview {
+  left: calc(100% + var(--dock-icon) * 0.5 + 12px);
+  top: var(--at);
+  bottom: auto;
+  flex-direction: column;
+  transform: translateY(-50%);
+  transform-origin: 0% 50%;
+}
+.nova-dock[data-position="right"] .nova-dock-preview {
+  left: auto;
+  right: calc(100% + var(--dock-icon) * 0.5 + 12px);
+  top: var(--at);
+  bottom: auto;
+  flex-direction: column;
+  transform: translateY(-50%);
+  transform-origin: 100% 50%;
+}
+/* From one app to the next the card comes along the bar, from where the last one was. */
+.nova-dock-preview[data-from] {
+  --slide: -22px;
+  --slide-x: var(--slide);
+  --slide-y: 0px;
+  animation: nova-dock-preview-along 190ms var(--dock-ease) both;
+}
+.nova-dock-preview[data-from="end"] {
+  --slide: 22px;
+}
+.nova-dock[data-vertical] .nova-dock-preview[data-from] {
+  --slide-x: 0px;
+  --slide-y: var(--slide);
+}
+@keyframes nova-dock-preview-along {
+  from {
+    opacity: 0.2;
+    translate: calc(var(--nudge-x, 0px) + var(--slide-x)) calc(var(--nudge-y, 0px) + var(--slide-y));
+  }
+}
+
+/* The pane: the only thing behind the pictures, see-through where they are (its mask). */
+.nova-dock-preview-pane {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: linear-gradient(180deg, rgb(28 31 39 / 0.98), rgb(16 18 23 / 0.98));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  mask-origin: border-box;
+  mask-clip: border-box;
+}
+
+.nova-dock-preview-tile {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 11px;
+  transition: background-color 140ms ease;
+}
+.nova-dock-preview-tile:hover {
+  background: rgb(255 255 255 / 0.085);
+}
+.nova-dock-preview-tile:active {
+  background: rgb(255 255 255 / 0.05);
+}
+/* The window in front: a light in the accent colour under its picture, as under its icon. */
+.nova-dock-preview-tile[data-active]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  width: 22px;
+  height: 3px;
+  margin-left: -11px;
+  border-radius: 3px;
+  background: var(--dock-accent);
+}
+
+.nova-dock-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  margin-bottom: 6px;
+  padding-left: 3px;
+}
+.nova-dock-preview-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+.nova-dock-preview-icon > *,
+.nova-dock-preview-blank > * {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.nova-dock-preview :is(.nova-dock-preview-icon, .nova-dock-preview-blank) > b {
+  display: grid;
+  place-items: center;
+  border-radius: 24%;
+  background: rgb(255 255 255 / 0.14);
+  font-weight: 700;
+}
+.nova-dock-preview-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  /* Tall enough for a "g": what is cut off sideways is cut off below too. */
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(255 255 255 / 0.78);
+}
+.nova-dock-preview-tile:is(:hover, [data-active]) .nova-dock-preview-title {
+  color: var(--dock-text);
+}
+.nova-dock .nova-dock-preview-x {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  /* Takes none of the title's room until the pointer is on its window. */
+  margin-left: -31px;
+  color: var(--dock-muted);
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
+}
+.nova-dock .nova-dock-preview-tile:hover .nova-dock-preview-x {
+  margin-left: 0;
+  opacity: 1;
+}
+.nova-dock .nova-dock-preview-x:hover {
+  color: #fff;
+  background: #d13438;
+}
+.nova-dock .nova-dock-preview-x:active {
+  background: #b02a2e;
+}
+
+/* Where the picture goes. Until it is there (and where none can be), the app's icon. */
+.nova-dock-preview-shot {
+  position: relative;
+  display: block;
+}
+.nova-dock-preview-blank {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.05);
+  font-size: 18px;
+  transition: opacity 120ms ease;
+}
+.nova-dock-preview-blank > * {
+  width: 36px;
+  height: 36px;
+  opacity: 0.85;
+}
+.nova-dock-preview-tile[data-live] .nova-dock-preview-blank {
+  opacity: 0;
+}
+
+/* The windows that have no room: a click (or the wheel) shows them. */
+.nova-dock .nova-dock-preview-more {
+  flex: none;
+  width: 46px;
+  margin-left: auto;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dock-muted);
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+.nova-dock[data-vertical] .nova-dock-preview-more {
+  width: auto;
+  height: 32px;
+  margin: auto 0 0;
+}
+.nova-dock .nova-dock-preview-more:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.085);
+}
+
+/* Closing (Leaving.tsx): the pictures are gone at once, the pane is whole again and the icons
+ * fade out with it. */
+.nova-dock-leaving[data-leaving] .nova-dock-preview-pane {
+  mask: none !important;
+}
+.nova-dock-leaving[data-leaving] .nova-dock-preview-blank {
+  opacity: 1;
+  transition: none;
+}

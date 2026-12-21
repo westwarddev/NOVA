@@ -117,7 +117,8 @@ export function BackgroundCard() {
       }
     >
       <div data-setting="Hintergrund" className="pb-3.5">
-        <ChoiceCards label="Hintergrund" columns={5} value={value} options={options} onChange={choose} />
+        {/* One's own picture or gradient is gone once another is chosen: not by an arrow key passing by. */}
+        <ChoiceCards label="Hintergrund" columns={5} value={value} options={options} onChange={choose} focusOnly={own || usingPicture} />
       </div>
 
       {gradient && (

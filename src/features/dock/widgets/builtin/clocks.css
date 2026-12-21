@@ -1,0 +1,270 @@
+/* Uhren: word clock, binary, flip digits, hands. */
+
+.nova-w-clocks-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 196px;
+}
+
+/* Wortuhr */
+.nova-w-wordclock-line {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.84em;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--dock-accent);
+  text-shadow: 0 0 0.6em color-mix(in srgb, var(--dock-accent) 45%, transparent);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.nova-w-wordclock {
+  position: relative;
+  display: block;
+  padding: 18px 16px;
+  border-radius: 18px;
+  background: radial-gradient(120% 100% at 50% 0%, rgb(255 255 255 / 0.05), transparent 70%), #0b0d12;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+.nova-w-wordclock-board {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 9px;
+  max-width: 236px;
+}
+.nova-w-wordclock-board i {
+  font-family: "Inter", "Segoe UI", sans-serif;
+  font-size: 16px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgb(255 255 255 / 0.12);
+  transition:
+    color 600ms ease,
+    text-shadow 600ms ease;
+}
+.nova-w-wordclock-board i[data-on] {
+  color: #fff;
+  text-shadow:
+    0 0 10px color-mix(in srgb, var(--dock-accent) 80%, transparent),
+    0 0 2px #fff;
+}
+.nova-w-wordclock-dots b {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+}
+.nova-w-wordclock-dots b:nth-child(1) {
+  top: 7px;
+  left: 7px;
+}
+.nova-w-wordclock-dots b:nth-child(2) {
+  top: 7px;
+  right: 7px;
+}
+.nova-w-wordclock-dots b:nth-child(3) {
+  right: 7px;
+  bottom: 7px;
+}
+.nova-w-wordclock-dots b:nth-child(4) {
+  bottom: 7px;
+  left: 7px;
+}
+.nova-w-wordclock-dots b[data-on] {
+  background: #fff;
+  box-shadow: 0 0 6px var(--dock-accent);
+}
+
+/* Binär */
+.nova-w-binary {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.22em;
+}
+.nova-w-binary-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22em;
+}
+.nova-w-binary-col[data-gap] {
+  margin-left: 0.35em;
+}
+.nova-w-binary i {
+  width: 0.42em;
+  height: 0.42em;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+  transition:
+    background-color 300ms ease,
+    box-shadow 300ms ease;
+}
+.nova-w-binary i[data-on] {
+  background: var(--dock-accent);
+  box-shadow: 0 0 0.35em color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.nova-w-binary i[data-off] {
+  visibility: hidden;
+}
+.nova-w-clocks-stage .nova-w-binary {
+  gap: 9px;
+}
+.nova-w-clocks-stage .nova-w-binary-col {
+  gap: 9px;
+}
+.nova-w-clocks-stage .nova-w-binary-col[data-gap] {
+  margin-left: 12px;
+}
+.nova-w-clocks-stage .nova-w-binary i {
+  width: 22px;
+  height: 22px;
+}
+
+/* Klappzahlen */
+.nova-w-flip {
+  display: flex;
+  align-items: center;
+  gap: 0.12em;
+  perspective: 6em;
+}
+.nova-w-flip-card {
+  position: relative;
+  display: block;
+  width: 1.15em;
+  height: 1.7em;
+  font-size: 1.05em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7em;
+  text-align: center;
+  color: #f4f6fb;
+}
+.nova-w-flip-card > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+  background: linear-gradient(180deg, #2a2f3b, #1d212a);
+}
+.nova-w-flip-top,
+.nova-w-flip-fold-top {
+  top: 0;
+  border-radius: 0.18em 0.18em 0 0;
+}
+.nova-w-flip-bottom,
+.nova-w-flip-fold-bottom {
+  bottom: 0;
+  border-radius: 0 0 0.18em 0.18em;
+  line-height: 0;
+  background: linear-gradient(180deg, #1d212a, #232833) !important;
+}
+.nova-w-flip-top {
+  border-bottom: 1px solid rgb(0 0 0 / 0.45);
+}
+.nova-w-flip-fold-top {
+  z-index: 2;
+  transform-origin: bottom;
+  animation: nova-w-fold-top 300ms ease-in forwards;
+}
+.nova-w-flip-fold-bottom {
+  z-index: 2;
+  transform-origin: top;
+  transform: rotateX(90deg);
+  animation: nova-w-fold-bottom 300ms 300ms ease-out forwards;
+}
+@keyframes nova-w-fold-top {
+  to {
+    transform: rotateX(-90deg);
+  }
+}
+@keyframes nova-w-fold-bottom {
+  to {
+    transform: rotateX(0deg);
+  }
+}
+.nova-w-flip-colon {
+  font-weight: 800;
+  color: var(--dock-muted);
+  animation: nova-w-colon 2s steps(1) infinite;
+}
+@keyframes nova-w-colon {
+  50% {
+    opacity: 0.25;
+  }
+}
+.nova-w-clocks-stage .nova-w-flip {
+  gap: 8px;
+  font-size: 44px;
+  perspective: 300px;
+}
+
+/* Zeiger */
+.nova-w-analog {
+  display: block;
+  width: 2.75em;
+  height: 2.75em;
+}
+.nova-w-analog svg {
+  width: 100%;
+  height: 100%;
+}
+.nova-w-analog-face {
+  fill: radial-gradient(#fff, #eee);
+  fill: #f5f6f8;
+  stroke: rgb(0 0 0 / 0.08);
+}
+.nova-w-analog-hour {
+  stroke: #2a2f3b;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.nova-w-analog-minute {
+  stroke: #9aa2b1;
+  stroke-width: 1;
+}
+.nova-w-analog-hand {
+  transform-origin: 50px 50px;
+}
+.nova-w-analog-h {
+  stroke: #1c1f26;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.nova-w-analog-m {
+  stroke: #1c1f26;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+.nova-w-analog-s {
+  stroke: #ff6b3d;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.nova-w-analog-pin {
+  fill: #ff6b3d;
+}
+.nova-w-clocks-stage .nova-w-analog {
+  width: 190px;
+  height: 190px;
+  filter: drop-shadow(0 14px 26px rgb(0 0 0 / 0.45));
+}
+.nova-dock-widget[data-size="s"] .nova-w-clocks-analog,
+.nova-dock[data-vertical] .nova-w-clocks-analog {
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-w-flip-fold-top,
+  :root:not([data-motion="full"]) .nova-w-flip-fold-bottom,
+  :root:not([data-motion="full"]) .nova-w-flip-colon {
+    animation: none !important;
+  }
+}

@@ -67,9 +67,9 @@ scripts/companion-release.mjs                Legt eine gebaute APK mit companion
 
 ## 5. Weitere Punkte dieser Version
 
-- **Verbindung ohne WLAN**: Ursache bei per Kabel verbundenen PCs ist meist das als „Öffentlich“ eingestufte Ethernet-Netz, in dem die Windows-Firewall eingehende Verbindungen sperrt. Die Seite „Phone“ prüft das jetzt und richtet auf Klick (Windows fragt nach Administratorrechten) eine Regel nur für NOVA, nur TCP auf NOVAs Port und nur aus dem lokalen Subnetz ein. Zusätzlich: USB-Tethering als Weg ganz ohne WLAN und manuelle PC-Adressen in der App.
+- **Verbindung ohne WLAN**: Ursache bei per Kabel verbundenen PCs ist meist das als „Öffentlich“ eingestufte Ethernet-Netz, in dem die Windows-Firewall eingehende Verbindungen sperrt. Die Seite „Handy“ prüft das jetzt und richtet auf Klick (Windows fragt nach Administratorrechten) eine Regel nur für NOVA, nur TCP auf NOVAs Port und nur aus dem lokalen Subnetz ein. Zusätzlich: USB-Tethering als Weg ganz ohne WLAN und manuelle PC-Adressen in der App.
 - **App-Updates von GitHub**: `releases/companion.json` (Version, versionCode, SHA-256, Größe) neben `releases/NOVA-Companion.apk`. Die App prüft beim Start, lädt die APK, prüft die SHA-256 und übergibt sie Androids Installer (Android prüft zusätzlich die Signatur).
-- **Neues Design** der Handy-App und der Seite „Phone“.
+- **Neues Design** der Handy-App und der Seite „Handy“.
 
 ## 6. Island Studio (Einstellungen → Nova Island)
 

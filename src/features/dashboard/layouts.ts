@@ -16,22 +16,22 @@ export function newId(): string {
 }
 
 /**
- * The initial dashboard. Placement relies on dense auto-flow:
- *   [ welcome (8×2)        ][ calendar (4×4) ]
- *   [ cpu (4×3) ][ memory (4×3) ][          ]
- *   [ storage (8×2)        ][ device (4×3)   ]
+ * The initial dashboard (NOVA 2.0). Placement relies on dense auto-flow:
+ *   [ welcome with its actions (8×3)  ][ calendar     ]
+ *   [ system overview (8×2)           ][ with today   ]
+ *   [ routines (8×3)                  ][ device (4×3) ]
+ * The greeting leaves the PC's numbers to the overview right below it.
  */
 const DEFAULT_WIDGETS: readonly Omit<WidgetInstance, "instanceId">[] = [
-  { widgetId: "welcome", w: 8, h: 2, config: {} },
-  { widgetId: "calendar", w: 4, h: 4, config: {} },
-  { widgetId: "cpu", w: 4, h: 3, config: {} },
-  { widgetId: "memory", w: 4, h: 3, config: {} },
+  { widgetId: "welcome", w: 8, h: 3, config: { showPulse: false } },
+  { widgetId: "calendar", w: 4, h: 5, config: {} },
+  { widgetId: "system-overview", w: 8, h: 2, config: {} },
+  { widgetId: "routines", w: 8, h: 3, config: {} },
   { widgetId: "device", w: 4, h: 3, config: {} },
-  { widgetId: "storage", w: 8, h: 2, config: {} },
 ];
 
 export function defaultWidgets(): WidgetInstance[] {
-  return DEFAULT_WIDGETS.map((widget) => ({ ...widget, config: {}, instanceId: newId() }));
+  return DEFAULT_WIDGETS.map((widget) => ({ ...widget, config: { ...widget.config }, instanceId: newId() }));
 }
 
 export function createLayout(name: string, template: LayoutTemplate, source?: DashboardLayout): DashboardLayout {
@@ -41,7 +41,7 @@ export function createLayout(name: string, template: LayoutTemplate, source?: Da
       : template === "duplicate" && source
         ? source.widgets.map((widget) => ({ ...widget, config: { ...widget.config }, instanceId: newId() }))
         : [];
-  return { id: newId(), name: name.trim().slice(0, MAX_LAYOUT_NAME) || "Untitled layout", widgets };
+  return { id: newId(), name: name.trim().slice(0, MAX_LAYOUT_NAME) || "Unbenanntes Layout", widgets };
 }
 
 const IDENTIFIER = /^[A-Za-z0-9_-]{1,64}$/;
@@ -64,7 +64,7 @@ export function sanitizeLayout(raw: unknown): DashboardLayout | null {
   if (typeof raw !== "object" || raw === null) return null;
   const l = raw as Record<string, unknown>;
   if (typeof l.id !== "string" || !IDENTIFIER.test(l.id)) return null;
-  const name = typeof l.name === "string" && l.name.trim() ? l.name.trim().slice(0, MAX_LAYOUT_NAME) : "Untitled layout";
+  const name = typeof l.name === "string" && l.name.trim() ? l.name.trim().slice(0, MAX_LAYOUT_NAME) : "Unbenanntes Layout";
   const seen = new Set<string>();
   const widgets = (Array.isArray(l.widgets) ? l.widgets : [])
     .map(sanitizeWidget)

@@ -38,16 +38,16 @@ pub enum StorageError {
 impl fmt::Display for StorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Sqlite(e) => write!(f, "database error: {e}"),
+            Self::Sqlite(e) => write!(f, "Fehler in der Datenbank: {e}"),
             Self::Migration { version, name, source } => {
-                write!(f, "migration {version} ({name}) failed and was rolled back: {source}")
+                write!(f, "Die Umstellung {version} ({name}) hat nicht geklappt und wurde zurückgenommen: {source}")
             }
             Self::NewerSchema { found, supported } => write!(
                 f,
-                "the database was created by a newer version of NOVA (schema {found}, this version supports {supported})"
+                "Die Datenbank kommt von einer neueren Version von NOVA (Schema {found}, diese Version kennt {supported})"
             ),
             Self::Invalid(msg) => write!(f, "{msg}"),
-            Self::Unavailable(msg) => write!(f, "storage is unavailable: {msg}"),
+            Self::Unavailable(msg) => write!(f, "Der Speicher ist nicht erreichbar: {msg}"),
         }
     }
 }
@@ -79,6 +79,11 @@ pub(crate) fn kv_get(conn: &mut Connection, key: &str) -> Result<Option<String>,
 /// Writes a raw settings value owned by the Rust side (assistant preferences).
 pub(crate) fn kv_set(conn: &mut Connection, key: &str, value: &str) -> Result<(), StorageError> {
     kv::set(conn, key, value)
+}
+
+/// Removes a raw settings value owned by the Rust side (a dock widget's data).
+pub(crate) fn kv_delete(conn: &mut Connection, key: &str) -> Result<(), StorageError> {
+    kv::delete(conn, key)
 }
 
 /// `[A-Za-z0-9_-]{1,max_len}` — the shape of every id NOVA stores.
@@ -178,15 +183,18 @@ fn rust_owned(key: &str) -> bool {
 #[tauri::command]
 pub async fn settings_set(db: tauri::State<'_, Database>, key: String, value: String) -> CommandResult<()> {
     if rust_owned(&key) {
-        return Err("That setting can't be written directly".into());
+        return Err("Diese Einstellung lässt sich nicht direkt schreiben".into());
     }
-    db.with(|conn| kv::set(conn, &key, &value))
+    db.with(|conn| kv::set(conn, &key, &value))?;
+    // All programs' windows wear NOVA's accent, if the user wants that.
+    crate::windows_look::windows::settings_saved(&key, &value);
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn settings_delete(db: tauri::State<'_, Database>, key: String) -> CommandResult<()> {
     if rust_owned(&key) {
-        return Err("That setting can't be deleted directly".into());
+        return Err("Diese Einstellung lässt sich nicht direkt löschen".into());
     }
     db.with(|conn| kv::delete(conn, &key))
 }
@@ -232,7 +240,7 @@ pub async fn productivity_delete(db: tauri::State<'_, Database>, entity: String,
         "project" => Entity::Project,
         "task" => Entity::Task,
         "note" => Entity::Note,
-        other => return Err(format!("Unknown entity \"{other}\"")),
+        other => return Err(format!("Unbekannter Eintrag: {other}")),
     };
     db.with(|conn| productivity::delete(conn, entity, &id))
 }
@@ -303,7 +311,7 @@ mod tests {
         Connection::open(&path).unwrap().pragma_update(None, "user_version", 500).unwrap();
 
         let db = Database::open(path.clone());
-        assert!(db.with(|_| Ok(())).unwrap_err().contains("newer version"));
+        assert!(db.with(|_| Ok(())).unwrap_err().contains("neueren Version"));
         drop(db);
         let version: i64 = Connection::open(&path)
             .unwrap()

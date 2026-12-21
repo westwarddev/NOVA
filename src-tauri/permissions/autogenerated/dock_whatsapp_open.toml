@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-whatsapp-open"
+description = "Enables the dock_whatsapp_open command without any pre-configured scope."
+commands.allow = ["dock_whatsapp_open"]
+
+[[permission]]
+identifier = "deny-dock-whatsapp-open"
+description = "Denies the dock_whatsapp_open command without any pre-configured scope."
+commands.deny = ["dock_whatsapp_open"]

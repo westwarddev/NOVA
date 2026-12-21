@@ -1,0 +1,1700 @@
+/* The fifth wave: Privatsphäre, Audioausgang, Helligkeit, Schnellaktionen (extra.tsx) and
+ * Screenshots, Ordner, QR-Code, Spielzeit, Wecker (extra-more.tsx). In a tile 1em is a quarter of
+ * an icon; tiles only animate in CSS. Every rule that styles a button starts with .nova-dock (the
+ * dock resets buttons with that weight). */
+
+/* ---------------------------------------------------------------------------
+ * Shared
+ * ------------------------------------------------------------------------- */
+
+.nova-dock .nova-w-extra-card .nova-w-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.nova-dock .nova-w-extra-card .nova-w-link:disabled {
+  opacity: 0.4;
+}
+.nova-w-extra-error {
+  color: #fca5a5;
+}
+.nova-w-extra-card h4 {
+  margin: 0 0 5px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.nova-w-extra-range {
+  --fill: 50%;
+  --track: var(--dock-accent);
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--track) var(--fill), rgb(255 255 255 / 0.14) var(--fill));
+  outline: none;
+  cursor: pointer;
+}
+.nova-w-extra-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 7px rgb(0 0 0 / 0.45);
+  transition: transform 160ms var(--dock-spring);
+}
+.nova-w-extra-range:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+.nova-w-extra-range:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--dock-accent) 55%, transparent),
+    0 2px 7px rgb(0 0 0 / 0.45);
+}
+/* A round button inside a tile (it doesn't open the card). */
+.nova-dock :is(.nova-w-privacy-tilemute, .nova-w-audio-swap, .nova-w-quick-lock, .nova-w-shots-take) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.3em;
+  height: 2.3em;
+  margin-left: auto;
+  border-radius: 50%;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock :is(.nova-w-privacy-tilemute, .nova-w-audio-swap, .nova-w-quick-lock, .nova-w-shots-take):hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.nova-dock :is(.nova-w-privacy-tilemute, .nova-w-audio-swap, .nova-w-quick-lock, .nova-w-shots-take):active {
+  transform: scale(0.9);
+}
+/* A switch drawn as a pill with a knob. */
+.nova-w-privacy-switch,
+.nova-dock .nova-w-alarm-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.16) !important;
+  transition: background-color 180ms ease;
+}
+.nova-w-privacy-switch::after,
+.nova-dock .nova-w-alarm-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  transition: transform 220ms var(--dock-spring);
+}
+
+/* ---------------------------------------------------------------------------
+ * Privatsphäre
+ * ------------------------------------------------------------------------- */
+
+.nova-w-privacy-glyph {
+  --c: var(--dock-accent);
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 50%;
+  color: #34d399;
+  background: radial-gradient(circle at 35% 30%, rgb(52 211 153 / 0.26), rgb(52 211 153 / 0.08));
+  box-shadow: inset 0 0 0 1px rgb(52 211 153 / 0.25);
+  transition:
+    background 300ms ease,
+    color 300ms ease;
+}
+.nova-dock-widget[data-size="s"] .nova-w-privacy-glyph {
+  margin-bottom: 0.5em;
+}
+.nova-w-privacy-glyph[data-mood="self"] {
+  color: var(--dock-accent);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--dock-accent) 28%, transparent), color-mix(in srgb, var(--dock-accent) 8%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 30%, transparent);
+}
+.nova-w-privacy-glyph[data-mood="muted"] {
+  color: #fca5a5;
+  background: rgb(248 113 113 / 0.13);
+  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.3);
+}
+.nova-w-privacy-glyph[data-mood="alert"] {
+  color: #fff;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 85%, #fff), var(--c));
+  box-shadow: 0 0 1em color-mix(in srgb, var(--c) 70%, transparent);
+  animation: nova-w-privacy-glow 1.8s ease-in-out infinite;
+}
+.nova-w-privacy-pulse {
+  position: absolute;
+  inset: -0.25em;
+  border-radius: 50%;
+  border: 0.14em solid var(--c);
+  opacity: 0;
+  animation: nova-w-privacy-ripple 1.8s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes nova-w-privacy-glow {
+  50% {
+    box-shadow: 0 0 1.6em color-mix(in srgb, var(--c) 85%, transparent);
+  }
+}
+@keyframes nova-w-privacy-ripple {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+.nova-w-privacy-dots {
+  position: absolute;
+  bottom: 0.42em;
+  left: 50%;
+  display: flex;
+  gap: 0.3em;
+  transform: translateX(-50%);
+}
+.nova-w-privacy-dots i {
+  width: 0.38em;
+  height: 0.38em;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.2);
+}
+.nova-w-privacy-dots i[data-on] {
+  background: var(--c);
+  box-shadow: 0 0 0.4em var(--c);
+}
+.nova-dock .nova-w-privacy-tilemute {
+  margin-left: 0.2em;
+}
+
+.nova-w-privacy-sensors {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.nova-dock .nova-w-privacy-sensor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 4px 8px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  transition:
+    background-color 200ms ease,
+    box-shadow 200ms ease;
+}
+.nova-dock .nova-w-privacy-sensor:hover {
+  background: rgb(255 255 255 / 0.09) !important;
+}
+.nova-w-privacy-sensor-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.07);
+}
+.nova-w-privacy-sensor b {
+  font-size: 12px;
+  font-weight: 650;
+}
+.nova-w-privacy-sensor small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-privacy-sensor[data-on] {
+  background: color-mix(in srgb, var(--c) 16%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent);
+}
+.nova-w-privacy-sensor[data-on] .nova-w-privacy-sensor-icon {
+  color: #fff;
+  background: var(--c);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--c) 70%, transparent);
+  animation: nova-w-privacy-glow 1.8s ease-in-out infinite;
+}
+.nova-w-privacy-sensor[data-on] small {
+  font-weight: 650;
+  color: var(--dock-text);
+}
+.nova-w-privacy-sensor[data-self] .nova-w-privacy-sensor-icon {
+  color: var(--dock-accent);
+}
+.nova-dock .nova-w-privacy-mute {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px 9px 9px;
+  border-radius: 14px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.06) !important;
+  transition: background-color 200ms ease;
+}
+.nova-dock .nova-w-privacy-mute:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-w-privacy-mute-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-w-privacy-mute b {
+  font-size: 13px;
+  font-weight: 650;
+}
+.nova-w-privacy-mute small {
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-privacy-mute[data-muted] {
+  background: rgb(248 113 113 / 0.14) !important;
+}
+.nova-w-privacy-mute[data-muted] .nova-w-privacy-mute-icon {
+  color: #fff;
+  background: #ef4444;
+}
+.nova-w-privacy-mute[data-muted] .nova-w-privacy-switch {
+  background: #ef4444 !important;
+}
+.nova-w-privacy-mute[data-muted] .nova-w-privacy-switch::after {
+  transform: translateX(14px);
+}
+.nova-w-privacy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nova-w-privacy-row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  font-size: 12.5px;
+}
+.nova-w-privacy-chip {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.nova-w-privacy-row[data-live]:not([data-self]) .nova-w-privacy-chip {
+  color: #fff;
+  background: var(--c);
+}
+.nova-w-privacy-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-privacy-row[data-live] .nova-w-privacy-name {
+  font-weight: 650;
+}
+.nova-w-privacy-row small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-privacy-row[data-live]:not([data-self]) small {
+  color: var(--c);
+}
+
+/* ---------------------------------------------------------------------------
+ * Audioausgang
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-tile.nova-w-audio[data-tone="idle"] .nova-w-ring {
+  opacity: 0.6;
+}
+.nova-w-audio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nova-dock .nova-w-audio-list button {
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 12px 7px 7px;
+  border-radius: 14px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.05) !important;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color 160ms ease,
+    box-shadow 200ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .nova-w-audio-list button:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .nova-w-audio-list button:active {
+  transform: scale(0.98);
+}
+.nova-dock .nova-w-audio-list button[data-on] {
+  background: color-mix(in srgb, var(--dock-accent) 15%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 55%, transparent);
+  cursor: default;
+}
+.nova-w-audio-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.07);
+}
+.nova-w-audio-list button[data-on] .nova-w-audio-icon {
+  color: #0b0d12;
+  background: var(--dock-accent);
+}
+.nova-w-audio-list b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-audio-list small {
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.nova-w-audio-check {
+  color: var(--dock-accent);
+}
+.nova-w-audio-volume {
+  display: grid;
+  grid-template-columns: auto 1fr 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 6px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.04);
+}
+.nova-w-audio-volume b {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.nova-w-audio-volume[data-muted] b {
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-audio-mute {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.08) !important;
+}
+.nova-dock .nova-w-audio-mute:hover {
+  background: rgb(255 255 255 / 0.16) !important;
+}
+.nova-w-audio-volume[data-muted] .nova-w-audio-mute {
+  color: #fca5a5;
+}
+
+/* ---------------------------------------------------------------------------
+ * Helligkeit
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-tile.nova-w-bright {
+  --tile-bg: linear-gradient(180deg, rgb(252 211 77 / calc(0.04 + var(--lvl, 0.4) * 0.12)), rgb(252 211 77 / 0.03));
+}
+.nova-w-bright-sun {
+  color: #fcd34d;
+  filter: drop-shadow(0 0 calc(0.1em + var(--lvl, 0.5) * 0.55em) rgb(252 211 77 / 0.75));
+  transition: filter 300ms ease;
+}
+.nova-w-bright-bars {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.32em;
+  height: 2.9em;
+}
+.nova-w-bright-bar {
+  position: relative;
+  width: 0.95em;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0.35em;
+  background: rgb(255 255 255 / 0.1);
+}
+.nova-w-bright-bar i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: linear-gradient(0deg, #f59e0b, #fde68a);
+  box-shadow: 0 0 0.5em rgb(252 211 77 / 0.5);
+  transition: height 300ms var(--dock-ease);
+}
+.nova-w-bright-card .nova-w-chips button {
+  flex: 1;
+}
+.nova-w-bright-card {
+  --w-color: #fcd34d;
+}
+.nova-w-bright-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nova-w-bright-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+/* "Automatisch": the whole row is the switch. */
+.nova-dock .nova-w-bright-auto {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px 9px 12px;
+  border-radius: 14px;
+  text-align: left;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.05);
+  transition: background-color 180ms ease;
+}
+.nova-dock .nova-w-bright-auto:hover { background: rgb(255 255 255 / 0.09); }
+.nova-dock .nova-w-bright-auto[aria-checked="true"] { background: rgb(252 211 77 / 0.15); }
+.nova-w-bright-auto > svg { color: var(--dock-muted); transition: color 180ms ease; }
+.nova-w-bright-auto[aria-checked="true"] > svg { color: #fcd34d; }
+.nova-w-bright-auto span { display: grid; gap: 1px; min-width: 0; }
+.nova-w-bright-auto b { font-size: 13px; font-weight: 650; }
+.nova-w-bright-auto small { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--dock-muted); }
+.nova-w-bright-auto i {
+  position: relative;
+  width: 36px;
+  height: 21px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.18);
+  transition: background-color 180ms ease;
+}
+.nova-w-bright-auto i::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 240ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+.nova-w-bright-auto[aria-checked="true"] i { background: #f5b301; }
+.nova-w-bright-auto[aria-checked="true"] i::after { transform: translateX(15px); }
+.nova-w-bright-plan { display: grid; gap: 5px; }
+.nova-w-bright-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.nova-w-bright-head svg {
+  flex: none;
+  color: var(--dock-muted);
+}
+.nova-w-bright-head b {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-bright-head em {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  color: #0b0d12;
+  background: #fcd34d;
+}
+.nova-w-bright-head small {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-bright-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto 40px;
+  align-items: center;
+  gap: 9px;
+  color: #fcd34d;
+}
+.nova-w-bright-row svg:first-child {
+  color: var(--dock-muted);
+}
+.nova-w-bright-row b {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--dock-text);
+}
+.nova-w-bright-range {
+  --track: linear-gradient(90deg, #b45309, #fcd34d);
+  background:
+    linear-gradient(90deg, #f59e0b, #fde68a) 0 / var(--fill) 100% no-repeat,
+    rgb(255 255 255 / 0.14);
+}
+.nova-w-bright-list li[data-off] .nova-w-empty {
+  font-size: 11.5px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Schnellaktionen
+ * ------------------------------------------------------------------------- */
+
+.nova-w-quick-glyph {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 50%;
+  color: #fecaca;
+  background: radial-gradient(circle at 35% 30%, rgb(248 113 113 / 0.32), rgb(248 113 113 / 0.1));
+  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.28);
+}
+.nova-w-quick-glyph i {
+  position: absolute;
+  top: 0.05em;
+  right: 0.05em;
+  width: 0.72em;
+  height: 0.72em;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow:
+    0 0 0 0.14em rgb(20 22 28),
+    0 0 0.5em rgb(251 191 36 / 0.8);
+}
+.nova-w-quick-card {
+  --w-color: #f87171;
+}
+.nova-w-quick-up {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-quick-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+  border-radius: 14px;
+}
+.nova-w-quick-banner .nova-w-stack {
+  flex: 1;
+}
+.nova-w-quick-banner b {
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-quick-banner small {
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.nova-w-quick-banner[data-tone="due"] {
+  background: linear-gradient(135deg, rgb(251 191 36 / 0.16), rgb(251 191 36 / 0.06));
+  box-shadow: inset 0 0 0 1px rgb(251 191 36 / 0.3);
+}
+.nova-w-quick-banner[data-tone="planned"] {
+  background: linear-gradient(135deg, rgb(239 68 68 / 0.26), rgb(239 68 68 / 0.1));
+  box-shadow: inset 0 0 0 1px rgb(239 68 68 / 0.45);
+}
+.nova-dock .nova-w-quick-cancel {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0b0d12 !important;
+  background: #fff !important;
+}
+.nova-w-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.nova-dock .nova-w-quick-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 11px 4px 10px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  transition:
+    background-color 160ms ease,
+    transform 160ms var(--dock-spring),
+    opacity 160ms ease;
+}
+.nova-dock .nova-w-quick-action:hover {
+  background: rgb(255 255 255 / 0.11) !important;
+}
+.nova-dock .nova-w-quick-action:active {
+  transform: scale(0.95);
+}
+.nova-dock .nova-w-quick-action:disabled {
+  opacity: 0.38;
+  transform: none;
+}
+.nova-w-quick-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.08);
+}
+.nova-w-quick-action[data-tone="danger"] .nova-w-quick-icon {
+  color: #fca5a5;
+  background: rgb(248 113 113 / 0.14);
+}
+.nova-w-quick-action b {
+  max-width: 100%;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+.nova-w-quick-action small {
+  margin-top: -3px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-quick-action[data-armed] {
+  color: #fff;
+  background: #dc2626 !important;
+  box-shadow: 0 6px 18px rgb(220 38 38 / 0.4);
+  animation: nova-w-quick-nudge 420ms ease;
+}
+.nova-w-quick-action[data-armed] .nova-w-quick-icon {
+  color: #fff;
+  background: rgb(255 255 255 / 0.2);
+}
+@keyframes nova-w-quick-nudge {
+  20%,
+  60% {
+    translate: -2px 0;
+  }
+  40%,
+  80% {
+    translate: 2px 0;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Screenshots
+ * ------------------------------------------------------------------------- */
+
+.nova-w-shots-thumb {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 3.3em;
+  height: 2.5em;
+  overflow: hidden;
+  border-radius: 0.5em;
+  color: var(--dock-muted);
+  background: linear-gradient(140deg, #2b3242, #171b25);
+  box-shadow:
+    0 0.12em 0.4em rgb(0 0 0 / 0.35),
+    inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+.nova-w-shots-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.nova-dock-widget[data-size="s"] .nova-w-shots-main,
+.nova-dock[data-vertical] .nova-w-shots-main {
+  position: absolute;
+  inset: 0.32em;
+  width: auto;
+  height: auto;
+  border-radius: 0.8em;
+}
+.nova-w-shots-fan {
+  position: relative;
+  flex: none;
+  width: 4.6em;
+  height: 3em;
+}
+.nova-w-shots-fan .nova-w-shots-thumb {
+  position: absolute;
+  top: 0.25em;
+  left: calc(var(--i) * 0.55em);
+  z-index: calc(3 - var(--i));
+  width: 3.3em;
+  height: 2.4em;
+  transform: rotate(calc(var(--i) * 6deg - 4deg));
+  transform-origin: 50% 100%;
+  transition: transform 260ms var(--dock-spring);
+}
+.nova-dock-widget:hover .nova-w-shots-fan .nova-w-shots-thumb {
+  transform: rotate(calc(var(--i) * 9deg - 8deg)) translateY(-0.1em);
+}
+.nova-w-shots-new {
+  position: absolute;
+  top: 0.3em;
+  right: 0.3em;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: var(--dock-accent);
+  box-shadow:
+    0 0 0 0.14em rgb(20 22 28),
+    0 0 0.5em var(--dock-accent);
+}
+.nova-w-shots-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nova-dock .nova-w-shots-view {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 140px;
+  overflow: hidden;
+  border-radius: 14px;
+  color: var(--dock-muted);
+  background:
+    repeating-conic-gradient(rgb(255 255 255 / 0.03) 0 25%, transparent 0 50%) 0 0 / 16px 16px,
+    #0b0d12 !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  cursor: zoom-in;
+}
+.nova-w-shots-view img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 300ms var(--dock-ease);
+}
+.nova-dock .nova-w-shots-view:hover img {
+  transform: scale(1.03);
+}
+.nova-w-shots-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nova-w-shots-info .nova-w-stack {
+  flex: 1;
+}
+.nova-w-shots-info b {
+  font-size: 13px;
+  font-weight: 650;
+}
+.nova-w-shots-info small {
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.nova-w-shots-actions {
+  display: flex;
+  gap: 5px;
+}
+.nova-dock .nova-w-shots-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 650;
+  background: rgb(255 255 255 / 0.09) !important;
+  transition: background-color 140ms ease;
+}
+.nova-dock .nova-w-shots-actions button:hover {
+  background: rgb(255 255 255 / 0.16) !important;
+}
+.nova-dock .nova-w-shots-actions button[data-done] {
+  color: #0b0d12 !important;
+  background: #4ade80 !important;
+}
+/* What to do with the picture, side by side below it. */
+.nova-dock .nova-w-shots-ways button {
+  flex: 1;
+  justify-content: center;
+}
+.nova-w-shots-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.nova-dock .nova-w-shots-grid button {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 9px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  opacity: 0.78;
+  transition:
+    opacity 140ms ease,
+    box-shadow 160ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .nova-w-shots-grid button:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+}
+.nova-dock .nova-w-shots-grid button[aria-selected="true"] {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--dock-accent);
+}
+.nova-w-shots-grid img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---------------------------------------------------------------------------
+ * Ordner
+ * ------------------------------------------------------------------------- */
+
+.nova-w-folder-glyph {
+  display: grid;
+  place-items: center;
+  color: hsl(var(--h) 78% 64%);
+  filter: drop-shadow(0 0.08em 0.18em hsl(var(--h) 70% 30% / 0.55));
+}
+.nova-w-folder-glyph svg {
+  stroke: hsl(var(--h) 70% 76%);
+}
+.nova-w-folders-stack {
+  display: flex;
+  align-items: center;
+}
+.nova-w-folders-stack > * + * {
+  margin-left: -0.85em;
+}
+.nova-w-folders-count {
+  position: absolute;
+  right: 0.35em;
+  bottom: 0.25em;
+  min-width: 1.35em;
+  padding: 0 0.3em;
+  border-radius: 99px;
+  font-size: 0.72em;
+  font-weight: 750;
+  text-align: center;
+  color: #0b0d12;
+  background: var(--dock-text);
+}
+.nova-w-folders-row {
+  justify-content: space-evenly;
+  gap: 0.2em;
+}
+.nova-dock .nova-w-folders-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.05em;
+  min-width: 0;
+  padding: 0.25em 0.1em 0.15em;
+  border-radius: 0.6em;
+  transition:
+    background-color 140ms ease,
+    transform 180ms var(--dock-spring);
+}
+.nova-dock .nova-w-folders-open:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+  transform: translateY(-0.1em);
+}
+.nova-w-folders-open small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.62em;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.nova-w-folders-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  max-height: 250px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+.nova-w-folders-grid li {
+  position: relative;
+  min-width: 0;
+}
+.nova-dock .nova-w-folders-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 13px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.05) !important;
+  transition:
+    background-color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .nova-w-folders-item:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .nova-w-folders-item:active {
+  transform: scale(0.97);
+}
+.nova-w-folders-item b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-folders-item small {
+  overflow: hidden;
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.nova-w-folders-grid li[data-missing] .nova-w-folders-item {
+  opacity: 0.5;
+}
+.nova-dock .nova-w-folders-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+  background: rgb(20 22 28 / 0.9) !important;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.nova-w-folders-grid li:hover .nova-w-folders-remove,
+.nova-dock .nova-w-folders-remove:focus-visible {
+  opacity: 1;
+}
+.nova-dock .nova-w-folders-remove:hover {
+  color: #fff;
+  background: #e5484d !important;
+}
+.nova-w-folders-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nova-w-folders-suggest > span {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-folders-suggest .nova-w-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* ---------------------------------------------------------------------------
+ * QR-Code
+ * ------------------------------------------------------------------------- */
+
+.nova-w-qr-glyph {
+  display: grid;
+  place-items: center;
+  width: 2.7em;
+  height: 2.7em;
+  border-radius: 0.7em;
+  color: #0b0d12;
+  background: #f4f6fb;
+  box-shadow: 0 0.12em 0.45em rgb(0 0 0 / 0.35);
+}
+.nova-w-qr-stage {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 176px;
+  height: 176px;
+  padding: 8px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow:
+    0 10px 30px rgb(0 0 0 / 0.35),
+    0 0 0 1px rgb(255 255 255 / 0.2);
+  animation: nova-dock-pop 260ms var(--dock-spring) both;
+}
+.nova-w-qr-stage[data-empty] {
+  background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.14);
+  animation: none;
+}
+.nova-w-qr-code {
+  width: 100%;
+  height: 100%;
+}
+.nova-w-qr-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 130px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--dock-muted);
+}
+.nova-w-qr-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 6px 0 11px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 11px;
+  color: var(--dock-muted);
+  background: rgb(255 255 255 / 0.06);
+}
+.nova-w-qr-field:focus-within {
+  border-color: color-mix(in srgb, var(--dock-accent) 70%, transparent);
+}
+.nova-w-qr-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dock-text);
+  background: transparent;
+  outline: none;
+  user-select: text;
+}
+.nova-dock .nova-w-qr-field button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-qr-field button:hover {
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-w-qr-key {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+.nova-w-qr-wifi {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.nova-w-qr-clip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nova-w-qr-clip-text {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  word-break: break-all;
+  color: var(--dock-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ---------------------------------------------------------------------------
+ * Spielzeit
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-tile.nova-w-game {
+  --tile-bg: linear-gradient(180deg, rgb(167 139 250 / 0.16), rgb(167 139 250 / 0.04));
+}
+.nova-w-game-live,
+.nova-w-game-now i {
+  width: 0.62em;
+  height: 0.62em;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0.5em #4ade80;
+  animation: nova-w-game-blink 1.6s ease-in-out infinite;
+}
+.nova-w-game-live {
+  position: absolute;
+  top: 0.35em;
+  right: 0.35em;
+}
+.nova-dock-widget:not([data-size="s"]) .nova-w-game-live {
+  top: 0.45em;
+  left: 2.85em;
+  right: auto;
+}
+@keyframes nova-w-game-blink {
+  50% {
+    opacity: 0.45;
+  }
+}
+.nova-w-game-card {
+  --w-color: #a78bfa;
+}
+.nova-w-game-hero {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 14px;
+}
+.nova-w-game-hero .nova-w-ring {
+  font-size: 13px;
+  filter: drop-shadow(0 6px 16px rgb(167 139 250 / 0.25));
+}
+.nova-w-game-big {
+  font-size: 22px;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.nova-w-game-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.nova-w-game-facts b {
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.nova-w-game-now {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 6px;
+  margin-bottom: 2px;
+}
+.nova-w-game-now i {
+  font-size: 12px;
+}
+.nova-w-game-now b {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 680;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-game-now small {
+  grid-column: 2;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-game-now[data-idle] {
+  grid-template-columns: 1fr;
+}
+.nova-w-game-now[data-idle] b {
+  font-weight: 600;
+  color: var(--dock-muted);
+}
+.nova-w-game-week {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  height: 70px;
+}
+.nova-w-game-day {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.nova-w-game-col {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.05);
+}
+.nova-w-game-col i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 6px;
+  background: linear-gradient(0deg, #7c3aed, #c4b5fd);
+  opacity: 0.75;
+  transition: height 400ms var(--dock-ease);
+}
+.nova-w-game-day[data-today] .nova-w-game-col i {
+  opacity: 1;
+  box-shadow: 0 0 10px rgb(167 139 250 / 0.5);
+}
+.nova-w-game-day small {
+  height: 12px;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--dock-muted);
+}
+.nova-w-game-day[data-today] small {
+  font-weight: 750;
+  color: var(--dock-text);
+}
+.nova-w-game-limit {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  z-index: 1;
+  border-top: 1.5px dashed rgb(248 113 113 / 0.8);
+  pointer-events: none;
+}
+.nova-w-game-top {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nova-w-game-top li {
+  display: grid;
+  grid-template-columns: 96px 1fr 38px 18px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.nova-w-game-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-game-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.06);
+}
+.nova-w-game-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: hsl(var(--h) 75% 68%);
+}
+.nova-w-game-top b {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.nova-dock .nova-w-game-hide {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.nova-w-game-top li:hover .nova-w-game-hide,
+.nova-dock .nova-w-game-hide:focus-visible {
+  opacity: 1;
+}
+.nova-dock .nova-w-game-hide:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .nova-w-game-unhide {
+  display: inline;
+  height: auto;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--dock-accent);
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------------------
+ * Wecker
+ * ------------------------------------------------------------------------- */
+
+.nova-dock-tile.nova-w-alarm {
+  --tile-bg: linear-gradient(180deg, rgb(251 191 36 / 0.13), rgb(251 191 36 / 0.03));
+}
+.nova-w-alarm-face {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1em;
+  color: #fbbf24;
+}
+.nova-w-alarm-face b {
+  color: var(--dock-text);
+}
+.nova-w-alarm-face[data-ringing] svg {
+  animation: nova-w-alarm-shake 900ms ease-in-out infinite;
+}
+@keyframes nova-w-alarm-shake {
+  0%,
+  50%,
+  100% {
+    rotate: 0deg;
+  }
+  10%,
+  30% {
+    rotate: -14deg;
+  }
+  20%,
+  40% {
+    rotate: 14deg;
+  }
+}
+.nova-w-alarm-tilebtns {
+  display: flex;
+  gap: 0.25em;
+  margin-left: auto;
+}
+.nova-dock :is(.nova-w-alarm-snooze, .nova-w-alarm-stop) {
+  display: grid;
+  place-items: center;
+  width: 2.2em;
+  height: 2.2em;
+  border-radius: 50%;
+  font-weight: 750;
+  background: rgb(255 255 255 / 0.12) !important;
+}
+.nova-dock .nova-w-alarm-stop {
+  color: #0b0d12 !important;
+  background: #fbbf24 !important;
+}
+.nova-w-alarm-snooze sup,
+.nova-w-alarm-zz sup {
+  font-size: 0.65em;
+}
+.nova-w-alarm-card {
+  --w-color: #fbbf24;
+}
+.nova-w-alarm-next {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #fbbf24;
+}
+.nova-w-alarm-ring {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgb(251 191 36 / 0.28), rgb(251 146 60 / 0.12));
+  box-shadow: inset 0 0 0 1px rgb(251 191 36 / 0.45);
+}
+.nova-w-alarm-ring b {
+  font-size: 20px;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+.nova-w-alarm-ring small {
+  overflow: hidden;
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.nova-w-alarm-bell {
+  color: #fbbf24;
+  animation: nova-w-alarm-shake 900ms ease-in-out infinite;
+}
+.nova-w-alarm-ring[data-sleeping] {
+  grid-template-columns: auto 1fr auto;
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+.nova-w-alarm-ring[data-sleeping] b {
+  font-size: 15px;
+}
+.nova-w-alarm-zz {
+  font-size: 18px;
+  font-weight: 800;
+  color: #fbbf24;
+}
+.nova-w-alarm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 172px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+.nova-w-alarm-list li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 2px 2px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.04);
+  transition: opacity 200ms ease;
+}
+.nova-w-alarm-list li[data-editing] {
+  box-shadow: inset 0 0 0 1px rgb(251 191 36 / 0.55);
+}
+.nova-dock .nova-w-alarm-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: left;
+}
+.nova-dock .nova-w-alarm-item:hover {
+  background: rgb(255 255 255 / 0.06) !important;
+}
+.nova-w-alarm-item b {
+  font-size: 19px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-alarm-item span span {
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nova-w-alarm-item small {
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.nova-w-alarm-pencil {
+  color: var(--dock-muted);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.nova-w-alarm-item:hover .nova-w-alarm-pencil {
+  opacity: 1;
+}
+.nova-w-alarm-list li[data-off] .nova-w-alarm-item {
+  opacity: 0.45;
+}
+.nova-dock .nova-w-alarm-switch[aria-checked="true"] {
+  background: #fbbf24 !important;
+}
+.nova-dock .nova-w-alarm-switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+}
+.nova-dock .nova-w-alarm-remove {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--dock-muted);
+}
+.nova-dock .nova-w-alarm-remove:hover {
+  color: #fff;
+  background: #e5484d !important;
+}
+.nova-w-alarm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.04);
+}
+.nova-w-alarm-inputs {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 6px;
+}
+.nova-w-alarm-inputs input {
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.06);
+  outline: none;
+  color-scheme: dark;
+  user-select: text;
+}
+.nova-w-alarm-inputs input[type="time"] {
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.nova-w-alarm-inputs input:focus {
+  border-color: rgb(251 191 36 / 0.7);
+}
+.nova-w-alarm-days {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.nova-dock .nova-w-alarm-days button {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  font-size: 10.5px !important;
+  font-weight: 700;
+  color: var(--dock-muted) !important;
+  background: rgb(255 255 255 / 0.07) !important;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .nova-w-alarm-days button:hover {
+  color: var(--dock-text) !important;
+}
+.nova-dock .nova-w-alarm-days button[aria-pressed="true"] {
+  color: #0b0d12 !important;
+  background: #fbbf24 !important;
+}
+.nova-dock .nova-w-alarm-days button:active {
+  transform: scale(0.9);
+}
+.nova-w-alarm-days-word {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dock-muted);
+}
+.nova-w-alarm-snooze-pick {
+  margin-left: auto;
+}
+.nova-dock .nova-w-alarm-snooze-pick .nova-w-chips button {
+  height: 24px;
+  padding: 0 8px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Less motion
+ * ------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .nova-w-privacy-glyph[data-mood="alert"],
+  :root:not([data-motion="full"]) .nova-w-privacy-pulse,
+  :root:not([data-motion="full"]) .nova-w-privacy-sensor[data-on] .nova-w-privacy-sensor-icon,
+  :root:not([data-motion="full"]) .nova-w-game-live,
+  :root:not([data-motion="full"]) .nova-w-game-now i,
+  :root:not([data-motion="full"]) .nova-w-alarm-face[data-ringing] svg,
+  :root:not([data-motion="full"]) .nova-w-alarm-bell,
+  :root:not([data-motion="full"]) .nova-dock .nova-w-quick-action[data-armed],
+  :root:not([data-motion="full"]) .nova-w-qr-stage {
+    animation: none;
+  }
+  :root:not([data-motion="full"]) .nova-w-shots-fan .nova-w-shots-thumb,
+  :root:not([data-motion="full"]) .nova-w-shots-view img {
+    transition: none;
+  }
+}

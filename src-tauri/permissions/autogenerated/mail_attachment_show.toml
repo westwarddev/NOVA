@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-attachment-show"
+description = "Enables the mail_attachment_show command without any pre-configured scope."
+commands.allow = ["mail_attachment_show"]
+
+[[permission]]
+identifier = "deny-mail-attachment-show"
+description = "Denies the mail_attachment_show command without any pre-configured scope."
+commands.deny = ["mail_attachment_show"]

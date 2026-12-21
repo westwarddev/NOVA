@@ -4,7 +4,8 @@
 //! SAFETY RULES (user spec, section 7): NOVA never takes over unnoticed and the user can
 //! always take back control. Every step here checks one stop flag; it is set by
 //! - the user moving the mouse, clicking or pressing a key while NOVA controls the PC
-//!   (a low-level hook sees input that NOVA didn't send itself),
+//!   (a low-level hook sees input that NOVA didn't send itself). In NOVA Live a hand that just
+//!   rests on the mouse doesn't: a click, Esc, typing or shaking the mouse does,
 //! - "Stopp" in NOVA's panel or by voice (`agent::assistant_cancel` → `control::stop`),
 //! - the end of the request.
 //!
@@ -52,6 +53,18 @@ pub fn on_user_takes_over(callback: impl Fn() + Send + Sync + 'static) {
     let _ = ON_USER.set(Box::new(callback));
 }
 
+/// NOVA Live: the user said it and waits for it, so the hand is quick.
+static QUICK: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quick(on: bool) {
+    QUICK.store(on, Ordering::SeqCst);
+}
+
+/// A glide or a wait of `ms` at NOVA's calm pace.
+fn paced(ms: u64) -> Duration {
+    Duration::from_millis(if QUICK.load(Ordering::SeqCst) { ms * 2 / 5 } else { ms })
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -78,7 +91,7 @@ pub fn stopped() -> bool {
 pub fn check() -> Result<(), String> {
     if stopped() {
         let why = lock(&WHY).clone();
-        Err(if why.is_empty() { "Stopped.".into() } else { why })
+        Err(if why.is_empty() { "Gestoppt.".into() } else { why })
     } else {
         Ok(())
     }
@@ -151,11 +164,11 @@ pub fn press(button: Button, down: bool) -> Result<(), String> {
 }
 
 pub fn click(x: i32, y: i32, button: Button, count: u32) -> Result<(), String> {
-    move_to(x, y, Duration::from_millis(260))?;
-    pause(Duration::from_millis(60))?;
+    move_to(x, y, paced(260))?;
+    pause(paced(60))?;
     for i in 0..count.clamp(1, 3) {
         if i > 0 {
-            pause(Duration::from_millis(70))?;
+            pause(paced(70))?;
         }
         press(button, true)?;
         std::thread::sleep(Duration::from_millis(35));
@@ -165,10 +178,105 @@ pub fn click(x: i32, y: i32, button: Button, count: u32) -> Result<(), String> {
 }
 
 pub fn drag(from: (i32, i32), to: (i32, i32)) -> Result<(), String> {
-    move_to(from.0, from.1, Duration::from_millis(220))?;
-    pause(Duration::from_millis(80))?;
+    held(from, || move_to(to.0, to.1, paced(500)))
+}
+
+/// Draws along `points` with the button held: a stroke, a curve, an outline. Even speed, so
+/// no corner is cut, and the more there is to draw the faster.
+pub fn stroke(points: &[(i32, i32)]) -> Result<(), String> {
+    let Some(&from) = points.first() else { return Ok(()) };
+    let length = |a: (i32, i32), b: (i32, i32)| f64::from(b.0 - a.0).hypot(f64::from(b.1 - a.1));
+    let all: f64 = points.windows(2).map(|pair| length(pair[0], pair[1])).sum();
+    let took = paced(300 + (all * 0.6) as u64).min(Duration::from_millis(2500));
+    // Pixels between two events, and the time between them.
+    let steps = (took.as_millis() as f64 / 8.0).max(1.0);
+    let reach = (all / steps).max(1.0);
+    held(from, || {
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let count = (length(a, b) / reach).ceil().max(1.0) as i32;
+            for step in 1..=count {
+                let t = f64::from(step) / f64::from(count);
+                win::move_absolute(a.0 + (f64::from(b.0 - a.0) * t).round() as i32, a.1 + (f64::from(b.1 - a.1) * t).round() as i32)?;
+                pause(Duration::from_millis(8))?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Draws along `points` with the button held, `speed` pixels a millisecond, for a drawing that is
+/// looked at afterwards (`draw`). Corners are reached exactly; a curve gets as many points as it
+/// needs to stay round. A single point: one click.
+pub fn trace(points: &[(i32, i32)], speed: f64) -> Result<(), String> {
+    const BEAT: Duration = Duration::from_millis(5);
+    /// Many apps take one move per picture (60 a second) and draw a straight line between two: a
+    /// turn that falls between two pictures would be cut off.
+    const PICTURE: Duration = Duration::from_millis(18);
+    let Some(&from) = points.first() else { return Ok(()) };
+    let far = cursor().map_or(0.0, |at| f64::from(at.0 - from.0).hypot(f64::from(at.1 - from.1)));
+    move_to(from.0, from.1, Duration::from_millis((far / 9.0).clamp(12.0, 60.0) as u64))?;
+    pause(Duration::from_millis(8))?;
     press(Button::Left, true)?;
-    let result = pause(Duration::from_millis(120)).and_then(|_| move_to(to.0, to.1, Duration::from_millis(500))).and_then(|_| pause(Duration::from_millis(120)));
+    let travel = || -> Result<(), String> {
+        pause(Duration::from_millis(10))?;
+        for ((x, y), turns) in beats(points, speed.max(0.1) * BEAT.as_millis() as f64) {
+            win::move_absolute(x, y)?;
+            pause(if turns { PICTURE } else { BEAT })?;
+        }
+        pause(Duration::from_millis(8))
+    };
+    let result = travel();
+    // Always let go, also when stopped halfway.
+    let released = press(Button::Left, false);
+    result.and(released)
+}
+
+/// Where the mouse goes along a path, and whether it turns there: `reach` pixels further each time
+/// where it is straight, and to every point a straight line would miss by more than a hair.
+fn beats(points: &[(i32, i32)], reach: f64) -> Vec<((i32, i32), bool)> {
+    /// Pixels. The points are whole pixels themselves, so less than this says nothing.
+    const HAIR: f64 = 0.5;
+    let mut turns: Vec<(i32, i32)> = points.first().copied().into_iter().collect();
+    let mut from = 0;
+    for to in 2..points.len() {
+        let (a, b) = (points[from], points[to]);
+        let (dx, dy) = (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+        let length = dx.hypot(dy);
+        let off = |p: &(i32, i32)| {
+            let (px, py) = (f64::from(p.0 - a.0), f64::from(p.1 - a.1));
+            // Beside the line, or past one of its ends: the path turned back.
+            let along = if length > 0.0 { (px * dx + py * dy) / (length * length) } else { 0.0 };
+            let near = along.clamp(0.0, 1.0);
+            (px - dx * near).hypot(py - dy * near)
+        };
+        if points[from + 1..to].iter().any(|p| off(p) > HAIR) {
+            from = to - 1;
+            turns.push(points[from]);
+        }
+    }
+    if let Some(last) = points.last().filter(|_| points.len() > 1) {
+        turns.push(*last);
+    }
+    let mut out = Vec::new();
+    for pair in turns.windows(2) {
+        let (dx, dy) = (f64::from(pair[1].0 - pair[0].0), f64::from(pair[1].1 - pair[0].1));
+        let count = (dx.hypot(dy) / reach.max(1.0)).ceil().max(1.0) as i32;
+        for i in 1..count {
+            let t = f64::from(i) / f64::from(count);
+            out.push(((pair[0].0 + (dx * t).round() as i32, pair[0].1 + (dy * t).round() as i32), false));
+        }
+        out.push((pair[1], true));
+    }
+    out
+}
+
+/// Goes to `from`, holds the left button while `travel` moves the mouse, and lets go.
+fn held(from: (i32, i32), travel: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    move_to(from.0, from.1, paced(220))?;
+    pause(paced(80))?;
+    press(Button::Left, true)?;
+    let result = pause(paced(120)).and_then(|_| travel()).and_then(|_| pause(paced(120)));
     // Always let go, also when stopped halfway.
     let released = press(Button::Left, false);
     result.and(released)
@@ -176,11 +284,11 @@ pub fn drag(from: (i32, i32), to: (i32, i32)) -> Result<(), String> {
 
 /// Scrolls at (x, y); positive notches go up (or right with `sideways`).
 pub fn scroll(x: i32, y: i32, notches: i32, sideways: bool) -> Result<(), String> {
-    move_to(x, y, Duration::from_millis(200))?;
+    move_to(x, y, paced(200))?;
     for _ in 0..notches.unsigned_abs().min(50) {
         check()?;
         win::wheel(notches.signum() * 120, sideways)?;
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(paced(30));
     }
     Ok(())
 }
@@ -287,8 +395,90 @@ static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 /// a single nudge of the desk doesn't.
 static MOVE_BURST_START: AtomicU64 = AtomicU64::new(0);
 static MOVE_BURST: AtomicU32 = AtomicU32::new(0);
+/// How far it went meanwhile: a gaming mouse reports a thousand times a second, so the number of
+/// moves alone says nothing.
+static MOVE_FAR: AtomicU32 = AtomicU32::new(0);
 const MOVES_TO_TAKE_OVER: u32 = 8;
+const FAR_TO_TAKE_OVER: u32 = 80;
 const MOVE_BURST_MS: u64 = 400;
+
+/// When NOVA last moved, clicked or typed itself (`since_start_ms`).
+static LAST_SENT: AtomicU64 = AtomicU64::new(0);
+/// So long after its last event NOVA's hands still count as busy: between two strokes it looks.
+const HANDS_BUSY_MS: u64 = 250;
+
+/// The user's own input while NOVA Live works, to tell a wish to take over from a resting hand.
+#[derive(Default)]
+struct Own {
+    moved: f64,
+    moved_since: u64,
+    keys: u32,
+    keys_since: u64,
+    last_key: (u32, u64),
+}
+
+static OWN: Mutex<Own> = Mutex::new(Own { moved: 0.0, moved_since: 0, keys: 0, keys_since: 0, last_key: (0, 0) });
+/// Shaking the mouse: so many pixels within so long.
+const SHAKEN: f64 = 3000.0;
+const SHAKEN_MS: u64 = 1200;
+/// Typing: so many different presses within so long.
+const TYPED: u32 = 3;
+const TYPED_MS: u64 = 1500;
+
+/// What happens with one of the user's own events.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Verdict {
+    /// It goes where it was meant to go.
+    Pass,
+    /// It goes nowhere: a nudge would bend the stroke NOVA draws right now.
+    Hold,
+    /// The user takes over.
+    Stop,
+}
+
+/// NOVA Live: whoever asked by voice often still has a hand on the mouse, plays on or watches
+/// something. Only what is clearly meant takes over; the rest doesn't get into NOVA's strokes.
+fn in_live(own: &mut Own, event: UserInput, busy: bool, now_ms: u64) -> Verdict {
+    match event {
+        UserInput::Key { vk: 0x1B } => Verdict::Stop,
+        // Between two steps the PC is the user's.
+        _ if !busy => Verdict::Pass,
+        UserInput::Move { by } => {
+            if now_ms.saturating_sub(own.moved_since) > SHAKEN_MS {
+                (own.moved, own.moved_since) = (0.0, now_ms);
+            }
+            own.moved += by;
+            if own.moved >= SHAKEN { Verdict::Stop } else { Verdict::Hold }
+        }
+        UserInput::Wheel => Verdict::Hold,
+        UserInput::Press { .. } => Verdict::Stop,
+        UserInput::Key { vk } => {
+            // Shift, Ctrl, Alt, Windows, volume, media and F keys (push-to-talk) aren't typing,
+            // and a key that is held repeats itself.
+            let typed = !matches!(vk, 0x10..=0x14 | 0x5B..=0x5D | 0x70..=0x87 | 0xA0..=0xB7);
+            let repeated = own.last_key.0 == vk && now_ms.saturating_sub(own.last_key.1) < 600;
+            own.last_key = (vk, now_ms);
+            if !typed || repeated {
+                return Verdict::Pass;
+            }
+            if now_ms.saturating_sub(own.keys_since) > TYPED_MS {
+                (own.keys, own.keys_since) = (0, now_ms);
+            }
+            own.keys += 1;
+            if own.keys >= TYPED { Verdict::Stop } else { Verdict::Pass }
+        }
+    }
+}
+
+/// Decides about one event of the user's own.
+fn judge(event: UserInput, now_ms: u64) -> Verdict {
+    if QUICK.load(Ordering::SeqCst) && TAKEOVER.load(Ordering::SeqCst) && !RELAXED.load(Ordering::SeqCst) {
+        note(event);
+        let busy = now_ms.saturating_sub(LAST_SENT.load(Ordering::Relaxed)) < HANDS_BUSY_MS;
+        return in_live(&mut lock(&OWN), event, busy, now_ms);
+    }
+    if on_user_input(event, now_ms) { Verdict::Stop } else { Verdict::Pass }
+}
 
 fn since_start_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -296,20 +486,24 @@ fn since_start_ms() -> u64 {
 }
 
 /// The user's own mouse moved: true once that is a real movement.
-fn user_moved(now_ms: u64) -> bool {
+fn user_moved(now_ms: u64, by: f64) -> bool {
+    let by = by.round().max(0.0) as u32;
     let start = MOVE_BURST_START.load(Ordering::Relaxed);
     if now_ms.saturating_sub(start) > MOVE_BURST_MS {
         MOVE_BURST_START.store(now_ms, Ordering::Relaxed);
         MOVE_BURST.store(1, Ordering::Relaxed);
+        MOVE_FAR.store(by, Ordering::Relaxed);
         return false;
     }
-    MOVE_BURST.fetch_add(1, Ordering::Relaxed) + 1 >= MOVES_TO_TAKE_OVER
+    let far = MOVE_FAR.fetch_add(by, Ordering::Relaxed) + by;
+    MOVE_BURST.fetch_add(1, Ordering::Relaxed) + 1 >= MOVES_TO_TAKE_OVER && far >= FAR_TO_TAKE_OVER
 }
 
 /// What the user just did, as the hook reports it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UserInput {
-    Move,
+    /// So many pixels.
+    Move { by: f64 },
     Press { x: i32, y: i32 },
     Wheel,
     /// A key by its virtual-key code.
@@ -328,16 +522,16 @@ const ANSWER_KEYS: &[u32] = &[0x78, 0x79];
 fn stops(event: UserInput, relaxed: bool, now_ms: u64) -> bool {
     match event {
         UserInput::Key { vk } if ANSWER_KEYS.contains(&vk) => false,
-        UserInput::Move if relaxed => false,
+        UserInput::Move { .. } if relaxed => false,
         UserInput::Wheel if relaxed => false,
         UserInput::Key { vk } if relaxed => RELAXED_STOP_KEYS.contains(&vk),
-        UserInput::Move => user_moved(now_ms),
+        UserInput::Move { by } => user_moved(now_ms, by),
         UserInput::Press { .. } | UserInput::Wheel | UserInput::Key { .. } => true,
     }
 }
 
-/// Decides about one event of the user's own: `true` = NOVA stops.
-fn on_user_input(event: UserInput, now_ms: u64) -> bool {
+/// Somebody may be waiting for just this click, or for Esc.
+fn note(event: UserInput) {
     if let UserInput::Press { x, y } = event {
         if let Some((cx, cy, r)) = *lock(&WAIT_FOR) {
             let (dx, dy) = ((x - cx) as i64, (y - cy) as i64);
@@ -349,6 +543,11 @@ fn on_user_input(event: UserInput, now_ms: u64) -> bool {
     if let UserInput::Key { vk: 0x1B } = event {
         ESCAPED.store(true, Ordering::SeqCst);
     }
+}
+
+/// Outside NOVA Live: `true` = NOVA stops.
+fn on_user_input(event: UserInput, now_ms: u64) -> bool {
+    note(event);
     if !TAKEOVER.load(Ordering::SeqCst) {
         return false;
     }
@@ -358,7 +557,7 @@ fn on_user_input(event: UserInput, now_ms: u64) -> bool {
 fn user_took_over() {
     TAKEOVER.store(false, Ordering::SeqCst);
     eprintln!("[NOVA] Control handed back: the user used {}", lock(&TRIGGER));
-    stop("Stopped: the user took back the mouse or keyboard. Don't go on unless they ask again.");
+    stop("Gestoppt: Du hast Maus oder Tastatur wieder übernommen. NOVA macht erst weiter, wenn du es sagst.");
     std::thread::spawn(|| {
         if let Some(callback) = ON_USER.get() {
             callback();
@@ -370,6 +569,7 @@ fn user_took_over() {
 pub fn begin_takeover() {
     RELAXED.store(false, Ordering::SeqCst);
     MOVE_BURST.store(0, Ordering::SeqCst);
+    *lock(&OWN) = Own::default();
     TAKEOVER.store(true, Ordering::SeqCst);
     win::ensure_hook();
 }
@@ -443,6 +643,11 @@ pub fn window_at(x: i32, y: i32) -> Option<(isize, u32)> {
     win::window_at(x, y)
 }
 
+/// The same behind `above`: what a click hits once that window lets the mouse through.
+pub fn window_behind(above: isize, x: i32, y: i32) -> Option<(isize, u32)> {
+    win::window_behind(above, x, y)
+}
+
 pub fn foreground() -> Option<isize> {
     win::foreground()
 }
@@ -452,6 +657,7 @@ mod win {
     use std::sync::atomic::Ordering;
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -461,8 +667,8 @@ mod win {
         MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-        WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL,
+        CallNextHookEx, GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW,
+        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GW_HWNDNEXT, WINDOW_EX_STYLE, WS_EX_TRANSPARENT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL,
         WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
     };
 
@@ -471,10 +677,11 @@ mod win {
     fn send(events: &[INPUT]) -> Result<(), String> {
         // SAFETY: the slice is valid for the call and the size matches INPUT.
         let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+        super::LAST_SENT.store(super::since_start_ms(), Ordering::Relaxed);
         if sent as usize == events.len() {
             Ok(())
         } else {
-            Err("Windows blocked NOVA's mouse or keyboard input. The window in front probably runs with administrator rights.".into())
+            Err("Windows lässt NOVA hier nicht an Maus und Tastatur. Das vordere Fenster läuft vermutlich mit Administratorrechten.".into())
         }
     }
 
@@ -493,7 +700,7 @@ mod win {
         // SAFETY: plain metrics.
         let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
         if vw <= 1 || vh <= 1 {
-            return Err("Windows didn't report the screen size".into());
+            return Err("Windows hat die Bildschirmgröße nicht verraten".into());
         }
         let nx = (((x - vx) as f64 + 0.5) * 65536.0 / vw as f64).round() as i32;
         let ny = (((y - vy) as f64 + 0.5) * 65536.0 / vh as f64).round() as i32;
@@ -559,6 +766,29 @@ mod win {
         }
     }
 
+    pub fn window_behind(above: isize, x: i32, y: i32) -> Option<(isize, u32)> {
+        let mut window = HWND(above as *mut core::ffi::c_void);
+        // SAFETY: plain queries; a window that goes away meanwhile just fails.
+        unsafe {
+            while let Ok(next) = GetWindow(window, GW_HWNDNEXT) {
+                window = next;
+                let mut rect = RECT::default();
+                let through = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32).contains(WS_EX_TRANSPARENT);
+                let mut cloaked = 0u32;
+                let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), size_of::<u32>() as u32);
+                if through || cloaked != 0 || !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() || GetWindowRect(window, &mut rect).is_err() {
+                    continue;
+                }
+                if x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(window, Some(&mut pid));
+                    return Some((window.0 as isize, pid));
+                }
+            }
+        }
+        None
+    }
+
     pub fn foreground() -> Option<isize> {
         // SAFETY: plain query.
         let window = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) };
@@ -574,15 +804,20 @@ mod win {
                 super::OURS_SEEN.fetch_add(1, Ordering::Relaxed);
             } else {
                 let event = match wparam.0 as u32 {
-                    WM_MOUSEMOVE => Some(UserInput::Move),
+                    // The pointer is still where it was, `pt` is where this move would put it.
+                    WM_MOUSEMOVE => Some(UserInput::Move { by: cursor().map_or(0.0, |at| f64::from(info.pt.x - at.0).hypot(f64::from(info.pt.y - at.1))) }),
                     WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => Some(UserInput::Press { x: info.pt.x, y: info.pt.y }),
                     WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::Wheel),
                     _ => None,
                 };
                 if let Some(event) = event {
-                    if super::on_user_input(event, super::since_start_ms()) {
-                        *super::lock(&super::TRIGGER) = format!("mouse {:#x} flags {:#x} extra {:#x}", wparam.0, info.flags, info.dwExtraInfo);
-                        super::user_took_over();
+                    match super::judge(event, super::since_start_ms()) {
+                        super::Verdict::Pass => {}
+                        super::Verdict::Hold => return LRESULT(1),
+                        super::Verdict::Stop => {
+                            *super::lock(&super::TRIGGER) = format!("mouse {:#x} flags {:#x} extra {:#x}", wparam.0, info.flags, info.dwExtraInfo);
+                            super::user_took_over();
+                        }
                     }
                 }
             }
@@ -599,7 +834,7 @@ mod win {
             if ours {
                 super::OURS_SEEN.fetch_add(1, Ordering::Relaxed);
             }
-            if !ours && super::on_user_input(UserInput::Key { vk: info.vkCode }, super::since_start_ms()) {
+            if !ours && super::judge(UserInput::Key { vk: info.vkCode }, super::since_start_ms()) == super::Verdict::Stop {
                 *super::lock(&super::TRIGGER) = format!("key {:#x} flags {:#x} extra {:#x}", info.vkCode, info.flags.0, info.dwExtraInfo);
                 super::user_took_over();
             }
@@ -663,7 +898,7 @@ mod win {
 #[cfg(not(windows))]
 mod win {
     use super::{Button, Key};
-    const NO: &str = "Mouse and keyboard control needs Windows";
+    const NO: &str = "Maus und Tastatur steuern geht nur unter Windows";
     pub fn cursor() -> Option<(i32, i32)> {
         None
     }
@@ -688,6 +923,9 @@ mod win {
     pub fn window_at(_: i32, _: i32) -> Option<(isize, u32)> {
         None
     }
+    pub fn window_behind(_: isize, _: i32, _: i32) -> Option<(isize, u32)> {
+        None
+    }
     pub fn foreground() -> Option<isize> {
         None
     }
@@ -701,9 +939,52 @@ mod tests {
 
     // One test touches the global flags, so they don't race each other.
     #[test]
+    fn a_stroke_reaches_its_corners_and_stays_round() {
+        let square = [(0, 0), (100, 0), (100, 50), (0, 50), (0, 0)];
+        let way = beats(&square, 16.0);
+        assert!(square[1..].iter().all(|corner| way.contains(&(*corner, true))), "{way:?}");
+        assert_eq!(way.iter().filter(|(_, turns)| *turns).count(), 4);
+        assert!((18..=26).contains(&way.len()), "quick: {}", way.len());
+        // There and back on the same line is a turn too, and every few pixels on a slope are none.
+        assert_eq!(beats(&[(0, 0), (50, 0), (20, 0)], 500.0), [((50, 0), true), ((20, 0), true)]);
+        let slope: Vec<(i32, i32)> = (0..=100).map(|i| (i * 3, i * 2)).collect();
+        assert_eq!(beats(&slope, 500.0), [((300, 200), true)]);
+        // A circle stays round without a point for every degree.
+        for radius in [8.0, 20.0, 60.0, 200.0] {
+            let round: Vec<(i32, i32)> = (0..=90).map(|i| f64::from(i) / 90.0 * std::f64::consts::TAU).map(|a| ((400.0 + radius * a.cos()).round() as i32, (400.0 + radius * a.sin()).round() as i32)).collect();
+            let way = beats(&round, 500.0);
+            assert!((8..=64).contains(&way.len()) && way.last().map(|w| w.0) == round.last().copied(), "{radius}: {}", way.len());
+            for pair in way.windows(2) {
+                let middle = (f64::from(pair[0].0.0 + pair[1].0.0) / 2.0, f64::from(pair[0].0.1 + pair[1].0.1) / 2.0);
+                assert!((radius - (middle.0 - 400.0).hypot(middle.1 - 400.0)).abs() < 2.0, "{radius}: {middle:?}");
+            }
+        }
+        assert!(beats(&[(5, 5)], 16.0).is_empty());
+    }
+
+    #[test]
+    fn in_live_only_what_is_meant_takes_over() {
+        let moves = |own: &mut Own, count: u64, by: f64, every: u64| (0..count).map(|i| in_live(own, UserInput::Move { by }, true, 5_000 + i * every)).collect::<Vec<_>>();
+        // A hand on a gaming mouse: a thousand reports a second, a pixel or two each.
+        assert!(moves(&mut Own::default(), 1500, 1.5, 1).iter().all(|v| *v == Verdict::Hold));
+        // Shaken hard.
+        assert!(moves(&mut Own::default(), 400, 12.0, 2).contains(&Verdict::Stop));
+        // Between two steps the mouse is the user's, and it takes nothing over.
+        let mut own = Own::default();
+        assert_eq!(in_live(&mut own, UserInput::Move { by: 900.0 }, false, 1), Verdict::Pass);
+        assert_eq!(in_live(&mut own, UserInput::Press { x: 1, y: 1 }, false, 1), Verdict::Pass);
+        assert_eq!(in_live(&mut own, UserInput::Press { x: 1, y: 1 }, true, 1), Verdict::Stop);
+        assert_eq!(in_live(&mut own, UserInput::Key { vk: 0x1B }, false, 1), Verdict::Stop);
+        // W held in a game, push-to-talk and a single key: no. Typing: yes.
+        let mut key = |vk: u32, at: u64| in_live(&mut own, UserInput::Key { vk }, true, at);
+        assert!((0..40).all(|i| key(0x57, 10_000 + i * 33) == Verdict::Pass) && key(0x74, 11_400) == Verdict::Pass && key(0xA0, 11_410) == Verdict::Pass);
+        assert_eq!([key(0x41, 20_000), key(0x42, 20_150), key(0x43, 20_300)], [Verdict::Pass, Verdict::Pass, Verdict::Stop]);
+    }
+
+    #[test]
     fn a_bot_lets_the_user_look_around() {
         // Baritone plays: looking around, scrolling, chat and other keys are fine.
-        assert!(!stops(UserInput::Move, true, 0));
+        assert!(!stops(UserInput::Move { by: 20.0 }, true, 0));
         assert!(!stops(UserInput::Wheel, true, 0));
         assert!(!stops(UserInput::Key { vk: 0x54 }, true, 0), "T opens the chat");
         assert!(!stops(UserInput::Key { vk: 0x74 }, true, 0), "F5 changes the camera");
@@ -730,10 +1011,10 @@ mod tests {
         MOVE_BURST_START.store(0, Ordering::SeqCst);
         // A nudge of the desk: a few moves, then a pause.
         let base = 10_000;
-        assert!(!(0..3).any(|i| on_user_input(UserInput::Move, base + i * 10)));
+        assert!(!(0..3).any(|i| on_user_input(UserInput::Move { by: 20.0 }, base + i * 10)));
         // A hand on the mouse: many moves within a moment.
         let later = base + 2_000;
-        let took_over = (0..MOVES_TO_TAKE_OVER as u64).map(|i| on_user_input(UserInput::Move, later + i * 8)).any(|stop| stop);
+        let took_over = (0..MOVES_TO_TAKE_OVER as u64).map(|i| on_user_input(UserInput::Move { by: 20.0 }, later + i * 8)).any(|stop| stop);
         assert!(took_over);
         assert!(on_user_input(UserInput::Key { vk: 0x41 }, later));
         assert!(on_user_input(UserInput::Wheel, later));

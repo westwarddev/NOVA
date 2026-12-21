@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tidy-desktop-undo"
+description = "Enables the tidy_desktop_undo command without any pre-configured scope."
+commands.allow = ["tidy_desktop_undo"]
+
+[[permission]]
+identifier = "deny-tidy-desktop-undo"
+description = "Denies the tidy_desktop_undo command without any pre-configured scope."
+commands.deny = ["tidy_desktop_undo"]

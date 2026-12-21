@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dock-search"
+description = "Enables the dock_search command without any pre-configured scope."
+commands.allow = ["dock_search"]
+
+[[permission]]
+identifier = "deny-dock-search"
+description = "Denies the dock_search command without any pre-configured scope."
+commands.deny = ["dock_search"]

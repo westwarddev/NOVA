@@ -1,0 +1,244 @@
+/* Desktop zeigen and Abendmodus. */
+
+.nova-dock .pk-showdesk-nightmode-hit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  padding: 0 0.45em;
+  color: inherit;
+  text-align: left;
+  background: transparent !important;
+}
+.pk-showdesk-nightmode-desk {
+  --tile-bg: linear-gradient(180deg, rgb(96 165 250 / 0.16), rgb(96 165 250 / 0.04));
+}
+.pk-showdesk-nightmode-glyph {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 0.85em;
+  color: #bfdbfe;
+  background: radial-gradient(circle at 35% 30%, rgb(96 165 250 / 0.34), rgb(96 165 250 / 0.1));
+  box-shadow: inset 0 0 0 1px rgb(96 165 250 / 0.3);
+  transition:
+    transform 260ms var(--dock-spring),
+    background-color 200ms ease;
+}
+.pk-showdesk-nightmode-glyph[data-flash] {
+  transform: scale(0.82);
+}
+.nova-dock .pk-showdesk-nightmode-hit:hover .pk-showdesk-nightmode-glyph {
+  transform: translateY(0.12em);
+}
+.nova-dock .pk-showdesk-nightmode-hit:active .pk-showdesk-nightmode-glyph {
+  transform: scale(0.88);
+}
+
+/* Abendmodus */
+
+.nova-dock-tile.pk-showdesk-nightmode-night {
+  --tile-bg: linear-gradient(180deg, rgb(129 140 248 / calc(0.04 + var(--on, 0) * 0.16)), rgb(129 140 248 / 0.03));
+}
+.nova-dock .pk-showdesk-nightmode-moon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75em;
+  height: 2.75em;
+  border-radius: 50%;
+  color: rgb(255 255 255 / 0.78);
+  background: rgb(255 255 255 / 0.1) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  transition:
+    background-color 220ms ease,
+    color 220ms ease,
+    box-shadow 220ms ease,
+    transform 160ms var(--dock-spring);
+}
+.nova-dock .pk-showdesk-nightmode-moon:hover {
+  background: rgb(255 255 255 / 0.2) !important;
+}
+.nova-dock .pk-showdesk-nightmode-moon:active {
+  transform: scale(0.9);
+}
+.nova-dock .pk-showdesk-nightmode-moon:has([data-on]) {
+  color: #e0e7ff;
+  background: radial-gradient(circle at 35% 30%, rgb(129 140 248 / 0.55), rgb(129 140 248 / 0.18)) !important;
+  box-shadow:
+    inset 0 0 0 1px rgb(165 180 252 / 0.45),
+    0 0 0.9em rgb(129 140 248 / 0.4);
+}
+.nova-dock .pk-showdesk-nightmode-moon:has([data-busy]) {
+  opacity: 0.6;
+}
+.pk-showdesk-nightmode-moon svg {
+  filter: drop-shadow(0 0 0.35em rgb(165 180 252 / 0));
+  transition: filter 300ms ease;
+}
+.pk-showdesk-nightmode-moon:has([data-on]) svg {
+  filter: drop-shadow(0 0 0.35em rgb(165 180 252 / 0.8));
+}
+.pk-showdesk-nightmode-tilebody {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+.pk-showdesk-nightmode-card {
+  --w-color: #a5b4fc;
+}
+.nova-dock .pk-showdesk-nightmode-switch {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px 9px 9px;
+  border-radius: 14px;
+  text-align: left;
+  background: rgb(255 255 255 / 0.06) !important;
+  transition: background-color 200ms ease;
+}
+.nova-dock .pk-showdesk-nightmode-switch:hover {
+  background: rgb(255 255 255 / 0.1) !important;
+}
+.nova-dock .pk-showdesk-nightmode-switch:disabled {
+  opacity: 0.6;
+}
+.nova-dock .pk-showdesk-nightmode-switch[data-on] {
+  background: rgb(129 140 248 / 0.18) !important;
+}
+.pk-showdesk-nightmode-switch-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--dock-text);
+  background: rgb(255 255 255 / 0.08);
+}
+.pk-showdesk-nightmode-switch[data-on] .pk-showdesk-nightmode-switch-icon {
+  color: #fff;
+  background: #6366f1;
+}
+.pk-showdesk-nightmode-switch b {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+}
+.pk-showdesk-nightmode-switch small {
+  display: block;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dock-muted);
+}
+.pk-showdesk-nightmode-pill {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.16);
+  transition: background-color 180ms ease;
+}
+.pk-showdesk-nightmode-pill::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  transition: transform 220ms var(--dock-spring);
+}
+.pk-showdesk-nightmode-switch[data-on] .pk-showdesk-nightmode-pill {
+  background: #6366f1;
+}
+.pk-showdesk-nightmode-switch[data-on] .pk-showdesk-nightmode-pill::after {
+  transform: translateX(14px);
+}
+.pk-showdesk-nightmode-level {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+.pk-showdesk-nightmode-level-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--dock-muted);
+}
+.pk-showdesk-nightmode-level-head b {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-text);
+}
+.pk-showdesk-nightmode-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dock-muted);
+}
+.pk-showdesk-nightmode-row .nova-w-extra-range {
+  --track: #818cf8;
+  flex: 1;
+}
+.pk-showdesk-nightmode-card .nova-w-chips button {
+  flex: 1;
+}
+.pk-showdesk-nightmode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pk-showdesk-nightmode-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.pk-showdesk-nightmode-list svg {
+  flex: none;
+  color: var(--dock-muted);
+}
+.pk-showdesk-nightmode-list span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pk-showdesk-nightmode-list em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+}
+.pk-showdesk-nightmode-list b {
+  min-width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pk-showdesk-nightmode-error {
+  color: #fca5a5;
+}

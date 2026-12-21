@@ -43,7 +43,7 @@ export function relayLine(view: Pick<RemoteView, "enabled" | "relayConfigured" |
   if (!view.relayConfigured) return { text: "Nur im Heimnetz: NOVA-Relay ist nicht eingerichtet (Discord-Tab).", tone: "warn" };
   switch (view.relay.state) {
     case "connected":
-      return { text: `Von unterwegs erreichbar über deinen Relay (${view.relay.phones} ${view.relay.phones === 1 ? "Handy" : "Handys"}).`, tone: "ok" };
+      return { text: `Von unterwegs erreichbar über dein Relay (${view.relay.phones} ${view.relay.phones === 1 ? "Handy" : "Handys"}).`, tone: "ok" };
     case "connecting":
       return { text: "Verbinde mit dem Relay …", tone: "warn" };
     case "error":
@@ -210,10 +210,10 @@ export function RemoteSettings() {
           <ul className="divide-y divide-line">
             {view.events.map((event) => (
               <li key={`${event.at}-${event.action}`} className="flex gap-3 py-2 text-[12.5px]">
-                <span className="w-12 shrink-0 text-fg-subtle tabular-nums">{new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="w-12 shrink-0 text-fg-subtle tabular-nums">{new Date(event.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</span>
                 <span className="min-w-0 flex-1">
                   <span className={cn("font-medium", event.ok ? "text-fg" : "text-warning")}>
-                    {ACTIONS[event.action]} · {event.phone} · {event.path === "relay" ? "über den Relay" : "im Heimnetz"}
+                    {ACTIONS[event.action]} · {event.phone} · {event.path === "relay" ? "über das Relay" : "im Heimnetz"}
                   </span>
                   <span className="block text-fg-muted">{event.message}</span>
                 </span>

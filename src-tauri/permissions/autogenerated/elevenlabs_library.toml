@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-elevenlabs-library"
+description = "Enables the elevenlabs_library command without any pre-configured scope."
+commands.allow = ["elevenlabs_library"]
+
+[[permission]]
+identifier = "deny-elevenlabs-library"
+description = "Denies the elevenlabs_library command without any pre-configured scope."
+commands.deny = ["elevenlabs_library"]

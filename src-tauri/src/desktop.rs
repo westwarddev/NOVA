@@ -191,8 +191,8 @@ pub enum CloseAction {
     Release,
 }
 
-/// `stays`: NOVA keeps running without its window (close-to-tray, the dot or
-/// the island). `release`: the user lets NOVA give the page's memory back.
+/// `stays`: NOVA keeps running without its window (close-to-tray, the assistant, the
+/// island, the dock or widgets on the desktop). `release`: the user lets NOVA give the page's memory back.
 /// `update_waiting`: the page counts down to an update and installs it.
 pub fn close_action(stays: bool, release: bool, update_waiting: bool) -> CloseAction {
     match (stays, release && !update_waiting) {
@@ -202,9 +202,11 @@ pub fn close_action(stays: bool, release: bool, update_waiting: bool) -> CloseAc
     }
 }
 
-/// Whether NOVA keeps running once its main window is closed.
+/// Whether NOVA keeps running once its main window is closed: asked to, or because something
+/// of it stands on the desktop. A dock that went with the window would take the taskbar's
+/// place with it and put the old one back, just for closing a window.
 pub fn stays_in_background<R: Runtime>(app: &AppHandle<R>) -> bool {
-    state(app).close_to_tray.load(Ordering::Relaxed) || crate::assistant::runs_in_background(app)
+    state(app).close_to_tray.load(Ordering::Relaxed) || crate::assistant::runs_in_background(app) || crate::dock::enabled(app) || crate::desktop_layer::in_use(app)
 }
 
 /// The main window's ✕ (or Alt+F4); the close itself is always prevented.
@@ -307,9 +309,9 @@ pub fn set_page_visible<R: Runtime>(window: &tauri::WebviewWindow<R>, visible: b
 }
 
 pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open NOVA", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "NOVA öffnen", true, None::<&str>)?;
     let talk = crate::assistant::tray_item(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit NOVA", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "NOVA beenden", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &talk, &PredefinedMenuItem::separator(app)?, &quit])?;
     let mut builder = TrayIconBuilder::with_id("nova")
         .tooltip("NOVA")
@@ -359,7 +361,7 @@ mod autostart {
         if result.is_ok() || !enabled {
             Ok(())
         } else {
-            Err(format!("Windows refused to change the startup entry ({})", result.0))
+            Err(format!("Windows hat den Autostart nicht geändert ({})", result.0))
         }
     }
 }
@@ -370,7 +372,7 @@ mod autostart {
         false
     }
     pub fn set(_: bool, _: &str) -> Result<(), String> {
-        Err("Start with Windows is only available on Windows".into())
+        Err("Mit Windows starten geht nur unter Windows".into())
     }
 }
 
@@ -394,7 +396,7 @@ pub struct MainReady {
 #[tauri::command]
 pub async fn desktop_main_ready<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) -> CommandResult<MainReady> {
     if window.label() != MAIN_LABEL {
-        return Err("only the main window can do this".into());
+        return Err("Das geht nur in NOVAs Fenster".into());
     }
     let (ready, asked_at) = {
         let mut main = state(&app).main();
