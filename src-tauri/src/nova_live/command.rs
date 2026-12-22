@@ -322,6 +322,19 @@ pub fn normalize(text: &str) -> String {
                 at += 1;
             }
         }
+        // "Scroll dann runter"; "Drück nochmal Enter", "Klick wieder auf Weiter".
+        let presses = matches!(words[0], "klick" | "doppelklick" | "rechtsklick" | "drück");
+        while words.len() > 2 && (words[1] == "dann" || (presses && matches!(words[1], "nochmal" | "wieder" | "auch"))) {
+            words.remove(1);
+        }
+        // "Lad die Seite nochmal neu", "Mach nochmal lauter"; "Spiel das Lied nochmal ab" is from its start.
+        if words.last().is_some_and(|w| matches!(*w, "neu" | "lauter" | "leiser" | "heller" | "dunkler" | "größer" | "kleiner" | "runter" | "hoch" | "unten" | "oben" | "zurück" | "pause")) {
+            words.retain(|w| *w != "nochmal");
+        }
+        // "Öffne Paint mal kurz", "Drück Enter nochmal."
+        while words.len() > 2 && !matches!(words[words.len() - 2], "auf" | "zu" | "in" | "und" | "dann" | "noch") && !ARTICLES.contains(&words[words.len() - 2]) && words.last().is_some_and(|w| matches!(*w, "mal" | "kurz" | "eben" | "doch" | "einfach" | "gleich" | "schnell") || (presses && *w == "nochmal")) {
+            words.pop();
+        }
         // "Mach mir mal Paint auf."
         if words.len() > 3 && words[1] == "mir" && matches!(words[0], "mach" | "stell" | "schließ" | "starte" | "stopp" | "dreh") {
             words.remove(1);
@@ -655,7 +668,7 @@ fn sentences(text: &str) -> Vec<&str> {
 fn times(said: &str) -> Option<Vec<Parsed>> {
     let words: Vec<&str> = said.split(' ').collect();
     // "Öffne zwei neue Tabs."
-    if let ["öffne", often, "tabs"] | ["öffne", often, "neue", "tabs"] = words.as_slice() {
+    if let ["öffne", often, "tabs"] | ["öffne", often, "neue", "tabs"] | ["mach", often, "tabs", "auf"] | ["mach", often, "neue", "tabs", "auf"] = words.as_slice() {
         return count::number(often).filter(|often| (2..=10).contains(often)).map(|often| vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)); often as usize]);
     }
     let how_often = |word: &str| word.strip_suffix("mal").and_then(count::number);
@@ -719,7 +732,7 @@ pub fn parse(text: &str) -> Parsed {
     // "Gib bei Google Katzen ein" is a search, not words for the field the keyboard is in.
     if let Some((site, query)) = entered(&said) {
         let command_line = query.split(' ').any(|w| COMMAND_LINES.iter().any(|c| w.starts_with(c)));
-        return if command_line { Parsed::Ai } else { Parsed::Fast(Command::Search { query: corrected(&query), site }) };
+        return if command_line { Parsed::Ai } else { Parsed::Fast(Command::Search { query: corrected(&without_small_words(&query)), site }) };
     }
     // Only words for a text field, so what they say doesn't matter here.
     if let Some(typed) = dictate::typed(text) {
@@ -1223,6 +1236,7 @@ fn duration(words: &[&str]) -> Option<u64> {
             "viertelstunde" => { seconds += 900; amount = None; continue }
             "dreiviertelstunde" => { seconds += 2700; amount = None; continue }
             "halbe" | "halben" => { amount = Some(0.5); continue }
+            "dreiviertel" => { amount = Some(0.75); continue }
             "anderthalb" | "eineinhalb" => { amount = Some(1.5); continue }
             half if half.strip_suffix("einhalb").and_then(count::number).is_some() => { amount = half.strip_suffix("einhalb").and_then(count::number).map(|whole| f64::from(whole) + 0.5); continue }
             // Two numbers in a row are no time NOVA understands: better the AI than the wrong one.
@@ -1746,7 +1760,7 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
     let mut rest = rest.to_string();
     if !googles {
         // "Such mir ein Rezept raus."
-        while let Some(after) = ["mir ", "uns ", "hier ", "nochmal ", "noch mal ", "noch einmal ", "lieber ", "stattdessen ", "auch ", "noch ", "dann ", "erstmal "].iter().find_map(|start| rest.strip_prefix(start)) {
+        while let Some(after) = ["mir ", "uns ", "hier ", "nochmal ", "noch mal ", "noch einmal ", "lieber ", "stattdessen ", "auch ", "noch ", "dann ", "erstmal "].iter().find_map(|start| rest.strip_prefix(start)).or_else(|| rest.strip_prefix("wieder ").filter(|after| ["auf ", "bei ", "in ", "nach "].iter().any(|next| after.starts_with(next)))) {
             rest = after.to_string();
         }
         for end in [" raus", " heraus"] {
@@ -1807,6 +1821,14 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         }
         break;
     }
+    // "Such auf YouTube mal nach Lofi", "… nochmal nach Lofi."
+    while let Some((small, after)) = rest.split_once(' ') {
+        let little = small == "mal" || (matches!(small, "nochmal" | "jetzt" | "einfach" | "schnell" | "kurz" | "doch" | "auch" | "eben" | "dann" | "wieder") && ["nach ", "mal "].iter().any(|next| after.starts_with(next)));
+        if !little {
+            break;
+        }
+        rest = after.to_string();
+    }
     let after_nach = rest.starts_with("nach ");
     if matches!(rest.as_str(), "auf" | "bei" | "in" | "im" | "mit") {
         return None;
@@ -1815,6 +1837,7 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
     if query == "nach" {
         query.clear();
     }
+    query = without_small_words(&query);
     // "… auf Pinterest" at the end, also of "Bilder von Katzen auf Pinterest".
     if site_named.is_none() || query.contains(" auf ") {
         for prep in [" auf ", " bei ", " in ", " im ", " on "] {
@@ -1830,8 +1853,9 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
             }
         }
     }
+    query = without_small_words(&query);
     let finds = verb.starts_with("find") && ["den ", "die ", "das ", "alle "].iter().any(|the| query.starts_with(the));
-    if !googles && (finds || not_on_the_web(&query)) || goes_on_with_more(&query) {
+    if !googles && (finds || not_on_the_web(&query)) || goes_on_with_more(&query) || matches!(query.as_str(), "neu" | "mehr" | "etwas" | "irgendwas" | "irgendetwas") {
         return None;
     }
     // "Such den Fehler", "Such das Bild": on the screen, or anywhere but in the web.
@@ -1867,6 +1891,15 @@ fn leading_site(text: &str) -> Option<(Site, &str)> {
         let end = text.match_indices(' ').nth(count - 1).map(|(at, _)| at).or((text.split(' ').count() == count).then_some(text.len()))?;
         Some((place_to_search(&text[..end])?, text[end..].trim_start()))
     })
+}
+
+/// "Such Lofi nochmal auf YouTube", "Such nach Katzen doch mal", "Gib bei Google mal Katzen ein."
+fn without_small_words(query: &str) -> String {
+    let mut query = query.strip_prefix("mal ").unwrap_or(query);
+    while let Some(before) = [" mal", " mal kurz", " mal schnell", " nochmal", " doch"].iter().find_map(|end| query.strip_suffix(end)) {
+        query = before;
+    }
+    query.to_string()
 }
 
 /// "Gib bei Google Katzen ein", "Gib Katzen in die Suche ein": the site if one is named, and the words.
@@ -2320,6 +2353,9 @@ mod tests {
 
     #[test]
     fn a_search_needs_no_nach_and_the_internet_is_google() {
+        for said in ["Such auf YouTube mal nach Lofi", "Such auf YouTube nochmal nach Lofi", "Such wieder auf YouTube nach Lofi", "Such nach Lofi nochmal auf YouTube", "Such Lofi auf YouTube mal kurz", "Gib bei YouTube mal Lofi ein", "Such bei YouTube mal Lofi"] {
+            assert_eq!(fast(said), fast("Such auf YouTube nach Lofi"), "{said}");
+        }
         for (said, query, place) in [
             ("Such auf YouTube Katzenvideos", "katzenvideos", Some("youtube")), ("Such bei Google Maps Pizza", "pizza", Some("google maps")), ("Such mir auf YouTube Katzenvideos raus", "katzenvideos", Some("youtube")), ("Such im Internet nach Schuhen", "schuhen", Some("google")), ("Such online nach Schuhen", "schuhen", Some("google")),
             ("Such mir ein Rezept für Lasagne raus", "rezept für lasagne", None), ("Such ein Bild von einer Katze", "katze", Some("google bilder")), ("Zeig mir ein Video über Minecraft", "minecraft", Some("youtube")), ("Zeig mir Katzenvideos auf YouTube", "katzenvideos", Some("youtube")), ("Auf YouTube nach Katzen suchen", "katzen", Some("youtube")),
@@ -2343,7 +2379,7 @@ mod tests {
     fn what_is_on_the_pc_or_on_the_screen_is_not_searched_on_the_web() {
         for said in [
             "Such meine Rechnung vom Mai", "Such nach meiner Datei", "Such die Datei Rechnung", "Such nach der Datei Rechnung.pdf", "Such auf meinem PC nach Rechnung", "Such in den Downloads nach Setup", "Such auf dieser Seite nach dem Preis", "Finde Preis auf der Seite", "Such Rechnung auf meinem PC", "Such den Fehler", "Such den Button Speichern", "Such das Wort Haus", "Such auf Discord nach Max",
-            "Finde die Datei", "Finde alle PDFs", "Zeig mir Bilder von gestern", "Such Bilder von meinem Urlaub", "Such ein Foto von mir", "Zeig mir das Video auf YouTube", "Suche beenden", "Such was anderes", "Such danach", "Such mir einen Film aus",
+            "Finde die Datei", "Finde alle PDFs", "Zeig mir Bilder von gestern", "Such Bilder von meinem Urlaub", "Such ein Foto von mir", "Zeig mir das Video auf YouTube", "Suche beenden", "Such was anderes", "Such danach", "Such neu", "Such irgendwas", "Such mir einen Film aus",
         ] {
             assert_eq!(parse_all(said), vec![Parsed::Ai], "{said}");
         }
@@ -2432,6 +2468,11 @@ mod tests {
     fn so_many_times_is_so_many_times() {
         assert_eq!(all_fast("Zweimal zurück"), vec![Command::Browser(BrowserMove::Back); 2]);
         assert_eq!(all_fast("Zurück, zurück!"), vec![Command::Browser(BrowserMove::Back); 2]);
+        for said in ["Drück nochmal Enter", "Drück Enter nochmal"] {
+            assert_eq!(fast(said), fast("Drück Enter"), "{said}");
+        }
+        assert_eq!(fast("Lad die Seite nochmal neu"), Command::Browser(BrowserMove::Reload));
+        assert_eq!(all_fast("Scroll dann runter"), [Command::Scroll(Scroll::Down)]);
         for said in ["Drück dreimal Tab", "Drück drei mal Tab", "Drück 3 mal Tab", "Drück 3x Tab"] {
             assert_eq!(all_fast(said).len(), 3, "{said}");
         }
@@ -2445,6 +2486,7 @@ mod tests {
     fn a_comma_in_a_number_is_no_pause() {
         assert_eq!(fast("Stell einen Timer auf 1,5 Stunden"), Command::Timer(Some(5400)));
         assert_eq!(parse_all("Stell einen Timer auf 5 Minuten und einen auf 10 Minuten"), [Parsed::Ai]);
+        assert_eq!(fast("Timer auf eine dreiviertel Stunde"), Command::Timer(Some(2700)));
         assert_eq!(fast("Timer dreieinhalb Minuten"), Command::Timer(Some(210)));
         assert_eq!(fast("Timer 2 Minuten 30"), Command::Timer(Some(150)));
         assert_eq!(fast("Mach mal nen Timer auf 10 Min"), Command::Timer(Some(600)));
