@@ -416,7 +416,7 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Hear
 /// A finished phrase: part of a dictation, the rest of a sentence, half of one, or a wish.
 fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str) {
     // A cough, a chair: nothing was said, and a sentence that waits goes on waiting.
-    if command::normalize(text).is_empty() {
+    if memory.writing.is_none() && command::normalize(text).is_empty() {
         update(app, |state| state.phase = Phase::Listening);
         return;
     }
@@ -447,7 +447,8 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
 }
 
 fn goes_with(held: &Held, text: &str) -> bool {
-    let too_long = held.asked && text.split_whitespace().count() > 10;
+    // The answer to "Was soll ich schreiben?" can be as long as it likes.
+    let too_long = held.asked && text.split_whitespace().count() > 10 && !dictate::waits(&held.text);
     !too_long && !command::is_halt(text) && !command::starts_anew(&held.text, text)
 }
 

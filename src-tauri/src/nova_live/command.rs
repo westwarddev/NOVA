@@ -302,6 +302,9 @@ pub fn parse(text: &str) -> Parsed {
     if dictate::begins(&said) {
         return Parsed::Fast(Command::Dictation);
     }
+    if dictate::is_over(&said) {
+        return Parsed::Nothing;
+    }
     // Only words for a text field, so what they say doesn't matter here.
     if let Some(typed) = dictate::typed(text) {
         return Parsed::Fast(Command::Type(typed));
@@ -950,8 +953,12 @@ pub fn unfinished(text: &str) -> bool {
     let lower = text.to_lowercase();
     let last = lower.split(|c: char| !c.is_alphanumeric()).rfind(|w| !w.is_empty()).unwrap_or_default().to_string();
     let said = normalize(text);
-    if said.is_empty() || is_halt(text) || is_stop(&said) {
+    if said.is_empty() || is_halt(text) || is_stop(&said) || dictate::is_whole(text) {
         return false;
+    }
+    // "Schreib hier rein": and what?
+    if dictate::waits(text) {
+        return true;
     }
     // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all.
     if BARE.contains(&said.as_str()) {
@@ -974,7 +981,7 @@ pub fn starts_anew(start: &str, text: &str) -> bool {
     let said = normalize(text);
     let first = said.split(' ').next().unwrap_or_default();
     // What is written down can begin with any word.
-    let writes = ["schreib", "tipp"].iter().any(|w| normalize(start).starts_with(w));
+    let writes = dictate::waits(start) || ["schreib", "tipp"].iter().any(|w| normalize(start).starts_with(w));
     // "Mach … lauter": the verb is still missing there.
     let whole = !matches!(first, "lauter" | "leiser" | "pause" | "timer") || !matches!(normalize(start).as_str(), "mach" | "stell" | "stell einen" | "schalt");
     !writes && whole && VERBS.contains(&first) && parse_all(text).iter().all(|p| matches!(p, Parsed::Fast(_)))
@@ -982,13 +989,18 @@ pub fn starts_anew(start: &str, text: &str) -> bool {
 
 /// The rest of a sentence, put behind its beginning.
 pub fn joined(start: &str, rest: &str) -> String {
-    format!("{} {}", start.trim().trim_end_matches(['.', ',', '!', '?', '…', ':']), rest.trim())
+    let start = start.trim().trim_end_matches(['.', ',', '!', '?', '…', ':']);
+    // "Schreib hier rein" – "Ein Bier bitte": those are the words themselves.
+    format!("{start}{} {}", if dictate::words_follow(start) { ":" } else { "" }, rest.trim())
 }
 
 /// What to ask when nothing came after such a beginning; none: it goes on its way as it is.
 pub fn asks_back(text: &str) -> Option<&'static str> {
     let said = normalize(text);
     let first = said.split(' ').next()?;
+    if dictate::waits(text) {
+        return Some("Was soll ich schreiben?");
+    }
     let few = said.split(' ').count() <= 5;
     if !few {
         return None;
@@ -1463,6 +1475,16 @@ mod tests {
             assert!(!unfinished(said), "{said}");
         }
         assert_eq!(fast(&joined("Such auf YouTube nach.", "Lofi Musik.")), Command::Search { query: "lofi musik".into(), site: site("youtube") });
+        // "Schreib hier rein" went to the AI after a breath, without the words.
+        for said in ["Schreib hier rein.", "Schreib ins Textfeld", "Gib ein", "Schreibt hier rein"] {
+            assert!(unfinished(said), "{said}");
+            assert_eq!(asks_back(said), Some("Was soll ich schreiben?"), "{said}");
+            assert!(matches!(fast(&joined(said, "Ein Bier bitte.")), Command::Type(typed) if typed.text == "Ein Bier bitte"), "{said}");
+        }
+        for said in ["Gib Berlin ein", "Schreib mit.", "Tippe Hallo Welt ein", "Diktat beenden", "Schreib nicht mehr mit"] {
+            assert!(!unfinished(said), "{said}");
+        }
+        assert_eq!(parse("Diktat beenden"), Parsed::Nothing);
         assert_eq!(fast(without_dangling("Öffne Paint und.")), Command::Open("paint".into()));
         assert_eq!(asks_back("Öffne"), Some("Was soll ich öffnen?"));
         assert_eq!(asks_back("Kannst du"), None);
