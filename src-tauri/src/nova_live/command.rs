@@ -1409,7 +1409,7 @@ const NO_NAME: &[&str] = &[
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
 /// Smartphone-Link.
 const THINGS: &[&str] = &[
-    "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute",
+    "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute", "stream", "livestream",
     "licht", "augen", "mund", "klappe", "schublade", "kühlschrank", "dose", "flasche", "heizung", "rolladen", "rollladen", "gardinen", "vorhang", "bett", "schule", "arbeit", "hause", "mama", "papa", "oma", "opa", "essen", "bühne", "keinen",
 ];
 const ORDINALS: &[&str] = &["erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
@@ -2430,7 +2430,7 @@ mod tests {
         // `open_app` takes a part of a name too: the Bildschirmlupe came up for "das Bild".
         for said in [
             "Öffne das Bild", "Öffne den Link", "Öffne den Chat", "Öffne das erste Video", "Öffne den ersten Link", "Öffne es", "Öffne das hier", "Öffne das Menü", "Öffne ein Programm", "Öffne die Tür", "Mach die Tür auf", "Mach die Augen auf", "Starte durch", "Starte das Auto", "Geh auf Anmelden", "Geh auf das erste Video", "Geh auf Nummer sicher", "Zeig mir Katzen",
-            "Zeig mir, wie das geht", "Starte die Aufnahme", "Starte Discord neu", "PC neu starten", "Öffne Paint nicht", "Öffne nicht Paint", "Öffne zweimal Paint", "Öffne YouTube in Chrome", "Mach das Licht an", "Öffnen Sie die App", "Öffne Paint, nein, doch nicht",
+            "Zeig mir, wie das geht", "Starte die Aufnahme", "Starte den Stream", "Starte Discord neu", "PC neu starten", "Öffne Paint nicht", "Öffne nicht Paint", "Öffne zweimal Paint", "Öffne YouTube in Chrome", "Mach das Licht an", "Öffnen Sie die App", "Öffne Paint, nein, doch nicht",
         ] {
             assert_eq!(parse_all(said), vec![Parsed::Ai], "{said}");
         }
