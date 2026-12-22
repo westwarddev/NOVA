@@ -46,9 +46,19 @@ impl Picture {
         (self.width, self.height) == (other.width, other.height) && self.differing(other) <= 3
     }
 
+    /// Nothing at all differs. On a small picture an eye or a button is only a pixel or two, and
+    /// pale ones: `same_as` doesn't see whether they are there.
+    pub fn exactly(&self, other: &Picture) -> bool {
+        (self.width, self.height) == (other.width, other.height) && self.beyond(other, 5) == 0
+    }
+
     /// Pixels that differ.
     pub fn differing(&self, other: &Picture) -> usize {
-        self.rgba.chunks_exact(4).zip(other.rgba.chunks_exact(4)).filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 20)).count()
+        self.beyond(other, 20)
+    }
+
+    fn beyond(&self, other: &Picture, by: u8) -> usize {
+        self.rgba.chunks_exact(4).zip(other.rgba.chunks_exact(4)).filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > by)).count()
     }
 
     /// The one colour of the whole picture, if it has only one. Its rim doesn't count: the canvas'
@@ -589,5 +599,12 @@ mod tests {
         assert!(now.small().same_as(&before.small()) && now.blank() == Some(WHITE));
         dot(&mut now, (400, 300), 8, RED);
         assert!(!now.small().same_as(&before.small()) && now.blank().is_none());
+        // An eye is hardly there on the small picture, but it is there.
+        let mut now = before.clone();
+        assert!(now.small().exactly(&before.small()));
+        dot(&mut now, (400, 300), 2, RED);
+        assert!(!now.small().exactly(&before.small()));
+        dot(&mut now, (400, 300), 2, [239, 228, 176]);
+        assert!(!now.small().exactly(&before.small()), "a pale one as well");
     }
 }
