@@ -602,6 +602,10 @@ fn push_user(session: &mut Session, parts: Vec<Part>) {
     }
 }
 
+/// After a request the user stopped. It goes along with the next one, and the AI would do both:
+/// "Mal ein Haus", "Stopp", "Öffne Chrome", and there was the house again.
+const STOPPED_NOTE: &str = "[The user stopped this here. Don't go on with it, unless what they say next asks for it again or corrects it.]";
+
 /// Where the conversation stood before a turn, to take back a turn the provider
 /// never answered. Only the unanswered end changes, so thinking stays valid.
 struct TurnStart {
@@ -624,6 +628,12 @@ impl TurnStart {
         session.effort_override = self.effort_override;
         session.recalled = self.recalled.clone();
     }
+}
+
+/// How much the AI thinks in this turn. Anthropic hears about less for a spoken one in the
+/// conversation itself (`effort_change`), so its cache survives; the others only here.
+fn request_effort(prefs: &AgentPrefs, provider: Provider, voice: bool, lower_for_voice: bool) -> Effort {
+    if provider != Provider::Anthropic && voice && lower_for_voice { Effort::Low } else { prefs.effort }
 }
 
 /// Whether a spoken turn should switch the conversation's effort, and to what.
@@ -687,7 +697,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     if screen.is_some() {
         log_action(app, "look_at_screen", "Deinen Bildschirm ansehen", Risk::Confirm, "done", "NOVA Live, ohne zu fragen");
     }
-    let before = {
+    let mut before = {
         let mut session = lock(session_of(app));
         if session.system.is_none() {
             session.system = Some(system_prompt(app));
@@ -721,7 +731,10 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     };
 
     let tools = tools::definitions();
+    let effort = request_effort(&prefs, provider, voice || crate::nova_live::on(), VOICE_LOW_EFFORT || crate::nova_live::on());
     let mut opened = Opened::default();
+    // The provider took this request, as part of the conversation as it is.
+    let mut answered = false;
     crate::control::hud::doing(app, "denkt nach …");
     for round in 0..GAME_ROUNDS {
         if round >= if hands_free { LIVE_ROUNDS } else { MAX_ROUNDS } && !opened.game {
@@ -741,7 +754,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         };
         let mut tries = 0;
         let answer = loop {
-            let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort: prefs.effort, web: true });
+            let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort, web: true });
             *lock(&state(app).last_request) = Some(Instant::now());
             let mut begun = false;
             let patience = if hands_free { (LIVE_PATIENCE * (tries as u32 + 1), LIVE_NEXT_WORDS) } else { (PATIENCE, PATIENCE) };
@@ -762,13 +775,23 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             Ok(turn) => turn,
             // The provider doesn't take effort changes after all: drop them (they were
             // never answered) and ask again once without.
-            Err(error) if round == 0 && rejected_effort_change(&error) && drop_effort_changes(&mut lock(session_of(app))) => continue,
+            Err(error) if !answered && rejected_effort_change(&error) && drop_effort_changes(&mut lock(session_of(app))) => continue,
             // A whole day of Live in one conversation: it goes on with this request alone.
-            Err(error) if hands_free && too_long(&error) && keep_only_the_last_request(&mut lock(session_of(app))) => continue,
+            Err(error) if hands_free && too_long(&error) && keep_only_the_last_request(&mut lock(session_of(app))) => {
+                before = TurnStart::of(&Session::default());
+                continue;
+            }
+            // Every later request of this conversation would be refused the same way.
+            Err(error) if provider::refuses_thinking(&error) && provider::forget_thinking(&mut lock(session_of(app)).messages) => continue,
+            Err(error) if provider::adapts(provider, &model, &error) => continue,
             Err(error) => {
-                // A request that was never answered must not poison every later one.
-                if round == 0 && error != "Stopped" {
-                    before.restore(&mut lock(session_of(app)));
+                let mut session = lock(session_of(app));
+                if error == "Stopped" {
+                    push_user(&mut session, vec![Part::Text(STOPPED_NOTE.into())]);
+                } else if !answered || !passes_by_itself(&error) {
+                    // A request that was never answered must not poison every later one, nor what
+                    // came of it since, if the provider won't take that.
+                    before.restore(&mut session);
                 }
                 return Err(error);
             }
@@ -796,19 +819,14 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         );
 
         lock(session_of(app)).messages.push(turn.message());
+        answered = true;
 
         match &turn.stop {
             Stop::Refusal(category) => {
                 let why = category.as_deref().map(|c| format!(" ({c})")).unwrap_or_default();
-                if round == 0 {
-                    // Rephrasing only helps if the declined request isn't sent along again.
-                    before.restore(&mut lock(session_of(app)));
-                } else {
-                    let answer = tool_results_for_unrun(&turn.calls, "Not run: the reply was declined.");
-                    if !answer.is_empty() {
-                        push_user(&mut lock(session_of(app)), answer);
-                    }
-                }
+                // Rephrasing only helps if what was declined isn't sent along again: the request,
+                // or what a tool brought back for it (a page, a file).
+                before.restore(&mut lock(session_of(app)));
                 return Err(format!("Die KI möchte dabei nicht helfen{why}. Frag es anders."));
             }
             Stop::MaxTokens if !turn.calls.is_empty() => {
@@ -818,7 +836,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             }
             Stop::MaxTokens => return Err("Die Antwort wurde zu lang und bricht hier ab. Bitte NOVA, weiterzumachen.".into()),
             // A long web search paused on the provider's side: sending the reply back resumes it.
-            Stop::Other(reason) if reason == "pause_turn" => continue,
+            Stop::Other(reason) if reason == "pause_turn" && turn.calls.is_empty() => continue,
             Stop::Other(reason) if turn.calls.is_empty() => return Err(format!("Die KI hat mittendrin aufgehört ({reason}). Versuch es noch mal.")),
             _ if turn.calls.is_empty() => {
                 // The answer also in the game's chat, for a player who hears it but can't see NOVA.
@@ -869,6 +887,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             }
         }
         if cancelled(app) {
+            push_user(&mut lock(session_of(app)), vec![Part::Text(STOPPED_NOTE.into())]);
             return Err("Stopped".into());
         }
     }
@@ -927,6 +946,7 @@ fn forget_live_pictures(messages: &mut [Message]) {
 fn forget_old_pictures(messages: &mut [Message], keep: usize, all: bool) {
     const REMOVED: &str = "(Picture removed to save space; only the newest pictures are kept.)";
     let mut seen = 0;
+    let mut removed = false;
     for message in messages.iter_mut().rev() {
         for part in message.parts.iter_mut().rev() {
             match part {
@@ -936,17 +956,22 @@ fn forget_old_pictures(messages: &mut [Message], keep: usize, all: bool) {
                         *image = None;
                         content.push(' ');
                         content.push_str(REMOVED);
+                        removed = true;
                     }
                 }
                 Part::Image { .. } if all => {
                     seen += 1;
                     if seen > keep {
                         *part = Part::Text(REMOVED.into());
+                        removed = true;
                     }
                 }
                 _ => {}
             }
         }
+    }
+    if removed {
+        provider::forget_thinking(messages);
     }
 }
 
@@ -957,20 +982,24 @@ const AGAIN: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(
 /// a second later. A wrong key, an empty account or a request it doesn't take never will.
 fn passes_by_itself(error: &str) -> bool {
     let error = error.to_lowercase();
-    let for_good = ["credit", "quota", "billing", "insufficient", "abgelehnt", "too long", "context"].iter().any(|word| error.contains(word));
-    !for_good && ["overloaded", "high demand", "unavailable", "internal error", "internal server error", "server error", "http 5", "http 429", "zu viele anfragen", "keine verbindung", "netzwerkfehler", "zu lange gedauert", "try again later"].iter().any(|word| error.contains(word))
+    // A limit per minute says when to come back, and where more can be bought ("…/account/billing").
+    let for_good = !error.contains("try again in") && ["credit", "quota", "billing", "insufficient", "abgelehnt", "too long", "context"].iter().any(|word| error.contains(word));
+    !for_good && ["overloaded", "high demand", "unavailable", "internal error", "internal server error", "server error", "http 5", "http 429", "zu viele anfragen", "keine verbindung", "netzwerkfehler", "zu lange gedauert", "mittendrin aufgehört", "try again later"].iter().any(|word| error.contains(word))
 }
 
 fn too_long(error: &str) -> bool {
     let error = error.to_lowercase();
-    error.contains("prompt is too long") || error.contains("maximum context") || error.contains("context length") || error.contains("context window") || error.contains("too many images")
+    ["prompt is too long", "maximum context", "context length", "context window", "context limit", "input token count", "request exceeds the maximum", "too many images"].iter().any(|words| error.contains(words))
 }
 
 /// Drops everything before the newest thing the user said; true if that was anything.
 fn keep_only_the_last_request(session: &mut Session) -> bool {
-    let said = |m: &Message| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_))) && !m.parts.iter().any(|p| matches!(p, Part::ToolResult { .. }));
+    // With results in it: said after a request that was stopped. They answer calls that go.
+    let said = |m: &Message| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_)));
     let Some(from) = session.messages.iter().rposition(said).filter(|from| *from > 0) else { return false };
     session.messages.drain(..from);
+    session.messages[0].parts.retain(|p| !matches!(p, Part::ToolResult { .. }));
+    provider::forget_thinking(&mut session.messages);
     session.effort_override = None;
     session.recalled.clear();
     true
@@ -1453,6 +1482,9 @@ async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder
             emit(channel, AgentEvent::Text { text });
         }
     }
+    if let Some(problem) = acc.broke_off() {
+        return Err(problem);
+    }
     std::mem::forget(_unfinished);
     Ok(acc.finish())
 }
@@ -1871,12 +1903,7 @@ pub async fn assistant_attach_file<R: Runtime>(app: AppHandle<R>) -> CommandResu
     let part = match ext.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" => {
             use base64::Engine;
-            let media_type = match ext.as_str() {
-                "jpg" | "jpeg" => "image/jpeg",
-                "gif" => "image/gif",
-                "webp" => "image/webp",
-                _ => "image/png",
-            };
+            let media_type = provider::image_type(&bytes).ok_or("Dieses Bild kann ich nicht lesen. Speicher es als PNG oder JPG.")?;
             Part::Image { media_type: media_type.into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) }
         }
         _ => {
@@ -2062,6 +2089,8 @@ mod tests {
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-5-5", false, true), None);
         assert_eq!(effort_change(&session, &prefs, Provider::Openai, "gpt-x", true, true), None);
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-4-5", true, true), None);
+        assert_eq!([Provider::Openai, Provider::Gemini, Provider::Anthropic].map(|p| request_effort(&prefs, p, true, true)), [Effort::Low, Effort::Low, Effort::Medium], "the others hear it with the request");
+        assert_eq!(request_effort(&prefs, Provider::Gemini, false, true), Effort::Medium);
         session.effort_override = Some(Effort::Low);
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-5-5", true, true), None, "already low");
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-5-5", false, true), Some(Effort::Medium));
@@ -2090,7 +2119,8 @@ mod tests {
 
     #[test]
     fn only_a_problem_of_the_moment_is_asked_again() {
-        for passing in ["Overloaded", "Das hat zu lange gedauert", "Keine Verbindung. Bist du online?", "Das ging nicht (HTTP 503)", "The model is overloaded. Please try again later.", "Internal server error", "Zu viele Anfragen: rate limit"] {
+        let a_minute = "Zu viele Anfragen: Rate limit reached for gpt-x on tokens per min (TPM): Limit 30000. Please try again in 1.2s. You can increase your rate limit by adding a payment method at https://platform.openai.com/account/billing.";
+        for passing in [a_minute, "Die KI hat mittendrin aufgehört (Verbindung). Versuch es noch mal.", "Overloaded", "Das hat zu lange gedauert", "Keine Verbindung. Bist du online?", "Das ging nicht (HTTP 503)", "The model is overloaded. Please try again later.", "Internal server error", "Zu viele Anfragen: rate limit"] {
             assert!(passes_by_itself(passing), "{passing}");
         }
         for lasting in ["Der API-Schlüssel wurde abgelehnt: invalid x-api-key", "Your credit balance is too low to access the API", "Zu viele Anfragen: You exceeded your current quota", "prompt is too long: 210000 tokens", "Stopped", "model not found"] {
@@ -2098,6 +2128,8 @@ mod tests {
         }
         assert!(too_long("prompt is too long: 210000 tokens > 200000 maximum"));
         assert!(!too_long("Overloaded"));
+        assert!(too_long("The input token count (1100000) exceeds the maximum number of tokens allowed (1048576)."));
+        assert!(too_long("input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000"));
     }
 
     #[test]
@@ -2114,6 +2146,14 @@ mod tests {
         assert_eq!(pictures(&messages), KEEP_LIVE_PICTURES);
         assert!(matches!(messages.last().unwrap().parts[0], Part::ToolResult { image: Some(_), .. }), "the newest stay");
         assert_eq!(messages.iter().flat_map(|m| &m.parts).filter(|p| matches!(p, Part::Text(text) if text.starts_with("Wunsch"))).count(), MOST_LIVE_PICTURES + 1);
+        // The AI's own thinking belongs to the conversation with those pictures in it.
+        let thought = |id: &str| Message { role: Role::Assistant, parts: vec![], native: Some((Provider::Anthropic, serde_json::json!([{ "type": "thinking", "thinking": "", "signature": "s" }, { "type": "tool_use", "id": id, "name": "mouse", "input": {} }]))) };
+        let blocks = |messages: &[Message]| messages.iter().filter_map(|m| m.native.as_ref()).map(|(_, native)| native.as_array().unwrap().len()).collect::<Vec<_>>();
+        let mut thinking = vec![turn(1), thought("1"), turn(1), thought("2")];
+        forget_live_pictures(&mut thinking);
+        assert_eq!(blocks(&thinking), [2, 2], "nothing was changed before it");
+        forget_old_pictures(&mut thinking, 1, true);
+        assert_eq!(blocks(&thinking), [1, 1], "or every later request is refused");
         // A game's own pictures only: what the user handed over stays.
         let mut game = vec![Message { role: Role::User, parts: vec![picture()], native: None }, Message { role: Role::User, parts: vec![result(), result()], native: None }];
         forget_old_pictures(&mut game, 1, false);
@@ -2127,6 +2167,12 @@ mod tests {
         assert!(keep_only_the_last_request(&mut session));
         assert_eq!(session.messages, vec![user("Mal ein Haus")]);
         assert!(!keep_only_the_last_request(&mut session), "nothing left to drop: the error is shown");
+        // Said after a request that was stopped in the middle: the results answer calls that are gone.
+        let result = Part::ToolResult { id: "1".into(), name: "draw".into(), content: "Cancelled by the user.".into(), is_error: true, image: None };
+        let after = Message { role: Role::User, parts: vec![result, Part::Text(STOPPED_NOTE.into()), Part::Text("Öffne Chrome".into())], native: None };
+        let mut session = Session { messages: vec![user("Mal ein Haus"), Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "1".into(), name: "draw".into(), input: serde_json::json!({}) }], native: None }, after], ..Session::default() };
+        assert!(keep_only_the_last_request(&mut session));
+        assert_eq!(session.messages, vec![Message { role: Role::User, parts: vec![Part::Text(STOPPED_NOTE.into()), Part::Text("Öffne Chrome".into())], native: None }]);
     }
 
     #[test]
