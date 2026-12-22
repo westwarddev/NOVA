@@ -1429,14 +1429,17 @@ mod win {
                         return Err("Vor dem Tippen angehalten: Ein anderes Fenster kam nach vorn".into());
                     }
                 }
-                wait_until_it_writes(target.pid);
-                if field_in_front().is_some_and(|field| field.secret) {
-                    return Err(NO_PASSWORDS.into());
-                }
             }
             // A palette without a field takes no text; its window does.
             if foreground() != window && takes_keys(window) == window && !has_a_field() {
                 activate(window, &|| foreground() == window)?;
+            }
+            if !terminal {
+                wait_until_it_writes(target.pid);
+                // Only now is it certain which field that is.
+                if field_in_front().is_some_and(|field| field.secret) {
+                    return Err(NO_PASSWORDS.into());
+                }
             }
             go_on()?;
             // All of it goes to one place: a dialog that comes up in the middle takes no letter.
