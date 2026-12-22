@@ -275,8 +275,10 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
         .find(|w| Some(w.hwnd) == id)
         .or_else(|| named.and_then(|(title, process)| windows.iter().find(|w| w.process == process && plain_title(&w.title).starts_with(title))))
         .or_else(|| windows.iter().find(|w| w.process == program))
+        // "Paint" is mspaint, even with Paint.NET above it.
+        .or_else(|| windows.iter().find(|w| w.process.strip_prefix("ms") == Some(program.as_str())))
         // "Word" is winword, even with a "WordPress" tab open above it.
-        .or_else(|| windows.iter().find(|w| w.process.contains(&program)));
+        .or_else(|| windows.iter().find(|w| if is_short(&program) { w.process.starts_with(&program) } else { w.process.contains(&program) }));
     let found = match found {
         Some(window) => Some(window),
         None => window_by_title(windows, &wanted)?,
@@ -292,10 +294,10 @@ fn window_by_title<'a>(windows: &'a [WindowInfo], wanted: &str) -> Result<Option
     let titled = |fits: &dyn Fn(&str) -> bool| windows.iter().filter(|w| fits(&plain_title(&w.title))).collect::<Vec<_>>();
     let mut found = titled(&|title| title == wanted);
     if found.is_empty() {
-        found = titled(&|title| title.starts_with(wanted));
+        found = titled(&|title| title.starts_with(wanted) && (!is_short(wanted) || has_words(title, wanted)));
     }
     if found.is_empty() {
-        found = titled(&|title| title.contains(wanted));
+        found = titled(&|title| if is_short(wanted) { has_words(title, wanted) } else { title.contains(wanted) });
     }
     let Some(first) = found.first() else { return Ok(None) };
     if found.iter().any(|w| w.process != first.process) {
@@ -629,21 +631,35 @@ fn plain_name(name: &str) -> String {
     name.replace('&', "").replace(['…', '\u{a0}'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
 }
 
+/// `wanted` as words of their own in `text`, not as part of one.
+fn has_words(text: &str, wanted: &str) -> bool {
+    text.match_indices(wanted).any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric) && !text[at + wanted.len()..].starts_with(char::is_alphanumeric))
+}
+
+/// Short names are part of too many words ("OK" of "Facebook", "EA" of "Steam").
+fn is_short(name: &str) -> bool {
+    name.chars().count() < 4
+}
+
 /// How well `name` answers to `wanted` (both as `plain_name` makes them): 0 the same words, 1 with
-/// its keys behind them ("Speichern (Strg+S)"), 2 it begins with them ("Speichern unter"), 3 with
-/// part of a word, 4 it has them somewhere.
+/// its keys behind them ("Speichern (Strg+S)"), 2 it begins with them ("Speichern unter"), 3 it has
+/// them somewhere, 4 and 5 the same with part of a word.
 fn closeness(name: &str, wanted: &str) -> Option<u8> {
     if name == wanted {
         return Some(0);
     }
-    // "Datei" begins "Datei speichern" as a whole word, before "Dateien".
-    let whole = |rest: &str| rest.starts_with(|c: char| !c.is_alphanumeric());
-    match name.strip_prefix(wanted) {
-        Some(rest) if rest.starts_with(" (") => Some(1),
-        Some(rest) if whole(rest) => Some(2),
-        Some(_) => Some(3),
-        None => name.contains(wanted).then_some(4),
+    let rest = name.strip_prefix(wanted);
+    if rest.is_some_and(|rest| rest.starts_with(" (")) {
+        return Some(1);
     }
+    // "Datei" begins "Datei speichern" as a whole word, before "Dateien".
+    if has_words(name, wanted) {
+        return Some(if rest.is_some_and(|rest| !rest.starts_with(char::is_alphanumeric)) { 2 } else { 3 });
+    }
+    if is_short(wanted) || !name.contains(wanted) {
+        return None;
+    }
+    Some(if rest.is_some() { 4 } else { 5 })
 }
 
 /// The element of a list a name means, the `nth` of them: of the ones with the same words, if there
@@ -703,6 +719,9 @@ pub enum PageScroll {
 }
 
 pub use win::{erase, is_dialog, main_window, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+
+/// What is said of a control that can't be used at the moment.
+pub const GREYED_OUT: &str = "ist gerade ausgegraut und tut nichts";
 
 /// The kinds of control a click does something with.
 pub fn can_be_clicked(kind: &str) -> bool {
@@ -1678,6 +1697,12 @@ mod win {
         Ok(false)
     }
 
+    /// Greyed out: it takes neither a press nor text, and a click there does nothing.
+    fn is_off(element: &IUIAutomationElement) -> bool {
+        // SAFETY: a COM call on an interface owned by the caller.
+        unsafe { element.CurrentIsEnabled() }.is_ok_and(|on| !on.as_bool())
+    }
+
     /// Puts text into a field. Never a password.
     fn fill_in(element: &IUIAutomationElement, name: &str, text: &str) -> Result<(), String> {
         // SAFETY: COM calls on interfaces owned by the caller.
@@ -1950,6 +1975,9 @@ mod win {
         };
         if let Some(why) = super::refused_on_page(&name_found, text.is_some()) {
             return Err(why);
+        }
+        if is_off(&element) {
+            return Err(format!("„{name_found}“ {}", super::GREYED_OUT));
         }
         if let Some(text) = text {
             fill_in(&element, &name_found, text)?;
@@ -2243,6 +2271,7 @@ mod win {
             return Err(format!("„{name_found}“ ist gerade nicht zu sehen (weggescrollt oder zugeklappt)."));
         }
         uncover(window, (left + width / 2, top + height / 2))?;
+        let kind_found = if is_off(&element) { format!("{kind_found}, ausgegraut") } else { kind_found };
         Ok((kind_found, name_found, left, top, width, height))
     }
 
@@ -2316,6 +2345,9 @@ mod win {
             Named::OnView(control) => (control.kind.to_string(), control.name, control.element),
             Named::Somewhere(kind, name, element) => (kind, name, element),
         };
+        if is_off(&element) {
+            return Err(format!("„{name_found}“ {}", super::GREYED_OUT));
+        }
         if let Some(text) = text {
             fill_in(&element, &name_found, text).map_err(|e| if e.ends_with("eintragen") { format!("{e}. Vielleicht geht es mit send_input.") } else { e })?;
             return Ok(format!("„{name_found}“ ausgefüllt"));
@@ -2480,6 +2512,10 @@ mod tests {
         assert_eq!(pick_window(&windows, "rechnung").unwrap().hwnd, 10);
         assert_eq!(pick_window(&windows, "WINWORD.exe").unwrap().hwnd, 10);
         assert!(pick_window(&windows, "spotify").is_err());
+        let windows = [window(10, "Bibliothek", "steam"), window(20, "Bild.png - paint.net 5.0", "paintdotnet"), window(30, "Unbenannt - Paint", "mspaint"), window(40, "Startseite / X – Opera", "opera"), window(50, "Aufnahme", "obs64")];
+        assert!(pick_window(&windows, "EA").is_err(), "it isn't open; it is only a part of Steam's name");
+        assert_eq!((pick_window(&windows, "Paint").unwrap().hwnd, pick_window(&windows, "paint.net").unwrap().hwnd), (30, 20));
+        assert_eq!((pick_window(&windows, "X").unwrap().hwnd, pick_window(&windows, "OBS").unwrap().hwnd), (40, 50));
     }
 
     #[test]
@@ -2560,6 +2596,8 @@ mod tests {
         let nested = [("item", "Löschen", (0, 0, 300, 40)), ("button", "Löschen", (250, 5, 40, 30)), ("button", "Löschen", (250, 50, 40, 30))];
         assert_eq!(find("Löschen", &nested), Some(1), "the button, not the entry around it");
         assert_eq!(find("", &nested), None);
+        let words = [("link", "Facebook", place(0)), ("button", "Januar", place(100)), ("button", "Maximieren", place(200)), ("item", "Chat mit Max", place(300))];
+        assert_eq!((find("OK", &words), find("Ja", &words), find("Max", &words), find("book", &words)), (None, None, Some(3), Some(0)), "a short name is no part of a word");
         let toolbar = [("button", "Speichern unter", place(0)), ("button", "Speichern (Strg+S)", place(100))];
         assert_eq!(find("Speichern", &toolbar), Some(1), "its keys behind the name don't make it another one");
         let page = ["Weitere Artikel", "Weiter lesen", "Weiter lesen", "Weiter"];
