@@ -122,7 +122,7 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
     if front.label == pc::DESKTOP && hand == Hand::Left {
         return Ok(Done::Ai);
     }
-    let view = View::read(&front)?;
+    let view = View::read(&front, Some(name))?;
     let found = view.named(name);
     let Some(&(mut first)) = found.first() else { return Ok(Done::Ai) };
     let called = view.controls[first].name.clone();
@@ -273,18 +273,20 @@ struct View {
 
 impl View {
     /// Browsers and apps made of web pages only say what is on the page once someone has asked, and
-    /// then take a moment, so they are asked again.
-    fn read(window: &pc::Target) -> Result<View, String> {
+    /// then take a moment, so they are asked again; not once what is looked for is there (`wanted`).
+    fn read(window: &pc::Target, wanted: Option<&str>) -> Result<View, String> {
         /// The window whose page said nothing for the whole time, an empty or a painted one.
         static SILENT: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
         let asked = Instant::now();
         let web = is_browser(window) || win::shows_a_page(window.hwnd);
         let silent = web && super::lock(&SILENT).is_some_and(|(known, since)| known == window.hwnd && since.elapsed() < Duration::from_secs(60));
         let patience = Duration::from_millis(if web && !silent { 3000 } else { 900 });
+        let mut before = 0;
         loop {
             let view = pc::controls(window, Duration::from_millis(1800)).map(|controls| View::of(controls, window.hwnd));
-            let there = view.as_ref().is_ok_and(|view| view.is_there(web));
-            if there || asked.elapsed() > patience {
+            let there = view.as_ref().is_ok_and(|view| is_there(&view.controls.iter().map(|c| (c.kind, c.name.as_str())).zip(view.seen.iter().copied()).collect::<Vec<_>>(), view.frame, web, &mut before));
+            let found = || view.as_ref().is_ok_and(|view| wanted.and_then(|name| view.named(name).first().copied()).is_some_and(|at| !web || view.seen[at].on_page));
+            if there || found() || asked.elapsed() > patience {
                 if web {
                     *super::lock(&SILENT) = (!there).then(|| (window.hwnd, Instant::now()));
                 }
@@ -309,13 +311,6 @@ impl View {
         });
         let seen = seen(&controls.iter().map(|c| (c.kind, c.rect, c.window)).collect::<Vec<_>>(), overlay::rect_of);
         View { controls, seen, window, frame: overlay::rect_of(window) }
-    }
-
-    /// Whether that is all of it: a browser's own buttons are there at once, the page isn't.
-    fn is_there(&self, web: bool) -> bool {
-        let clickable = |(control, _): &(&pc::Control, &Seen)| pc::can_be_clicked(control.kind);
-        let all = || self.controls.iter().zip(&self.seen);
-        if web { all().any(|one| one.1.on_page && (clickable(&one) || !one.0.name.trim().is_empty())) } else { all().filter(clickable).count() >= 6 }
     }
 
     /// A dialog that asks whether to send, delete, buy or run something: its "Ja" is the thing
@@ -360,6 +355,20 @@ impl View {
         // Something see-through over the whole window: better too many than none.
         if found.is_empty() { numbered(&|_, rect| rect) } else { found }
     }
+}
+
+/// Whether that is all of a window (kind, name, what shows). A browser's own buttons are there at
+/// once, the page isn't; and elsewhere the title bar comes first. Few buttons are all there are if
+/// there were as many a moment ago (`before`): a question has only "Ja" and "Nein".
+fn is_there(all: &[((&str, &str), Seen)], frame: Option<Rect>, web: bool, before: &mut usize) -> bool {
+    if web {
+        return all.iter().any(|((kind, name), seen)| seen.on_page && (pc::can_be_clicked(kind) || !name.trim().is_empty()));
+    }
+    let below = frame.map_or(i32::MIN, |frame| frame.1 + 24);
+    let count = all.iter().filter(|((kind, _), seen)| pc::can_be_clicked(kind) && seen.rect.1 >= below).count();
+    let stays = count > 0 && count == *before;
+    *before = count;
+    count >= 6 || stays
 }
 
 /// By what a dialog says and what its buttons are called, not by the files it lists: a "Rechnung
@@ -599,7 +608,7 @@ pub fn show_numbers<R: Runtime>(app: &AppHandle<R>) -> Result<Done, String> {
 /// id, if those still stand.
 fn put_numbers<R: Runtime>(app: &AppHandle<R>, window: pc::Target, wanted: Option<String>, hand: Hand, since: Instant, instead: Option<u64>) -> Result<usize, String> {
     let (rect, screen) = around(app, &window)?;
-    let view = View::read(&window)?;
+    let view = View::read(&window, None)?;
     let spots = view.spots(screen, wanted.as_deref());
     let count = spots.len();
     if count > 0 {
@@ -1091,6 +1100,26 @@ mod tests {
         assert!(grave([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
         assert!(!grave([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
         assert!(!grave([("item", "Rechnung bezahlt.pdf"), ("button", "Speichern")].into_iter()));
+    }
+
+    #[test]
+    fn a_question_with_two_buttons_is_soon_read_and_a_page_is_waited_for() {
+        let button = |name: &'static str, rect: Rect, on_page: bool| (("button", name), Seen { rect, within: rect, on_page });
+        let frame = Some((0, 0, 800, 600));
+        let title = button("Schließen", (760, 0, 40, 30), false);
+        let mut before = 0;
+        // Only the title bar so far: the rest is still to come, however long that takes.
+        assert!(!is_there(&[title], frame, false, &mut before));
+        assert!(!is_there(&[title], frame, false, &mut before));
+        let question = [title, button("Ja", (500, 500, 80, 30), false), button("Nein", (600, 500, 80, 30), false)];
+        assert!(!is_there(&question, frame, false, &mut before));
+        assert!(is_there(&question, frame, false, &mut before));
+        // A browser with all its own buttons and nothing of the page.
+        let mut browser: Vec<_> = (0..20).map(|i| button("Lesezeichen", (i * 30, 60, 28, 28), false)).collect();
+        assert!(!is_there(&browser, frame, true, &mut before));
+        assert!(!is_there(&browser, frame, true, &mut before));
+        browser.push(button("Start", (10, 300, 60, 20), true));
+        assert!(is_there(&browser, frame, true, &mut before));
     }
 
     #[test]
