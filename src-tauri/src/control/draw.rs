@@ -14,7 +14,8 @@ mod letters;
 mod paint;
 mod pixels;
 
-use std::sync::{mpsc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -59,31 +60,107 @@ pub fn colour_names() -> Vec<&'static str> {
     COLOURS.iter().map(|(name, _)| *name).collect()
 }
 
-/// By name, as #rrggbb, or by a name that isn't in the list but says the same.
+/// Colours models name that Paint doesn't have (`like` finds the one it has instead).
+const MORE_COLOURS: &[(&str, u32)] = &[
+    ("aqua", 0x00ffff), ("cyan", 0x00ffff), ("turquoise", 0x40e0d0), ("teal", 0x008080), ("azure", 0x87ceeb), ("sky", 0x87ceeb), ("skyblue", 0x87ceeb), ("deepskyblue", 0x00bfff), ("dodgerblue", 0x1e90ff), ("royalblue", 0x4169e1), ("steelblue", 0x4682b4),
+    ("cornflowerblue", 0x6495ed), ("navy", 0x000080), ("midnightblue", 0x191970), ("powderblue", 0xb0e0e6), ("slategray", 0x708090), ("mint", 0x98ffb0), ("mintgreen", 0x98ffb0), ("palegreen", 0x98fb98), ("forestgreen", 0x228b22), ("seagreen", 0x2e8b57),
+    ("limegreen", 0x32cd32), ("lawngreen", 0x7cfc00), ("grassgreen", 0x4caf50), ("yellowgreen", 0x9acd32), ("olive", 0x808000), ("olivedrab", 0x6b8e23), ("beige", 0xefe4b0), ("cream", 0xefe4b0), ("sand", 0xefe4b0), ("tan", 0xd2b48c), ("wheat", 0xf5deb3),
+    ("khaki", 0xf0e68c), ("ivory", 0xfffff0), ("snow", 0xfffafa), ("offwhite", 0xfffafa), ("bisque", 0xffe4c4), ("skin", 0xffdbac), ("peach", 0xffcba4), ("salmon", 0xfa8072), ("coral", 0xff7f50), ("tomato", 0xff6347), ("orangered", 0xff4500), ("amber", 0xffbf00),
+    ("goldenrod", 0xdaa520), ("crimson", 0x880015), ("maroon", 0x800000), ("burgundy", 0x800020), ("firebrick", 0xb22222), ("saddlebrown", 0x8b4513), ("sienna", 0xa0522d), ("chocolate", 0x7b3f00), ("peru", 0xcd853f), ("rust", 0xa0522d), ("wood", 0x8b5a2b),
+    ("terracotta", 0xa0522d), ("copper", 0xb87333), ("rose", 0xffaec9), ("hotpink", 0xff69b4), ("deeppink", 0xff1493), ("magenta", 0xa349a4), ("fuchsia", 0xa349a4), ("violet", 0xa349a4), ("orchid", 0xda70d6), ("plum", 0xdda0dd), ("lilac", 0xc8bfe7),
+    ("silver", 0xc3c3c3), ("charcoal", 0x36454f), ("anthracite", 0x383e42),
+    ("schwarz", 0x000000), ("weiß", 0xffffff), ("weiss", 0xffffff), ("grau", 0x7f7f7f), ("rot", 0xed1c24), ("gelb", 0xfff200), ("grün", 0x22b14c), ("gruen", 0x22b14c), ("blau", 0x00a2e8), ("braun", 0xb97a57), ("rosa", 0xffaec9), ("lila", 0xa349a4),
+    ("violett", 0xa349a4), ("türkis", 0x40e0d0), ("hautfarbe", 0xffdbac),
+];
+
+fn rgb(value: u32) -> Rgb {
+    [(value >> 16) as u8, (value >> 8) as u8, value as u8]
+}
+
+/// By name, as #rrggbb, or by a name that isn't in the list but says the same: "dark_green",
+/// "darkgreen", "Dark Green", "hellblau".
 fn colour(name: &str) -> Option<Rgb> {
-    let name = name.trim().to_lowercase().replace([' ', '-'], "_").replace("grey", "gray");
-    if let Some(hex) = name.strip_prefix('#') {
-        let long: String = if hex.len() == 3 { hex.chars().flat_map(|c| [c, c]).collect() } else { hex.to_string() };
-        let value = u32::from_str_radix(&long, 16).ok().filter(|_| long.len() == 6)?;
-        return Some([(value >> 16) as u8, (value >> 8) as u8, value as u8]);
+    let name = name.trim().to_lowercase();
+    let name = name.replace("grey", "gray");
+    let digits = name.trim_start_matches('#').trim_start_matches("0x");
+    let hex = digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_hexdigit()) && (digits.len() < name.len() || matches!(digits.len(), 6 | 8));
+    if hex {
+        let long: String = if digits.len() <= 4 { digits.chars().take(3).flat_map(|c| [c, c]).collect() } else { digits.chars().take(6).collect() };
+        return u32::from_str_radix(&long, 16).ok().filter(|_| long.len() == 6).map(|value| like(rgb(value)));
     }
-    let known = |name: &str| COLOURS.iter().find(|(n, _)| *n == name).map(|(_, colour)| *colour);
-    known(&name).or_else(|| {
-        known(match name.as_str() {
-            "dark_gray" => "gray",
-            "sky" | "sky_blue" | "cyan" | "turquoise" | "aqua" => "light_blue",
-            "dark_blue" | "navy" => "indigo",
-            "dark_green" | "forest_green" => "green",
-            "light_green" => "lime",
-            "beige" | "cream" | "sand" | "tan" => "light_yellow",
-            "dark_brown" => "brown",
-            "violet" | "magenta" => "purple",
-            "rose" | "light_pink" | "skin" => "pink",
-            "crimson" | "maroon" => "dark_red",
-            "silver" => "light_gray",
-            _ => return None,
-        })
-    })
+    if let Some(parts) = name.strip_prefix("rgb") {
+        let parts: Vec<u8> = numbers(&Value::from(parts)).into_iter().take(3).map(|n| n.clamp(0.0, 255.0) as u8).collect();
+        return <Rgb>::try_from(parts).ok().map(like);
+    }
+    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    // "very dark green", "reddish brown": what it is stands at the end.
+    (0..words.len()).find_map(|from| by_name(&words[from..].concat()))
+}
+
+/// A colour by its name in one word.
+fn by_name(name: &str) -> Option<Rgb> {
+    let known = |name: &str| {
+        let plain = COLOURS.iter().find(|(n, _)| n.replace('_', "") == name).map(|(_, colour)| *colour);
+        plain.or_else(|| MORE_COLOURS.iter().find(|(n, _)| *n == name).map(|(_, value)| like(rgb(*value))))
+    };
+    // "Dark …" and "light …" of any of them: where Paint has another colour for it, that one.
+    const LIGHT: &[&str] = &["light", "pale", "soft", "pastel", "hell"];
+    const DARK: &[&str] = &["dark", "deep", "dunkel"];
+    const PLAIN: &[&str] = &["bright", "vivid", "medium", "mid"];
+    let of = |words: &[&str]| words.iter().find_map(|word| known(name.strip_prefix(word)?));
+    let named = |name: &str| known(name).unwrap_or_default();
+    let other = |colour: Rgb, pairs: &[(&str, &str)]| pairs.iter().find(|(from, _)| named(from) == colour).map_or(colour, |(_, to)| named(to));
+    known(name)
+        .or_else(|| of(LIGHT).map(|colour| other(colour, &[("green", "lime"), ("blue", "lightblue"), ("indigo", "lightblue"), ("gray", "lightgray"), ("red", "pink"), ("orange", "gold"), ("yellow", "lightyellow"), ("purple", "lavender")])))
+        .or_else(|| of(DARK).map(|colour| other(colour, &[("blue", "indigo"), ("red", "darkred"), ("pink", "purple"), ("yellow", "gold"), ("lightgray", "gray"), ("lightblue", "blue")])))
+        .or_else(|| of(PLAIN))
+}
+
+/// The colour of Paint's palette a person would take for this one. Paint takes the nearest by
+/// numbers, and by those a brown trunk (#8b4513) is dark red and a dark green (#006400) black.
+fn like(colour: Rgb) -> Rgb {
+    let [r, g, b] = colour.map(i32::from);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let span = most - least;
+    let name = if span <= 24 + most / 12 {
+        match most {
+            ..72 => "black",
+            72..160 => "gray",
+            160..228 => "light_gray",
+            _ if span > 12 && b == most && b - g >= 15 => "lavender",
+            _ if span > 12 && least <= 215 && g == most && g - r > 12 && g - b > 12 => "lime",
+            _ if span > 12 && least <= 215 && b == least => "light_yellow",
+            _ => "white",
+        }
+    } else {
+        let turn = |from: i32, part: i32| f64::from(from) + 60.0 * f64::from(part) / f64::from(span);
+        let hue = if most == r { turn(0, g - b).rem_euclid(360.0) } else if most == g { turn(120, b - r) } else { turn(240, r - g) };
+        match hue as i32 {
+            5..14 if most < 175 && span * 10 < most * 6 => "brown",
+            ..14 | 346.. if least >= 110 => "pink",
+            ..14 | 346.. => if most < 175 { "dark_red" } else { "red" },
+            ..20 if least >= 120 => "pink",
+            ..68 if least >= 120 => "light_yellow",
+            ..60 if most < 190 => "brown",
+            ..46 if most < 215 => "brown",
+            ..40 => "orange",
+            ..53 => "gold",
+            ..68 => if most < 190 { "green" } else { "yellow" },
+            ..96 if most >= 150 => "lime",
+            ..166 => if least >= 110 { "lime" } else { "green" },
+            ..222 if least >= 130 => "light_blue",
+            175..222 if span < 90 => if most >= 100 { "blue_gray" } else { "gray" },
+            ..196 if most < 170 => "green",
+            ..222 => if most >= 170 { "blue" } else { "indigo" },
+            ..256 => if least >= 170 { "lavender" } else { "indigo" },
+            ..325 => if least < 170 { "purple" } else if hue < 290.0 { "lavender" } else { "pink" },
+            _ => if most >= 200 { "pink" } else { "purple" },
+        }
+    };
+    let chosen = COLOURS.iter().find(|(n, _)| *n == name).map_or(colour, |(_, colour)| *colour);
+    // Where the numbers say the same, the colour stays exactly what was asked for.
+    let nearest = COLOURS.iter().map(|(_, c)| *c).min_by(|a, b| apart(*a, colour).total_cmp(&apart(*b, colour)));
+    if nearest == Some(chosen) { colour } else { chosen }
 }
 
 /// One shape on the sheet.
@@ -95,84 +172,257 @@ pub struct Shape {
     line: Option<Rgb>,
     fill: Option<Rgb>,
     width: f64,
+    /// Which entry of the AI's list it is, counted from 1.
+    entry: usize,
+    /// Letters.
+    writes: bool,
 }
 
-/// One `shapes` entry of the `draw` tool.
-pub fn read_shape(value: &Value) -> Result<Shape, String> {
-    let numbers = |key: &str| -> Option<Vec<f64>> {
-        // [x, y, x, y, …], [[x, y], …] or [{x, y}, …], as models write it.
-        let mut flat = Vec::new();
-        for item in value[key].as_array()? {
-            match item {
-                Value::Array(inner) => flat.extend(inner.iter().filter_map(Value::as_f64)),
-                Value::Object(_) => flat.extend([item["x"].as_f64(), item["y"].as_f64()].into_iter().flatten()),
-                other => flat.extend(other.as_f64()),
+/// All numbers in it, in their order: [1, 2], [[1, 2], …], [{"x": 1, "y": 2}, …] or the same as text.
+fn numbers(value: &Value) -> Vec<f64> {
+    match value {
+        Value::Number(_) => value.as_f64().into_iter().collect(),
+        Value::String(text) => text.split(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-')).filter_map(|n| n.parse().ok()).collect(),
+        Value::Array(items) => items.iter().flat_map(numbers).collect(),
+        Value::Object(point) => ["x", "y"].iter().filter_map(|key| point.get(*key)).flat_map(numbers).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The points of a line, whichever way they are written. One that is only half there is left out
+/// instead of moving all that follow.
+fn points(value: &Value) -> Vec<(f64, f64)> {
+    let pairs = |flat: Vec<f64>| flat.chunks_exact(2).map(|p| (p[0], p[1])).collect::<Vec<_>>();
+    match value.as_array() {
+        Some(items) if items.iter().all(|item| item.is_array() || item.is_object()) => items.iter().map(numbers).flat_map(|flat| if flat.len() % 2 == 0 { pairs(flat) } else { pairs(flat.into_iter().take(2).collect()) }).collect(),
+        _ => pairs(numbers(value)),
+    }
+}
+
+/// A shape as the tool's schema has it, from the other ways models write one: {"type": "circle",
+/// "cx": …}, {"rect": {"x": …, "width": …}}, "stroke" for the colour of the line.
+fn plain(value: &Value) -> Value {
+    let Some(fields) = value.as_object() else { return Value::Null };
+    let mut fields = fields.clone();
+    let kind_of = |word: &str| match word {
+        "rect" | "rectangle" | "square" => Some("rect"),
+        "ellipse" | "circle" | "oval" => Some("ellipse"),
+        "polygon" | "triangle" => Some("polygon"),
+        "line" | "polyline" => Some("line"),
+        "curve" | "path" | "spline" => Some("curve"),
+        "text" | "label" => Some("text"),
+        _ => None,
+    };
+    let mut kind = ["type", "shape", "kind"].iter().find_map(|key| kind_of(&fields.get(*key)?.as_str()?.trim().to_lowercase()));
+    for key in ["rect", "rectangle", "square", "ellipse", "circle", "oval", "polygon", "triangle", "line", "polyline", "curve", "path", "text", "label"] {
+        match fields.get(key) {
+            Some(Value::Object(inner)) => {
+                kind = kind_of(key);
+                let inner = inner.clone();
+                fields.remove(key);
+                // The width outside is the line's, the one inside the form's.
+                if let Some(thick) = fields.remove("width") {
+                    fields.insert(if inner.contains_key("width") { "line_width" } else { "width" }.into(), thick);
+                }
+                fields.extend(inner);
+            }
+            // A list under a name that isn't quite the schema's.
+            Some(Value::Array(_)) => {
+                if let Some(name) = kind_of(key).filter(|name| *name != key && !fields.contains_key(*name)) {
+                    let list = fields[key].clone();
+                    fields.insert(name.into(), list);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, others) in [("color", &["stroke", "stroke_color", "strokeColor", "outline", "outline_color", "line_color", "lineColor", "colour"][..]), ("fill", &["fill_color", "fillColor", "background"]), ("size", &["font_size", "fontSize"]), ("at", &["position", "center", "middle"])] {
+        if !fields.contains_key(name) {
+            if let Some(other) = others.iter().find_map(|other| fields.get(*other)).filter(|other| !other.is_object()).cloned() {
+                fields.insert(name.into(), other);
             }
         }
-        (!flat.is_empty()).then_some(flat)
+    }
+    let number = |names: &[&str]| names.iter().find_map(|name| fields.get(*name)).and_then(|part| numbers(part).first().copied());
+    let thick = number(&["stroke_width", "strokeWidth", "line_width", "lineWidth", "thickness"]);
+    let list = ["points", "coords", "coordinates", "vertices"].iter().find_map(|name| fields.get(*name)).cloned();
+    let corner = (number(&["x", "left", "x1"]), number(&["y", "top", "y1"]));
+    let middle = numbers(fields.get("at").unwrap_or(&Value::Null));
+    let size = (number(&["width", "w"]), number(&["height", "h"]));
+    let mut box_given = false;
+    let shape: Option<Value> = match kind.or(list.is_some().then_some(if fields.contains_key("fill") { "polygon" } else { "line" })) {
+        Some("rect") => match (corner, size, (number(&["x2", "right"]), number(&["y2", "bottom"]))) {
+            ((Some(x), Some(y)), (Some(w), Some(h)), _) => {
+                box_given = true;
+                Some(serde_json::json!([x, y, w, h]))
+            }
+            ((Some(x), Some(y)), _, (Some(right), Some(bottom))) => Some(serde_json::json!([x, y, right - x, bottom - y])),
+            _ => list,
+        },
+        Some("ellipse") => {
+            let radius = |own: &[&str]| number(own).or_else(|| number(&["r", "radius"]));
+            match ((number(&["cx", "x"]).or(middle.first().copied()), number(&["cy", "y"]).or(middle.get(1).copied())), (radius(&["rx", "radius_x", "radiusX"]), radius(&["ry", "radius_y", "radiusY"])), size) {
+                ((Some(x), Some(y)), (Some(rx), Some(ry)), _) => Some(serde_json::json!([x, y, rx, ry])),
+                // The box around it.
+                ((Some(x), Some(y)), _, (Some(w), Some(h))) => {
+                    box_given = true;
+                    Some(serde_json::json!([x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0]))
+                }
+                _ => list,
+            }
+        }
+        Some("line") => match (corner, (number(&["x2"]), number(&["y2"]))) {
+            ((Some(x), Some(y)), (Some(to_x), Some(to_y))) => Some(serde_json::json!([[x, y], [to_x, to_y]])),
+            _ => list,
+        },
+        Some("text") => fields.get("content").or(fields.get("value")).cloned(),
+        Some(_) => list,
+        None => None,
     };
-    let points = |key: &str| numbers(key).map(|flat| flat.chunks_exact(2).map(|p| (p[0], p[1])).collect::<Vec<_>>());
-    let four = |key: &str| numbers(key).filter(|n| n.len() >= 4).map(|n| (n[0], n[1], n[2], n[3]));
+    if let (Some(x), Some(y), true) = (corner.0, corner.1, matches!(kind, None | Some("text")) && !fields.contains_key("at")) {
+        fields.insert("at".into(), serde_json::json!([x, y]));
+    }
+    if box_given {
+        fields.remove("width");
+    }
+    if let Some(thick) = thick {
+        fields.insert("width".into(), thick.into());
+    }
+    let name = kind.unwrap_or(if fields.contains_key("fill") { "polygon" } else { "line" });
+    if let Some(shape) = shape.filter(|_| fields.get(name).is_none_or(|own| !own.is_array() && !own.is_string())) {
+        fields.insert(name.into(), shape);
+    }
+    Value::Object(fields)
+}
+
+/// One `shapes` entry of the `draw` tool. Now and then a model writes on a form in the same entry
+/// ({"rect": …, "text": "Kiosk"}): then the writing is a second shape in its middle.
+pub fn read_entry(value: &Value, entry: usize) -> Result<Vec<Shape>, String> {
+    let as_text = value.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let value = plain(as_text.as_ref().unwrap_or(value));
+    let mut shapes = vec![read_shape(&value)?];
+    if !shapes[0].writes && value["text"].as_str().is_some_and(|text| !text.trim().is_empty()) {
+        let mut writing = value.clone();
+        for key in ["rect", "ellipse", "circle", "polygon", "line", "curve", "fill", "width"] {
+            writing[key] = Value::Null;
+        }
+        let (left, top, right, bottom) = shapes[0].paths[0].iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)));
+        // (Filled in for nothing counts as not said.)
+        let said = |key: &str| numbers(&value[key]).iter().any(|n| *n != 0.0);
+        if !said("at") {
+            writing["at"] = serde_json::json!([(left + right) / 2.0, (top + bottom) / 2.0]);
+        }
+        if !said("size") {
+            // So that it fits inside: a letter is about three quarters as wide as it is high.
+            let letters = value["text"].as_str().map_or(1, |text| text.trim().chars().count()) as f64;
+            writing["size"] = ((bottom - top) * 0.5).min((right - left) * 0.9 / (letters * 0.75)).clamp(14.0, 60.0).into();
+        }
+        shapes.extend(read_shape(&writing).ok());
+    }
+    for shape in &mut shapes {
+        shape.entry = entry;
+    }
+    Ok(shapes)
+}
+
+/// One form, or one piece of writing.
+fn read_shape(value: &Value) -> Result<Shape, String> {
+    // Some models fill in every field they don't need: "", [], 0. That is none.
+    let some = |key: &str, enough: usize| Some(numbers(&value[key])).filter(|n| n.len() >= enough);
+    let size = |from: &[f64]| from.iter().any(|n| *n != 0.0);
+    let round = |key: &str| some(key, 3).filter(|n| size(&n[2..])).map(|n| (n[0], n[1], n[2], *n.get(3).unwrap_or(&n[2])));
+    let path = |key: &str, enough: usize| Some(points(&value[key])).filter(|p| p.len() >= enough);
+    let text = value["text"].as_str().filter(|text| !text.trim().is_empty());
+    let mut writes = false;
+    let mut given = 0;
     let mut closed = true;
     // Of letters, as they are written in the end.
     let mut high = 0.0;
-    let paths = if let Some((x, y, w, h)) = four("rect") {
+    let paths = if let Some(n) = some("rect", 4).filter(|n| size(&n[2..4])) {
+        let (x, y, w, h) = (n[0], n[1], n[2], n[3]);
         let (x, w) = if w < 0.0 { (x + w, -w) } else { (x, w) };
         let (y, h) = if h < 0.0 { (y + h, -h) } else { (y, h) };
         vec![vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]]
-    } else if let Some((x, y, rx, ry)) = four("ellipse").or_else(|| four("circle")).or_else(|| numbers("circle").or_else(|| numbers("ellipse")).filter(|n| n.len() == 3).map(|n| (n[0], n[1], n[2], n[2]))) {
+    } else if let Some((x, y, rx, ry)) = round("ellipse").or_else(|| round("circle")) {
         let (rx, ry) = (rx.abs().max(1.0), ry.abs().max(1.0));
         // So many corners that nobody sees them.
         let corners = (rx.max(ry).sqrt() * 5.0).clamp(16.0, 90.0) as i32;
         vec![(0..=corners).map(|i| f64::from(i) / f64::from(corners) * std::f64::consts::TAU).map(|a| (x + rx * a.sin(), y - ry * a.cos())).collect()]
-    } else if let Some(mut ring) = points("polygon") {
-        if ring.len() < 3 {
-            return Err("polygon braucht mindestens 3 Punkte".into());
-        }
+    } else if let Some(mut ring) = path("polygon", 3) {
         if !together(ring[0], ring[ring.len() - 1]) {
             ring.push(ring[0]);
         }
         vec![ring]
-    } else if let Some(path) = points("line") {
+    } else if let Some(path) = path("line", 1) {
         closed = path.len() > 3 && together(path[0], path[path.len() - 1]);
         vec![path]
-    } else if let Some(path) = points("curve") {
+    } else if let Some(path) = path("curve", 1) {
+        given = path.len();
         closed = path.len() > 3 && together(path[0], path[path.len() - 1]);
         vec![smooth(&path, closed)]
-    } else if let Some(text) = value["text"].as_str() {
-        let at = numbers("at").filter(|n| n.len() >= 2).map_or((SHEET.0 / 2.0, SHEET.1 / 2.0), |n| (n[0], n[1]));
-        closed = false;
-        let (strokes, size) = letters::write(text, at, value["size"].as_f64().unwrap_or(60.0).clamp(10.0, 500.0), SHEET);
+    } else if let Some(text) = text {
+        let at = some("at", 2).filter(|at| size(at)).map_or((SHEET.0 / 2.0, SHEET.1 / 2.0), |n| (n[0], n[1]));
+        (closed, writes) = (false, true);
+        let (strokes, size) = letters::write(text, at, letter_size(value), SHEET);
         high = size;
         if strokes.is_empty() {
             return Err(format!("Von „{text}“ kann NOVA nichts schreiben"));
         }
         strokes
+    } else if !points(&value["polygon"]).is_empty() {
+        return Err("polygon braucht mindestens 3 Punkte".into());
     } else {
         return Err("Eine Form braucht rect, ellipse, polygon, line, curve oder text".into());
     };
-    let writing = value["text"].is_string();
-    if paths.iter().flatten().count() > MOST_POINTS * if writing { 20 } else { 1 } {
+    // A curve counts with the points it was given, not with those that make it round.
+    let most = if writes { MOST_POINTS * 20 } else if given > 0 { usize::MAX } else { MOST_POINTS };
+    if given > MOST_POINTS || paths.iter().flatten().count() > most {
         return Err(format!("höchstens {MOST_POINTS} Punkte in einer Form"));
     }
     if paths.iter().flatten().any(|(x, y)| !x.is_finite() || !y.is_finite() || !(-2000.0..=3000.0).contains(x) || !(-2000.0..=2600.0).contains(y)) {
         return Err("Ein Punkt liegt weit neben dem Blatt (1000 × 600)".into());
     }
+    // Pixels of a screenshot instead of the sheet's units: all of it would be a line at the edge.
+    let all = |beside: fn(&(f64, f64)) -> bool| paths.iter().flatten().all(beside);
+    if all(|p| p.0 < 0.0) || all(|p| p.0 > SHEET.0) || all(|p| p.1 < 0.0) || all(|p| p.1 > SHEET.1) {
+        return Err("Die Form liegt ganz neben dem Blatt: es geht von 0 bis 1000 nach rechts und von 0 bis 600 nach unten".into());
+    }
     let named = |key: &str| -> Result<Option<Rgb>, String> {
-        match value[key].as_str().map(str::trim).filter(|name| !name.is_empty() && !matches!(name.to_lowercase().as_str(), "none" | "transparent")) {
+        match value[key].as_str().map(str::trim).filter(|name| !name.is_empty() && !matches!(name.to_lowercase().as_str(), "none" | "transparent" | "null" | "no" | "keine" | "kein")) {
             None => Ok(None),
             Some(name) => colour(name).map(Some).ok_or_else(|| format!("{key}: „{name}“ kennt NOVA nicht. Es gibt {} oder #rrggbb", colour_names().join(", "))),
         }
     };
-    let fill = named("fill")?.filter(|_| !writing);
-    let line = match named("color")? {
-        Some(line) => Some(line),
-        // A filled shape needs no outline; anything else is black where nothing is said.
-        None => fill.is_none().then_some(COLOURS[0].1),
-    };
+    let width = some("width", 1).map(|n| n[0]);
+    let (mut line, mut fill) = (named("color")?, named("fill")?);
+    // Writing, or a line with nothing inside: whatever colour is there is the colour of the pen.
+    if writes || !encloses(&paths[0]) {
+        line = line.or(fill.take());
+    }
+    // No outline at all is also written as one without any width.
+    if fill.is_some() && width.is_some_and(|width| width <= 0.0) {
+        line = None;
+    }
+    // A filled shape needs no outline; anything else is black where nothing is said.
+    if fill.is_none() && line.is_none() {
+        line = Some(COLOURS[0].1);
+    }
     // Letters that were made smaller to fit need a thinner pen, or they are only blots.
-    let (usual, most) = if writing { ((high / 11.0).clamp(1.5, 14.0), (high / 5.0).max(1.5)) } else { (4.0, 80.0) };
-    Ok(Shape { paths, closed, line, fill, width: value["width"].as_f64().unwrap_or(usual).clamp(1.0, most) })
+    let (usual, most) = if writes { ((high / 11.0).clamp(1.5, 14.0), (high / 5.0).max(1.5)) } else { (4.0, 80.0) };
+    Ok(Shape { paths, closed, line, fill, width: width.filter(|width| *width > 0.0).unwrap_or(usual).clamp(1.0, most), entry: 1, writes })
+}
+
+fn letter_size(value: &Value) -> f64 {
+    numbers(&value["size"]).first().copied().filter(|size| *size > 0.0).unwrap_or(60.0).clamp(10.0, 500.0)
+}
+
+/// Whether there is anything inside a line to be filled: more than a straight there and back.
+fn encloses(path: &[(f64, f64)]) -> bool {
+    let from = path[0];
+    let far = |p: &(f64, f64)| (p.0 - from.0).hypot(p.1 - from.1);
+    let to = path.iter().copied().max_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(from);
+    let length = far(&to).max(1.0);
+    path.iter().any(|p| ((p.0 - from.0) * (to.1 - from.1) - (p.1 - from.1) * (to.0 - from.0)).abs() / length > 1.0)
 }
 
 fn together(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -543,6 +793,9 @@ struct Drawn {
 
 static LAST: Mutex<Option<Drawn>> = Mutex::new(None);
 
+/// One drawing at a time: the one before may still be letting go of the mouse.
+static DRAWING: Mutex<()> = Mutex::new(());
+
 /// What the `draw` tool asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
@@ -584,37 +837,70 @@ fn is_paint(window: &pc::WindowInfo) -> bool {
 /// Reads what the AI wants, and where. Nothing is drawn yet.
 pub fn read(input: &Value) -> Result<Job, String> {
     let mut job = head(input)?;
-    // Now and then a model sends the list as text.
-    let as_text = input["shapes"].as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
-    let listed = as_text.as_ref().unwrap_or(&input["shapes"]).as_array().map_or(&[][..], Vec::as_slice);
-    if listed.len() > MOST_SHAPES {
-        return Err(format!("shapes: höchstens {MOST_SHAPES} auf einmal, den Rest mit dem nächsten Aufruf"));
+    let listed = entries(&input["shapes"]);
+    // An empty list is a look at the sheet as it is; no list at all is a mistake.
+    if input["shapes"].is_null() && job.undo == 0 && !job.clear {
+        return Err("shapes fehlt: mindestens eine Form, oder [] für ein Bild der Zeichenfläche, wie sie jetzt ist".into());
     }
-    if listed.is_empty() && job.undo == 0 && !job.clear {
-        return Err("shapes ist leer: mindestens eine Form".into());
-    }
-    for (i, shape) in listed.iter().enumerate() {
-        match read_shape(shape) {
-            Ok(shape) => job.shapes.push(shape),
+    for (i, shape) in listed.iter().take(MOST_SHAPES).enumerate() {
+        match read_entry(shape, i + 1) {
+            Ok(shapes) => job.shapes.extend(shapes),
             Err(problem) => job.left_out.push(format!("Form {}: {problem}", i + 1)),
         }
     }
     if job.shapes.is_empty() && !listed.is_empty() {
         return Err(job.left_out.join("; "));
     }
+    // Drawn as far as they go: NOVA Live has them on the canvas by now, and a call that is
+    // refused as a whole would be written, and drawn, all over again.
+    if listed.len() > MOST_SHAPES {
+        job.left_out.push(format!("alles ab Form {} (höchstens {MOST_SHAPES} auf einmal, den Rest mit dem nächsten Aufruf)", MOST_SHAPES + 1));
+    }
     Ok(job)
+}
+
+/// The list of shapes, also where a model sends it as text, wrapped in something, or one shape
+/// without a list.
+fn entries(shapes: &Value) -> Vec<Value> {
+    match shapes {
+        Value::Array(list) => match list.as_slice() {
+            [Value::Array(inner)] if inner.iter().all(Value::is_object) => inner.clone(),
+            _ => list.clone(),
+        },
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(list) if !list.is_string() => entries(&list),
+            // A bracket too few or too many: what can be read of it.
+            _ => Reader { list: Some(0), at: text.find('[').map_or(0, |at| at + 1) }.next(text),
+        },
+        Value::Object(fields) => match ["shapes", "items"].iter().find_map(|key| fields.get(*key)) {
+            Some(list) => entries(list),
+            None if fields.is_empty() => Vec::new(),
+            None => vec![shapes.clone()],
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// A call whose JSON is broken somewhere (a comma or bracket missing in a list of thirty shapes):
+/// what stands before the shapes, and every shape that is whole. None: there is nothing to draw.
+pub fn mended(raw: &str) -> Option<Value> {
+    let mut reader = Reader::default();
+    let mut call = reader.head(raw)?;
+    let shapes = reader.next(raw);
+    if shapes.iter().all(Value::is_null) {
+        return None;
+    }
+    call["shapes"] = Value::Array(shapes);
+    Some(call)
 }
 
 /// All but the shapes.
 fn head(input: &Value) -> Result<Job, String> {
-    Ok(Job {
-        what: input["what"].as_str().unwrap_or_default().trim().chars().take(60).collect(),
-        place: place(input)?,
-        undo: input["undo"].as_u64().unwrap_or(0).min(MOST_SHAPES as u64) as usize,
-        clear: input["clear"].as_bool().unwrap_or(false),
-        shapes: Vec::new(),
-        left_out: Vec::new(),
-    })
+    // 2, 2.0 and "2"; true and "true".
+    let clear = input["clear"].as_bool().unwrap_or_else(|| input["clear"].as_str().is_some_and(|text| text.trim().eq_ignore_ascii_case("true")));
+    // An empty sheet takes everything along, one by one would only take longer.
+    let undo = if clear { 0 } else { numbers(&input["undo"]).first().copied().unwrap_or(0.0).clamp(0.0, MOST_SHAPES as f64) as usize };
+    Ok(Job { what: input["what"].as_str().unwrap_or_default().trim().chars().take(60).collect(), place: place(input)?, undo, clear, shapes: Vec::new(), left_out: Vec::new() })
 }
 
 /// Reads the shapes out of the tool's input while the AI is still writing it.
@@ -658,7 +944,8 @@ impl Reader {
                 b'}' if depth > 0 => {
                     depth -= 1;
                     if depth == 0 {
-                        out.extend(serde_json::from_str(&raw[from..=i]).ok());
+                        // One that is broken keeps its place, so the others keep their numbers.
+                        out.push(serde_json::from_str(&raw[from..=i]).unwrap_or(Value::Null));
                         self.at = i + 1;
                     }
                 }
@@ -678,19 +965,46 @@ impl Reader {
 struct Ahead {
     undo: usize,
     clear: bool,
-    result: mpsc::Receiver<Result<Done, String>>,
+    place: Place,
+    /// What was handed over to be drawn so far.
+    sent: Arc<Mutex<Vec<Shape>>>,
+    /// Nobody wants the rest of it any more.
+    dropped: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<(Done, Drew), String>>,
+}
+
+/// What `run` did.
+struct Drew {
+    /// Shapes, as `undo` counts them.
+    count: usize,
+    /// On a sheet that was empty.
+    empty: bool,
+}
+
+impl Ahead {
+    /// Waits until it is through: what the AI gets, and what was drawn.
+    fn wait(&self) -> Result<(Done, Drew), String> {
+        self.result.recv().map_err(|_| "Das Zeichnen ist abgebrochen.")?
+    }
 }
 
 static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
 /// One that was called off and may still have the mouse for a moment.
-static ENDING: Mutex<Option<mpsc::Receiver<Result<Done, String>>>> = Mutex::new(None);
+static ENDING: Mutex<Option<mpsc::Receiver<Result<(Done, Drew), String>>>> = Mutex::new(None);
+
+fn take_ahead() -> Option<Ahead> {
+    AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
 
 /// Draws along while the AI writes: a picture of thirty shapes takes it many seconds, and nobody
 /// wants to watch an empty canvas meanwhile.
 #[derive(Default)]
 pub struct Sketch {
     reader: Reader,
-    shapes: Option<mpsc::Sender<Shape>>,
+    /// Where the shapes go, and a list of them.
+    shapes: Option<(mpsc::Sender<Shape>, Arc<Mutex<Vec<Shape>>>)>,
+    /// Entries of the list so far.
+    entries: usize,
     /// Not this time: it isn't Paint, or it can't be told yet.
     waits: bool,
 }
@@ -707,7 +1021,7 @@ impl Sketch {
             if self.reader.list.is_none() {
                 return None;
             }
-            let Some(job) = head.and_then(|value| head_in_paint(&value)) else {
+            let Some(job) = head.and_then(|value| head_in_paint(&value).filter(|job| is_certain(&value, job, something_to_take_back()))) else {
                 self.waits = true;
                 return None;
             };
@@ -715,9 +1029,13 @@ impl Sketch {
             self.shapes = Some(begin(app, job));
         }
         for value in self.reader.next(raw) {
+            self.entries += 1;
             // One that can't be read is named once the whole call is there.
-            if let (Ok(shape), Some(shapes)) = (read_shape(&value), &self.shapes) {
-                let _ = shapes.send(shape);
+            if let (Ok(shapes), Some((canvas, sent)), true) = (read_entry(&value, self.entries), &self.shapes, self.entries <= MOST_SHAPES) {
+                for shape in shapes {
+                    sent.lock().unwrap_or_else(|e| e.into_inner()).push(shape.clone());
+                    let _ = canvas.send(shape);
+                }
             }
         }
         started
@@ -728,25 +1046,43 @@ fn head_in_paint(value: &Value) -> Option<Job> {
     head(value).ok().filter(|job| matches!(job.place, Place::Paint(_)))
 }
 
-fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
+/// Whether nothing that may still come after the shapes changes where they go. "clear" or "undo"
+/// often stand behind them (many models write the fields by the alphabet), and a cat that was
+/// painted over the house of before has to be drawn all over again.
+fn is_certain(value: &Value, job: &Job, to_take_back: bool) -> bool {
+    matches!(job.place, Place::Paint(None)) || (!value["clear"].is_null() && (job.clear || !value["undo"].is_null() || !to_take_back))
+}
+
+fn something_to_take_back() -> bool {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| !drawn.shapes.is_empty())
+}
+
+fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> (mpsc::Sender<Shape>, Arc<Mutex<Vec<Shape>>>) {
     let (send, shapes) = mpsc::channel();
     let (tell, result) = mpsc::channel();
-    *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ahead { undo: job.undo, clear: job.clear, result });
+    let (sent, dropped) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
+    let earlier = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).replace(Ahead { undo: job.undo, clear: job.clear, place: job.place.clone(), sent: sent.clone(), dropped: dropped.clone(), result });
+    if let Some(earlier) = earlier {
+        earlier.dropped.store(true, Ordering::SeqCst);
+    }
     let app = app.clone();
     let errand = input::errand();
     let spawned = std::thread::Builder::new().name("nova-draw".into()).spawn(move || {
-        let _ = tell.send(errand.run(|| run(&app, &job, &mut shapes.into_iter())));
+        let _ = tell.send(errand.run(|| run(&app, &job, &mut shapes.into_iter().take_while(|_| !dropped.load(Ordering::SeqCst)))));
     });
     if spawned.is_err() {
-        abandon();
+        // Nobody draws ahead then: the whole of it once the call is there.
+        take_ahead();
     }
-    send
+    (send, sent)
 }
 
-/// The AI's answer broke off: what was begun ends there, and only that. The user stopped nothing,
-/// so what they said meanwhile still gets its turn (`nova_live::work_done`).
+/// The AI's answer broke off, or the request is over: what was begun ends there, and only that. The
+/// user stopped nothing, so what they said meanwhile still gets its turn (`nova_live::work_done`).
 pub fn abandon() {
-    if let Some(ahead) = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    if let Some(ahead) = take_ahead() {
+        // Also where it only waits for the next shape.
+        ahead.dropped.store(true, Ordering::SeqCst);
         input::call_off();
         *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(ahead.result);
     }
@@ -761,28 +1097,68 @@ pub fn has_let_go() {
     }
 }
 
-/// For a call that can't be run as it came (broken JSON, too many shapes): its shapes were drawn
-/// while it was written. Waits for them and says how that went.
-pub fn drawn_along() -> Option<Result<Done, String>> {
-    let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-    ahead.result.recv().ok()
+/// The call that a drawing was begun for came to nothing after all: it ends after the shape it is
+/// at, and the AI is told what there is on the canvas now.
+pub fn leave_off() -> Option<String> {
+    let ahead = take_ahead()?;
+    ahead.dropped.store(true, Ordering::SeqCst);
+    match ahead.wait() {
+        Ok((_, Drew { count: 0, .. })) => None,
+        Ok((_, Drew { count, .. })) => Some(format!("While you were writing this call NOVA already drew the first {count} of its shapes in Paint. They are on the canvas: go on from there, or take them back with undo: {count}.")),
+        Err(why) => Some(format!("While you were writing this call NOVA already began to draw it in Paint, and that failed: {why}")),
+    }
+}
+
+/// How what was drawn ahead fits the whole call, now that it is there.
+#[derive(Debug, PartialEq)]
+enum Fits {
+    /// All of it but the shapes from here on.
+    From(usize),
+    /// It began with the wrong thing: something that belongs before the shapes came after them, or
+    /// the AI began its answer anew.
+    Not,
+}
+
+/// `empty`: it began on an empty sheet, so there was nothing to empty or to take back.
+fn fits(ahead: (usize, bool, &[Shape]), empty: bool, job: &Job) -> Fits {
+    let (undo, clear, sent) = ahead;
+    let same = |(a, b): (&Shape, &Shape)| Shape { entry: 0, ..a.clone() } == Shape { entry: 0, ..b.clone() };
+    let begins = sent.len() <= job.shapes.len() && sent.iter().zip(&job.shapes).all(same);
+    if matches!(job.place, Place::Paint(_)) && (empty || (undo, clear) == (job.undo, job.clear)) && begins { Fits::From(sent.len()) } else { Fits::Not }
 }
 
 /// Draws `job`, or waits for it where it began already.
 pub fn finish<R: Runtime>(app: &AppHandle<R>, job: &Job) -> Result<Done, String> {
-    let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take();
     // The test version's terminal: what was planned, to see later why a picture looks as it does.
     #[cfg(debug_assertions)]
     eprintln!("[NOVA] draw \"{}\" clear {} undo {}: {} shapes, left out {:?}", job.what, job.clear, job.undo, job.shapes.len(), job.left_out);
-    let mut done = match ahead {
+    let whole = |job: &Job| run(app, job, &mut job.shapes.iter().cloned());
+    let (mut done, _) = match take_ahead() {
+        None => whole(job)?,
         Some(ahead) => {
-            let mut done = ahead.result.recv().map_err(|_| "Das Zeichnen ist abgebrochen.")??;
-            if (ahead.undo, ahead.clear) != (job.undo, job.clear) {
-                done.text.push_str(" undo and clear were ignored: they have to come before shapes.");
+            let sent = ahead.sent.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let fits = |empty: bool| fits((ahead.undo, ahead.clear, &sent), empty, job);
+            // Paint wasn't open: its sheet will have been empty.
+            let expected = fits(ahead.place == Place::Paint(None));
+            if expected == Fits::Not {
+                ahead.dropped.store(true, Ordering::SeqCst);
             }
-            done
+            let (done, Drew { count, empty }) = ahead.wait()?;
+            match if expected == Fits::Not { expected } else { fits(empty) } {
+                Fits::From(there) if there == job.shapes.len() => (done, Drew { count, empty }),
+                Fits::From(there) => run(app, &Job { undo: 0, clear: false, ..job.clone() }, &mut job.shapes[there..].iter().cloned())?,
+                Fits::Not => {
+                    if matches!(job.place, Place::Paint(_)) {
+                        // (An empty sheet takes along what was begun.)
+                        let undo = if job.clear { 0 } else { count + job.undo.saturating_sub(ahead.undo) };
+                        whole(&Job { undo, ..job.clone() })?
+                    } else {
+                        run(app, &Job { place: ahead.place.clone(), undo: count, clear: false, ..job.clone() }, &mut std::iter::empty())?;
+                        whole(job)?
+                    }
+                }
+            }
         }
-        None => run(app, job, &mut job.shapes.iter().cloned())?,
     };
     if !job.left_out.is_empty() {
         done.text = format!("Not drawn: {}. {}", job.left_out.join("; "), done.text);
@@ -790,22 +1166,53 @@ pub fn finish<R: Runtime>(app: &AppHandle<R>, job: &Job) -> Result<Done, String>
     Ok(done)
 }
 
+/// "Paint", "mspaint.exe", "Unbenannt – Paint": Paint itself, whether it is open or not. Not
+/// "Paint 3D", "paint.net" or a page about painting.
+fn means_paint(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    words.contains(&"mspaint") || words.last() == Some(&"paint")
+}
+
+/// The window that is meant, None: Paint, whichever window of it, open or not.
+fn wanted(windows: &[pc::WindowInfo], name: &str) -> Result<Option<pc::Target>, String> {
+    if means_paint(name) {
+        let title = name.trim().to_lowercase();
+        let named = windows.iter().find(|w| is_paint(w) && w.title.to_lowercase() == title);
+        return Ok(named.map(target));
+    }
+    match pc::pick_window(windows, name) {
+        Ok(window) => Ok(Some(window)),
+        // Its number from before, and the window was closed meanwhile.
+        Err(_) if name.trim_start_matches('#').parse::<i64>().is_ok() => Ok(None),
+        Err(problem) => Err(format!("{problem} Für Paint window weglassen.")),
+    }
+}
+
+fn target(window: &pc::WindowInfo) -> pc::Target {
+    pc::Target { hwnd: window.hwnd, pid: window.pid, label: format!("{} ({})", window.title, window.process) }
+}
+
 fn place(input: &Value) -> Result<Place, String> {
     let windows = pc::windows();
-    let target = |w: &pc::WindowInfo| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) };
-    let wanted = match input["window"].as_str().map(str::trim).filter(|w| !w.is_empty()) {
-        Some(name) => pc::pick_window(&windows, name).ok(),
-        None => None,
+    let named = input["window"].as_str().map(str::trim).filter(|name| !name.is_empty());
+    let wanted = named.map(|name| wanted(&windows, name)).transpose()?.flatten();
+    let is_open_paint = |w: &pc::Target| windows.iter().any(|info| info.hwnd == w.hwnd && is_paint(info));
+    // Four zeros are how some models leave it out.
+    let area = Some(numbers(&input["area"])).filter(|area| area.len() >= 4 && area[2] > 0.0 && area[3] > 0.0);
+    let in_paint = match (&wanted, named) {
+        (Some(window), _) => is_open_paint(window),
+        (None, Some(_)) => true,
+        // Only an area, seen in the picture of Paint itself.
+        (None, None) => area.is_none() || windows.iter().any(|w| w.foreground && is_paint(w)),
     };
-    let area: Vec<f64> = input["area"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
-    let in_paint = wanted.as_ref().is_none_or(|w| windows.iter().any(|info| info.hwnd == w.hwnd && is_paint(info)));
-    if area.len() < 4 || (in_paint && wanted.is_some()) {
-        if let Some(other) = wanted.filter(|_| !in_paint) {
-            return Err(format!("In {} findet NOVA die Zeichenfläche nicht selbst: Es braucht area, [x, y, width, height] der freien Fläche im letzten Screenshot. Stift und Farbe vorher mit mouse wählen.", other.label));
-        }
+    if in_paint {
         let front = windows.iter().find(|w| w.foreground && is_paint(w)).or_else(|| windows.iter().find(|w| is_paint(w)));
-        return Ok(Place::Paint(front.map(target)));
+        return Ok(Place::Paint(wanted.or_else(|| front.map(target))));
     }
+    let Some(area) = area else {
+        return Err(format!("In {} findet NOVA die Zeichenfläche nicht selbst: Es braucht area, [x, y, width, height] der freien Fläche im letzten Screenshot. Stift und Farbe vorher mit mouse wählen.", wanted.map_or_else(String::new, |other| other.label)));
+    };
     let geometry = crate::capture::last_geometry().ok_or("Für area erst ein Screenshot mit look_at_screen: Es zählt dessen Pixel.")?;
     let corner = |x: f64, y: f64| geometry.to_screen(x, y).ok_or("area liegt außerhalb des letzten Screenshots");
     let ((left, top), (right, bottom)) = (corner(area[0], area[1])?, corner(area[0] + area[2], area[1] + area[3])?);
@@ -825,7 +1232,8 @@ fn place(input: &Value) -> Result<Place, String> {
 }
 
 /// Draws it, shape by shape as they come, and shows how it turned out.
-fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item = Shape>) -> Result<Done, String> {
+fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item = Shape>) -> Result<(Done, Drew), String> {
+    let _one_at_a_time = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
     super::take_over(app);
     #[cfg(debug_assertions)]
     let since = std::time::Instant::now();
@@ -838,6 +1246,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let (window, canvas) = hands.canvas();
         let sheet = Sheet::on(canvas);
         let mut seen = hands.look()?;
+        let empty = seen.blank().is_some();
         let mut said = Vec::new();
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window && drawn.canvas == canvas);
         if job.undo > 0 {
@@ -862,13 +1271,21 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         }
         let (mut done, mut problems) = (0usize, Vec::new());
         let mut stopped = None;
+        let mut entry = 0;
         for shape in shapes {
             let before = seen.small();
             match input::at_it(|| put(&mut *hands, &sheet, &shape, &mut seen)) {
                 Ok((steps, problem)) => {
-                    done += 1;
-                    drawn.shapes.push((before, steps));
-                    problems.extend(problem.map(|what| format!("shape {done}: {what}")));
+                    match drawn.shapes.last_mut().filter(|_| shape.entry == entry) {
+                        // Writing on a form: for the AI, and for its undo, one shape.
+                        Some((_, both)) => *both += steps,
+                        None => {
+                            done += 1;
+                            drawn.shapes.push((before, steps));
+                        }
+                    }
+                    entry = shape.entry;
+                    problems.extend(problem.map(|what| format!("shape {entry}: {what}")));
                 }
                 Err(why) => {
                     stopped = Some(why);
@@ -887,8 +1304,13 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         }
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(drawn);
         if let Some(why) = stopped {
-            // The user took the mouse back, or the window is gone: nobody goes on after that.
-            return Err(if done == 0 { why } else { format!("Nach {done} Formen angehalten: {why}") });
+            // The user took the mouse back, or the window is gone: nobody goes on after that. For
+            // anything else the AI may, but not from the beginning, over what is there.
+            return Err(match done {
+                0 => why,
+                _ if input::stopped() => format!("Nach {done} Formen angehalten: {why}"),
+                _ => format!("Nach {done} Formen angehalten: {} Alles bis Form {entry} ist schon gezeichnet, es fehlt nur der Rest ab Form {}.", ended(&why), entry + 1),
+            });
         }
         if done > 0 {
             said.push(format!("{done} {} drawn{}.", if done == 1 { "shape" } else { "shapes" }, if problems.is_empty() { ", every stroke checked on the canvas".to_string() } else { format!("; not right: {}", problems.join("; ")) }));
@@ -901,9 +1323,19 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         eprintln!("[NOVA] drew {done} shapes in {:?}: {}", since.elapsed(), said.join(" "));
         let (x, y, width, height) = sheet.area();
         let image = crate::capture::capture_as(x, y, width, height, SHEET.0 as u32, SHEET.1 as u32, &job.what).ok();
-        said.push("The picture shows the sheet as it is now, in the coordinates of the shapes. Compare it with what was asked: is everything there, in the right place, the right way up, and does it look like it? If not, call draw once more with undo (how many of the last shapes to take back) and better shapes. If it is right, say so in a few words.".into());
-        Ok(Done { text: said.join(" "), image: image.map(|shot| (shot.mime.to_string(), shot.data)) })
+        said.push(match (&image, done + job.undo + usize::from(job.clear)) {
+            (None, _) => "NOVA couldn't take a picture of the sheet this time.",
+            (_, 0) => "Nothing was drawn. The picture shows the sheet as it is now, in the coordinates of the shapes (1000 × 600): plan what to add or change with it, then call draw with the shapes.",
+            _ => "The picture shows the sheet as it is now, in the coordinates of the shapes. Compare it with what was asked: is everything there, in the right place, the right way up, and does it look like it? If not, call draw once more with undo (how many of the last shapes to take back) and better shapes. If it is right, say so in a few words.",
+        }.into());
+        Ok((Done { text: said.join(" "), image: image.map(|shot| (shot.mime.to_string(), shot.data)) }, Drew { count: done, empty }))
     })
+}
+
+/// With a full stop at its end, so another sentence can follow.
+fn ended(sentence: &str) -> String {
+    let sentence = sentence.trim();
+    if sentence.ends_with(['.', '!', '?']) { sentence.to_string() } else { format!("{sentence}.") }
 }
 
 /// Takes back the last `count` shapes, but nothing the user did since.
@@ -1255,6 +1687,111 @@ mod tests {
         }
     }
 
+    fn one(value: Value) -> Shape {
+        read_entry(&value, 1).unwrap_or_else(|problem| panic!("{value}: {problem}")).remove(0)
+    }
+
+    #[test]
+    fn fields_filled_in_for_nothing_change_nothing() {
+        // Some models send every field there is. With "text": "" a house was only black outlines.
+        let plain = one(json!({ "rect": [0, 0, 1000, 420], "fill": "light_blue" }));
+        assert_eq!((plain.fill, plain.line), (Some(named("light_blue")), None));
+        assert_eq!(one(json!({ "rect": [0, 0, 1000, 420], "ellipse": [], "polygon": [], "line": [], "curve": [], "text": "", "at": [], "size": 0, "color": "", "fill": "light_blue", "width": 0 })), plain);
+        assert_eq!(one(json!({ "rect": [0, 0, 1000, 420], "ellipse": null, "text": null, "color": null, "fill": "light_blue", "width": null })), plain);
+        // The form that says something counts, not the first one with zeros in it.
+        let sun = one(json!({ "rect": [0, 0, 0, 0], "ellipse": [860, 100, 55, 55], "polygon": [[0, 0]], "text": "", "fill": "yellow", "width": 4 }));
+        assert_eq!(sun, Shape { width: 4.0, ..one(json!({ "ellipse": [860, 100, 55, 55], "fill": "yellow" })) });
+        // No outline, said in numbers.
+        assert_eq!(one(json!({ "rect": [1, 2, 30, 40], "fill": "red", "color": "black", "width": 0 })).line, None);
+        assert_eq!(one(json!({ "line": [[1, 2], [30, 40]], "width": 0 })).width, 4.0);
+    }
+
+    #[test]
+    fn shapes_in_other_words_are_the_same_shapes() {
+        let same = [
+            (json!({ "rect": [10, 20, 300, 40], "fill": "red" }), vec![
+                json!({ "type": "rect", "x": 10, "y": 20, "width": 300, "height": 40, "fill": "red" }),
+                json!({ "rect": { "x": 10, "y": 20, "width": 300, "height": 40 }, "fill": "red" }),
+                json!({ "rect": { "x": 10, "y": 20, "width": 300, "height": 40, "fill": "red" }, "width": 4 }),
+                json!({ "rectangle": ["10", "20", "300", "40"], "fill": "red" }),
+                json!({ "shape": "rectangle", "x1": 10, "y1": 20, "x2": 310, "y2": 60, "fill": "red" }),
+                json!("{\"rect\": [10, 20, 300, 40], \"fill\": \"red\"}"),
+            ]),
+            (json!({ "ellipse": [500, 300, 50, 50], "color": "black", "width": 6 }), vec![
+                json!({ "circle": [500, 300, 50], "stroke": "black", "stroke_width": 6 }),
+                json!({ "type": "circle", "cx": 500, "cy": 300, "r": 50, "color": "black", "width": 6 }),
+                json!({ "circle": { "center": [500, 300], "radius": 50 }, "color": "black", "width": 6 }),
+                json!({ "type": "ellipse", "x": 450, "y": 250, "width": 100, "height": 100, "color": "black", "stroke_width": 6 }),
+            ]),
+            (json!({ "line": [[1, 2], [30, 40]], "color": "brown" }), vec![
+                json!({ "type": "line", "x1": 1, "y1": 2, "x2": 30, "y2": 40, "stroke": "brown" }),
+                json!({ "line": [1, 2, 30, 40], "color": "brown" }),
+                json!({ "line": "[[1, 2], [30, 40]]", "color": "brown" }),
+                json!({ "line": [[1, 2], [null, 7], [30, 40]], "color": "brown" }),
+                // A line can't be filled: that is meant as its colour. (It came out a hair thin.)
+                json!({ "line": [[1, 2], [30, 40]], "fill": "brown" }),
+            ]),
+            (json!({ "polygon": [[0, 0], [100, 0], [50, 80]], "fill": "red" }), vec![
+                json!({ "triangle": [[0, 0], [100, 0], [50, 80]], "fill": "red" }),
+                json!({ "type": "polygon", "points": [[0, 0], [100, 0], [50, 80]], "fill": "red" }),
+                json!({ "points": "0,0 100,0 50,80", "fill": "red" }),
+                json!({ "polygon": [[[0, 0], [100, 0], [50, 80]]], "fill": "red" }),
+            ]),
+            (json!({ "text": "Hallo", "at": [500, 80], "size": 50, "color": "red" }), vec![
+                json!({ "type": "text", "content": "Hallo", "x": 500, "y": 80, "font_size": 50, "color": "red" }),
+                json!({ "text": { "text": "Hallo", "x": 500, "y": 80, "size": 50 }, "color": "red" }),
+                // Letters are filled in most formats: red is meant, not black.
+                json!({ "text": "Hallo", "at": [500, 80], "size": 50, "fill": "red" }),
+            ]),
+        ];
+        for (shape, others) in same {
+            for other in others {
+                assert_eq!(one(other.clone()), one(shape.clone()), "{other}");
+            }
+        }
+        // A bow tie has as much on one side as on the other, and is filled all the same.
+        assert!(one(json!({ "polygon": [[0, 0], [100, 100], [100, 0], [0, 100]], "fill": "red" })).fill.is_some());
+        // All of it beside the sheet: that became a line down its edge. Partly beside is fine.
+        assert!(read_entry(&json!({ "ellipse": [1400, 300, 80, 80], "fill": "red" }), 1).unwrap_err().contains("neben dem Blatt"));
+        assert!(read_entry(&json!({ "rect": [200, 700, 80, 80], "fill": "red" }), 1).is_err());
+        assert!(read_entry(&json!({ "ellipse": [1000, 0, 80, 80], "fill": "red" }), 1).is_ok() && read_entry(&json!({ "line": [[0, 600], [1000, 600]] }), 1).is_ok());
+        // Sixty points are not too many, whatever it takes to make them round.
+        let cloud: Vec<Value> = (0..60).map(|i| json!([500.0 + 200.0 * f64::from(i).cos(), 300.0 + 90.0 * f64::from(i).sin()])).collect();
+        assert!(read_entry(&json!({ "curve": cloud }), 1).is_ok());
+    }
+
+    #[test]
+    fn writing_on_a_form_is_not_lost() {
+        let sign = read_entry(&json!({ "rect": [300, 100, 400, 100], "fill": "white", "color": "black", "text": "Kiosk" }), 7).unwrap();
+        assert_eq!((sign.len(), sign[0].fill, sign[0].entry, sign[1].entry), (2, Some(named("white")), 7, 7));
+        let spots = || sign[1].paths.iter().flatten();
+        assert!(sign[1].writes && spots().all(|(x, y)| (300.0..=700.0).contains(x) && (100.0..=200.0).contains(y)), "in the middle of the sign");
+        assert_eq!(read_entry(&json!({ "rect": [300, 100, 400, 100], "fill": "white", "color": "black", "text": "Kiosk", "at": [], "size": 0, "line": [] }), 7).unwrap(), sign);
+        assert_eq!(read_entry(&json!({ "text": "Kiosk" }), 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn colours_come_out_as_a_person_would_name_them() {
+        for (name, _) in COLOURS {
+            assert_eq!((colour(name), colour(&name.replace('_', "")), like(named(name))), (Some(named(name)), Some(named(name)), named(name)), "{name}");
+        }
+        let nearest = |name: &str| {
+            let wanted = colour(name).unwrap_or_else(|| panic!("{name} is unknown"));
+            COLOURS.iter().min_by(|a, b| apart(a.1, wanted).total_cmp(&apart(b.1, wanted))).unwrap().0
+        };
+        for (name, paint) in [
+            ("#8b4513", "brown"), ("#654321", "brown"), ("#5d4037", "brown"), ("#4e342e", "brown"), ("saddlebrown", "brown"), ("dunkelbraun", "brown"), ("wood", "brown"),
+            ("#006400", "green"), ("darkgreen", "green"), ("Dark Green", "green"), ("#228B22", "green"), ("grün", "green"), ("#90ee90", "lime"), ("light green", "lime"), ("hellgrün", "lime"),
+            ("#87ceeb", "light_blue"), ("skyblue", "light_blue"), ("light-blue", "light_blue"), ("hellblau", "light_blue"), ("blau", "blue"), ("#0000ff", "indigo"), ("navy", "indigo"), ("darkblue", "indigo"), ("dark_blue", "indigo"),
+            ("#ff0000", "red"), ("rot", "red"), ("dunkelrot", "dark_red"), ("#8b0000", "dark_red"), ("#ffa500", "orange"), ("#ffd700", "gold"), ("#ffff00", "yellow"), ("#fc0", "gold"), ("rgb(255, 0, 0)", "red"),
+            ("#009688", "green"), ("#5f9ea0", "blue_gray"), ("#2c3e50", "gray"), ("#c8e6c9", "lime"), ("bright red", "red"), ("light brown", "brown"), ("very dark green", "green"), ("reddish-brown", "brown"), ("off-white", "white"), ("beige", "light_yellow"), ("#f5deb3", "light_yellow"), ("skin", "light_yellow"), ("#ffc0cb", "pink"), ("rosa", "pink"), ("lightpink", "pink"), ("#800080", "purple"), ("lila", "purple"),
+            ("#333333", "black"), ("dark grey", "gray"), ("#808080", "gray"), ("lightgrey", "light_gray"), ("#d3d3d3", "light_gray"), ("#f5f5f5", "white"), ("weiß", "white"), ("#ff000080", "red"),
+        ] {
+            assert_eq!(nearest(name), paint, "{name}");
+        }
+        assert!(["ultraviolett", "", "#12", "#ggg", "rgb(1)", "light"].iter().all(|name| colour(name).is_none()));
+    }
+
     /// Draws `NOVA_DRAW` (a file with `shapes`) into the Paint window that is open, takes the last
     /// three shapes back and draws them again, and saves what the AI would see.
     /// cargo test --lib real_paint -- --ignored --nocapture
@@ -1331,7 +1868,7 @@ mod tests {
         let _one = input::tests::FLAGS.lock().unwrap_or_else(|e| e.into_inner());
         input::reset();
         let (_tell, result) = mpsc::channel();
-        *AHEAD.lock().unwrap() = Some(Ahead { undo: 0, clear: false, result });
+        *AHEAD.lock().unwrap() = Some(Ahead { undo: 0, clear: false, place: Place::Paint(None), sent: Arc::default(), dropped: Arc::default(), result });
         let picture = input::errand();
         abandon();
         assert!(picture.run(input::check).is_err());
@@ -1366,6 +1903,86 @@ mod tests {
         assert_eq!(read(&json!({ "shapes": "[{\"rect\":[1,2,3,4]}]" })).unwrap().shapes.len(), 1);
         assert!(read(&json!({ "shapes": [{ "star": 5 }] })).is_err() && read(&json!({ "what": "Haus" })).is_err());
         assert!(read(&json!({ "undo": 2 })).is_ok());
+        // An empty list only looks at the sheet.
+        let look = read(&json!({ "what": "Haus", "clear": false, "shapes": [] })).unwrap();
+        assert!(look.shapes.is_empty() && look.undo == 0 && !look.clear && look.left_out.is_empty());
+        for (said, wanted) in [(json!({ "undo": 2.0 }), (2, false)), (json!({ "undo": "3", "clear": "false", "shapes": "[]" }), (3, false)), (json!({ "undo": 3, "clear": "true" }), (0, true))] {
+            let job = read(&said).unwrap();
+            assert_eq!((job.undo, job.clear), wanted, "{said}");
+        }
+        for list in [json!({ "items": [{ "rect": [1, 2, 3, 4] }] }), json!({ "rect": [1, 2, 3, 4] }), json!([[{ "rect": [1, 2, 3, 4] }]]), json!("[{\"rect\":[1,2,3,4]},")] {
+            assert_eq!(read(&json!({ "shapes": list })).unwrap().shapes.len(), 1, "{list}");
+        }
+    }
+
+    #[test]
+    fn a_list_that_is_too_long_is_drawn_as_far_as_it_may_go() {
+        let job = read(&json!({ "shapes": vec![json!({ "rect": [1, 2, 3, 4] }); MOST_SHAPES + 9] })).unwrap();
+        assert_eq!((job.shapes.len(), job.left_out.len()), (MOST_SHAPES, 1));
+        assert!(job.left_out[0].contains(&format!("ab Form {}", MOST_SHAPES + 1)), "{:?}", job.left_out);
+    }
+
+    #[test]
+    fn a_call_with_a_bracket_missing_is_not_lost() {
+        let raw = r#"{"what": "Haus", "clear": true, "shapes": [{"rect": [0,0,10,10], "fill": "red"}, {"rect": [0,0,10,10, "fill": "red"}, {"ellipse": [5,5,3,3]}"#;
+        assert!(serde_json::from_str::<Value>(raw).is_err());
+        let job = read(&mended(raw).unwrap()).unwrap();
+        assert_eq!((job.what.as_str(), job.clear, job.shapes.len(), job.shapes[1].entry), ("Haus", true, 2, 3));
+        assert!(job.left_out.len() == 1 && job.left_out[0].starts_with("Form 2: "), "{:?}", job.left_out);
+        assert!(mended(r#"{"what": "Haus", "shapes": ["#).is_none() && mended("{").is_none());
+    }
+
+    #[test]
+    fn what_was_drawn_ahead_has_to_be_what_was_asked_for() {
+        let job = |input: Value| read(&input).unwrap();
+        let house = json!([{ "rect": [1, 2, 3, 4] }, { "line": [[1, 2], [3, 4]] }]);
+        let whole = job(json!({ "what": "Haus", "shapes": house }));
+        assert_eq!(fits((0, false, &whole.shapes), false, &whole), Fits::From(2));
+        // The last one came when nobody was looking any more: only that one is missing.
+        assert_eq!(fits((0, false, &whole.shapes[..1]), false, &whole), Fits::From(1));
+        // "clear" stood after the shapes: the cat is on top of the house of before. Unless Paint
+        // wasn't even open.
+        let anew = job(json!({ "shapes": house, "clear": true }));
+        assert_eq!((fits((0, false, &whole.shapes), false, &anew), fits((0, false, &whole.shapes), true, &anew)), (Fits::Not, Fits::From(2)));
+        assert_eq!(fits((0, false, &whole.shapes), false, &job(json!({ "shapes": house, "undo": 3 }))), Fits::Not);
+        // The AI's first try was dropped, and it began anew with something else.
+        assert_eq!(fits((0, false, &whole.shapes), true, &job(json!({ "shapes": [{ "rect": [9, 9, 9, 9] }] }))), Fits::Not);
+    }
+
+    #[test]
+    fn it_begins_ahead_only_where_nothing_can_come_after() {
+        let paint = || Place::Paint(Some(pc::Target { hwnd: 1, pid: 1, label: "Unbenannt - Paint (mspaint)".into() }));
+        let begins = |head: Value, place: Place, to_take_back: bool| {
+            let job = Job { place, ..super::head(&head).unwrap() };
+            is_certain(&head, &job, to_take_back)
+        };
+        // A new picture: at once, whatever stood there before.
+        assert!(begins(json!({ "clear": true }), paint(), true) && begins(json!({ "what": "Haus", "clear": true }), paint(), true));
+        assert!(begins(json!({ "clear": false }), paint(), false) && begins(json!({ "clear": false, "undo": 4 }), paint(), true));
+        // "undo" may still come, behind the shapes that are drawn better this time.
+        assert!(!begins(json!({ "clear": false }), paint(), true));
+        assert!(!begins(json!({ "what": "Haus" }), paint(), false) && !begins(json!({}), paint(), false));
+        // Paint isn't open: the sheet will be empty in any case.
+        assert!(begins(json!({}), Place::Paint(None), false));
+    }
+
+    #[test]
+    fn paint_is_meant_by_many_names() {
+        for name in ["Paint", "paint", "mspaint", "mspaint.exe", "MS Paint", "Unbenannt - Paint", "Haus.png – Paint", "Unbenannt - Paint (mspaint)"] {
+            assert!(means_paint(name), "{name}");
+        }
+        for name in ["Paint 3D", "paint.net", "How to paint a cat - YouTube", "Krita", "Blender"] {
+            assert!(!means_paint(name), "{name}");
+        }
+        let window = |hwnd, title: &str, process: &str, foreground| pc::WindowInfo { hwnd, title: title.into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground };
+        let open = [window(1, "Paint a cat - YouTube", "chrome", true), window(2, "Unbenannt - Paint", "mspaint", false), window(3, "Haus.png - Paint", "mspaint", false)];
+        // Not the page that has the word in its title, though it is in front.
+        assert_eq!(wanted(&open, "Paint").unwrap(), None);
+        assert_eq!(wanted(&open[..1], "Paint").unwrap(), None);
+        assert_eq!(wanted(&open, "Haus.png - Paint").unwrap().unwrap().hwnd, 3);
+        // Another app that isn't open is said, instead of drawing in Paint. A window that is gone isn't.
+        assert!(wanted(&open, "Krita").unwrap_err().contains("window weglassen"));
+        assert_eq!(wanted(&open, "#4711").unwrap(), None);
     }
 
     #[test]
