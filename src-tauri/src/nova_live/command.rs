@@ -1065,8 +1065,8 @@ fn fixed(said: &str) -> Option<Command> {
         "nächste seite" => press("pagedown", "Nächste Seite"),
         "nächste folie" | "nächstes bild" | "nächste bild" => press("right", "Weiter"),
         "vorherige folie" | "vorige folie" | "letzte folie" | "vorheriges bild" | "voriges bild" | "vorherige bild" => press("left", "Zurück"),
-        "zoom rein" | "zoom ran" | "reinzoomen" | "ranzoomen" | "hineinzoomen" | "mach die schrift größer" | "schrift größer" | "seite größer" | "text größer" | "mach das größer" | "mach es größer" | "mach größer" | "größer" | "größer machen" | "noch größer" | "etwas größer" | "bisschen größer" | "ein bisschen größer" => press("ctrl+numplus", "Größer"),
-        "zoom raus" | "rauszoomen" | "herauszoomen" | "mach die schrift kleiner" | "schrift kleiner" | "seite kleiner" | "text kleiner" | "mach das kleiner" | "mach es kleiner" | "mach kleiner" | "kleiner" | "kleiner machen" | "noch kleiner" | "etwas kleiner" | "bisschen kleiner" | "ein bisschen kleiner" => press("ctrl+numminus", "Kleiner"),
+        "zoom rein" | "zoom ran" | "reinzoomen" | "ranzoomen" | "hineinzoomen" | "mach die schrift größer" | "schrift größer" | "seite größer" | "text größer" | "mach das größer" | "mach das hier größer" | "mach es größer" | "mach größer" | "größer" | "größer machen" | "noch größer" | "etwas größer" | "bisschen größer" | "ein bisschen größer" => press("ctrl+numplus", "Größer"),
+        "zoom raus" | "rauszoomen" | "herauszoomen" | "mach die schrift kleiner" | "schrift kleiner" | "seite kleiner" | "text kleiner" | "mach das kleiner" | "mach das hier kleiner" | "mach es kleiner" | "mach kleiner" | "kleiner" | "kleiner machen" | "noch kleiner" | "etwas kleiner" | "bisschen kleiner" | "ein bisschen kleiner" => press("ctrl+numminus", "Kleiner"),
         "zoom zurücksetzen" | "zoom zurück" | "zoom normal" | "normaler zoom" | "zoom 100 prozent" | "zoom auf 100 prozent" => press("ctrl+0", "Normale Größe"),
         "screenshot" | "screenshot machen" | "mach screenshot" | "screen shot" | "mach einen screenshot vom bildschirm" | "mach ein foto vom bildschirm" | "mach noch einen screenshot" | "mach einen screenshot davon" | "mach einen screenshot" | "mach ein screenshot" | "bildschirmfoto" | "mach ein bildschirmfoto" | "bildschirmfoto machen" => Command::Screenshot,
         // `normalize` cuts "mal" off the end: "noch mal" arrives as "noch".
@@ -1387,7 +1387,7 @@ fn is_program(name: &str) -> bool {
 /// Words that are in no program's name: with one of them, more was said than a name.
 const NO_NAME: &[&str] = &[
     "und", "oder", "dann", "in", "im", "ins", "mit", "ohne", "von", "vom", "für", "auf", "bei", "zu", "zum", "zur", "nach", "an", "am", "ab", "wie", "was", "wer", "wo", "wann", "warum", "dass", "nein", "nicht", "nichts", "nix", "ist", "sind", "kann", "ich", "du", "er", "wir", "ihr", "mich", "dich", "sich", "mir", "dir", "uns",
-    "euch", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "sie", "this", "the", "please",
+    "euch", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
 ];
 /// What stands on the screen or in the room rather than being a program or a window. Apps are
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
@@ -1519,9 +1519,9 @@ const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "
 /// "Klick auf Anmelden", "Doppelklick auf Bilder", "Drück auf den Knopf Weiter", "Klick".
 fn click(said: &str) -> Option<Command> {
     let here = match said {
-        "klick" | "klicken" | "klick hier" | "hier klicken" | "linksklick" | "klick da" | "draufklicken" | "klick drauf" | "klick da drauf" | "klick hier drauf" | "klick darauf" | "klick einmal" | "drück drauf" | "drück da drauf" => Some(Hand::Left),
-        "doppelklick" | "doppelklicken" | "doppelt klicken" | "klick doppelt" | "klick zweimal" | "zweimal klicken" | "mach einen doppelklick" => Some(Hand::Double),
-        "rechtsklick" | "rechte maustaste" | "rechts klicken" | "mach einen rechtsklick" => Some(Hand::Right),
+        "klick" | "klicken" | "klick hier" | "hier klicken" | "linksklick" | "klick da" | "draufklicken" | "klick drauf" | "klick da drauf" | "klick hier drauf" | "hier drauf klicken" | "da drauf klicken" | "klick darauf" | "klick einmal" | "drück drauf" | "drück da drauf" => Some(Hand::Left),
+        "doppelklick" | "doppelklicken" | "doppelt klicken" | "klick doppelt" | "klick zweimal" | "zweimal klicken" | "doppelklick hier" | "doppelklick da" | "doppelklick drauf" | "doppelklick hier drauf" | "doppelklick da drauf" | "mach einen doppelklick" => Some(Hand::Double),
+        "rechtsklick" | "rechtsklick hier" | "rechtsklick da" | "rechtsklick drauf" | "rechtsklick hier drauf" | "rechtsklick da drauf" | "rechte maustaste" | "rechts klicken" | "mach einen rechtsklick" => Some(Hand::Right),
         _ => None,
     };
     if let Some(how) = here {
@@ -2300,6 +2300,8 @@ mod tests {
     fn clicks_by_name_and_by_number() {
         let click = |name: &str, how| Command::Click { name: name.into(), how };
         assert_eq!(fast("Klick auf Anmelden"), click("anmelden", Hand::Left));
+        assert_eq!(fast("Doppelklick hier drauf"), click("", Hand::Double));
+        assert_eq!(fast("Rechtsklick da"), click("", Hand::Right));
         assert_eq!(fast("Klick mal auf den Knopf Weiter"), click("weiter", Hand::Left));
         assert_eq!(fast("Doppelklick auf Papierkorb"), click("papierkorb", Hand::Double));
         assert_eq!(fast("Rechtsklick"), click("", Hand::Right));
@@ -2394,7 +2396,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         for said in ["Klick auf Nicht speichern", "Klick nicht speichern", "Drück Nicht speichern"] {
