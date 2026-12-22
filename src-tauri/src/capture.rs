@@ -280,28 +280,6 @@ mod win {
         Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
     }
 
-    pub fn own_window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
-        use windows::core::{HSTRING, PCWSTR};
-        use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
-        let title = HSTRING::from(title);
-        let mut after = None;
-        // SAFETY: plain queries; the title outlives them.
-        unsafe {
-            for _ in 0..8 {
-                let window = FindWindowExW(None, after, PCWSTR::null(), &title).ok()?;
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(window, Some(&mut pid));
-                if pid == std::process::id() && IsWindowVisible(window).as_bool() {
-                    let mut rect = RECT::default();
-                    GetWindowRect(window, &mut rect).ok()?;
-                    return Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top));
-                }
-                after = Some(window);
-            }
-        }
-        None
-    }
-
     pub fn exclude_from_capture(windows: &[isize], exclude: bool) {
         for &raw in windows {
             // SAFETY: changes only how NOVA's own windows appear in captures.
@@ -825,17 +803,6 @@ pub fn small(x: i32, y: i32, width: i32, height: i32, to_width: i32, to_height: 
 #[cfg(not(windows))]
 pub fn small(_x: i32, _y: i32, _width: i32, _height: i32, _to_width: i32, _to_height: i32) -> CommandResult<Vec<u8>> {
     Err("Screenshots gehen nur unter Windows".into())
-}
-
-/// Where one of NOVA's own windows is, by its title: left, top, width, height. None: not on view.
-pub fn own_window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
-    #[cfg(windows)]
-    return win::own_window_rect(title);
-    #[cfg(not(windows))]
-    {
-        let _ = title;
-        None
-    }
 }
 
 /// A piece of the screen for the model, exactly `image_width` × `image_height`: a drawing in the

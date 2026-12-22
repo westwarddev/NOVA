@@ -881,15 +881,15 @@ async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(St
     use crate::control::view;
     let handle = app.clone();
     let (shot, strangers, controls, changed) = tauri::async_runtime::spawn_blocking(move || {
+        let _left_out = crate::capture::leave_out_nova(&handle);
         if acted {
-            view::settle();
+            view::settle(&handle);
         }
         let asked = view::ask();
         let target = crate::capture::current_target(&handle);
         let shot = crate::capture::capture(&handle, &target).ok()?;
-        let geometry = crate::capture::last_geometry();
-        let changed = geometry.as_ref().and_then(view::changed);
-        let controls = geometry.as_ref().map(|geometry| view::controls(geometry, asked)).unwrap_or_default();
+        let changed = view::changed(&handle, &shot.geometry);
+        let controls = view::controls(&shot.geometry, asked);
         Some((shot, guard::strangers_on_screen(&handle, &target), controls, changed))
     })
     .await

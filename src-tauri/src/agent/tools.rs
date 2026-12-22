@@ -2676,6 +2676,9 @@ fn chrono_like(ms: i64) -> String {
 
 /// Runs a prepared action. Blocking; call off the async runtime.
 pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcome, String> {
+    if super::changes(action) != super::Changed::Nothing {
+        crate::control::view::acting();
+    }
     match action {
         Action::Search(query) => {
             let result = crate::finder::search(app, query)?;
@@ -2739,12 +2742,21 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: overview.to_string(), summary: "Nachgesehen".into(), card: Some(card), image: None })
         }
         Action::LookAtScreen(target) => {
+            // In NOVA Live the AI clicks by the list of controls, which so far only came with the
+            // pictures it gets by itself.
+            use crate::control::view;
+            let live = crate::nova_live::on();
+            let asked = if live { view::ask() } else { None };
             let shot = crate::capture::capture(app, target)?;
+            if live {
+                view::looked(app, &shot.geometry);
+            }
+            let controls = view::controls(&shot.geometry, asked);
             Ok(Outcome {
                 for_model: {
                     let count = crate::capture::display_count(app);
                     let others = if count > 1 && !matches!(target, Target::All) { format!(" This PC has {count} displays; 'all' shows them together, 'display' picks one.") } else { String::new() };
-                    format!("Screenshot of {} ({}×{} px) attached.{others}", shot.label, shot.width, shot.height)
+                    format!("Screenshot of {} ({}×{} px) attached.{others}{}{controls}", shot.label, shot.width, shot.height, if controls.is_empty() { "" } else { " " })
                 },
                 summary: format!("{} angesehen", shot.label),
                 card: Some(json!({ "kind": "screenshot", "label": shot.label, "dataUrl": format!("data:{};base64,{}", shot.mime, shot.data) })),
