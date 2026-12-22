@@ -1039,7 +1039,17 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     let name = &command::corrected(name).replace(" punkt ", ".");
     // "Öffne Spotify im Browser": the page, although there is an app.
     let in_the_browser = [" im browser", " im internet", " im web", " web"].iter().find_map(|end| name.strip_suffix(end)).and_then(page_called);
-    if let Some(site) = command::site(name).or(in_the_browser) {
+    if let Some(site) = in_the_browser {
+        return open_page(memory, site);
+    }
+    if let Some(site) = command::site(name) {
+        // Whoever has the app of ChatGPT or Netflix means that one.
+        let apps = app.state::<crate::apps::AppCatalog>().with_own(&app.state::<crate::storage::Database>(), false).unwrap_or_default();
+        if names::has_its_app(site, apps.iter().map(|a| a.name.as_str())) {
+            if let Ok(tools::Found::Sure(names::Fit::Exact, action, title)) = tools::find_app(app, site.name) {
+                return start_app(app, memory, &action, &title);
+            }
+        }
         return open_page(memory, site);
     }
     if let Some(place) = places::place(name) {

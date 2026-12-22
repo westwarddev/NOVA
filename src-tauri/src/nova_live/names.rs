@@ -271,6 +271,13 @@ pub fn page(name: &str) -> Option<Site> {
     PAGES.iter().find(|(names, ..)| names.contains(&name)).map(|(_, site)| *site)
 }
 
+/// Whether an app called just like this site is installed. "Google" is the search, whatever else
+/// goes by that name, and the Store is one anyway.
+pub fn has_its_app<'a>(site: Site, mut apps: impl Iterator<Item = &'a str>) -> bool {
+    let wanted = words(site.name);
+    !matches!(site.name, "Google" | "Microsoft Store") && apps.any(|app| fit(&wanted, app) == Some(Fit::Exact))
+}
+
 /// The pages NOVA can search on.
 pub fn pages() -> impl Iterator<Item = Site> {
     PAGES.iter().map(|(_, site)| *site).filter(|site| site.search.is_some())
@@ -515,6 +522,15 @@ mod tests {
     fn finds_what_was_meant() {
         for (heard, name) in [("Peint", "Paint"), ("Pehnt", "Paint"), ("Pint", "Paint"), ("Bludenz", ""), ("Spotifei", "Spotify"), ("Diskord", "Discord"), ("Diskort", "Discord"), ("Blända", "Blender 4.2"), ("Blenda", "Blender 4.2"), ("Wallpaper Enschin", ""), ("Wallpaper Enginge", "Wallpaper Engine"), ("Stiem", "Steam"), ("Exel", "Excel"), ("Wort", "Word"), ("Opra", "Opera GX Browser")] {
             assert_eq!(meant(heard), (!name.is_empty()).then_some(name), "{heard}");
+        }
+    }
+
+    #[test]
+    fn the_app_of_a_site_is_meant_if_it_is_installed() {
+        let site = |name: &str| super::super::command::site(name).unwrap();
+        let apps = ["ChatGPT", "Netflix", "GitHub Desktop", "Google", "Google Chrome", "Microsoft Store", "Karten", "Twitch Studio"];
+        for (name, has) in [("chat gpt", true), ("netflix", true), ("github", false), ("google", false), ("store", false), ("karten", false), ("twitch", false), ("youtube", false)] {
+            assert_eq!(has_its_app(site(name), apps.iter().copied()), has, "{name}");
         }
     }
 
