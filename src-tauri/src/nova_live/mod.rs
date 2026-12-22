@@ -664,6 +664,8 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     }
     update(app, |state| state.phase = Phase::Doing);
     let mut did = Vec::new();
+    // What was in front before something was opened.
+    let mut opening: Option<Option<isize>> = None;
     for command in commands {
         let command = match command {
             Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| *c)) {
@@ -689,6 +691,13 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         // What was done moves things, so the numbers would stand on the wrong ones.
         if numbers && elsewhere {
             clicks::hide_numbers(app);
+        }
+        // "Öffne Paint und mach das Fenster groß": Paint's window, not the one that is still in front.
+        if let Some(before) = opening.take().filter(|_| command::about_the_front(&command)) {
+            wait_for_front(before);
+        }
+        if matches!(command, Command::Open(_)) {
+            opening = Some(input::foreground());
         }
         match run_command(app, memory, command.clone()) {
             Ok(Done::Did(what)) => {
