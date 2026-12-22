@@ -19,6 +19,8 @@ import type { IslandAnchor } from "./types";
 
 /** How long "Pinterest geöffnet" stays (ms). */
 export const DID_SHOWN_MS = 2600;
+/** A whole sentence takes longer to read (ms). */
+export const SENTENCE_SHOWN_MS = 5200;
 /** How long the last words stay once nothing more comes of them (ms). */
 export const WORDS_SHOWN_MS = 2200;
 /** How long Live says "Ich höre zu" when it begins (ms): the bubble's label shows once where the stop is. */
@@ -80,7 +82,9 @@ export function useLiveLabel(live: IslandLive | null, hovered: boolean, nova: Is
   const [words, setWords] = useState({ heard, at: Date.now() });
   if (words.heard !== heard) setWords({ heard, at: Date.now() });
   const fresh = useRecent(heard ? words.at : null, WORDS_SHOWN_MS);
-  const did = useRecent(live?.did ? live.didAt : null, DID_SHOWN_MS);
+  // "Was soll ich öffnen?", "Es ist 14:05 Uhr.": NOVA says something, it is no tick on a list.
+  const sentence = /[.?!]$/.test(live?.did ?? "");
+  const did = useRecent(live?.did ? live.didAt : null, sentence ? SENTENCE_SHOWN_MS : DID_SHOWN_MS);
   const ready = useRecent(live?.since ?? null, READY_SHOWN_MS);
   if (!live) return null;
   const say = (kind: LiveLabelKind, text: string, final = true): LiveLabel => ({ kind, text, final });
@@ -88,12 +92,14 @@ export function useLiveLabel(live: IslandLive | null, hovered: boolean, nova: Is
   if (live.phase === "starting") return say("ready", "Startet …");
   if (heard && (live.phase === "hearing" || live.phase === "doing")) return say("words", heard, live.final);
   if (live.phase === "thinking" || (nova && isWorking(nova))) return say("work", nova?.task ?? "Denkt nach");
-  if (did && live.did) return say("did", live.did);
+  if (did && live.did) return say(sentence ? "say" : "did", live.did);
   if (nova) {
     const reply = shortReply(nova);
     return reply ? say("say", reply) : say("did", "Erledigt");
   }
   if (heard && fresh) return say("words", heard, live.final);
+  // As long as it lasts: whoever talks to somebody else meanwhile wants to know.
+  if (live.dictating) return say("ready", "Ich schreibe mit");
   return hovered || ready ? say("ready", "Ich höre zu") : null;
 }
 

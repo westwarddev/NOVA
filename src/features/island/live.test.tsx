@@ -9,14 +9,14 @@ import { IDLE_ASSISTANT, type IslandAssistant } from "./assistant";
 import { EMPTY_DATA, type IslandActions, type IslandData, type IslandLive, layoutOf } from "./data";
 import { IslandView } from "./IslandView";
 import { BUBBLE, drop, flower, pane } from "./bubble";
-import { DID_SHOWN_MS, WORDS_SHOWN_MS } from "./LiveBubble";
+import { DID_SHOWN_MS, SENTENCE_SHOWN_MS, WORDS_SHOWN_MS } from "./LiveBubble";
 import { arrange, LIVE_LABEL_WIDTH, liveSize, MAX_ISLAND, MAX_PILL, pillSize } from "./priority";
 import { sceneById } from "./scenes";
 import { DEFAULT_ISLAND_PREFS, DEFAULT_ORDER, type IslandPrefs } from "./types";
 
 vi.mock("@/lib/native", () => ({ callNative: vi.fn(async () => ({ on: false })), isDesktop: () => true }));
 
-const LIVE: IslandLive = { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, since: 0, didAt: null };
+const LIVE: IslandLive = { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, dictating: false, since: 0, didAt: null };
 const live = (patch: Partial<IslandLive> = {}): IslandLive => ({ ...LIVE, ...patch });
 const music = sceneById("music").data(0).media;
 const ringing = { callId: "c", state: "ringing" as const, name: "Mama", number: null, photo: null, canAnswer: true, canDecline: true };
@@ -121,6 +121,25 @@ describe("NOVA Live's bubble", () => {
     act(() => vi.advanceTimersByTime(DID_SHOWN_MS + 50));
     expect(label().dataset.shown).toBeUndefined();
     expect(pill().style).toMatchObject(quiet);
+  });
+
+  it("says a sentence as one, without a tick, and long enough to read it", () => {
+    render(<Island data={{ live: live({ heard: "Öffne", did: "Was soll ich öffnen?", didAt: Date.now() }) }} />);
+    expect(words().textContent).toBe("Was soll ich öffnen?");
+    expect(label().dataset.kind).toBe("say");
+    act(() => vi.advanceTimersByTime(DID_SHOWN_MS + 50));
+    expect(label().dataset.shown).toBe("true");
+    act(() => vi.advanceTimersByTime(SENTENCE_SHOWN_MS));
+    expect(label().dataset.shown).toBeUndefined();
+  });
+
+  it("shows for as long as it lasts that everything is being written down", () => {
+    const { rerender } = render(<Island data={{ live: live({ dictating: true }) }} />);
+    expect(words().textContent).toBe("Ich schreibe mit");
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(label().dataset.shown).toBe("true");
+    rerender(<Island data={{ live: live() }} />);
+    expect(label().dataset.shown).toBeUndefined();
   });
 
   it("lets words go that nothing came of, and says at the start and under the pointer that it listens", () => {

@@ -231,7 +231,7 @@ pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
     hud::answer_keys(app, false);
     hud::done(app);
     overlay::clear(app);
-    crate::nova_live::work_done(app);
+    crate::nova_live::work_done();
 }
 
 /// "Stopp" in the panel or by voice.
@@ -491,6 +491,43 @@ pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point,
     Ok(Done { text: format!("{done}{next}"), image: None })
 }
 
+/// A control clicked by its name, scrolled into view first where that is needed.
+pub fn click_named<R: Runtime>(app: &AppHandle<R>, target: &pc::Target, name: &str, kind: Option<&str>, nth: usize) -> Result<String, String> {
+    let (_, found, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(target, name, kind, nth))?;
+    pc::window_action(target, pc::WindowVerb::Focus)?;
+    let point = Point { x: left + width / 2, y: top + height / 2, radius: 0, what: found.clone() };
+    mouse(app, MouseAction::Click, &point, None, 0)?;
+    Ok(format!("„{found}“ angeklickt"))
+}
+
+/// NOVA Live's own click, outside any request to the AI: nothing is taken over or shown, and
+/// what an earlier "Stopp" held up doesn't hold up this.
+pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> {
+    let window = may_click(&Point { x, y, radius: 0, what: String::new() }, action)?;
+    input::reset();
+    input::set_quick(true);
+    match action {
+        MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
+        MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
+        _ => input::click(x, y, input::Button::Left, 1),
+    }?;
+    Ok(window)
+}
+
+/// NOVA Live's own turn of the wheel over a window, where nothing better scrolls it.
+pub fn wheel_now(x: i32, y: i32, notches: i32) -> Result<(), String> {
+    may_click(&Point { x, y, radius: 0, what: String::new() }, MouseAction::Scroll)?;
+    input::reset();
+    input::set_quick(true);
+    let before = input::cursor();
+    let done = input::scroll(x, y, notches, false);
+    // The pointer goes back to where the user had it.
+    if let Some((x, y)) = before {
+        let _ = input::move_to(x, y, Duration::ZERO);
+    }
+    done
+}
+
 /// Steps one `mouse` call may bring along.
 pub const MOST_STEPS: usize = 40;
 /// Corners one stroke may have.
@@ -574,20 +611,9 @@ const APPEARS: Duration = Duration::from_millis(2200);
 /// Where a named control is now, and what it is.
 fn find(on: &On) -> Option<((i32, i32), String)> {
     let controls = crate::shell::with_com(false, || Ok(pc::controls(&on.target, ASKS)?.into_iter().map(|c| (c.kind, c.name, c.rect)).collect::<Vec<_>>())).ok()?;
-    let at = closest(controls.iter().map(|(kind, name, rect)| (*kind, name.as_str(), *rect)), &on.name)?;
+    let at = pc::closest_control(controls.iter().map(|(kind, name, rect)| (*kind, name.as_str(), *rect)), &on.name)?;
     let (kind, name, (x, y, w, h)) = &controls[at];
     Some(((x + w / 2, y + h / 2), format!("{kind} „{name}“")))
-}
-
-/// The control a name means: the same words, then one that begins with them, then one that has
-/// them somewhere. What can be clicked goes first, and the smaller of two.
-fn closest<'a>(controls: impl Iterator<Item = (&'static str, &'a str, (i32, i32, i32, i32))>, name: &str) -> Option<usize> {
-    let wanted = name.trim().to_lowercase();
-    let fits = |name: &str| {
-        let name = name.trim().to_lowercase();
-        if name == wanted { Some(0) } else if name.starts_with(&wanted) { Some(1) } else { name.contains(&wanted).then_some(2) }
-    };
-    controls.enumerate().filter(|(_, (_, _, rect))| rect.2 > 0 && rect.3 > 0).filter_map(|(i, (kind, name, rect))| Some(((fits(name)?, !pc::can_be_clicked(kind), i64::from(rect.2) * i64::from(rect.3)), i))).min().map(|(_, i)| i)
 }
 
 fn read_step(step: &Value, geometry: &crate::capture::Geometry) -> Result<MouseStep, String> {
@@ -1189,9 +1215,13 @@ mod tests {
     #[test]
     fn a_name_finds_its_control() {
         let controls = [("text", "Speichern", (0, 0, 60, 20)), ("menu", "Speichern unter", (0, 30, 100, 20)), ("button", "Speichern", (0, 60, 80, 30)), ("button", "Alles speichern", (0, 90, 80, 30)), ("button", "Abbrechen", (0, 120, 0, 0))];
-        let find = |name| closest(controls.iter().copied(), name);
+        let find = |name| pc::closest_control(controls.iter().copied(), name);
         assert_eq!((find("speichern"), find("Speichern u"), find("alles"), find(" SPEICHERN UNTER ")), (Some(2), Some(1), Some(3), Some(1)));
-        assert_eq!((find("Abbrechen"), find("Drucken")), (None, None), "not on view, not there");
+        assert_eq!((find("Abbrechen"), find("Drucken"), find("")), (None, None, None), "not on view, not there");
+        // Dots, ampersands and more words don't matter; a whole word goes before part of one.
+        let menu = [("menu", "Dateien", (0, 0, 40, 20)), ("menu", "Datei öffnen", (0, 30, 100, 20)), ("menu", "&Drucken …", (0, 60, 100, 20))];
+        let find = |name| pc::closest_control(menu.iter().copied(), name);
+        assert_eq!((find("datei"), find("Drucken"), find("drucken...")), (Some(1), Some(2), Some(2)));
     }
 
     #[test]

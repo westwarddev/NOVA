@@ -11,6 +11,20 @@
 
 Die Werkzeuge wählt das Sprachmodell selbst anhand dessen, was du sagst. Es gibt keine Module, zwischen denen du wechseln musst.
 
+## In NOVA Live: klicken und schreiben ohne KI
+
+| Sagst du … | NOVA … |
+| --- | --- |
+| „Klick auf Speichern“, „Doppelklick auf …“, „Rechtsklick auf …“ | klickt das Element mit diesem Namen im vorderen Fenster |
+| „Zeig Nummern“, dann „Zwölf“ | setzt auf alles Anklickbare eine Zahl und klickt die genannte an; „Nummern weg“ räumt auf |
+| „Tippe Hallo Max“, „Tippe Hallo und drück Enter“ | schreibt ins Feld mit dem Cursor |
+| „Diktat“ … „Diktat beenden“ | schreibt alles mit; „Neue Zeile“, „Neuer Absatz“, „Komma“, „Lösch das“, „Enter“ |
+| „Kopieren“, „Rückgängig“, „Drück Strg S“ | drückt die Tasten im vorderen Fenster |
+
+- Die Namen und Stellen kommen aus Windows UI Automation (`nova_live/clicks.rs`), nicht aus einem Bild. Programme, die ihre Oberfläche selbst zeichnen (Spiele, Blender), verraten sie nicht; dort hilft weiter die KI mit dem Bildschirmbild.
+- Knöpfe, die senden, löschen, kaufen, installieren oder anmelden, klickt dieser Weg nie: Sie gehen an die KI, auch wenn du sie per Nummer wählst.
+- In Terminals, Passwortfelder, den Registrierungs-Editor, Windows' Verwaltungskonsolen und Spiele mit Anti-Cheat schreibt und klickt dieser Weg nicht. Ein Befehl für ein Terminal geht an die KI, die wie immer fragt.
+
 ## So funktioniert es
 
 - **Koordinaten:** Jeder Screenshot merkt sich, wo er auf dem Bildschirm liegt (`capture::Geometry`, physische Pixel des virtuellen Desktops, auch bei mehreren Monitoren und Skalierung). Das Modell nennt einen Punkt im Bild, NOVA rechnet ihn auf den Bildschirm zurück.

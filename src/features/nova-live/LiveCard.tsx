@@ -5,7 +5,20 @@ import { Button } from "@/components/ui/Button";
 import { startLive, stopLive, useLiveState } from "./live";
 
 /** What can be said in Live, the way it is said. */
-const EXAMPLES = ["„Öffne Pinterest“", "„Such nach einem Porsche“", "„Runter“ / „Ganz nach oben“", "„Neuer Tab“ / „Lauter“", "„Öffne Paint und mal ein Haus“", "„Stopp“ beendet Live"] as const;
+const EXAMPLES = [
+  "„Öffne Pinterest“ / „Wechsel zu Discord“",
+  "„Such nach einem Porsche“",
+  "„Runter“ / „Ganz nach oben“ / „Noch mehr“",
+  "„Neuer Tab“ / „Fenster nach links“",
+  "„Lautstärke auf 30“ / „Pause“",
+  "„Klick auf Speichern“",
+  "„Zeig Nummern“, dann „Zwölf“",
+  "„Tippe Hallo Max“ / „Diktat“",
+  "„Öffne Paint und mal ein Haus“",
+  "„Nein, lieber eine Katze“",
+  "„Stopp“ hält an, was gerade läuft",
+  "„Live beenden“ macht NOVA Live aus",
+] as const;
 
 /** Settings → Mit NOVA sprechen → NOVA Live: what it is, a way in and out, and what to say. */
 export function LiveCard() {

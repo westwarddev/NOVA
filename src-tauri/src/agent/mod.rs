@@ -258,7 +258,7 @@ pub enum Origin {
 
 /// Added to a request from the phone: the user isn't at the PC.
 /// NOVA Live (nova_live): spoken commands, done at once, nobody asked back.
-const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it first only if the request needs the screen and no screenshot is attached. Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. If it still fails after two tries, say in one sentence what didn't work; never claim something the picture doesn't show. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
+const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it first only if the request needs the screen and no screenshot is attached. Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
 const PHONE_NOTE: &str = "\n\n[Sent from the user's phone through NOVA Companion: they aren't at the PC and read your reply as text on the phone. Keep it short and lead with the answer. You can still work the PC for them: mouse, keyboard (send_input, also into terminals), apps and games. Nobody watches the screen, so don't use show_on_screen with wait: true or ask them to click: do it yourself with mouse, then look_at_screen to check it worked, and say in a sentence what you did. Some actions need their approval on the phone, NOVA asks for it by itself; a few aren't allowed from the phone at all.]";
 /// A phone conversation starts over after this long without a task.
 const PHONE_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -369,6 +369,11 @@ fn ai_tab_model(db: &Database, provider: Provider) -> Option<String> {
     let raw = db.with(|c| storage::kv_get(c, "nova.ai")).ok().flatten()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
     value["state"]["models"][provider.id()].as_str().filter(|m| crate::ai::is_valid_model_id(m)).map(str::to_string)
+}
+
+/// Whether an AI is connected that can answer.
+pub fn has_ai<R: Runtime>(app: &AppHandle<R>) -> bool {
+    resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
 }
 
 /// Which provider and model answer, and with which key. The model is the
@@ -687,6 +692,9 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         if session.system.is_none() {
             session.system = Some(system_prompt(app));
         }
+        if hands_free {
+            forget_live_pictures(&mut session.messages);
+        }
         let before = TurnStart::of(&session);
         // NOVA Live: short commands done at once, so little thinking (measured 2026-12-17 on
         // Claude Opus 5.5 at medium: up to 4 s and 350 tokens before a single tool call).
@@ -706,7 +714,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             parts.push(picture.clone());
         }
         let shown = screen.as_ref().map(|(words, _)| format!("\n\n[{words}]")).unwrap_or_default();
-        let done = done.map(|did| format!("\n\n[Already done just now, don't do it again: {did}.]")).unwrap_or_default();
+        let done = done.map(|note| format!("\n\n[{note}]")).unwrap_or_default();
         parts.push(Part::Text(format!("{}[{stamp}] {text}{done}{shown}{note}", memory::recall_block(&recalled))));
         push_user(&mut session, parts);
         before
@@ -731,13 +739,32 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             let session = lock(session_of(app));
             (session.messages.clone(), session.system.clone().unwrap_or_default())
         };
-        let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort: prefs.effort, web: true });
-        *lock(&state(app).last_request) = Some(Instant::now());
-        let turn = match stream(app, request, provider, channel).await {
+        let mut tries = 0;
+        let answer = loop {
+            let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort: prefs.effort, web: true });
+            *lock(&state(app).last_request) = Some(Instant::now());
+            let mut begun = false;
+            let patience = if hands_free { (LIVE_PATIENCE * (tries as u32 + 1), LIVE_NEXT_WORDS) } else { (PATIENCE, PATIENCE) };
+            match stream(app, request, provider, channel, patience, &mut begun).await {
+                // Overloaded for a moment, a connection that dropped: asked again by itself, as
+                // long as nothing of the answer was shown or done yet.
+                Err(error) if !begun && tries < AGAIN.len() && passes_by_itself(&error) => {
+                    eprintln!("[NOVA] Asking the AI once more: {error}");
+                    if !wait_unless_cancelled(app, AGAIN[tries]).await {
+                        break Err("Stopped".to_string());
+                    }
+                    tries += 1;
+                }
+                answer => break answer,
+            }
+        };
+        let turn = match answer {
             Ok(turn) => turn,
             // The provider doesn't take effort changes after all: drop them (they were
             // never answered) and ask again once without.
             Err(error) if round == 0 && rejected_effort_change(&error) && drop_effort_changes(&mut lock(session_of(app))) => continue,
+            // A whole day of Live in one conversation: it goes on with this request alone.
+            Err(error) if hands_free && too_long(&error) && keep_only_the_last_request(&mut lock(session_of(app))) => continue,
             Err(error) => {
                 // A request that was never answered must not poison every later one.
                 if round == 0 && error != "Stopped" {
@@ -836,7 +863,9 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             // A game task looks at the game every round: older pictures would fill the
             // context (and the bill) within minutes, and only the newest ones matter.
             if opened.game {
-                forget_old_pictures(&mut session.messages, KEEP_GAME_PICTURES);
+                forget_old_pictures(&mut session.messages, KEEP_GAME_PICTURES, false);
+            } else if hands_free {
+                forget_live_pictures(&mut session.messages);
             }
         }
         if cancelled(app) {
@@ -855,11 +884,12 @@ async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(St
         if acted {
             view::settle();
         }
+        let asked = view::ask();
         let target = crate::capture::current_target(&handle);
         let shot = crate::capture::capture(&handle, &target).ok()?;
         let geometry = crate::capture::last_geometry();
         let changed = geometry.as_ref().and_then(view::changed);
-        let controls = geometry.as_ref().map(view::controls).unwrap_or_default();
+        let controls = geometry.as_ref().map(|geometry| view::controls(geometry, asked)).unwrap_or_default();
         Some((shot, guard::strangers_on_screen(&handle, &target), controls, changed))
     })
     .await
@@ -879,22 +909,83 @@ async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(St
 /// Pictures kept in the conversation during a game task.
 const KEEP_GAME_PICTURES: usize = 3;
 
-/// Drops the pictures of all but the newest `keep` tool results (their text stays).
-fn forget_old_pictures(messages: &mut [Message], keep: usize) {
+/// NOVA Live sends a picture of the screen with nearly everything, all in one conversation. More
+/// than so many, and only the newest few stay: the rest only makes every answer slower and
+/// dearer, until the AI takes no more. Not one at a time, or its prompt cache would never fit.
+const MOST_LIVE_PICTURES: usize = 9;
+const KEEP_LIVE_PICTURES: usize = 3;
+
+fn forget_live_pictures(messages: &mut [Message]) {
+    let pictures = messages.iter().flat_map(|m| &m.parts).filter(|part| matches!(part, Part::Image { .. } | Part::ToolResult { image: Some(_), .. })).count();
+    if pictures > MOST_LIVE_PICTURES {
+        forget_old_pictures(messages, KEEP_LIVE_PICTURES, true);
+    }
+}
+
+/// Drops the pictures of all but the newest `keep` tool results (their text stays); with `all`
+/// also those that came with a message.
+fn forget_old_pictures(messages: &mut [Message], keep: usize, all: bool) {
+    const REMOVED: &str = "(Picture removed to save space; only the newest pictures are kept.)";
     let mut seen = 0;
     for message in messages.iter_mut().rev() {
         for part in message.parts.iter_mut().rev() {
-            if let Part::ToolResult { image, content, .. } = part {
-                if image.is_some() {
+            match part {
+                Part::ToolResult { image, content, .. } if image.is_some() => {
                     seen += 1;
                     if seen > keep {
                         *image = None;
-                        content.push_str(" (Picture removed to save space; only the newest pictures are kept.)");
+                        content.push(' ');
+                        content.push_str(REMOVED);
                     }
                 }
+                Part::Image { .. } if all => {
+                    seen += 1;
+                    if seen > keep {
+                        *part = Part::Text(REMOVED.into());
+                    }
+                }
+                _ => {}
             }
         }
     }
+}
+
+/// How long NOVA waits before it asks the AI again after a hiccup.
+const AGAIN: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1800)];
+
+/// A problem of the moment on the provider's side or on the way there: the same request can work
+/// a second later. A wrong key, an empty account or a request it doesn't take never will.
+fn passes_by_itself(error: &str) -> bool {
+    let error = error.to_lowercase();
+    let for_good = ["credit", "quota", "billing", "insufficient", "abgelehnt", "too long", "context"].iter().any(|word| error.contains(word));
+    !for_good && ["overloaded", "high demand", "unavailable", "internal error", "internal server error", "server error", "http 5", "http 429", "zu viele anfragen", "keine verbindung", "netzwerkfehler", "zu lange gedauert", "try again later"].iter().any(|word| error.contains(word))
+}
+
+fn too_long(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("prompt is too long") || error.contains("maximum context") || error.contains("context length") || error.contains("context window") || error.contains("too many images")
+}
+
+/// Drops everything before the newest thing the user said; true if that was anything.
+fn keep_only_the_last_request(session: &mut Session) -> bool {
+    let said = |m: &Message| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_))) && !m.parts.iter().any(|p| matches!(p, Part::ToolResult { .. }));
+    let Some(from) = session.messages.iter().rposition(said).filter(|from| *from > 0) else { return false };
+    session.messages.drain(..from);
+    session.effort_override = None;
+    session.recalled.clear();
+    true
+}
+
+/// False: the user stopped it meanwhile.
+async fn wait_unless_cancelled<R: Runtime>(app: &AppHandle<R>, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while Instant::now() < until {
+        if cancelled(app) {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    !cancelled(app)
 }
 
 /// A 400 about the effort-change messages (an account or model without the beta).
@@ -1302,13 +1393,22 @@ async fn finish_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     }
 }
 
-/// Streams one model reply, forwarding text as it arrives. Stops on cancel.
-async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder, provider: Provider, channel: &Channel<AgentEvent>) -> Result<provider::Turn, String> {
+/// So long NOVA Live waits for the AI to begin (longer each time it asks again: it may only be
+/// thinking), and for its next words. The user stands there.
+const LIVE_PATIENCE: Duration = Duration::from_secs(20);
+const LIVE_NEXT_WORDS: Duration = Duration::from_secs(45);
+const PATIENCE: Duration = Duration::from_secs(600);
+
+/// Streams one model reply, forwarding text as it arrives. Stops on cancel. `patience`: until
+/// it begins, and until its next words. `begun`: something of it was shown or done already, so
+/// asking again would do it twice.
+async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder, provider: Provider, channel: &Channel<AgentEvent>, patience: (Duration, Duration), begun: &mut bool) -> Result<provider::Turn, String> {
     let cancel = lock(&state(app).run).as_ref().map(|r| r.cancel.clone()).ok_or("Stopped")?;
     let send = request.timeout(Duration::from_secs(600)).send();
     let mut response = tokio::select! {
         response = send => response.map_err(crate::http::describe)?,
         _ = cancel.notified() => return Err("Stopped".into()),
+        _ = tokio::time::sleep(patience.0) => return Err("Das hat zu lange gedauert".into()),
     };
     let code = response.status();
     if !code.is_success() {
@@ -1328,17 +1428,21 @@ async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder
         let chunk = tokio::select! {
             chunk = response.chunk() => chunk.map_err(crate::http::describe)?,
             _ = cancel.notified() => return Err("Stopped".into()),
+            _ = tokio::time::sleep(patience.1) => return Err("Das hat zu lange gedauert".into()),
         };
         let Some(chunk) = chunk else { break };
         for event in parser.push(&chunk) {
             if let Some(text) = acc.push(&event)? {
+                *begun = true;
                 emit(channel, AgentEvent::Text { text });
             }
             if let Some(started) = sketch.as_mut().and_then(|sketch| sketch.feed(app, acc.writing("draw")?)) {
+                *begun = true;
                 crate::control::at_work(app);
                 status(channel, Status::Executing, Some(&started));
             }
             if acc.take_web_search_started() {
+                *begun = true;
                 note_read_outside(app, true);
                 status(channel, Status::Searching, Some("Sucht im Internet"));
             }
@@ -1982,6 +2086,47 @@ mod tests {
         assert_eq!(session.messages.len(), 4, "the answered turn keeps its history");
         assert_eq!(session.messages[0].role, Role::Control);
         assert!(session.message_effort_failed && session.effort_override.is_none());
+    }
+
+    #[test]
+    fn only_a_problem_of_the_moment_is_asked_again() {
+        for passing in ["Overloaded", "Das hat zu lange gedauert", "Keine Verbindung. Bist du online?", "Das ging nicht (HTTP 503)", "The model is overloaded. Please try again later.", "Internal server error", "Zu viele Anfragen: rate limit"] {
+            assert!(passes_by_itself(passing), "{passing}");
+        }
+        for lasting in ["Der API-Schlüssel wurde abgelehnt: invalid x-api-key", "Your credit balance is too low to access the API", "Zu viele Anfragen: You exceeded your current quota", "prompt is too long: 210000 tokens", "Stopped", "model not found"] {
+            assert!(!passes_by_itself(lasting), "{lasting}");
+        }
+        assert!(too_long("prompt is too long: 210000 tokens > 200000 maximum"));
+        assert!(!too_long("Overloaded"));
+    }
+
+    #[test]
+    fn live_keeps_its_newest_pictures_and_all_of_its_words() {
+        let picture = || Part::Image { media_type: "image/jpeg".into(), data: "x".into() };
+        let result = || Part::ToolResult { id: "1".into(), name: "mouse".into(), content: "Clicked".into(), is_error: false, image: Some(("image/jpeg".into(), "x".into())) };
+        let turn = |i: usize| Message { role: Role::User, parts: vec![if i % 2 == 0 { picture() } else { result() }, Part::Text(format!("Wunsch {i}"))], native: None };
+        let pictures = |messages: &[Message]| messages.iter().flat_map(|m| &m.parts).filter(|p| matches!(p, Part::Image { .. } | Part::ToolResult { image: Some(_), .. })).count();
+        let mut messages: Vec<Message> = (0..MOST_LIVE_PICTURES).map(turn).collect();
+        forget_live_pictures(&mut messages);
+        assert_eq!(pictures(&messages), MOST_LIVE_PICTURES, "not one by one, or nothing of it is ever cached");
+        messages.push(turn(MOST_LIVE_PICTURES));
+        forget_live_pictures(&mut messages);
+        assert_eq!(pictures(&messages), KEEP_LIVE_PICTURES);
+        assert!(matches!(messages.last().unwrap().parts[0], Part::ToolResult { image: Some(_), .. }), "the newest stay");
+        assert_eq!(messages.iter().flat_map(|m| &m.parts).filter(|p| matches!(p, Part::Text(text) if text.starts_with("Wunsch"))).count(), MOST_LIVE_PICTURES + 1);
+        // A game's own pictures only: what the user handed over stays.
+        let mut game = vec![Message { role: Role::User, parts: vec![picture()], native: None }, Message { role: Role::User, parts: vec![result(), result()], native: None }];
+        forget_old_pictures(&mut game, 1, false);
+        assert_eq!(pictures(&game), 2);
+    }
+
+    #[test]
+    fn a_conversation_that_grew_too_long_goes_on_with_the_last_request() {
+        let user = |text: &str| Message { role: Role::User, parts: vec![Part::Text(text.into())], native: None };
+        let mut session = Session { messages: vec![user("Öffne Paint"), Message { role: Role::Assistant, parts: vec![Part::Text("Offen.".into())], native: None }, user("Mal ein Haus")], ..Session::default() };
+        assert!(keep_only_the_last_request(&mut session));
+        assert_eq!(session.messages, vec![user("Mal ein Haus")]);
+        assert!(!keep_only_the_last_request(&mut session), "nothing left to drop: the error is shown");
     }
 
     #[test]

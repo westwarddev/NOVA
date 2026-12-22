@@ -105,6 +105,32 @@ body {
   color: #ff8fa3;
 }
 
+/* NOVA Live's numbers: dark on yellow, the one pairing that stands out on every app and is
+ * nobody's button. Small enough to leave the thing itself readable. */
+.guide-numbers {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-number {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: #ffd83d;
+  border: 1px solid rgba(20, 18, 4, 0.85);
+  color: #141204;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .guide-banner {
   position: absolute;
   top: 14px;

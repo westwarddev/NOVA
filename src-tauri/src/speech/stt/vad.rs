@@ -77,6 +77,11 @@ impl Segmenter {
         Self { speaking: false, above: 0, below: 0, end_frames: end_ms.div_ceil(FRAME_MS) }
     }
 
+    /// From now on so much quiet ends a phrase.
+    pub fn wait(&mut self, end_ms: u32) {
+        self.end_frames = end_ms.div_ceil(FRAME_MS);
+    }
+
     pub fn speaking(&self) -> bool {
         self.speaking
     }

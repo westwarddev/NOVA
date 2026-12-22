@@ -23,6 +23,8 @@ export interface LiveState {
   did: string | null;
   /** What keeps Live from working, e.g. "Das Mikrofon ist nicht mehr da." */
   problem: string | null;
+  /** Everything said is being written into the field with the cursor. */
+  dictating: boolean;
   /** The microphone's level, 0–1, about ten times a second while on. */
   level: number;
   /** When Live was started (ms since the epoch). */
@@ -34,7 +36,7 @@ export type LiveView = Omit<LiveState, "level">;
 
 export const LIVE_EVENT = "nova-live://state";
 
-const OFF_VIEW: LiveView = { on: false, phase: "off", heard: "", final: true, did: null, problem: null, since: null };
+const OFF_VIEW: LiveView = { on: false, phase: "off", heard: "", final: true, did: null, problem: null, dictating: false, since: null };
 export const LIVE_OFF: LiveState = { ...OFF_VIEW, level: 0 };
 
 const PHASES: readonly LivePhase[] = ["off", "starting", "listening", "hearing", "doing", "thinking"];
@@ -56,6 +58,7 @@ export function cleanLive(raw: unknown): LiveState {
     did: text(value.did),
     // Also once Live has stopped: why it stopped is still worth saying.
     problem: text(value.problem),
+    dictating: on && value.dictating === true,
     level: on && Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0,
     since: value.since != null && Number.isFinite(since) ? since : null,
   };
@@ -72,7 +75,7 @@ export function freshDid(before: LiveView, after: LiveView): boolean {
 }
 
 function sameView(a: LiveView, b: LiveView): boolean {
-  return a.on === b.on && a.phase === b.phase && a.heard === b.heard && a.final === b.final && a.did === b.did && a.problem === b.problem && a.since === b.since;
+  return a.on === b.on && a.phase === b.phase && a.heard === b.heard && a.final === b.final && a.did === b.did && a.problem === b.problem && a.dictating === b.dictating && a.since === b.since;
 }
 
 interface LiveStore {

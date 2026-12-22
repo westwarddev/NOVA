@@ -161,7 +161,7 @@ See [mobile/PLAN.md](mobile/PLAN.md).
 - ⚠️ Later: relay server, Wake-on-LAN, several PCs, iOS build, location triggers, live screen, widgets, file transfer
 
 ## 2.0 — NOVA Live (built, not yet tried on a real PC)
-- ✅ “Hey NOVA, live” keeps the microphone open until “Stopp” (or 10 minutes of silence). No greeting, no spoken answers; the Island shows the words and what NOVA did
+- ✅ “Hey NOVA, live” keeps the microphone open until “Live beenden” (or 10 minutes of silence). No greeting, no spoken answers; the Island shows the words and what NOVA did
 - ✅ Live recognition with NOVA's own offline recognizer: the phrase in progress is transcribed again every ~0.3 s, a phrase ends after 0.3 s of quiet (`speech/stt/live.rs`)
 - ✅ Fast path without the AI for opening sites and apps, searching, scrolling, tabs, back/forward, volume and playback (`nova_live/command.rs`); several in one breath (“Öffne Pinterest und such nach …”)
 - ✅ Live search: the words go into the open page's search field while you speak; a field only counts if it is named like a search
@@ -187,14 +187,21 @@ See [mobile/PLAN.md](mobile/PLAN.md).
 - ✅ Tried in the real Paint on 2026-12-21: 8 to 20 shapes in 11 to 26 s, taking shapes back, and a house with 16 shapes by Haiku through Live in 23 s from the words to the last stroke. Paint’s brush must be pressed with Invoke: it reports itself selected and ignores Select
 - ✅ Live takeover: while NOVA’s hands are busy only a click, Esc, three different keys or shaking the mouse stops it; talk in the room doesn’t, and a new wish waits its turn
 - ⚠️ Not yet tried on the real desktop: `draw` in other drawing programs, and the last two fixes of 2026-12-21: text goes into Windows’ own text fields in one piece (`insert` in `agent/pc.rs`; as keys the editor lost characters; check: `types_into_a_real_editor`), and the pen waits until Paint has taken its new width (surfaces had stripes; check: `real_paint_draws_what_was_planned`)
-- ⚠️ Scrolling uses the page's own scroll control (no mouse); pages that don't offer one get Page Down/Up keys, never in a terminal
+- ✅ Scrolling uses the page's own scroll control (no mouse); everything else gets the mouse wheel, over the pointer if it is in that window
+- ✅ “Hat nicht geklappt” came far too often (the user, 2026-12-22): whatever fails on the fast path goes to the AI together with what failed (`over_to_ai`); requests to the AI are repeated after a hiccup as long as nothing of the answer was shown (`AGAIN`); at most nine pictures stay in a Live conversation; UI Automation is read in one cached go, prefers what is in view, scrolls to the rest and clicks what takes no order from outside
+- ✅ Half a sentence waits for its rest (`command::unfinished`, 1.7 s, longer once words come); without one NOVA asks back and joins the answer. Wishes said during work queue up (eight, five minutes)
+- ✅ A bare “Stopp” never ends Live: it stops NOVA's work, or else what plays
+- ✅ Many more commands without the AI (`nova_live/deeds.rs`): windows, exact levels, tabs by number, keys, repeat, clock, timer, screenshot
+- ✅ Clicking by voice (`nova_live/clicks.rs`): by name from UI Automation, or by a number on everything that can be clicked (drawn by the guide overlay). Buttons that send, delete or buy go to the AI
+- ✅ Dictation (`nova_live/writing.rs`): only while a text field has the keyboard, never into terminals, passwords, consoles or games with anti-cheat; a phrase then ends after 0.9 s of quiet
+- ⚠️ All of that was built away from a Windows desktop: parser, choices and layout are tested under Wine, the microphone, UI Automation and real programs aren't
 
 ## Next ideas
 - Calendar sync adapters (Outlook, Google) behind explicit opt-in
 - More plugins in the plugin list, and plugins contributing tools to NOVA AI (see [PLUGIN_API.md](PLUGIN_API.md#later))
 - Store (UWP) apps in the launcher via the `shell:AppsFolder` namespace
 - Split widget metadata from components to shrink the startup bundle
-- **NOVA Live**, the rest: clicking by voice (numbers on the screen, you say “die Drei”), a second, exact recognizer that corrects the fast one afterwards, and a smaller live recognizer for weak PCs (Vosk's small German model, 45 MB, untested). Measure the real delays on the user's PC first.
+- **NOVA Live**, the rest: a second, exact recognizer that corrects the fast one afterwards, and a smaller live recognizer for weak PCs (Vosk's small German model, 45 MB, untested). Measure the real delays on the user's PC first.
 
 ## Known limitations
 - Media controls depend on what each player exposes; some browsers don't report position or skip.

@@ -15,6 +15,9 @@ const SAMPLE: Duration = Duration::from_millis(1000);
 const CLOSE_WAIT: Duration = Duration::from_secs(4);
 const TOP: usize = 8;
 const MAX_ELEMENTS: usize = 300;
+/// So many are gone through for one that is named: Word, a game launcher or a mail program has
+/// thousands, and the button that is meant can be the last of them.
+const MAX_LOOKED_AT: usize = 6000;
 const MAX_REPEAT: u32 = 200;
 pub const MAX_TEXT: usize = 2000;
 
@@ -300,6 +303,11 @@ fn is_editor(label: &str) -> bool {
     ["(notepad)", "(winword)", "(wordpad)", "(notepad++)", "(soffice.bin)"].iter().any(|app| label.ends_with(app))
 }
 
+/// Programs that are for writing: wherever the keyboard is in them, letters are text.
+pub fn is_for_writing(label: &str) -> bool {
+    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "wordpad", "sublime_text"])
+}
+
 /// A terminal or command line: Enter runs what was typed.
 pub fn is_terminal(process_label: &str) -> bool {
     is_process(process_label, TERMINALS)
@@ -388,6 +396,8 @@ pub enum WindowVerb {
     Close,
     /// Onto another display (its rectangle in virtual-screen pixels); a maximized window stays maximized there.
     MoveTo { x: i32, y: i32, width: i32, height: i32 },
+    /// Exactly there (`half_of_screen`).
+    Place { x: i32, y: i32, width: i32, height: i32 },
 }
 
 /// One key press with its modifiers, as virtual-key codes.
@@ -541,7 +551,56 @@ pub fn page_lines(elements: &[(String, String, Option<String>)]) -> String {
     }
 }
 
-pub use win::{act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+/// A control's name and the words it was asked for by, made alike: "Speichern unter …" and
+/// "&Speichern unter..." are the same.
+fn plain_name(name: &str) -> String {
+    name.replace('&', "").replace(['…', '\u{a0}'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
+}
+
+/// The control a name means: the same words, then one that begins with them, then one that has
+/// them somewhere. What can be clicked goes first, and the smaller of two.
+pub fn closest_control<'a>(controls: impl Iterator<Item = (&'static str, &'a str, (i32, i32, i32, i32))>, name: &str) -> Option<usize> {
+    let wanted = plain_name(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let fits = |name: &str| {
+        let name = plain_name(name);
+        if name == wanted {
+            return Some(0);
+        }
+        // "Datei" begins "Datei speichern" as a whole word, before "Dateien".
+        let whole = |rest: &str| rest.starts_with(|c: char| !c.is_alphanumeric());
+        match name.strip_prefix(&wanted) {
+            Some(rest) if whole(rest) => Some(1),
+            Some(_) => Some(2),
+            None => name.contains(&wanted).then_some(3),
+        }
+    };
+    controls.enumerate().filter(|(_, (_, _, rect))| rect.2 > 0 && rect.3 > 0).filter_map(|(i, (kind, name, rect))| Some(((fits(name)?, !can_be_clicked(kind), i64::from(rect.2) * i64::from(rect.3)), i))).min().map(|(_, i)| i)
+}
+
+/// What has the keyboard right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Focused {
+    /// Text can be written there.
+    pub writes: bool,
+    pub secret: bool,
+    pub name: String,
+}
+
+/// Which way a page or a list goes, and how far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageScroll {
+    /// So many percent of what is in view (negative: up).
+    By(i32),
+    Top,
+    Bottom,
+    /// Only finds out whether it can be scrolled.
+    Ask,
+}
+
+pub use win::{erase, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// The kinds of control a click does something with.
 pub fn can_be_clicked(kind: &str) -> bool {
@@ -564,7 +623,7 @@ mod win {
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationRangeValuePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
         IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ToggleState_On, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
-        UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId, UIA_RangeValuePatternId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+        IUIAutomationCacheRequest, IUIAutomationExpandCollapsePattern, IUIAutomationScrollItemPattern, UIA_ExpandCollapsePatternId, UIA_ScrollItemPatternId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ValueValuePropertyId, UIA_RangeValuePatternId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -573,7 +632,7 @@ mod win {
         WS_EX_TOOLWINDOW,
     };
 
-    use super::{Combo, Target, WindowInfo, WindowVerb, MAX_ELEMENTS};
+    use super::{closest_control, Combo, Focused, PageScroll, Target, WindowInfo, WindowVerb, MAX_ELEMENTS, MAX_LOOKED_AT};
 
     /// So many controls are looked at in one window.
     const MOST_CONTROLS: i32 = 1500;
@@ -806,6 +865,12 @@ mod win {
                 WindowVerb::Maximize => show(window, SW_MAXIMIZE),
                 WindowVerb::Restore => show(window, SW_RESTORE),
                 WindowVerb::Close => PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(|e| e.to_string())?,
+                WindowVerb::Place { x, y, width, height } => {
+                    if IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
+                        show(window, SW_RESTORE);
+                    }
+                    SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE).map_err(|e| format!("Windows hat das Fenster nicht bewegt: {e}"))?;
+                }
                 WindowVerb::MoveTo { x, y, width, height } => {
                     let maximized = IsZoomed(window).as_bool();
                     if maximized || IsIconic(window).as_bool() {
@@ -922,6 +987,26 @@ mod win {
         Ok(sent)
     }
 
+    /// Takes back so many characters before the cursor.
+    pub fn erase(target: &Target, characters: u32) -> Result<(), String> {
+        const VK_BACK: u16 = 0x08;
+        let window = check(target)?;
+        bring_to_front(window)?;
+        std::thread::sleep(Duration::from_millis(80));
+        let mut left = characters.min(super::MAX_TEXT as u32 + 2);
+        while left > 0 {
+            if !is_foreground(window) {
+                return Err("Beim Löschen angehalten: Ein anderes Fenster kam nach vorn".into());
+            }
+            let now = left.min(10);
+            let events: Vec<INPUT> = (0..now).flat_map(|_| [key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)), key(VK_BACK, 0, KEYEVENTF_KEYUP)]).collect();
+            send(&events)?;
+            left -= now;
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
     fn automation() -> Result<IUIAutomation, String> {
         // SAFETY: standard COM activation; the caller initialized COM.
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.map_err(|e| format!("Windows lässt NOVA gerade nicht in andere Fenster sehen: {e}"))
@@ -947,31 +1032,65 @@ mod win {
         })
     }
 
-    /// Every element of interest in the window: (kind, name, value, element).
+    /// What NOVA wants to know of each element, fetched along with it in one go: asked one by one
+    /// a big page took seconds, and the user waited.
+    fn along(automation: &IUIAutomation) -> windows::core::Result<IUIAutomationCacheRequest> {
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let wanted = automation.CreateCacheRequest()?;
+            for property in [UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_ValueValuePropertyId, UIA_IsOffscreenPropertyId] {
+                wanted.AddProperty(property)?;
+            }
+            Ok(wanted)
+        }
+    }
+
+    /// Kind, name (up to `longest`), value and whether it is out of view, of an element fetched with
+    /// `along`. None: nothing of interest.
+    fn read_along(element: &IUIAutomationElement, longest: usize) -> Option<(String, String, Option<String>, bool)> {
+        // SAFETY: COM calls on an interface owned by the caller.
+        unsafe {
+            let kind = element.CachedControlType().ok().and_then(|id| kind_name(id.0))?;
+            let name = element.CachedName().map(|n| n.to_string()).unwrap_or_default();
+            let value = element.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok().and_then(|v| BSTR::try_from(&v).ok()).map(|v| v.to_string()).filter(|v| !v.is_empty());
+            if name.trim().is_empty() && value.is_none() {
+                return None;
+            }
+            let away = element.CachedIsOffscreen().is_ok_and(|off| off.as_bool());
+            Some((kind.to_string(), name.chars().take(longest).collect(), value.map(|v| v.chars().take(300).collect()), away))
+        }
+    }
+
+    /// Every element of interest in the window: (kind, name, value, element). More than `most`:
+    /// what is in view before what isn't.
     #[allow(clippy::type_complexity)]
-    fn elements(target: &Target) -> Result<Vec<(String, String, Option<String>, IUIAutomationElement)>, String> {
+    fn elements(target: &Target, most: usize) -> Result<Vec<(String, String, Option<String>, IUIAutomationElement)>, String> {
         let window = check(target)?;
         let automation = automation()?;
         let fail = |e: windows::core::Error| format!("{} ließ sich nicht lesen: {e}", target.label);
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
             let root = automation.ElementFromHandle(window).map_err(fail)?;
-            let all = root.FindAll(TreeScope_Descendants, &automation.CreateTrueCondition().map_err(fail)?).map_err(fail)?;
+            let all = root.FindAllBuildCache(TreeScope_Descendants, &automation.CreateTrueCondition().map_err(fail)?, &along(&automation).map_err(fail)?).map_err(fail)?;
             let mut found = Vec::new();
-            for index in 0..all.Length().map_err(fail)? {
+            for index in 0..all.Length().map_err(fail)?.min(MAX_LOOKED_AT as i32) {
                 let Ok(element) = all.GetElement(index) else { continue };
-                let Some(kind) = element.CurrentControlType().ok().and_then(|id| kind_name(id.0)) else { continue };
-                let name = element.CurrentName().map(|n| n.to_string()).unwrap_or_default();
-                let value = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok().and_then(|p| p.CurrentValue().ok()).map(|v| v.to_string()).filter(|v| !v.is_empty());
-                if name.trim().is_empty() && value.is_none() {
-                    continue;
-                }
-                found.push((kind.to_string(), name.chars().take(160).collect(), value.map(|v| v.chars().take(300).collect()), element));
-                if found.len() >= MAX_ELEMENTS {
-                    break;
-                }
+                let Some((kind, name, value, away)) = read_along(&element, 160) else { continue };
+                found.push((away, (kind, name, value, element)));
             }
-            Ok(found)
+            if found.len() > most {
+                let seen = found.iter().filter(|(away, _)| !away).count();
+                let mut room = most.saturating_sub(seen);
+                found.retain(|(away, _)| {
+                    let stays = !away || room > 0;
+                    if *away && stays {
+                        room -= 1;
+                    }
+                    stays
+                });
+                found.truncate(most);
+            }
+            Ok(found.into_iter().map(|(_, element)| element).collect())
         }
     }
 
@@ -1132,7 +1251,7 @@ mod win {
     }
 
     pub fn read_window(target: &Target) -> Result<Vec<(String, String, Option<String>)>, String> {
-        Ok(elements(target)?.into_iter().map(|(kind, name, value, _)| (kind, name, value)).collect())
+        Ok(elements(target, MAX_ELEMENTS)?.into_iter().map(|(kind, name, value, _)| (kind, name, value)).collect())
     }
 
     /// The web page a browser window shows: the biggest document in it. Browsers
@@ -1169,24 +1288,19 @@ mod win {
             if asked.elapsed() > Duration::from_secs(5) {
                 return Err("Der Browser zeigt keine Seite, die NOVA lesen kann.".into());
             }
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(120));
         };
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
-            let all = document.FindAll(TreeScope_Descendants, &automation.CreateTrueCondition().map_err(fail)?).map_err(fail)?;
+            let all = document.FindAllBuildCache(TreeScope_Descendants, &automation.CreateTrueCondition().map_err(fail)?, &along(&automation).map_err(fail)?).map_err(fail)?;
             let mut found = Vec::new();
             let title = document.CurrentName().map(|n| n.to_string()).unwrap_or_default();
             let address = document.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok().and_then(|p| p.CurrentValue().ok()).map(|v| v.to_string());
             found.push(("document".to_string(), title, address, document.clone()));
             for index in 0..all.Length().map_err(fail)? {
                 let Ok(element) = all.GetElement(index) else { continue };
-                let Some(kind) = element.CurrentControlType().ok().and_then(|id| kind_name(id.0)) else { continue };
-                let name = element.CurrentName().map(|n| n.to_string()).unwrap_or_default();
-                let value = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok().and_then(|p| p.CurrentValue().ok()).map(|v| v.to_string()).filter(|v| !v.is_empty());
-                if name.trim().is_empty() && value.is_none() {
-                    continue;
-                }
-                found.push((kind.to_string(), name.chars().take(300).collect(), value.map(|v| v.chars().take(300).collect()), element));
+                let Some((kind, name, value, _)) = read_along(&element, 300) else { continue };
+                found.push((kind, name, value, element));
                 if found.len() >= MAX_PAGE_ELEMENTS {
                     break;
                 }
@@ -1258,24 +1372,55 @@ mod win {
         pub name: String,
     }
 
+    /// Only the fields are fetched, not the whole page: this runs while the user still speaks.
     pub fn search_field(target: &Target) -> Result<SearchField, String> {
-        let found = page_found(target)?;
-        let searchy = |name: &str| {
-            let name = name.to_lowercase();
-            super::SEARCH_FIELD_NAMES.iter().any(|word| name.contains(word))
-        };
-        let (_, name, _, element) = found
-            .into_iter()
-            .find(|(kind, name, ..)| matches!(kind.as_str(), "input" | "dropdown") && searchy(name))
-            .ok_or("Auf der Seite gibt es kein Suchfeld.")?;
-        if let Some(why) = super::refused_on_page(&name, true) {
-            return Err(why);
+        const NONE: &str = "Auf der Seite gibt es kein Suchfeld.";
+        let window = check(target)?;
+        let automation = patient(Duration::from_millis(2500))?;
+        let fail = |e: windows::core::Error| format!("{} ließ sich nicht lesen: {e}", target.label);
+        let is_browser = super::BROWSERS.iter().any(|name| target.label.ends_with(&format!("({name})")));
+        let asked = Instant::now();
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let variant = |id: i32| windows::Win32::System::Variant::VARIANT::from(id);
+            let field = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50004)).map_err(fail)?;
+            let list = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50003)).map_err(fail)?;
+            let fields = automation.CreateOrCondition(&field, &list).map_err(fail)?;
+            let wanted = automation.CreateCacheRequest().map_err(fail)?;
+            for property in [UIA_NamePropertyId, UIA_IsPasswordPropertyId, UIA_IsOffscreenPropertyId, UIA_IsEnabledPropertyId] {
+                wanted.AddProperty(property).map_err(fail)?;
+            }
+            loop {
+                // In a browser only the page itself: its address bar is a "Suchleiste" too.
+                let root = if is_browser { page_root(&automation, window).ok().flatten() } else { automation.ElementFromHandle(window).ok() };
+                let mut best: Option<(bool, SearchField)> = None;
+                if let Some(all) = root.and_then(|root| root.FindAllBuildCache(TreeScope_Descendants, &fields, &wanted).ok()) {
+                    for index in 0..all.Length().unwrap_or(0).min(300) {
+                        let Ok(element) = all.GetElement(index) else { continue };
+                        let name = element.CachedName().map(|n| n.to_string()).unwrap_or_default();
+                        let lower = name.to_lowercase();
+                        let secret = element.CachedIsPassword().is_ok_and(|secret| secret.as_bool());
+                        let off = element.CachedIsEnabled().is_ok_and(|on| !on.as_bool());
+                        if secret || off || !super::SEARCH_FIELD_NAMES.iter().any(|word| lower.contains(word)) || super::refused_on_page(&name, true).is_some() {
+                            continue;
+                        }
+                        // One in view before one that is folded away.
+                        let away = element.CachedIsOffscreen().is_ok_and(|off| off.as_bool());
+                        if best.as_ref().is_none_or(|(known, _)| *known && !away) {
+                            best = Some((away, SearchField { element, name }));
+                        }
+                    }
+                }
+                if let Some((_, found)) = best {
+                    return Ok(found);
+                }
+                // Browsers and apps made of web pages only build this once someone has asked.
+                if asked.elapsed() > Duration::from_millis(if is_browser { 1600 } else { 700 }) {
+                    return Err(NONE.into());
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
         }
-        // SAFETY: COM query on an interface owned here.
-        if unsafe { element.CurrentIsPassword() }.is_ok_and(|secret| secret.as_bool()) {
-            return Err("Das ist ein Passwortfeld. Das füllst du selbst aus.".into());
-        }
-        Ok(SearchField { element, name })
     }
 
     impl SearchField {
@@ -1295,34 +1440,96 @@ mod win {
         }
     }
 
-    /// Scrolls the page without touching the mouse: through the page's own scroll
-    /// control (`how`: 1 a screen down, -1 up, 2 to the end, -2 to the top, 0 only
-    /// finds out whether the page offers it).
-    pub fn scroll_page(target: &Target, how: i32) -> Result<(), String> {
+    /// Scrolls the page without touching the mouse: through the page's own scroll control.
+    pub fn scroll_page(target: &Target, how: PageScroll) -> Result<(), String> {
         let window = check(target)?;
-        let automation = automation()?;
+        let automation = patient(Duration::from_millis(2000))?;
         // Browsers only build the page for others once someone has asked (as in page_found).
         let asked = Instant::now();
         let document = loop {
             if let Some(document) = page_root(&automation, window).ok().flatten() {
                 break document;
             }
-            if asked.elapsed() > Duration::from_millis(1_500) {
+            if asked.elapsed() > Duration::from_millis(900) {
                 return Err("Der Browser zeigt keine Seite, die NOVA scrollen kann.".into());
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(60));
         };
+        let fail = |e: windows::core::Error| format!("Die Seite ließ sich nicht scrollen: {e}");
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
             let pattern = document.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId).map_err(|_| "Die Seite lässt sich von außen nicht scrollen.".to_string())?;
-            match how {
-                0 => Ok(()),
-                2 => pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, 100.0),
-                -2 => pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, 0.0),
-                1 => pattern.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement),
-                _ => pattern.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeDecrement),
+            if how != PageScroll::Ask && !pattern.CurrentVerticallyScrollable().map_err(fail)?.as_bool() {
+                // A page that scrolls in a part of itself (mail, chats, maps).
+                return Err("Diese Seite hat nichts zu scrollen.".into());
             }
-            .map_err(|e| format!("Die Seite ließ sich nicht scrollen: {e}"))
+            match how {
+                PageScroll::Ask => Ok(()),
+                PageScroll::Bottom => pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, 100.0),
+                PageScroll::Top => pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, 0.0),
+                PageScroll::By(90) => pattern.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement),
+                PageScroll::By(-90) => pattern.Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeDecrement),
+                PageScroll::By(part) => {
+                    // The view is `size` percent of the page; the rest is what can be scrolled.
+                    let size = pattern.CurrentVerticalViewSize().map_err(fail)?.clamp(0.01, 100.0);
+                    let step = f64::from(part) * size / (100.0 - size).max(0.01);
+                    let now = pattern.CurrentVerticalScrollPercent().map_err(fail)?;
+                    pattern.SetScrollPercent(UIA_ScrollPatternNoScroll, (now + step).clamp(0.0, 100.0))
+                }
+            }
+            .map_err(fail)
+        }
+    }
+
+    /// What has the keyboard: whether text can be written there, and whether it is a password.
+    pub fn focused(patience: Duration) -> Option<Focused> {
+        let automation = patient(patience).ok()?;
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let element = automation.GetFocusedElement().ok()?;
+            let kind = element.CurrentControlType().ok().and_then(|id| kind_name(id.0)).unwrap_or_default();
+            let name = element.CurrentName().map(|n| n.to_string().chars().take(80).collect::<String>()).unwrap_or_default();
+            let secret = element.CurrentIsPassword().is_ok_and(|secret| secret.as_bool());
+            let pattern = element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok();
+            let locked = pattern.as_ref().and_then(|p| p.CurrentIsReadOnly().ok()).map(|on| on.as_bool());
+            // Chat fields of web apps are "groups" or "documents" with a value that can be changed;
+            // a page that is only read is a document whose value (its address) can't.
+            let writes = match kind {
+                "input" => locked != Some(true),
+                "dropdown" | "document" | "" => locked == Some(false),
+                _ => false,
+            };
+            Some(Focused { writes, secret, name })
+        }
+    }
+
+    /// The left or right half of the display the window is on, without the taskbar: x, y, width,
+    /// height. Windows draws an unseen border around a window; it goes over the edge.
+    pub fn half_of_screen(target: &Target, right: bool) -> Option<(i32, i32, i32, i32)> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS;
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        let window = check(target).ok()?;
+        // SAFETY: plain queries into structs of the right size; ShowWindow on a checked handle.
+        unsafe {
+            if IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
+                show(window, SW_RESTORE);
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                return None;
+            }
+            let area = info.rcWork;
+            let half = (area.right - area.left) / 2;
+            let (mut outer, mut seen) = (RECT::default(), RECT::default());
+            let border = if GetWindowRect(window, &mut outer).is_ok() && DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut seen).cast(), size_of::<RECT>() as u32).is_ok() {
+                ((seen.left - outer.left).clamp(0, 20), (outer.right - seen.right).clamp(0, 20), (outer.bottom - seen.bottom).clamp(0, 20))
+            } else {
+                (0, 0, 0)
+            };
+            let x = if right { area.left + half } else { area.left };
+            Some((x - border.0, area.top, half + border.0 + border.1, area.bottom - area.top + border.2))
         }
     }
 
@@ -1363,7 +1570,7 @@ mod win {
     /// elements, without bringing the window to the front. None if it chooses none.
     #[allow(clippy::type_complexity)]
     pub fn act_on(target: &Target, pick: &dyn Fn(&[(String, String, Option<String>)]) -> Option<usize>, text: Option<&str>) -> Result<Option<String>, String> {
-        let found = elements(target)?;
+        let found = elements(target, MAX_LOOKED_AT)?;
         let listed: Vec<(String, String, Option<String>)> = found.iter().map(|(kind, name, value, _)| (kind.clone(), name.clone(), value.clone())).collect();
         let Some((_, name, _, element)) = pick(&listed).and_then(|index| found.get(index)) else { return Ok(None) };
         // SAFETY: COM calls on interfaces owned here.
@@ -1385,39 +1592,65 @@ mod win {
     /// Where an element is on screen (1.13: pointing at it, clicking it with the mouse):
     /// (kind, name, left, top, width, height) in physical screen pixels.
     pub fn element_bounds(target: &Target, name: &str, kind: Option<&str>, nth: usize) -> Result<(String, String, i32, i32, i32, i32), String> {
-        let lower = name.to_lowercase();
-        let found = elements(target)?;
-        let fits = |exact: bool| {
-            found
-                .iter()
-                .filter(|(k, n, ..)| kind.is_none_or(|kind| kind == k) && if exact { n.to_lowercase() == lower } else { n.to_lowercase().contains(&lower) })
-                .collect::<Vec<_>>()
+        if let Some(control) = in_view(target, name, kind, nth) {
+            let (left, top, width, height) = control.rect;
+            return Ok((control.kind.to_string(), control.name, left, top, width, height));
+        }
+        let (kind_found, name_found, element) = anywhere(target, name, kind, nth)?;
+        let bounds = |element: &IUIAutomationElement| -> Result<(i32, i32, i32, i32), String> {
+            // SAFETY: COM call on an interface owned here.
+            let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows sagt nicht, wo „{name_found}“ ist: {e}"))?;
+            Ok((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
         };
-        let exact = fits(true);
-        let candidates = if exact.is_empty() { fits(false) } else { exact };
-        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("„{name}“ gibt es in {} nicht. Was da ist, zeigt read_window; oder look_at_screen und dann x und y.", target.label))?;
-        // SAFETY: COM call on an interface owned here.
-        let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows sagt nicht, wo „{name_found}“ ist: {e}"))?;
-        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        // SAFETY: COM calls on an interface owned here.
+        let away = unsafe { element.CurrentIsOffscreen() }.is_ok_and(|off| off.as_bool());
+        let mut rect = bounds(&element)?;
+        // Scrolled away: the app brings it into view itself.
+        if away || rect.2 <= 0 || rect.3 <= 0 {
+            // SAFETY: as above.
+            if let Ok(pattern) = unsafe { element.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId) } {
+                // SAFETY: as above.
+                if unsafe { pattern.ScrollIntoView() }.is_ok() {
+                    std::thread::sleep(Duration::from_millis(200));
+                    rect = bounds(&element)?;
+                }
+            }
+        }
+        let (left, top, width, height) = rect;
         if width <= 0 || height <= 0 {
             return Err(format!("„{name_found}“ ist gerade nicht zu sehen (weggescrollt oder zugeklappt)."));
         }
-        Ok((kind_found.clone(), name_found.clone(), rect.left, rect.top, width, height))
+        Ok((kind_found, name_found, left, top, width, height))
+    }
+
+    /// The control that is meant, if it is on view: also in the window's open menus.
+    fn in_view(target: &Target, name: &str, kind: Option<&str>, nth: usize) -> Option<Control> {
+        // The count goes by read_window's list then.
+        if nth > 0 {
+            return None;
+        }
+        let mut controls: Vec<Control> = controls(target, Duration::from_millis(2500)).ok()?.into_iter().filter(|c| kind.is_none_or(|kind| kind == c.kind)).collect();
+        let at = closest_control(controls.iter().map(|c| (c.kind, c.name.as_str(), c.rect)), name)?;
+        Some(controls.swap_remove(at))
+    }
+
+    /// The element by that name, in view or not.
+    fn anywhere(target: &Target, name: &str, kind: Option<&str>, nth: usize) -> Result<(String, String, IUIAutomationElement), String> {
+        let wanted = super::plain_name(name);
+        let found = elements(target, MAX_LOOKED_AT)?;
+        let fits = |exact: bool| found.iter().filter(|(k, n, ..)| kind.is_none_or(|kind| kind == k) && if exact { super::plain_name(n) == wanted } else { super::plain_name(n).contains(&wanted) }).collect::<Vec<_>>();
+        let exact = fits(true);
+        let candidates = if exact.is_empty() { fits(false) } else { exact };
+        let (kind, name, _, element) = *candidates.get(nth).ok_or_else(|| format!("„{name}“ gibt es in {} nicht. Was da ist, zeigt read_window; oder look_at_screen und dann x und y.", target.label))?;
+        Ok((kind.clone(), name.clone(), element.clone()))
     }
 
     /// Presses a button, selects a tab or item, flips a checkbox, or fills a field.
     pub fn use_element(target: &Target, name: &str, kind: Option<&str>, nth: usize, text: Option<&str>) -> Result<String, String> {
-        let lower = name.to_lowercase();
-        let found = elements(target)?;
-        let fits = |wanted_exact: bool| {
-            found
-                .iter()
-                .filter(|(k, n, ..)| kind.is_none_or(|kind| kind == k) && if wanted_exact { n.to_lowercase() == lower } else { n.to_lowercase().contains(&lower) })
-                .collect::<Vec<_>>()
+        let (kind_found, name_found, element) = match in_view(target, name, kind, nth) {
+            Some(control) => (control.kind.to_string(), control.name, control.element),
+            None => anywhere(target, name, kind, nth)?,
         };
-        let exact = fits(true);
-        let candidates = if exact.is_empty() { fits(false) } else { exact };
-        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("„{name}“ gibt es in {} nicht. Was da ist, zeigt read_window.", target.label))?;
         // SAFETY: COM calls on interfaces owned here.
         unsafe {
             if let Some(text) = text {
@@ -1431,8 +1664,10 @@ mod win {
                 pattern.Select().map_err(|e| format!("„{name_found}“ ließ sich nicht auswählen: {e}"))?;
             } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
                 pattern.Toggle().map_err(|e| format!("„{name_found}“ ließ sich nicht umschalten: {e}"))?;
+            } else if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
+                pattern.Expand().map_err(|e| format!("„{name_found}“ ließ sich nicht aufklappen: {e}"))?;
             } else {
-                return Err(format!("„{name_found}“ ({kind_found}) lässt sich von außen nicht drücken. Vielleicht geht es mit send_input."));
+                return Err(format!("„{name_found}“ ({kind_found}) lässt sich von außen nicht drücken. Klick es mit mouse (element) an."));
             }
         }
         Ok(format!("„{name_found}“ benutzt"))
@@ -1508,7 +1743,7 @@ mod win {
 
 #[cfg(not(windows))]
 mod win {
-    use super::{Combo, Target, WindowInfo, WindowVerb};
+    use super::{Combo, Focused, PageScroll, Target, WindowInfo, WindowVerb};
     const NO: &str = "Das geht nur unter Windows";
     pub fn windows() -> Vec<WindowInfo> { Vec::new() }
     pub fn app_of(_: isize) -> String { String::new() }
@@ -1533,7 +1768,10 @@ mod win {
         pub fn fill(&self, _: &Target, _: &str, _: bool) -> Result<(), String> { Err(NO.into()) }
     }
     pub fn search_field(_: &Target) -> Result<SearchField, String> { Err(NO.into()) }
-    pub fn scroll_page(_: &Target, _: i32) -> Result<(), String> { Err(NO.into()) }
+    pub fn scroll_page(_: &Target, _: PageScroll) -> Result<(), String> { Err(NO.into()) }
+    pub fn focused(_: std::time::Duration) -> Option<Focused> { None }
+    pub fn erase(_: &Target, _: u32) -> Result<(), String> { Err(NO.into()) }
+    pub fn half_of_screen(_: &Target, _: bool) -> Option<(i32, i32, i32, i32)> { None }
     pub struct Control {
         pub kind: &'static str,
         pub name: String,

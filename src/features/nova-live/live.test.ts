@@ -40,6 +40,9 @@ describe("what Rust sends", () => {
     expect(cleanLive({ on: true, phase: "off", level: 7 })).toMatchObject({ phase: "listening", level: 1 });
     expect(cleanLive({ on: true, phase: "dancing", level: -2 })).toMatchObject({ phase: "listening", level: 0 });
     expect(cleanLive({ on: true, heard: "  Öffne \n Pinterest ", did: "  ", problem: 4, since: "x" })).toMatchObject({ heard: "Öffne Pinterest", did: null, problem: null, since: null, final: true });
+    // Older states don't say it, and nothing is written down once Live is off.
+    expect(cleanLive({ on: true, dictating: true }).dictating).toBe(true);
+    expect(cleanLive({ on: false, dictating: true }).dictating).toBe(false);
     // Why Live stopped stays worth saying after it has stopped.
     expect(cleanLive({ on: false, problem: "Das Mikrofon ist nicht mehr da." }).problem).toBe("Das Mikrofon ist nicht mehr da.");
   });

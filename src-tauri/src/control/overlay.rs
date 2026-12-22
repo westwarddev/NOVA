@@ -23,6 +23,8 @@ pub enum MarkKind {
     Guide,
     /// Where NOVA is about to click.
     Click,
+    /// A number to say (NOVA Live), at the corner of what it stands for.
+    Number,
 }
 
 /// A marker in screen pixels.
@@ -153,6 +155,32 @@ pub fn show_mark<R: Runtime>(app: &AppHandle<R>, mark: Mark, keep: bool) {
     });
     refresh(app);
     follow(app);
+}
+
+/// A number on each of these spots of a window, counted from one. They replace the other marks.
+pub fn show_numbers<R: Runtime>(app: &AppHandle<R>, spots: &[(i32, i32)], anchor: (isize, (i32, i32, i32, i32))) {
+    let rect = anchor.1;
+    let display = display_at(app, rect.0 + rect.2 / 2, rect.1 + rect.3 / 2);
+    with(|g| {
+        g.marks = spots
+            .iter()
+            .enumerate()
+            .map(|(i, (x, y))| Mark { x: *x, y: *y, radius: 0, label: Some((i + 1).to_string()), step: None, kind: MarkKind::Number, anchor: Some(anchor) })
+            .collect();
+        g.display = display;
+        g.hidden = false;
+    });
+    refresh(app);
+    follow(app);
+}
+
+pub fn numbers_shown() -> bool {
+    with(|g| g.marks.iter().any(|mark| mark.kind == MarkKind::Number))
+}
+
+pub fn hide_numbers<R: Runtime>(app: &AppHandle<R>) {
+    with(|g| g.marks.retain(|mark| mark.kind != MarkKind::Number));
+    refresh(app);
 }
 
 /// The banner shown now, if any.
@@ -300,6 +328,11 @@ fn follow<R: Runtime>(app: &AppHandle<R>) {
         }
         FOLLOWING.store(false, Ordering::SeqCst);
     });
+}
+
+/// Where a window is on the screen: left, top, width, height. None while it can't be seen.
+pub fn rect_of(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    win::window_rect(hwnd)
 }
 
 /// The rectangle of the window under a point, to anchor a marker to it.

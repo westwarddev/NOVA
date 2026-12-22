@@ -5,7 +5,8 @@ export interface GuideMark {
   radius: number;
   label: string | null;
   step: string | null;
-  kind: "guide" | "click";
+  /** number: something to say ("zwölf") in NOVA Live, at the corner of what it stands for. */
+  kind: "guide" | "click" | "number";
 }
 
 export interface GuideView {
@@ -51,4 +52,14 @@ export function layoutMark(mark: GuideMark, width: number, height: number): Mark
     bubble: { x: Math.min(Math.max(bx, 8), width - 8), y: Math.min(Math.max(by, 8), height - 8), side, vertical },
     arrow: { from, control, to },
   };
+}
+
+/** A number's box: about as wide as "128", and as high as its text. */
+const NUMBER_W = 36;
+const NUMBER_H = 20;
+
+/** The top left corner of a number's box: half over the corner it marks, and always on the screen. */
+export function numberSpot(mark: GuideMark, width: number, height: number): { x: number; y: number } {
+  const inside = (at: number, most: number) => Math.min(Math.max(at, 0), Math.max(0, most));
+  return { x: inside(mark.x - 8, width - NUMBER_W), y: inside(mark.y - 8, height - NUMBER_H) };
 }

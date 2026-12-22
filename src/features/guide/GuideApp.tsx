@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { callNative, isDesktop } from "@/lib/native";
-import { EMPTY_VIEW, type GuideMark, type GuideView, layoutMark } from "./layout";
+import { EMPTY_VIEW, type GuideMark, type GuideView, layoutMark, numberSpot } from "./layout";
 
 const EVENT_VIEW = "guide://view";
 
@@ -38,6 +38,23 @@ function Mark({ mark, width, height }: { mark: GuideMark; width: number; height:
   );
 }
 
+/** NOVA Live's numbers. Many at once, so plain boxes without an arrow, a shadow or a motion. */
+function Numbers({ marks, width, height }: { marks: GuideMark[]; width: number; height: number }) {
+  if (marks.length === 0) return null;
+  return (
+    <ol className="guide-numbers" aria-label="Nummern zum Anklicken">
+      {marks.map((mark) => {
+        const { x, y } = numberSpot(mark, width, height);
+        return (
+          <li key={mark.label} className="guide-number" style={{ left: x, top: y }}>
+            {mark.label}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** The guide overlay (guide.html): markers where to click and the "NOVA steuert" banner. Never takes clicks. */
 export function GuideApp() {
   const [view, setView] = useState<GuideView>(EMPTY_VIEW);
@@ -54,6 +71,7 @@ export function GuideApp() {
         marks: [
           { x: 560, y: 420, radius: 44, label: "Hier klicken, um den Baum zu fällen.", step: "Schritt 1 von 3", kind: "guide" },
           { x: 880, y: 160, radius: 22, label: null, step: null, kind: "click" },
+          ...Array.from({ length: 24 }, (_, i): GuideMark => ({ x: 40 + (i % 8) * 90, y: 560 + Math.floor(i / 8) * 46, radius: 0, label: String(i + 1), step: null, kind: "number" })),
         ],
       });
     }
@@ -86,10 +104,11 @@ export function GuideApp() {
             <path d="M 0 0 L 10 5 L 0 10 z" className="guide-head" />
           </marker>
         </defs>
-        {view.marks.map((mark, index) => (
-          <Mark key={`${index}-${mark.x}-${mark.y}`} mark={mark} width={size.width} height={size.height} />
-        ))}
+        {view.marks.map((mark, index) =>
+          mark.kind === "number" ? null : <Mark key={`${index}-${mark.x}-${mark.y}`} mark={mark} width={size.width} height={size.height} />,
+        )}
       </svg>
+      <Numbers marks={view.marks.filter((mark) => mark.kind === "number")} width={size.width} height={size.height} />
     </div>
   );
 }

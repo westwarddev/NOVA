@@ -565,6 +565,25 @@ pub async fn dock_extras_screens<R: Runtime>(window: WebviewWindow<R>) -> Comman
     blocking(|| Ok(each_screen(None, |_, _, _| {}))).await
 }
 
+/// NOVA Live: every screen that answers, brighter or darker. `to`: the new percentage for the
+/// one it has. Returns what the main one has now.
+pub(crate) fn change_brightness(to: &dyn Fn(u32) -> u32) -> Result<u32, String> {
+    let mut now = None;
+    each_screen(Some("all"), |_, _handle, range| {
+        let Some((min, current, max)) = range else { return };
+        let level = to(to_percent(min, current, max));
+        // SAFETY: a handle that is open for this visit.
+        #[cfg(windows)]
+        let taken = unsafe { ddc::SetMonitorBrightness(_handle, from_percent(level, min, max)) } != 0;
+        #[cfg(not(windows))]
+        let taken = false;
+        if taken {
+            now.get_or_insert(level);
+        }
+    });
+    now.ok_or_else(|| "Dein Bildschirm lässt sich die Helligkeit nur an seinen eigenen Tasten stellen.".into())
+}
+
 /// One screen ("all": every one that answers) to `level` percent. Returns the screens it touched.
 #[tauri::command]
 pub async fn dock_extras_brightness<R: Runtime>(window: WebviewWindow<R>, id: String, level: u32) -> CommandResult<Vec<Screen>> {
@@ -638,7 +657,7 @@ pub struct Shots {
 }
 
 #[cfg(windows)]
-fn screenshots_folder() -> Option<PathBuf> {
+pub(crate) fn screenshots_folder() -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Screenshots, KF_FLAG_DEFAULT};
     // SAFETY: Windows allocates the path; it is copied and freed right away.
@@ -653,7 +672,7 @@ fn screenshots_folder() -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn screenshots_folder() -> Option<PathBuf> {
+pub(crate) fn screenshots_folder() -> Option<PathBuf> {
     None
 }
 

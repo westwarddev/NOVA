@@ -213,7 +213,7 @@ function liveMoment(startedAt: number, now: number): IslandLive | null {
   const round = startedAt + Math.floor((now - startedAt) / CYCLE) * CYCLE;
   const t = now - round;
   const said = (text: string, from: number) => text.split(" ").slice(0, Math.floor((t - from) / 260) + 1).join(" ");
-  const base: IslandLive = { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, since: round + 1500, didAt: null };
+  const base: IslandLive = { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, dictating: false, since: round + 1500, didAt: null };
   if (t < 1500 || t > 18_500) return null;
   if (t < 3500) return base;
   if (t < 4600) return { ...base, phase: "hearing", heard: said("Öffne Paint", 3500), final: false };
@@ -235,7 +235,7 @@ function liveWork(startedAt: number, now: number): IslandAssistant {
 }
 
 /** ?live=1: the bubble in the quiet. */
-const LIVE_QUIET: IslandLive = { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, since: 0, didAt: null };
+const LIVE_QUIET: IslandLive = { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, dictating: false, since: 0, didAt: null };
 
 /** The island on a dark desktop, playing one made-up moment. */
 export function IslandDemo({ state, theme }: { state: DemoState; theme: IslandTheme }) {

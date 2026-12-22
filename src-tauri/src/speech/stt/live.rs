@@ -32,6 +32,10 @@ pub enum LiveEvent {
 
 /// Quiet that ends a phrase. Short: a command is done the moment the user stops.
 pub const PHRASE_END_MS: u32 = 300;
+/// The same while NOVA takes dictation: whoever thinks of the next word hasn't finished.
+const DICTATED_END_MS: u32 = 900;
+/// NOVA takes dictation (`nova_live::writing`).
+pub static PATIENT: AtomicBool = AtomicBool::new(false);
 /// How often the phrase in progress is transcribed again.
 const PARTIAL_EVERY: Duration = Duration::from_millis(280);
 /// Too short to say anything yet.
@@ -148,6 +152,7 @@ pub fn listen_to(
                 }
             }
             downsampler.get_or_insert_with(|| Downsampler::new(rate)).push(chunk, &mut frames);
+            segmenter.wait(if PATIENT.load(Ordering::Relaxed) { DICTATED_END_MS } else { PHRASE_END_MS });
             while frames.len() >= FRAME {
                 let frame: Vec<f32> = frames.drain(..FRAME).collect();
                 let probability = match vad.probability(&frame) {

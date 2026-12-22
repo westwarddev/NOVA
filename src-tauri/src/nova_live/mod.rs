@@ -1,18 +1,25 @@
-//! NOVA Live: "Hey NOVA, live" and the microphone stays open until "Stopp".
+//! NOVA Live: "Hey NOVA, live" and the microphone stays open until "Live beenden".
 //! NOVA doesn't greet and doesn't answer, it does: opens sites and apps,
-//! searches while the words are still being said, scrolls, switches tabs,
-//! turns the sound up. What it doesn't know at once goes to the AI as a
-//! typed request would, with every confirmation the AI asks for.
+//! searches while the words are still being said, scrolls, switches tabs and
+//! windows, clicks what has a name or a number, writes down what is dictated.
+//! What it doesn't know at once goes to the AI as a typed request would, with
+//! every confirmation the AI asks for; so does whatever fails.
 //!
 //! Three threads: the ear (`speech::stt::live`) never waits for anything, the
 //! hands (`hands`) do one thing after another, and the Island hears about both
 //! through `EVENT`.
 
+mod clicks;
 pub mod command;
+mod count;
+mod deeds;
+mod dictate;
 mod names;
+mod writing;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -23,7 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::agent::{pc, tools};
 use crate::control::input;
 use crate::speech::stt;
-use command::{BrowserMove, Command, Parsed, Scroll, Site};
+use command::{Command, Parsed, Site};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -60,13 +67,15 @@ pub struct LiveState {
     /// What NOVA just did, in a few words.
     pub did: Option<String>,
     pub problem: Option<String>,
+    /// Everything said is being written down.
+    pub dictating: bool,
     /// Microphone level, 0 to 1.
     pub level: f32,
     /// When it was started (ms since 1970).
     pub since: Option<i64>,
 }
 
-const OFF: LiveState = LiveState { on: false, phase: Phase::Off, heard: String::new(), complete: false, did: None, problem: None, level: 0.0, since: None };
+const OFF: LiveState = LiveState { on: false, phase: Phase::Off, heard: String::new(), complete: false, did: None, problem: None, dictating: false, level: 0.0, since: None };
 
 static STATE: Mutex<LiveState> = Mutex::new(OFF);
 /// The stop flag of the session that runs (or is winding down).
@@ -88,6 +97,15 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
         state.clone()
     };
     let _ = app.emit(EVENT, state);
+}
+
+/// Done with a phrase: what came of it.
+fn show<R: Runtime>(app: &AppHandle<R>, did: Option<String>, problem: Option<String>) {
+    update(app, |state| {
+        state.phase = Phase::Listening;
+        state.did = did;
+        state.problem = problem;
+    });
 }
 
 /// NOVA Live listens: everything the user asks for runs without asking back.
@@ -183,6 +201,18 @@ fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
 enum Heard {
     Partial(String),
     Final(String),
+    /// NOVA is free again: the next of the wishes that waited.
+    Next,
+}
+
+/// The way to the hands of the session that runs.
+static HANDS: Mutex<Option<mpsc::Sender<Heard>>> = Mutex::new(None);
+/// The beginning of a sentence that waits for its rest: shown together with what comes.
+static HELD: Mutex<String> = Mutex::new(String::new());
+
+fn with_held(text: String) -> String {
+    let held = lock(&HELD);
+    if held.is_empty() { text } else { command::joined(&held, &text) }
 }
 
 fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), String> {
@@ -196,6 +226,7 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         let (app, stop) = (app.clone(), stop.clone());
         std::thread::Builder::new().name("nova-live-hands".into()).spawn(move || hands(&app, &stop, inbox)).map_err(|e| e.to_string())?;
     }
+    *lock(&HANDS) = Some(to_hands.clone());
     #[cfg(debug_assertions)]
     say_from_file(app, stop, to_hands.clone());
     let mut loudest = 0f32;
@@ -228,23 +259,26 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         stt::live::LiveEvent::Partial(_) | stt::live::LiveEvent::Final(_) if crate::wake::nova_speaks(app) => {}
         stt::live::LiveEvent::Partial(text) => {
             last_words = Instant::now();
+            let shown = with_held(text.clone());
             update(app, |state| {
                 state.phase = Phase::Hearing;
-                state.heard.clone_from(&text);
+                state.heard = shown;
                 state.complete = false;
             });
             let _ = to_hands.send(Heard::Partial(text));
         }
         stt::live::LiveEvent::Final(text) => {
             last_words = Instant::now();
+            let shown = with_held(text.clone());
             update(app, |state| {
-                state.heard.clone_from(&text);
+                state.heard = shown;
                 state.complete = true;
             });
             let _ = to_hands.send(Heard::Final(text));
         }
     });
     // The hands finish what they are doing and stop with the channel.
+    *lock(&HANDS) = None;
     drop(to_hands);
     match outcome {
         Ok(()) => {
@@ -298,12 +332,46 @@ struct Hands {
     no_field: bool,
     /// The site NOVA Live opened last ("Öffne Pinterest", then "Such nach …").
     opened: Option<(Site, Instant)>,
+    /// "Such auf YouTube nach …": the rest is still to come.
+    held: Option<Held>,
+    /// What was done last, for "nochmal" and "noch mehr".
+    last: Option<deeds::Last>,
+    /// A dictation runs.
+    writing: Option<writing::Dictation>,
 }
+
+struct Held {
+    text: String,
+    until: Instant,
+    /// NOVA asked for the rest already ("Was soll ich öffnen?").
+    asked: bool,
+}
+
+/// So long the rest of a sentence may take (after the quiet that ended its beginning), and from
+/// one word to the next once it comes.
+const BREATH: Duration = Duration::from_millis(1700);
+const STILL_TALKING: Duration = Duration::from_millis(2500);
+/// So long NOVA waits for an answer to its question.
+const ANSWER: Duration = Duration::from_secs(8);
 
 fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Heard>) {
     com();
     let mut memory = Hands::default();
-    while let Ok(first) = inbox.recv() {
+    while !stop.load(Ordering::SeqCst) {
+        let first = match memory.held.as_ref().map(|held| held.until.saturating_duration_since(Instant::now())) {
+            None => match inbox.recv() {
+                Ok(heard) => heard,
+                Err(_) => break,
+            },
+            Some(left) => match inbox.recv_timeout(left) {
+                Ok(heard) => heard,
+                Err(RecvTimeoutError::Timeout) => {
+                    broke_off(app, stop, &mut memory);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+        };
         let mut batch = vec![first];
         batch.extend(inbox.try_iter());
         // Every finished phrase counts; of the words in between only the newest.
@@ -311,18 +379,97 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Hear
         let newest_partial = batch.iter().rposition(|h| matches!(h, Heard::Partial(_))).filter(|p| last_final.is_none_or(|f| *p > f));
         for (index, heard) in batch.into_iter().enumerate() {
             if stop.load(Ordering::SeqCst) {
-                return;
+                break;
             }
             match heard {
-                Heard::Partial(text) if Some(index) == newest_partial => type_along(&mut memory, &text),
+                Heard::Partial(text) if Some(index) == newest_partial => {
+                    let said = match &mut memory.held {
+                        Some(held) => {
+                            held.until = held.until.max(Instant::now() + STILL_TALKING);
+                            command::joined(&held.text, &text)
+                        }
+                        None => text,
+                    };
+                    if memory.writing.is_none() {
+                        type_along(&mut memory, &said);
+                    }
+                }
                 Heard::Partial(_) => {}
                 Heard::Final(text) => {
-                    act(app, stop, &mut memory, &text);
+                    phrase(app, stop, &mut memory, &text);
                     memory.field = None;
                     memory.typed = None;
                     memory.no_field = false;
                 }
+                Heard::Next => next_wish(app, stop, &mut memory),
             }
+        }
+    }
+    lock(&HELD).clear();
+    lock(&NEXT).clear();
+    clicks::hide_numbers(app);
+    if memory.writing.is_some() {
+        writing::end(app, &mut memory);
+    }
+}
+
+/// A finished phrase: part of a dictation, the rest of a sentence, half of one, or a wish.
+fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str) {
+    // A cough, a chair: nothing was said, and a sentence that waits goes on waiting.
+    if command::normalize(text).is_empty() {
+        update(app, |state| state.phase = Phase::Listening);
+        return;
+    }
+    if memory.writing.is_some() && !writing::heard(app, memory, text) {
+        return;
+    }
+    lock(&HELD).clear();
+    // "Was soll ich öffnen?" – "Vergiss es."
+    let never_mind = command::is_halt(text) || matches!(command::normalize(text).as_str(), "nichts" | "egal" | "schon gut" | "doch nicht" | "nein");
+    if memory.held.as_ref().is_some_and(|held| held.asked) && never_mind && !working(app) {
+        memory.held = None;
+        return show(app, Some("Okay".into()), None);
+    }
+    let whole = match memory.held.take() {
+        Some(held) if goes_with(&held, text) => command::joined(&held.text, text),
+        _ => text.trim().to_string(),
+    };
+    if whole != text.trim() {
+        update(app, |state| state.heard.clone_from(&whole));
+    }
+    if command::unfinished(&whole) {
+        lock(&HELD).clone_from(&whole);
+        update(app, |state| state.complete = false);
+        memory.held = Some(Held { text: whole, until: Instant::now() + BREATH, asked: false });
+        return;
+    }
+    act(app, stop, memory, &whole);
+}
+
+fn goes_with(held: &Held, text: &str) -> bool {
+    let too_long = held.asked && text.split_whitespace().count() > 10;
+    !too_long && !command::is_halt(text) && !command::starts_anew(&held.text, text)
+}
+
+/// The rest never came. What was said may do as it is ("Scroll runter und …"); if not, NOVA asks
+/// for the rest instead of puzzling the AI with half a sentence.
+fn broke_off<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands) {
+    let Some(held) = memory.held.take() else { return };
+    lock(&HELD).clear();
+    if held.asked {
+        return update(app, |state| state.phase = Phase::Listening);
+    }
+    let text = command::without_dangling(&held.text);
+    let does = command::parse_all(text).iter().any(|p| matches!(p, Parsed::Fast(_)));
+    match command::asks_back(text).filter(|_| !does && !working(app)) {
+        Some(question) => {
+            show(app, Some(question.into()), None);
+            update(app, |state| state.complete = true);
+            memory.held = Some(Held { until: Instant::now() + ANSWER, asked: true, ..held });
+        }
+        None => {
+            update(app, |state| state.complete = true);
+            act(app, stop, memory, text);
         }
     }
 }
@@ -360,56 +507,94 @@ enum Done {
     Did(String),
     /// For the AI after all (an app NOVA doesn't know by that name, …).
     Ai,
+    /// NOVA doesn't do that, or there is nothing to do it with; the AI couldn't either. Why.
+    No(String),
 }
 
 /// When the AI last got a request: the page takes a moment before it runs.
 static HANDED: Mutex<Option<Instant>> = Mutex::new(None);
-/// A wish said while NOVA works: it comes next.
-static NEXT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// When its last work ended.
+static ENDED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Wishes said while NOVA works: they come after, one by one.
+static NEXT: Mutex<VecDeque<(String, Instant)>> = Mutex::new(VecDeque::new());
+const MOST_WISHES: usize = 8;
+/// A wish that waited longer has been forgotten by whoever said it.
+const WISH_LASTS: Duration = Duration::from_secs(5 * 60);
 
 fn working<R: Runtime>(app: &AppHandle<R>) -> bool {
     crate::agent::busy(app) || lock(&HANDED).is_some_and(|at| at.elapsed() < Duration::from_millis(2500))
 }
 
 fn halt<R: Runtime>(app: &AppHandle<R>) {
-    *lock(&NEXT) = None;
+    lock(&NEXT).clear();
     *lock(&HANDED) = None;
     crate::agent::cancel_run(app);
     crate::control::stop(app);
 }
 
 /// A request is over: what was said meanwhile comes now, unless the user took over.
-pub fn work_done<R: Runtime>(app: &AppHandle<R>) {
+pub fn work_done() {
     *lock(&HANDED) = None;
-    let next = lock(&NEXT).take().filter(|(_, said)| said.elapsed() < Duration::from_secs(120));
-    let Some((text, _)) = next.filter(|_| on() && !input::stopped()) else { return };
-    let app = app.clone();
-    std::thread::spawn(move || {
+    *lock(&ENDED) = Some(Instant::now());
+    if !on() || input::stopped() {
+        lock(&NEXT).clear();
+    }
+    if lock(&NEXT).is_empty() {
+        return;
+    }
+    std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(300));
-        if on() && !working(&app) {
-            ask_ai(&app, &text);
+        if let Some(to_hands) = lock(&HANDS).as_ref() {
+            let _ = to_hands.send(Heard::Next);
         }
     });
 }
 
-/// Heard while NOVA works on something. True: that is all there is to it.
-fn heard_at_work<R: Runtime>(app: &AppHandle<R>, text: &str) -> bool {
+/// The wishes that waited, until one of them is the AI's.
+fn next_wish<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands) {
+    while !stop.load(Ordering::SeqCst) && !working(app) {
+        let next = lock(&NEXT).pop_front();
+        let Some((text, said)) = next else { return };
+        if said.elapsed() < WISH_LASTS {
+            act(app, stop, memory, &text);
+        }
+    }
+}
+
+/// Heard while NOVA works on something. What is left to do now, if anything.
+fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<String> {
     use command::Meanwhile;
     let did = if command::is_halt(text) {
         halt(app);
         Some("Angehalten".to_string())
+    } else if let Some(command) = command::beside_work(text) {
+        // The sound, the clock: nothing NOVA works on minds.
+        match run_command(app, memory, command) {
+            Ok(Done::Did(did) | Done::No(did)) | Err(did) => Some(did),
+            Ok(Done::Ai) => None,
+        }
     } else {
         match command::meanwhile(text) {
-            Meanwhile::End => return false,
+            Meanwhile::End => return Some(text.to_string()),
             Meanwhile::Nothing => None,
             Meanwhile::After => {
-                *lock(&NEXT) = Some((text.trim().to_string(), Instant::now()));
-                Some(format!("Danach: {}", text.trim()))
+                let mut next = lock(&NEXT);
+                next.retain(|(_, said)| said.elapsed() < WISH_LASTS);
+                if next.len() < MOST_WISHES {
+                    next.push_back((text.trim().to_string(), Instant::now()));
+                    Some(format!("Danach: {}", text.trim()))
+                } else {
+                    Some("Ich habe schon acht Wünsche auf der Liste.".into())
+                }
             }
             Meanwhile::Instead(wish) => {
                 halt(app);
-                ask_ai(app, &wish);
-                return true;
+                // What runs lets go first, or the AI would say it is still busy.
+                let until = Instant::now() + Duration::from_secs(5);
+                while working(app) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                return Some(wish);
             }
         }
     };
@@ -418,15 +603,25 @@ fn heard_at_work<R: Runtime>(app: &AppHandle<R>, text: &str) -> bool {
         state.problem = None;
         state.did = did.or(state.did.take());
     });
-    true
+    None
 }
 
 fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str) {
     // For whoever looks at the test version's terminal: what Live understood.
     #[cfg(debug_assertions)]
     eprintln!("[NOVA Live] heard{}: {text}", if working(app) { " while working" } else { "" });
-    if working(app) && heard_at_work(app, text) {
-        return;
+    let left = if working(app) { heard_at_work(app, memory, text) } else { Some(text.to_string()) };
+    let Some(text) = left.as_deref() else { return };
+    // "Zwölf", while numbers stand on the screen.
+    if let Some((number, hand)) = command::picked(text).filter(|_| clicks::numbers_shown()) {
+        update(app, |state| state.phase = Phase::Doing);
+        return match clicks::number(app, number, hand) {
+            Ok(clicks::Picked::Done(Done::Did(did))) => show(app, Some(did), None),
+            Ok(clicks::Picked::Done(Done::No(why))) => show(app, None, Some(why)),
+            Ok(clicks::Picked::Ask(wish)) => ask_ai(app, memory, &wish),
+            Ok(clicks::Picked::Done(Done::Ai)) => ask_ai(app, memory, text),
+            Err(problem) => show(app, None, Some(problem)),
+        };
     }
     let parsed = command::parse_all(text);
     if parsed.iter().all(|p| *p == Parsed::Nothing) {
@@ -445,59 +640,101 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     let commands: Vec<Command> = parsed.into_iter().filter_map(|p| if let Parsed::Fast(c) = p { Some(c) } else { None }).collect();
     if commands.is_empty() {
         // "Spiel Lofi auf YouTube", "Spiel Entspannungsmusik": what NOVA knows without the AI too.
-        return match play(app, text) {
-            Some(Ok(did)) => update(app, |state| {
-                state.phase = Phase::Listening;
-                state.problem = None;
-                state.did = Some(did);
-            }),
-            Some(Err(problem)) => update(app, |state| {
-                state.phase = Phase::Listening;
-                state.problem = Some(problem);
-            }),
-            None => {
-                // "Öffne Paint und mal ein Haus": Paint comes up now, the AI gets the rest.
-                if let Some(Command::Open(name)) = command::lead(text) {
-                    update(app, |state| state.phase = Phase::Doing);
-                    let before = input::foreground();
-                    if let Ok(Done::Did(did)) = open(app, memory, &name) {
-                        *lock(&AHEAD) = Some((text.trim().to_string(), did));
-                        wait_for_front(before);
-                    }
-                }
-                ask_ai(app, text)
+        match play(app, text) {
+            Some(Ok(did)) => return show(app, Some(did), None),
+            Some(Err(problem)) => return over_to_ai(app, memory, text, &[], Some(problem)),
+            None => {}
+        }
+        // "Öffne Paint und mal ein Haus": Paint comes up now, the AI gets the rest.
+        let mut did = Vec::new();
+        if let Some(Command::Open(name)) = command::lead(text) {
+            update(app, |state| state.phase = Phase::Doing);
+            let before = input::foreground();
+            if let Ok(Done::Did(opened)) = open(app, memory, &name) {
+                did.push(opened);
+                wait_for_front(before);
             }
-        };
+        }
+        return over_to_ai(app, memory, text, &did, None);
+    }
+    // "Nochmal" after something the AI did.
+    if let ([Command::Again(None)], Some(deeds::Last::Asked(wish))) = (commands.as_slice(), memory.last.as_ref()) {
+        let wish = wish.clone();
+        return ask_ai(app, memory, &wish);
     }
     update(app, |state| state.phase = Phase::Doing);
     let mut did = Vec::new();
     for command in commands {
-        match run_command(app, memory, command) {
-            Ok(Done::Did(what)) => did.push(what),
-            Ok(Done::Ai) => return ask_ai(app, text),
-            Err(problem) => {
-                update(app, |state| {
-                    state.phase = Phase::Listening;
-                    state.problem = Some(problem);
-                    state.did = None;
-                });
-                return;
+        let command = match command {
+            Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| *c)) {
+                Some(command) => command,
+                None => return show(app, Some("Es gibt noch nichts zum Wiederholen.".into()), None),
+            },
+            command => command,
+        };
+        if command == Command::Halt {
+            let since = lock(&ENDED).map(|at| at.elapsed());
+            lock(&NEXT).clear();
+            if clicks::numbers_shown() {
+                clicks::hide_numbers(app);
+                did.push("Nummern weg".to_string());
+            } else if let Done::Did(what) = deeds::halt(text, since) {
+                did.push(what);
             }
+            continue;
+        }
+        let scrolls = matches!(command, Command::Scroll(_));
+        let elsewhere = !matches!(command, Command::Media(_) | Command::Volume(_) | Command::Brightness(_) | Command::Tell(_) | Command::Timer(_) | Command::Numbers(_) | Command::Screenshot);
+        let numbers = clicks::numbers_shown();
+        // What was done moves things, so the numbers would stand on the wrong ones.
+        if numbers && elsewhere {
+            clicks::hide_numbers(app);
+        }
+        match run_command(app, memory, command.clone()) {
+            Ok(Done::Did(what)) => {
+                did.push(what);
+                if deeds::repeats(&command) {
+                    memory.last = Some(deeds::Last::Command(command, Instant::now()));
+                }
+                if numbers && scrolls {
+                    // The page still glides a moment.
+                    std::thread::sleep(Duration::from_millis(450));
+                    let _ = clicks::show_numbers(app);
+                }
+            }
+            Ok(Done::No(why)) => return show(app, None, Some(why)),
+            Ok(Done::Ai) => return over_to_ai(app, memory, text, &did, None),
+            Err(problem) => return over_to_ai(app, memory, text, &did, Some(problem)),
         }
     }
-    update(app, |state| {
-        state.phase = Phase::Listening;
-        state.problem = None;
-        state.did = Some(did.join(" · "));
-    });
+    show(app, Some(did.join(" · ")), None);
 }
 
-/// What NOVA did already of a request that then went to the AI: the request, and what was done.
+/// The AI finds another way, or works out what was meant. It is told what is done already, and
+/// what didn't work, so it does neither again.
+fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, did: &[String], failed: Option<String>) {
+    if let Some(problem) = failed.as_ref().filter(|_| !crate::agent::has_ai(app)) {
+        return show(app, None, Some(problem.clone()));
+    }
+    let mut notes = Vec::new();
+    if !did.is_empty() {
+        notes.push(format!("Already done just now, don't do it again: {}.", did.join(", ")));
+    }
+    if let Some(problem) = failed {
+        notes.push(format!("NOVA tried it directly just now and that didn't work: {}. Do it another way.", problem.trim_end_matches('.')));
+    }
+    if !notes.is_empty() {
+        *lock(&AHEAD) = Some((text.trim().to_string(), notes.join(" ")));
+    }
+    ask_ai(app, memory, text);
+}
+
+/// What NOVA did or tried already of a request that then went to the AI: the request, and a note.
 static AHEAD: Mutex<Option<(String, String)>> = Mutex::new(None);
 
-/// For the AI: this part of `request` is done ("Paint geöffnet").
+/// For the AI: which part of `request` is done, or what of it failed.
 pub fn done_ahead(request: &str) -> Option<String> {
-    lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, did)| did)
+    lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, note)| note)
 }
 
 /// An app that was just started: until its window is in front (it is elsewhere than `before`)
@@ -532,7 +769,7 @@ pub fn open_only<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<St
         match run_command(app, &mut memory, command) {
             Ok(Done::Did(what)) => did.push(what),
             Ok(Done::Ai) => return None,
-            Err(problem) => return Some(Err(problem)),
+            Ok(Done::No(problem)) | Err(problem) => return Some(Err(problem)),
         }
     }
     Some(Ok(did.join(" · ")))
@@ -562,7 +799,9 @@ fn play<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<String, Str
 }
 
 /// Anything else: NOVA's AI, as if it had been typed into the Island.
-fn ask_ai<R: Runtime>(app: &AppHandle<R>, text: &str) {
+fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
+    clicks::hide_numbers(app);
+    memory.last = Some(deeds::Last::Asked(text.trim().to_string()));
     update(app, |state| {
         state.phase = Phase::Thinking;
         state.problem = None;
@@ -578,10 +817,34 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
         Command::Stop => Ok(Done::Did("Live beendet".into())),
         Command::Open(name) => open(app, memory, &name),
         Command::Search { query, site } => search(memory, &query, site).map(Done::Did),
-        Command::Scroll(how) => scroll(how).map(Done::Did),
-        Command::Browser(step) => browser(step).map(Done::Did),
-        Command::Media(action) => media(app, action).map(Done::Did),
+        Command::Scroll(how) => deeds::scroll(how),
+        Command::Browser(step) => deeds::browser(step),
+        Command::Tabs(by) => deeds::tabs(by),
+        Command::Tab(number) => deeds::tab(number),
+        Command::Media(action) => deeds::media(app, action),
+        Command::Volume(level) => deeds::volume(level),
+        Command::Brightness(level) => deeds::brightness(level),
         Command::Close(name) => close(app, &name),
+        Command::SwitchTo(name) => match deeds::switch_to(&name)? {
+            Some(done) => Ok(done),
+            None => open(app, memory, &name),
+        },
+        Command::Window { name, how } => deeds::window(app, &name, how),
+        Command::Press { keys, did } => deeds::press(&keys, &did),
+        Command::Click { name, how } if name.is_empty() => clicks::here(how),
+        Command::Click { name, how } => clicks::named(&name, how),
+        Command::Numbers(true) => clicks::show_numbers(app),
+        Command::Numbers(false) => {
+            clicks::hide_numbers(app);
+            Ok(Done::Did("Nummern weg".into()))
+        }
+        Command::Dictation => Ok(writing::begin(app, memory)),
+        Command::Type(typed) => writing::once(&typed),
+        Command::Tell(fact) => Ok(deeds::tell(fact)),
+        Command::Timer(seconds) => deeds::timer(app, seconds),
+        Command::Screenshot => deeds::screenshot(app),
+        // `act` sees to these.
+        Command::Halt | Command::Again(_) => Ok(Done::Ai),
     }
 }
 
@@ -680,57 +943,6 @@ fn search(memory: &mut Hands, query: &str, site: Option<Site>) -> Result<String,
     Ok(format!("Sucht „{query}“ bei Google"))
 }
 
-fn scroll(how: Scroll) -> Result<String, String> {
-    let (step, keys, did) = match how {
-        Scroll::Down => (1, "pagedown", "Runter"),
-        Scroll::Up => (-1, "pageup", "Hoch"),
-        Scroll::Bottom => (2, "ctrl+end", "Ganz unten"),
-        Scroll::Top => (-2, "ctrl+home", "Ganz oben"),
-    };
-    let front = front_window().ok_or("Vorne ist kein Fenster, das NOVA scrollen kann.")?;
-    if is_browser(&front) && pc::scroll_page(&front, step).is_ok() {
-        return Ok(did.into());
-    }
-    // Keys are typed input: never into a terminal or one of Windows' consoles.
-    if pc::is_terminal(&front.label) || !pc::accepts_input(&front.label) {
-        return Err("Hier scrollt NOVA Live nicht: In Terminals tippt es nichts.".into());
-    }
-    pc::send_input(&front, &[pc::parse_combo(keys)?], 1, None)?;
-    Ok(did.into())
-}
-
-fn browser(step: BrowserMove) -> Result<String, String> {
-    let (keys, did) = match step {
-        BrowserMove::NewTab => ("ctrl+t", "Neuer Tab"),
-        BrowserMove::NextTab => ("ctrl+tab", "Nächster Tab"),
-        BrowserMove::PreviousTab => ("ctrl+shift+tab", "Voriger Tab"),
-        BrowserMove::CloseTab => ("ctrl+w", "Tab geschlossen"),
-        BrowserMove::Back => ("alt+left", "Zurück"),
-        BrowserMove::Forward => ("alt+right", "Vor"),
-        BrowserMove::Reload => ("f5", "Neu geladen"),
-    };
-    let front = front_browser().ok_or("Vorne ist kein Browser.")?;
-    pc::send_input(&front, &[pc::parse_combo(keys)?], 1, None)?;
-    Ok(did.into())
-}
-
-fn media<R: Runtime>(app: &AppHandle<R>, action: &str) -> Result<String, String> {
-    let prepared = tools::prepare(app, "media_control", &json!({ "action": action }))?;
-    tools::execute(app, &prepared.action)?;
-    Ok(match action {
-        "volume_up" => "Lauter",
-        "volume_down" => "Leiser",
-        "mute" => "Ton aus",
-        "unmute" => "Ton an",
-        "pause" => "Pause",
-        "play" => "Weiter",
-        "next" => "Nächster Titel",
-        "previous" => "Voriger Titel",
-        other => other,
-    }
-    .into())
-}
-
 /// A site, a search page, or the Microsoft Store.
 fn open_link(url: &str) -> Result<(), String> {
     if url.starts_with("ms-windows-store://") {
@@ -740,9 +952,20 @@ fn open_link(url: &str) -> Result<(), String> {
     }
 }
 
-/// The window in front, labelled "Title (program)" as the PC helpers expect.
+/// A window as the PC helpers expect it, labelled "Title (program)".
+fn labelled(window: &pc::WindowInfo) -> pc::Target {
+    pc::Target { hwnd: window.hwnd, pid: window.pid, label: format!("{} ({})", window.title, window.process) }
+}
+
+/// The window in front.
 fn front_window() -> Option<pc::Target> {
-    pc::windows().into_iter().find(|w| w.foreground).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) })
+    pc::windows().iter().find(|w| w.foreground).map(labelled)
+}
+
+/// The window in front, or the topmost one where NOVA itself or the desktop is in front.
+fn window_to_use() -> Option<pc::Target> {
+    let windows = pc::windows();
+    windows.iter().find(|w| w.foreground).or_else(|| windows.iter().find(|w| !w.minimized)).map(labelled)
 }
 
 fn is_browser(target: &pc::Target) -> bool {
@@ -822,7 +1045,7 @@ mod tests {
         for window in pc::windows().into_iter().filter(|w| pc::BROWSERS.contains(&w.process.as_str()) && !w.minimized) {
             let target = pc::Target { hwnd: window.hwnd, pid: window.pid, label: format!("browser ({})", window.process) };
             let started = Instant::now();
-            let scroll = pc::scroll_page(&target, 0);
+            let scroll = pc::scroll_page(&target, pc::PageScroll::Ask);
             let scroll_ms = started.elapsed().as_millis();
             let started = Instant::now();
             let field = pc::search_field(&target).map(|f| f.name);

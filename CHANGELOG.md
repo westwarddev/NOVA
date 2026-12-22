@@ -1,5 +1,35 @@
 # Changelog
 
+## Noch nicht veröffentlicht
+
+**NOVA Live versteht mehr, macht mehr sofort und gibt nicht so schnell auf.**
+
+### Seltener „hat nicht geklappt“
+- **Zweiter Weg statt Fehlermeldung**: Klappt etwas auf dem direkten Weg nicht, übernimmt die KI und erfährt gleich, was schon versucht wurde. Knöpfe, die sich von außen nicht drücken lassen, klickt NOVA mit der Maus an.
+- **Findet Knöpfe und Felder zuverlässiger**: auch in großen Fenstern, in Programmen, die langsam antworten, und wenn etwas erst ins Bild gescrollt werden muss.
+- **Überlastete KI**: NOVA fragt bis zu zweimal von selbst nach, bevor sie einen Fehler zeigt. Hängt die Verbindung, versucht sie es in Live nach 20 Sekunden neu, statt zehn Minuten zu warten.
+- **Lange Live-Sitzungen** bleiben schnell: NOVA merkt sich nur noch die neuesten Bilder vom Bildschirm.
+- **Scrollen geht überall**, auch in Discord, WhatsApp, Mails und Terminals.
+
+### Versteht dich besser
+- **Pausen im Satz**: „Such auf YouTube nach …“, Luft holen, „… Lofi Musik“ ist ein Satz. Kommt nichts mehr, fragt NOVA nach („Wonach soll ich suchen?“), und du antwortest einfach.
+- **„Stopp“ beendet Live nicht mehr**, es hält an, was gerade läuft: NOVAs Arbeit, sonst Musik oder Video. Live endet mit „Live beenden“, „Mikrofon aus“ oder „Tschüss“.
+- **Mehrere Wünsche**: Was du sagst, während NOVA arbeitet, kommt danach dran, bis zu acht Wünsche. „Nein, lieber eine Katze“ gilt sofort. Lautstärke, Musik, Uhrzeit und Timer gehen auch mittendrin.
+
+### Neue Sofort-Befehle, ohne KI
+- **Fenster**: „Wechsel zu Discord“, „Fenster nach links“, „Maximieren“, „Auf den anderen Bildschirm“, „Vollbild“, „Desktop“, „Nächstes Fenster“
+- **Genau einstellen**: „Lautstärke auf 30“, „Viel leiser“, „Helligkeit auf 50“, „Ein bisschen runter“, „Tab drei“, „Drei Tabs weiter“
+- **Tasten**: „Kopieren“, „Einfügen“, „Rückgängig“, „Speichern“, „Zoom rein“, „Drück Strg S“, „Enter“
+- **Dies und das**: „Nochmal“, „Noch mehr“, „Wie spät ist es?“, „Timer 10 Minuten“, „Screenshot“, „Letzten Tab wieder auf“
+
+### Klicken und Schreiben mit der Stimme
+- **Klick auf …**: „Klick auf Speichern“ drückt den Knopf mit diesem Namen, auch per Doppel- oder Rechtsklick.
+- **Klicken per Nummer**: „Zeig Nummern“ setzt auf alles Anklickbare eine Zahl. Sag „Zwölf“, und NOVA klickt es an. „Nummern weg“ räumt sie auf.
+- **Diktieren**: „Tippe Hallo Max“ schreibt einen Satz ins aktive Feld. „Diktat“ schreibt alles mit, bis du „Diktat beenden“ sagst; „Neue Zeile“, „Neuer Absatz“, „Komma“ und „Lösch das“ gehen dabei auch.
+
+### Gut zu wissen
+- Senden, Löschen, Kaufen und Installieren laufen wie bisher über die KI, auch wenn du so einen Knopf per Nummer wählst. Passwörter und Kartennummern tippt NOVA nicht, und in Terminals diktiert sie nicht.
+
 ## 2.0.0 — 2026-12-21
 
 **Dein PC, dein Stil.** NOVA 2.0 gestaltet deinen Desktop, räumt auf und hört dir zu. Alles ist auf Deutsch, deine Daten und Einstellungen aus 1.x bleiben, und jede Änderung an Windows lässt sich wieder zurücknehmen.

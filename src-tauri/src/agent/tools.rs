@@ -3067,6 +3067,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
                 pc::WindowVerb::Close if closed => "geschlossen",
                 pc::WindowVerb::Close => "ist noch offen und fragt vielleicht, ob etwas gespeichert werden soll",
                 pc::WindowVerb::MoveTo { .. } => "auf den anderen Bildschirm geschoben",
+                pc::WindowVerb::Place { .. } => "zur Seite geschoben",
             };
             let said = format!("{} {done}", target.label);
             Ok(Outcome { for_model: said.clone(), summary: said, ..Outcome::default() })
@@ -3096,7 +3097,13 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: format!("{said}. Check with read_window if it matters whether the app reacted."), summary, ..Outcome::default() })
         }
         Action::UseElement { target, element, kind, index, text } => {
-            let said = crate::shell::with_com(false, || pc::use_element(target, element, kind.as_deref(), *index, text.as_deref()))?;
+            let used = crate::shell::with_com(false, || pc::use_element(target, element, kind.as_deref(), *index, text.as_deref()));
+            // In NOVA Live a button that takes no order from outside is clicked instead, there and
+            // then: the mouse is free there, and nobody has to hear that it didn't work.
+            let said = match used {
+                Err(problem) if text.is_none() && crate::nova_live::on() => crate::control::click_named(app, target, element, kind.as_deref(), *index).map_err(|_| problem)?,
+                used => used?,
+            };
             Ok(Outcome { for_model: said.clone(), summary: said, ..Outcome::default() })
         }
         Action::SpotifyPlay { query, kind } => {

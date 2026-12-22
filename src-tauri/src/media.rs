@@ -36,6 +36,12 @@ pub struct VolumeState {
     pub(crate) muted: bool,
 }
 
+impl MediaState {
+    pub fn playing(&self) -> bool {
+        self.status == "playing"
+    }
+}
+
 /// A program's own volume in the Windows mixer, all its sessions together.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

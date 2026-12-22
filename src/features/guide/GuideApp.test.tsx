@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as native from "@/lib/native";
 import { GuideApp } from "./GuideApp";
-import { type GuideMark, layoutMark } from "./layout";
+import { type GuideMark, layoutMark, numberSpot } from "./layout";
 
 const MARK: GuideMark = { x: 600, y: 400, radius: 40, label: "Hier klicken, um den Baum zu fällen.", step: "Schritt 1 von 3", kind: "guide" };
 
@@ -23,6 +23,26 @@ describe("guide layout", () => {
     expect(bubble.side).toBe("left");
     expect(bubble.vertical).toBe("below");
     expect(bubble.x).toBeLessThanOrEqual(1912);
+  });
+});
+
+describe("numbers", () => {
+  const NUMBER: GuideMark = { x: 600, y: 400, radius: 0, label: "12", step: null, kind: "number" };
+
+  it("sit on the corner of what they mark, and never leave the screen", () => {
+    expect(numberSpot(NUMBER, 1920, 1080)).toEqual({ x: 592, y: 392 });
+    expect(numberSpot({ ...NUMBER, x: 2, y: 3 }, 1920, 1080)).toEqual({ x: 0, y: 0 });
+    expect(numberSpot({ ...NUMBER, x: 1918, y: 1079 }, 1920, 1080)).toEqual({ x: 1884, y: 1060 });
+  });
+
+  it("are drawn as numbers, without circles, arrows or labels", async () => {
+    vi.spyOn(native, "isDesktop").mockReturnValue(true);
+    vi.spyOn(native, "callNative").mockResolvedValue({ marks: [NUMBER, { ...NUMBER, x: 700, label: "13" }], banner: null });
+    const { container } = render(<GuideApp />);
+    const list = await screen.findByRole("list", { name: "Nummern zum Anklicken" });
+    expect(list).toHaveTextContent("1213");
+    expect(container.querySelectorAll("circle")).toHaveLength(0);
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });
 
