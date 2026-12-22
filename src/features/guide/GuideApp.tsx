@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { callNative, isDesktop } from "@/lib/native";
-import { EMPTY_VIEW, type GuideMark, type GuideView, layoutMark, numberSpot } from "./layout";
+import { EMPTY_VIEW, type GuideMark, type GuideView, fitted, layoutMark, numberSpots } from "./layout";
 
 const EVENT_VIEW = "guide://view";
 
@@ -41,16 +41,14 @@ function Mark({ mark, width, height }: { mark: GuideMark; width: number; height:
 /** NOVA Live's numbers. Many at once, so plain boxes without an arrow, a shadow or a motion. */
 function Numbers({ marks, width, height }: { marks: GuideMark[]; width: number; height: number }) {
   if (marks.length === 0) return null;
+  const spots = numberSpots(marks, width, height);
   return (
     <ol className="guide-numbers" aria-label="Nummern zum Anklicken">
-      {marks.map((mark) => {
-        const { x, y } = numberSpot(mark, width, height);
-        return (
-          <li key={mark.label} className="guide-number" style={{ left: x, top: y }}>
-            {mark.label}
-          </li>
-        );
-      })}
+      {marks.map((mark, index) => (
+        <li key={mark.label} className="guide-number" style={{ left: spots[index]!.x, top: spots[index]!.y }}>
+          {mark.label}
+        </li>
+      ))}
     </ol>
   );
 }
@@ -84,6 +82,7 @@ export function GuideApp() {
     };
   }, []);
 
+  const marks = fitted(view.marks, view.width, size.width);
   return (
     <div className="guide-root" aria-live="polite">
       {view.status && (
@@ -98,17 +97,17 @@ export function GuideApp() {
           {view.banner}
         </div>
       )}
-      <svg className="guide-svg" width={size.width} height={size.height} aria-hidden={view.marks.length === 0}>
+      <svg className="guide-svg" width={size.width} height={size.height} aria-hidden={marks.length === 0}>
         <defs>
           <marker id="guide-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" className="guide-head" />
           </marker>
         </defs>
-        {view.marks.map((mark, index) =>
+        {marks.map((mark, index) =>
           mark.kind === "number" ? null : <Mark key={`${index}-${mark.x}-${mark.y}`} mark={mark} width={size.width} height={size.height} />,
         )}
       </svg>
-      <Numbers marks={view.marks.filter((mark) => mark.kind === "number")} width={size.width} height={size.height} />
+      <Numbers marks={marks.filter((mark) => mark.kind === "number")} width={size.width} height={size.height} />
     </div>
   );
 }
