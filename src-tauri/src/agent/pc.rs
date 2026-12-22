@@ -1022,6 +1022,14 @@ mod win {
         if front == window { !locked } else { belongs(front, window) && (locked || !apart(front)) }
     }
 
+    /// Asked twice: while one window makes way for another, for a moment none is in front.
+    fn stays(there: impl Fn() -> bool) -> bool {
+        there() || {
+            std::thread::sleep(Duration::from_millis(60));
+            there()
+        }
+    }
+
     /// Shows, restores or minimizes a window. An app that doesn't answer is only told to:
     /// ShowWindow waits for it, for as long as it hangs.
     fn show(window: HWND, how: SHOW_WINDOW_CMD) {
@@ -1299,7 +1307,8 @@ mod win {
         if !(saves || opens) || !last.modifiers.contains(&CTRL) || last.modifiers.contains(&ALT) {
             return Ok(());
         }
-        let until = Instant::now() + Duration::from_millis(3000);
+        // The first one after the PC started takes its time.
+        let until = Instant::now() + Duration::from_millis(5000);
         while foreground() == window && takes_keys(window) == window {
             if Instant::now() > until {
                 return if saves { Err("Es ging kein Fenster auf, in das der Name gehört. Getippt wurde nichts".into()) } else { Ok(()) };
@@ -1385,7 +1394,7 @@ mod win {
                 if sent > 0 && check(target).is_err() {
                     return Ok(sent);
                 }
-                if !is_foreground(window) {
+                if !stays(|| is_foreground(window)) {
                     return Err(format!("Nach {sent} Tasten angehalten: Ein anderes Fenster kam nach vorn"));
                 }
                 let front = foreground();
@@ -1406,7 +1415,7 @@ mod win {
             }
         }
         if let Some(text) = text {
-            if !is_foreground(window) {
+            if !stays(|| is_foreground(window)) {
                 return Err("Vor dem Tippen angehalten: Ein anderes Fenster kam nach vorn".into());
             }
             if other_tab() {
@@ -1416,7 +1425,7 @@ mod win {
                 if let Some(last) = combos.last() {
                     std::thread::sleep(Duration::from_millis(150));
                     wait_for_its_dialog(window, last)?;
-                    if !is_foreground(window) {
+                    if !stays(|| is_foreground(window)) {
                         return Err("Vor dem Tippen angehalten: Ein anderes Fenster kam nach vorn".into());
                     }
                 }
@@ -1447,7 +1456,7 @@ mod win {
                 let writes = super::is_editor(&target.label) && !dialog;
                 for (i, c) in text.chars().enumerate() {
                     go_on()?;
-                    if !there() {
+                    if !stays(there) {
                         return Err(format!("Nach {i} Zeichen angehalten: Ein anderes Fenster kam nach vorn"));
                     }
                     if c == '\n' && writes {
@@ -1489,7 +1498,7 @@ mod win {
             if !before {
                 crate::control::input::check()?;
             }
-            if foreground() != front {
+            if !stays(|| foreground() == front) {
                 return Err("Beim Löschen angehalten: Ein anderes Fenster kam nach vorn".into());
             }
             let now = left.min(10);
