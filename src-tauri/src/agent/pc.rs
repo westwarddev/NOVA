@@ -629,8 +629,9 @@ fn plain_name(name: &str) -> String {
     name.replace('&', "").replace(['…', '\u{a0}'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
 }
 
-/// How well `name` answers to `wanted` (both as `plain_name` makes them): 0 the same words, 1 it
-/// begins with them, 2 with part of a word, 3 it has them somewhere.
+/// How well `name` answers to `wanted` (both as `plain_name` makes them): 0 the same words, 1 with
+/// its keys behind them ("Speichern (Strg+S)"), 2 it begins with them ("Speichern unter"), 3 with
+/// part of a word, 4 it has them somewhere.
 fn closeness(name: &str, wanted: &str) -> Option<u8> {
     if name == wanted {
         return Some(0);
@@ -638,10 +639,27 @@ fn closeness(name: &str, wanted: &str) -> Option<u8> {
     // "Datei" begins "Datei speichern" as a whole word, before "Dateien".
     let whole = |rest: &str| rest.starts_with(|c: char| !c.is_alphanumeric());
     match name.strip_prefix(wanted) {
-        Some(rest) if whole(rest) => Some(1),
-        Some(_) => Some(2),
-        None => name.contains(wanted).then_some(3),
+        Some(rest) if rest.starts_with(" (") => Some(1),
+        Some(rest) if whole(rest) => Some(2),
+        Some(_) => Some(3),
+        None => name.contains(wanted).then_some(4),
     }
+}
+
+/// The element of a list a name means, the `nth` of them: of the ones with the same words, if there
+/// are any. Otherwise the closest one, and further ones as the list has them.
+fn closest_name<'a>(names: impl Iterator<Item = (usize, &'a str)>, name: &str, nth: usize) -> Option<usize> {
+    let wanted = plain_name(name);
+    let fits: Vec<(u8, usize)> = names.filter_map(|(i, name)| Some((closeness(&plain_name(name), &wanted)?, i))).collect();
+    let mut same = fits.iter().filter(|(close, _)| *close == 0).peekable();
+    let found = if same.peek().is_some() {
+        same.nth(nth)
+    } else if nth == 0 {
+        fits.iter().min_by_key(|(close, _)| *close)
+    } else {
+        fits.get(nth)
+    };
+    found.map(|(_, i)| *i)
 }
 
 /// The control a name means: the same words, then one that begins with them, then one that has
@@ -706,13 +724,12 @@ mod win {
     use std::time::{Duration, Instant};
 
     use windows::core::{w, Interface, BOOL, BSTR, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, ERROR_SUCCESS, ERROR_TIMEOUT, FILETIME, HANDLE, HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, ERROR_SUCCESS, ERROR_TIMEOUT, E_ACCESSDENIED, FILETIME, HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-    use windows::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL, TOKEN_QUERY};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
     use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, GetProcessTimes, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationRangeValuePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
         IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ToggleState_On, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
@@ -722,7 +739,7 @@ mod win {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, IsWindowEnabled, SendInput, VkKeyScanExW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetLastActivePopup, GetTopWindow, GW_ENABLEDPOPUP, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-        PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, ES_PASSWORD, ES_READONLY, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_NULL,
+        PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, ES_PASSWORD, ES_READONLY, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_NULL,
         WS_CAPTION, WS_EX_TOOLWINDOW,
     };
 
@@ -921,8 +938,10 @@ mod win {
 
     /// A program's own window, with a title: no dialog, menu, palette or taskbar.
     fn stands_alone(window: HWND) -> bool {
+        // Open menus of newer programs (Paint) are windows called "PopupHost".
+        const MENUS: &[&str] = &["Microsoft.UI.Content.PopupWindowSiteBridge", "Xaml_WindowedPopupClass"];
         // SAFETY: plain queries on a handle; a window that has gone away just fails them.
-        unsafe { IsWindowVisible(window).as_bool() && owner_of(window).is_none() && GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0 && !window_title(window).trim().is_empty() }
+        unsafe { IsWindowVisible(window).as_bool() && owner_of(window).is_none() && GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0 && !window_title(window).trim().is_empty() && !MENUS.contains(&class_of(window).as_str()) }
     }
 
     /// Asks every window of these processes to close; how many were asked.
@@ -1006,6 +1025,11 @@ mod win {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        // Locked by a dialog of another window of the same program.
+        // SAFETY: a plain query.
+        if !unsafe { IsWindowEnabled(window) }.as_bool() {
+            return Err("Das Fenster ist gesperrt: Das Programm wartet in einem anderen Fenster auf eine Antwort.".into());
+        }
         Err("Windows hat NOVA das Fenster nicht nach vorn holen lassen, darum wurde nichts getippt. Klick es einmal an.".into())
     }
 
@@ -1073,7 +1097,7 @@ mod win {
             // question comes to the front, for the user or the AI to see.
             WindowVerb::Close if takes_keys(window) != window => return bring_to_front(window),
             // SAFETY: posting a message to a handle is safe even if it has just gone away.
-            WindowVerb::Close => return unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.map_err(|e| if out_of_reach(target.pid) { ABOVE_NOVA.replace("{}", &target.label) } else { e.to_string() }),
+            WindowVerb::Close => return unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.map_err(|e| if out_of_reach(window) { ABOVE_NOVA.replace("{}", &target.label) } else { e.to_string() }),
             _ => {}
         }
         // "Mach das Fenster groß" with a dialog in front means the program behind it.
@@ -1147,7 +1171,7 @@ mod win {
         let asked = Instant::now();
         while !done() {
             if asked.elapsed() > Duration::from_millis(500) {
-                return if out_of_reach(target.pid) { Err(ABOVE_NOVA.replace("{}", &target.label)) } else { Ok(()) };
+                return if out_of_reach(window) { Err(ABOVE_NOVA.replace("{}", &target.label)) } else { Ok(()) };
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1157,35 +1181,11 @@ mod win {
     const NO_PASSWORDS: &str = "Das ist ein Passwortfeld. Das füllst du selbst aus.";
     const ABOVE_NOVA: &str = "{} läuft mit Administratorrechten. Dort lässt Windows NOVA nichts tun, das geht nur von Hand";
 
-    /// How much a program may do, as Windows ranks them (0x2000 for ordinary ones, 0x3000 with
-    /// administrator rights). None: Windows doesn't let NOVA ask.
-    fn rights_of(process: HANDLE) -> Option<u32> {
-        let mut token = HANDLE::default();
-        // SAFETY: the token is closed; the buffer is aligned for the label and passed with its size.
-        unsafe {
-            OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
-            let mut label = [0u64; 16];
-            let mut size = 0u32;
-            let read = GetTokenInformation(token, TokenIntegrityLevel, Some(label.as_mut_ptr().cast()), size_of_val(&label) as u32, &mut size);
-            let _ = CloseHandle(token);
-            read.ok()?;
-            let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
-            Some(*GetSidSubAuthority(sid, u32::from(*GetSidSubAuthorityCount(sid)).saturating_sub(1)))
-        }
-    }
-
-    /// A program with more rights than NOVA: Windows swallows every key and click for it and
-    /// says nothing.
-    fn out_of_reach(pid: u32) -> bool {
-        // SAFETY: the handle is closed; the pseudo handle of NOVA itself needs no closing.
-        unsafe {
-            let Some(own) = rights_of(GetCurrentProcess()) else { return false };
-            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
-            let theirs = rights_of(process);
-            let _ = CloseHandle(process);
-            // Such a program doesn't even let itself be asked.
-            own < 0x3000 && theirs.is_none_or(|level| level > own)
-        }
+    /// A program with more rights than NOVA: Windows swallows every key and click for it and says
+    /// nothing. Only of a message does it say so, here of one that means nothing to anybody.
+    fn out_of_reach(window: HWND) -> bool {
+        // SAFETY: a valid string; posting a message to a handle is safe even if it has just gone away.
+        unsafe { PostMessageW(Some(window), RegisterWindowMessageW(w!("NOVA.Nothing")), WPARAM(0), LPARAM(0)) }.is_err_and(|e| e.code() == E_ACCESSDENIED)
     }
 
     /// How long a program has been running.
@@ -1332,7 +1332,7 @@ mod win {
     /// how many key presses were sent.
     pub fn send_input(target: &Target, combos: &[Combo], repeat: u32, text: Option<&str>) -> Result<u32, String> {
         let window = check(target)?;
-        if out_of_reach(target.pid) {
+        if out_of_reach(window) {
             return Err(ABOVE_NOVA.replace("{}", &target.label));
         }
         bring_to_front(window)?;
@@ -1358,7 +1358,11 @@ mod win {
                 }
                 let front = foreground();
                 if front != window && not_for_a_dialog(combo) && !has_a_field() {
-                    return Err(format!("Nach {sent} Tasten angehalten: {}", still_asks(front, target)));
+                    if takes_keys(window) != window {
+                        return Err(format!("Nach {sent} Tasten angehalten: {}", still_asks(front, target)));
+                    }
+                    // Only a palette that was clicked last: the keys are for its window.
+                    activate(window, &|| foreground() == window)?;
                 }
                 if other_tab() {
                     return Err(format!("Nach {sent} Tasten angehalten: In {} kam ein anderer Tab nach vorn", target.label));
@@ -1411,7 +1415,7 @@ mod win {
                 let writes = super::is_editor(&target.label) && !dialog;
                 for (i, c) in text.chars().enumerate() {
                     go_on()?;
-                    if i % 16 == 15 && !there() {
+                    if !there() {
                         return Err(format!("Nach {i} Zeichen angehalten: Ein anderes Fenster kam nach vorn"));
                     }
                     if c == '\n' && writes {
@@ -1434,16 +1438,19 @@ mod win {
     pub fn erase(target: &Target, characters: u32) -> Result<(), String> {
         const VK_BACK: u16 = 0x08;
         let window = check(target)?;
-        if out_of_reach(target.pid) {
+        if out_of_reach(window) {
             return Err(ABOVE_NOVA.replace("{}", &target.label));
         }
         bring_to_front(window)?;
         std::thread::sleep(Duration::from_millis(80));
         // What was written is in the window, not in the dialog that came up since.
-        let front = foreground();
-        if front != window && (takes_keys(window) != window || !has_a_field()) {
-            return Err(still_asks(front, target));
+        if takes_keys(window) != window {
+            return Err(still_asks(foreground(), target));
         }
+        if foreground() != window && !has_a_field() {
+            activate(window, &|| foreground() == window)?;
+        }
+        let front = foreground();
         let before = crate::control::input::stopped();
         let mut left = characters.min(super::MAX_TEXT as u32 + 2);
         while left > 0 {
@@ -1584,7 +1591,8 @@ mod win {
                 });
                 found.truncate(most);
             }
-            if found.is_empty() && out_of_reach(target.pid) {
+            // Only the frame can be read there.
+            if found.len() < 8 && out_of_reach(window) {
                 return Err(ABOVE_NOVA.replace("{}", &target.label));
             }
             return Ok(found.into_iter().map(|(_, element)| element).collect());
@@ -1927,15 +1935,12 @@ mod win {
 
     /// Clicks a link or button on the page, or fills a field and optionally sends it with Enter.
     pub fn use_page_element(target: &Target, name: &str, kind: Option<&str>, nth: usize, text: Option<&str>, submit: bool) -> Result<String, String> {
-        let wanted = super::plain_name(name);
         let asked = Instant::now();
         let (name_found, element) = loop {
             let found = page_found(target)?;
-            let fits = |exact: bool| found.iter().filter(|(k, n, ..)| k != "document" && kind.is_none_or(|kind| kind == k) && if exact { super::plain_name(n) == wanted } else { super::plain_name(n).contains(&wanted) }).collect::<Vec<_>>();
-            let exact = fits(true);
-            let candidates = if exact.is_empty() { fits(false) } else { exact };
-            if let Some((_, name, _, element)) = candidates.get(nth) {
-                break (name.clone(), element.clone());
+            let names = found.iter().enumerate().filter(|(_, (k, ..))| k != "document" && kind.is_none_or(|kind| kind == k)).map(|(i, (_, name, ..))| (i, name.as_str()));
+            if let Some(at) = super::closest_name(names, name, nth) {
+                break (found[at].1.clone(), found[at].3.clone());
             }
             // The page may still be building it.
             if asked.elapsed() > Duration::from_millis(1200) {
@@ -2293,17 +2298,14 @@ mod win {
 
     /// The element by that name, in view or not.
     fn anywhere(target: &Target, name: &str, kind: Option<&str>, nth: usize) -> Result<(String, String, IUIAutomationElement), String> {
-        let wanted = super::plain_name(name);
         let found = elements(target, MAX_LOOKED_AT, true)?;
-        let fits = |exact: bool| found.iter().filter(|(k, n, ..)| kind.is_none_or(|kind| kind == k) && if exact { super::plain_name(n) == wanted } else { super::plain_name(n).contains(&wanted) }).collect::<Vec<_>>();
-        let exact = fits(true);
-        let candidates = if exact.is_empty() { fits(false) } else { exact };
+        let names = found.iter().enumerate().filter(|(_, (k, ..))| kind.is_none_or(|kind| kind == k)).map(|(i, (_, name, ..))| (i, name.as_str()));
         let missing = || {
             let front = takes_keys(handle(target.hwnd));
             let asks = if front.0 as isize == target.hwnd { String::new() } else { format!(" {}.", still_asks(front, target)) };
             format!("„{name}“ gibt es in {} nicht.{asks} Was da ist, zeigt read_window; oder look_at_screen und dann x und y.", target.label)
         };
-        let (kind, name, _, element) = *candidates.get(nth).ok_or_else(missing)?;
+        let (kind, name, _, element) = &found[super::closest_name(names, name, nth).ok_or_else(missing)?];
         Ok((kind.clone(), name.clone(), element.clone()))
     }
 
@@ -2558,6 +2560,14 @@ mod tests {
         let nested = [("item", "Löschen", (0, 0, 300, 40)), ("button", "Löschen", (250, 5, 40, 30)), ("button", "Löschen", (250, 50, 40, 30))];
         assert_eq!(find("Löschen", &nested), Some(1), "the button, not the entry around it");
         assert_eq!(find("", &nested), None);
+        let toolbar = [("button", "Speichern unter", place(0)), ("button", "Speichern (Strg+S)", place(100))];
+        assert_eq!(find("Speichern", &toolbar), Some(1), "its keys behind the name don't make it another one");
+        let page = ["Weitere Artikel", "Weiter lesen", "Weiter lesen", "Weiter"];
+        let on_page = |many: usize, name: &str, nth: usize| closest_name(page.into_iter().enumerate().take(many), name, nth);
+        assert_eq!(on_page(4, "weiter", 0), Some(3));
+        assert_eq!(on_page(4, "Weiter", 1), None, "there is only one of that name");
+        assert_eq!((on_page(3, "Weiter", 0), on_page(3, "Weiter", 1)), (Some(1), Some(1)));
+        assert_eq!((on_page(4, "Weiter lesen", 1), on_page(4, "Zurück", 0)), (Some(2), None));
     }
 
     #[cfg(windows)]
@@ -2706,7 +2716,8 @@ mod tests {
 
     /// Two windows and a dialog to try things on, in a process of their own: NOVA leaves out its
     /// own windows. Strg+S takes a while, as on a slow PC, and then asks for a name; Strg+D asks
-    /// a question that only has buttons ("n" is one). The first window's title tells what happened.
+    /// a question that only has buttons ("n" is one); Strg+P opens a palette that takes the keyboard
+    /// and does nothing with it. The first window's title tells what happened.
     #[cfg(windows)]
     #[test]
     #[ignore = "only shows windows for deals_with_a_dialog_in_front"]
@@ -2723,6 +2734,11 @@ mod tests {
             unsafe {
                 if message == WM_DESTROY && GetWindow(window, GW_OWNER).unwrap_or_default().0.is_null() {
                     PostQuitMessage(0);
+                }
+                // As in every program: back at the front, the keyboard is in the field again.
+                if let Some(field) = Some(message).filter(|m| *m == WM_SETFOCUS).and_then(|_| GetWindow(window, GW_CHILD).ok()) {
+                    let _ = SetFocus(Some(field));
+                    return LRESULT(0);
                 }
                 DefWindowProcW(window, message, wparam, lparam)
             }
@@ -2742,6 +2758,7 @@ mod tests {
                 String::from_utf16_lossy(&buffer[..length])
             };
             let mut asks: Option<(HWND, Option<HWND>)> = None;
+            let mut palette = HWND::default();
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).as_bool() {
                 let (down, key) = (message.message == WM_KEYDOWN, message.wParam.0);
@@ -2756,7 +2773,11 @@ mod tests {
                         let _ = SetFocus(Some(page));
                         continue;
                     }
-                } else if down && ctrl && matches!(key, 0x53 | 0x44) {
+                } else if down && ctrl && key == 0x50 {
+                    palette = CreateWindowExW(WS_EX_TOOLWINDOW, w!("NovaTryOut"), w!("Werkzeuge"), WS_POPUP | WS_CAPTION | WS_VISIBLE, 520, 100, 100, 200, Some(main), None, None, None).unwrap();
+                    let _ = SetFocus(Some(palette));
+                    continue;
+                } else if down && ctrl && matches!(key, 0x53 | 0x44) && message.hwnd != palette {
                     let _ = EnableWindow(main, false);
                     std::thread::sleep(Duration::from_millis(900));
                     let dialog = create(w!("NovaTryOut"), if key == 0x53 { w!("Speichern unter") } else { w!("Speichern?") }, WS_POPUP | WS_CAPTION | WS_VISIBLE, (140, 140, 300, 160), Some(main));
@@ -2834,6 +2855,12 @@ mod tests {
             let other = pick_window(&windows(), "NOVA-Probe zwei").unwrap();
             window_action(&other, WindowVerb::Focus).unwrap();
             assert!(win::popups_of(&main).is_empty());
+            // A palette that was clicked last doesn't ask anything: the keys are for its window.
+            send_input(&main, &combo("ctrl+p"), 1, None).unwrap();
+            assert!(windows().iter().all(|w| w.title != "Werkzeuge") && windows().iter().any(|w| w.hwnd == main.hwnd && w.foreground));
+            send_input(&main, &combo("ctrl+s"), 1, Some("Liste")).unwrap();
+            send_input(&main, &combo("enter"), 1, None).unwrap();
+            becomes("NOVA-Probe eins gespeichert: Liste / Milch!");
         });
         let _ = child.kill();
         let _ = child.wait();
