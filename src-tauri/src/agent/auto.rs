@@ -881,12 +881,20 @@ fn condition_for<R: Runtime>(app: &AppHandle<R>, what: &str, input: &Value) -> R
     Ok((condition, seen))
 }
 
-/// What the model asked for, checked and with its starting state. Refuses what would never go off.
-pub fn checked_watcher<R: Runtime>(app: &AppHandle<R>, what: &str, input: &Value) -> Result<Watcher, String> {
-    let say = input["say"].as_str().map(str::trim).filter(|say| !say.is_empty()).ok_or("Es fehlt, was NOVA dann sagen soll (say)")?;
+/// What NOVA says when it happens. One that starts a routine needs no words: "Gaming-Modus, sobald
+/// Fortnite startet" failed for want of them, and only after the user had said yes to it.
+fn words_to_say(input: &Value) -> Result<&str, String> {
+    let given = |key: &str| input[key].as_str().map(str::trim).filter(|text| !text.is_empty());
+    let say = given("say").or(given("routine").map(|_| "")).ok_or("Es fehlt, was NOVA dann sagen soll (say)")?;
     if say.chars().count() > LONGEST_SAY {
         return Err(format!("Was NOVA sagt, darf höchstens {LONGEST_SAY} Zeichen haben"));
     }
+    Ok(say)
+}
+
+/// What the model asked for, checked and with its starting state. Refuses what would never go off.
+pub fn checked_watcher<R: Runtime>(app: &AppHandle<R>, what: &str, input: &Value) -> Result<Watcher, String> {
+    let say = words_to_say(input)?;
     let (condition, seen) = condition_for(app, what, input)?;
     let routine = match input["routine"].as_str().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => Some(pick_routine(&load(app).routines, name)?.name),
@@ -952,13 +960,24 @@ pub fn add_watcher<R: Runtime>(app: &AppHandle<R>, watcher: Watcher) -> Result<(
     })
 }
 
-/// Stops by id, or by part of what it says or watches; nothing given means all.
+/// Whether `lower` is this one's id, or part of what it says, watches or starts.
+fn is_meant(watcher: &Watcher, lower: &str) -> bool {
+    watcher.id == lower || [watcher.say.as_str(), condition_words(&watcher.condition).as_str(), watcher.routine.as_deref().unwrap_or_default()].iter().any(|text| text.to_lowercase().contains(lower))
+}
+
+/// What happens then, in German for the user: what NOVA says, or the routine it starts.
+pub fn then_words(watcher: &Watcher) -> String {
+    let starts = watcher.routine.as_ref().map(|name| format!("Startet „{name}“"));
+    [Some(watcher.say.clone()).filter(|say| !say.is_empty()), starts].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// Stops by id, or by part of what it says, watches or starts; nothing given means all.
 pub fn stop_watchers<R: Runtime>(app: &AppHandle<R>, wanted: Option<&str>) -> Result<usize, String> {
     change(app, |automation| {
         let before = automation.watchers.len();
         match wanted.map(|w| w.trim().to_lowercase()).filter(|w| !matches!(w.as_str(), "" | "all" | "alle" | "alles")) {
             None => automation.watchers.clear(),
-            Some(lower) => automation.watchers.retain(|w| w.id != lower && !w.say.to_lowercase().contains(&lower) && !condition_words(&w.condition).to_lowercase().contains(&lower)),
+            Some(lower) => automation.watchers.retain(|w| !is_meant(w, &lower)),
         }
         Ok(before - automation.watchers.len())
     })
@@ -1200,7 +1219,11 @@ pub fn listing<R: Runtime>(app: &AppHandle<R>) -> (Vec<String>, Vec<String>) {
             format!("{}: {steps}.{prompt}{}", routine.name, schedule_words(routine).map_or_else(String::new, |when| format!(" Runs by itself: {when}{}.", if routine.enabled { "" } else { " (switched off)" })))
         })
         .collect();
-    let watchers = automation.watchers.iter().map(|watcher| format!("{}: says “{}”{}", condition_words(&watcher.condition), watcher.say, if watcher.repeat { ", every time" } else { "" })).collect();
+    let watchers = automation.watchers.iter().map(|watcher| {
+        let says = Some(&watcher.say).filter(|say| !say.is_empty()).map(|say| format!("says “{say}”"));
+        let starts = watcher.routine.as_ref().map(|name| format!("starts the routine “{name}”"));
+        format!("{}: {}{}", condition_words(&watcher.condition), [says, starts].into_iter().flatten().collect::<Vec<_>>().join(" and "), if watcher.repeat { ", every time" } else { "" })
+    }).collect();
     (routines, watchers)
 }
 
@@ -1272,6 +1295,18 @@ mod tests {
         for (said, time) in [("8 Uhr", Some("08:00")), ("07:30:00", Some("07:30")), ("7.30", Some("07:30")), ("8", None), ("7:3", None), ("24:00", None), ("bald", None)] {
             assert_eq!(clock(said).as_deref(), time, "{said}");
         }
+    }
+
+    #[test]
+    fn a_watcher_that_starts_a_routine_needs_no_words() {
+        assert_eq!(words_to_say(&json!({ "routine": "Gaming-Modus" })), Ok(""));
+        assert_eq!(words_to_say(&json!({ "routine": "Gaming-Modus", "say": " Los geht's. " })), Ok("Los geht's."));
+        assert!(words_to_say(&json!({ "say": " ", "routine": "" })).is_err(), "it would do nothing at all");
+        assert!(words_to_say(&json!({ "say": "x".repeat(LONGEST_SAY + 1) })).is_err());
+        // Its routine's name is all there is to call it by.
+        let watcher = Watcher { id: "watch-1".into(), say: String::new(), condition: Condition::ProgramStarts { program: "Fortnite".into() }, repeat: true, routine: Some("Gaming-Modus".into()), armed: true, seen: None, notify_device: None };
+        assert_eq!(then_words(&watcher), "Startet „Gaming-Modus“");
+        assert!(is_meant(&watcher, "gaming") && is_meant(&watcher, "fortnite") && !is_meant(&watcher, "minecraft"));
     }
 
     #[test]

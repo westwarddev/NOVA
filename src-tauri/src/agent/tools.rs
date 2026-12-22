@@ -3721,9 +3721,9 @@ It works once within 10 minutes; the page itself explains the rest."),
         Action::StartWatching { what, input } => {
             let watcher = auto::checked_watcher(app, what, input)?;
             let words = auto::condition_words(&watcher.condition);
-            let say = watcher.say.clone();
+            let then = auto::then_words(&watcher);
             auto::add_watcher(app, watcher)?;
-            Ok(Outcome { for_model: format!("NOVA keeps an eye on it and speaks up by itself: {words}. It works as long as NOVA runs."), summary: words.clone(), card: Some(auto::facts_card("watch", &words, vec![say])), image: None })
+            Ok(Outcome { for_model: format!("NOVA keeps an eye on it by itself: {words}. Then: {then}. It works as long as NOVA runs."), summary: words.clone(), card: Some(auto::facts_card("watch", &words, vec![then])), image: None })
         }
         Action::ListWatchers => {
             let (_, watchers) = auto::listing(app);
