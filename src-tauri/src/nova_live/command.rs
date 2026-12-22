@@ -164,7 +164,9 @@ pub enum Parsed {
 /// Words that never take the fast path: they send, delete, buy or command.
 const CAREFUL: &[&str] = &[
     "schick", "send", "senden", "sende", "verschick", "post", "teil", "lösch", "loesch", "entfern", "delete", "remove", "kauf", "bestell", "bezahl", "zahl", "überweis", "buy", "order",
-    "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "deinstall", "formatier", "herunterfahren", "neustart", "neu starten", "abmelden",
+    "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "deinstall", "formatier", "herunterfahren", "neustart", "restart", "abmelden",
+    // The same on other buttons: "Absenden", "Einreichen", "Zur Kasse".
+    "absend", "abschick", "versend", "weiterleit", "einreich", "submit", "veröffentlich", "publish", "buchen", "kasse", "checkout", "kostenpflichtig", "kündig", "spende", "leeren", "uninstall",
 ];
 /// Those of them that count in a search too: "Such nach Autoteilen" buys and shares nothing.
 const COMMAND_LINES: &[&str] = &["terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung"];
@@ -186,6 +188,8 @@ pub fn normalize(text: &str) -> String {
         .collect();
     let kept = so_many_times(&kept);
     let mut words: Vec<&str> = kept.split_whitespace().map(|w| w.trim_end_matches('.')).filter(|w| !w.is_empty() && !HESITATION.contains(w)).collect();
+    // "Öffne, öffne Paint", "Such nach, nach Katzen": begun twice. "Runter, runter" is meant so.
+    words.dedup_by(|a, b| a == b && (matches!(*a, "öffne" | "starte" | "schließ" | "such" | "suche" | "geh" | "mach" | "nach" | "auf") || ARTICLES.contains(a)));
     let explains = words.first().is_some_and(|w| matches!(*w, "jetzt" | "und" | "dann" | "so" | "also"));
     loop {
         let before = words.len();
@@ -411,7 +415,7 @@ const ASKED_AS: &[(&str, &str)] = &[
 const SOFT_WORDS: &[&str] = &["mal", "erst", "zuerst", "erstmal", "einmal", "doch", "kurz", "schnell", "einfach", "eben", "gleich", "jetzt", "halt", "endlich", "sofort", "schon", "mol", "amoi", "moi"];
 
 /// Asked rather than told: "Kannst du YouTube öffnen?", "Ich will nach Minecraft suchen".
-const ASKING: &[&str] = &["könnste ", "kannst du ", "könntest du ", "kannste ", "würdest du ", "magst du ", "ich will ", "ich möchte ", "ich würde ", "du sollst ", "du kannst ", "lass uns ", "kannst "];
+const ASKING: &[&str] = &["könnste ", "kannst du ", "könntest du ", "kannste ", "würdest du ", "magst du ", "ich will ", "ich möchte ", "ich würde ", "du sollst ", "du kannst ", "lass uns ", "kannst ", "lass "];
 /// The verb at the end of such a question, and the command it makes: before and after the rest.
 const AS_COMMAND: &[(&str, &str, &str)] = &[
     ("öffnen", "öffne", ""), ("starten", "starte", ""), ("aufmachen", "mach", " auf"), ("suchen", "such", ""), ("raussuchen", "such", ""), ("heraussuchen", "such", ""), ("googeln", "google", ""),
@@ -508,7 +512,7 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     // "Öffne YouTube. Such nach Katzen.", "YouTube, Spotify und Discord": the recognizer's own full
     // stops and commas first, they are gone in `said`.
     let written: Vec<String> = sentences(text).iter().map(|part| normalize(part)).filter(|part| !part.is_empty()).flat_map(|part| by_words(&part)).collect();
-    let Some(parts) = all_known(&written).or_else(|| all_known(&by_words(&said))) else {
+    let Some(parts) = all_known(&written).or_else(|| all_known(&by_words(&said))).or_else(|| all_known(&run_together(&said))) else {
         // "Mach leiser, ich verstehe nichts": why, and nothing more to do.
         let reason = |rest: &str| ["ich ", "das ", "es ", "die ", "der ", "weil ", "sonst ", "denn "].iter().any(|w| rest.starts_with(w)) && !["ich will", "ich möchte", "ich brauch"].iter().any(|w| rest.starts_with(w));
         // Or first why: "Das ist zu laut, mach leiser".
@@ -549,6 +553,24 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     merged.into_iter().map(Parsed::Fast).collect()
 }
 
+/// "Öffne Paint öffne Paint", "Geh auf YouTube such nach Lofi": without a stop or an "und" between
+/// them. Not in what is searched for or clicked, which can be any words, nor in "Ich mach das zu".
+fn run_together(said: &str) -> Vec<String> {
+    let begins = |word: &str| matches!(word, "öffne" | "starte" | "schließ" | "minimier" | "scroll" | "such" | "mach" | "geh");
+    let mut parts: Vec<String> = Vec::new();
+    for word in said.split(' ') {
+        match parts.last_mut() {
+            None if !begins(word) || word == "such" => return Vec::new(),
+            Some(part) if !begins(word) => {
+                part.push(' ');
+                part.push_str(word);
+            }
+            _ => parts.push(word.to_string()),
+        }
+    }
+    parts
+}
+
 /// "Öffne Paint auf dem anderen Bildschirm", "Starte Discord links": what to open, and where.
 fn open_where(said: &str) -> Option<(String, WindowMove)> {
     const WHERE: &[(&str, WindowMove)] = &[
@@ -559,7 +581,8 @@ fn open_where(said: &str) -> Option<(String, WindowMove)> {
     }
     let (rest, how) = WHERE.iter().find_map(|(place, how)| Some((said.strip_suffix(place)?, *how)))?;
     match parse(rest) {
-        Parsed::Fast(Command::Open(name)) => Some((name, how)),
+        // "Öffne Paint mach groß" are two.
+        Parsed::Fast(Command::Open(name)) if !name.split(' ').any(|w| w == "mach") => Some((name, how)),
         _ => None,
     }
 }
@@ -705,7 +728,7 @@ pub fn parse(text: &str) -> Parsed {
     }
     let words: Vec<&str> = said.split(' ').collect();
     let careful = if SEARCH_VERBS.contains(&words[0]) && !words.contains(&"und") { COMMAND_LINES } else { CAREFUL };
-    if words.iter().any(|w| careful.iter().any(|c| w.starts_with(c))) {
+    if words.iter().any(|w| careful.iter().any(|c| w.starts_with(c))) || words.windows(2).any(|pair| pair == ["neu", "starten"]) {
         return Parsed::Ai;
     }
     if let Some(command) = known(&said) {
@@ -1004,7 +1027,7 @@ fn fixed(said: &str) -> Option<Command> {
         "nächstes lied" | "nächste lied" | "ein lied weiter" | "nächste song" | "nächste titel" | "nächster track" | "nächsten track" | "nächste track" | "ein video weiter" | "anderer song" | "anderen song" | "andere lied" | "anderes video" | "überspring" | "dieses lied überspringen" | "überspring dieses lied" | "diesen song überspringen" | "überspring den song" | "überspring es" | "song überspringen" | "titel überspringen" | "video überspringen" | "überspring das video" | "skip lied" | "skip song" | "skip das" | "skip das lied" | "skip den song" | "nächsten lied" | "nächster song" | "nächsten song" | "nächster titel" | "nächsten titel" | "nächstes video" | "nächste video" | "nächsten video" | "überspringen" | "überspring das lied" | "überspring lied" | "überspring das" | "lied überspringen" | "anderes lied" | "skip" | "next" => Command::Media("next"),
         "vorheriges lied" | "vorherige lied" | "ein lied zurück" | "ein video zurück" | "lied davor" | "letzter song" | "letzten song" | "vorherige song" | "vorheriger track" | "vorherige video" | "voriges video" | "voriges lied" | "vorheriger song" | "vorherigen song" | "letztes lied" | "letzte lied" | "vorheriger titel" | "vorheriges video" | "lied zurück" => Command::Media("previous"),
         "minimieren" | "minimier" | "fenster klein" | "fenster kleiner" | "fenster minimieren" | "fenster weg" | "klein machen" => window(WindowMove::Minimize),
-        "maximieren" | "maximier" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
+        "maximieren" | "maximier" | "mach groß" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
         "fenster wiederherstellen" | "fenster normal" | "normale größe" | "stell das fenster wieder her" | "stell fenster her" => window(WindowMove::Restore),
         "vollbild aus" | "vollbild beenden" | "vollbild weg" | "vollbildmodus aus" | "vollbild verlassen" | "vollbildmodus verlassen" | "vollbildmodus beenden" | "verlass den vollbildmodus" | "verlass das vollbild" | "raus aus dem vollbild" | "beende vollbild" | "beende vollbildmodus" | "geh aus dem vollbild raus" | "geh aus dem vollbild" | "geh raus aus dem vollbild" | "beende den vollbildmodus" | "beende das vollbild" => window(WindowMove::FullScreen),
         "vollbild" | "vollbildmodus" | "in vollbild" | "ins vollbild" | "in vollbildmodus" | "in den vollbildmodus" | "geh in den vollbildmodus" | "geh ins vollbild" | "video auf vollbild" | "video größer" | "film groß" | "film größer" | "film in vollbild" | "film auf vollbild" | "vollbild an" | "vollbildmodus an" | "ganzer bildschirm" | "video groß" | "video vollbild" | "video in vollbild" | "fullscreen" | "full screen" => window(WindowMove::FullScreen),
@@ -1577,7 +1600,8 @@ pub fn unfinished(text: &str) -> bool {
 
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
 pub fn careful(name: &str) -> bool {
-    normalize(name).split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
+    let name = normalize(name);
+    name.contains("neu starten") || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
 }
 
 /// After the beginning of a sentence ("Such nach …") something whole of its own: "Öffne YouTube"
@@ -2117,6 +2141,12 @@ mod tests {
 
     #[test]
     fn several_commands_in_one_breath() {
+        for said in ["Öffne Paint öffne Paint", "Öffne, öffne Paint", "Öffne Paint."] {
+            assert_eq!(all_fast(said), [Command::Open("paint".into())], "{said}");
+        }
+        assert_eq!(all_fast("Öffne Paint mach groß"), all_fast("Öffne Paint und mach das Fenster groß"));
+        assert_eq!(parse_all("Ich mach das Fenster zu"), [Parsed::Ai]);
+        assert_eq!(all_fast("Geh auf YouTube such nach Lofi"), all_fast("Such auf YouTube nach Lofi"));
         assert_eq!(parse_all("Öffne Pinterest und such nach einem Porsche"), vec![Parsed::Fast(Command::Search { query: "porsche".into(), site: site("pinterest") })]);
         assert_eq!(parse_all("Neuer Tab und dann öffne YouTube"), vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)), Parsed::Fast(Command::Open("youtube".into()))]);
         // "und" inside a search is part of the words.
@@ -2508,7 +2538,7 @@ mod tests {
     #[test]
     fn sending_deleting_buying_and_terminals_never_take_the_fast_path() {
         assert_eq!(fast("Such nach Autoteilen"), Command::Search { query: "autoteilen".into(), site: None });
-        for said in ["Schick das an Max", "Lösch die Datei", "Kauf das", "Bestell mir eine Pizza", "Öffne das Terminal", "Starte PowerShell", "Such im Terminal nach Fehlern", "Sende die Mail", "Entferne den Tab"] {
+        for said in ["Schick das an Max", "Lösch die Datei", "Kauf das", "Bestell mir eine Pizza", "Öffne das Terminal", "Starte PowerShell", "Such im Terminal nach Fehlern", "Sende die Mail", "Entferne den Tab", "Klick auf Absenden", "Klick auf Einreichen", "Klick auf Zur Kasse", "Klick auf Neu starten", "Klick auf Leeren"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(parse("Äh."), Parsed::Nothing);
