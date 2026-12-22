@@ -517,7 +517,8 @@ impl Place {
 }
 
 fn is_paint(window: &pc::WindowInfo) -> bool {
-    window.process == "mspaint"
+    // Its dialogs have no canvas.
+    window.process == "mspaint" && !pc::is_dialog(window.hwnd)
 }
 
 /// Reads what the AI wants, and where. Nothing is drawn yet.

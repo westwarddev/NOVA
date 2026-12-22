@@ -161,7 +161,8 @@ fn could_start_something(action: &Action) -> bool {
         Action::Rename { from, to } | Action::Move { from, to } => ending(from) != ending(to),
         Action::SendInput { target, keys, text, submit, .. } => {
             let saves = keys.iter().any(|combo| combo.key == 0x53 && combo.modifiers.contains(&0x11));
-            saves || (types(keys, text, *submit) && pc::may_hold_a_command_line(&target.label)) || text.as_deref().is_some_and(|text| names_a_program(text) || pc::has_a_console(&target.label))
+            // Enter in a dialog is its button: "Öffnen", "Ausführen".
+            saves || (types(keys, text, *submit) && (pc::may_hold_a_command_line(&target.label) || pc::is_dialog(target.hwnd))) || text.as_deref().is_some_and(|text| names_a_program(text) || pc::has_a_console(&target.label))
         }
         Action::UseElement { target, text: Some(text), .. } => pc::may_hold_a_command_line(&target.label) || pc::has_a_console(&target.label) || names_a_program(text),
         Action::UseElement { target, element, text: None, .. } => pc::opens_files(&target.label) || opens_or_saves(element),
