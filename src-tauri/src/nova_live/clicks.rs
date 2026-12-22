@@ -135,8 +135,10 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
         let spots = view.spots(screen, Some(name));
         if spots.len() > 1 {
             let count = spots.len();
+            let alike = spots.iter().all(|spot| spot.name == spots[0].name);
             stand(app, Shown { id: 0, window: front, rect, spots, view, hand, wanted: Some(name.to_string()), since: Instant::now() }, screen, None);
-            return Ok(Done::Did(format!("„{}“ gibt es {count}-mal. Welche Nummer?", short(&called))));
+            // "Speichern unter" and "Speichern und schließen", for "Speichern".
+            return Ok(Done::Did(if alike { format!("„{}“ gibt es {count}-mal. Welche Nummer?", short(&called)) } else { format!("„{name}“ passt auf {count} Knöpfe. Welche Nummer?") }));
         }
         // The others lie under something.
         first = spots.first().map_or(first, |spot| spot.at);
@@ -448,8 +450,8 @@ fn in_title_bar(control: &Named, frame: Option<Rect>) -> bool {
 }
 
 /// The control a name means. What can be clicked goes first, an open menu before the window under
-/// it, a page before the browser around it, and the smaller of two. The same button several times,
-/// as below every comment: all of them, from top to bottom.
+/// it, a page before the browser around it, and the smaller of two. Several alike, as "Antworten"
+/// below every comment: all of them, from top to bottom.
 fn meant(controls: &[Named], name: &str, frame: Option<Rect>) -> Vec<usize> {
     let wanted = words(name);
     let most = frame.map_or(i64::MAX, area);
@@ -1068,6 +1070,10 @@ mod tests {
         // A small one at the top and a large one below: two different things, the small one as ever.
         let start = [on(true, "link", "Startseite", (0, 0, 60, 20)), on(true, "link", "Startseite", (300, 500, 200, 80))];
         assert_eq!(meant(&start, "startseite", FRAME), [0]);
+        // Two that begin so are no clear case either.
+        let save = [on(false, "button", "Speichern unter", (0, 100, 120, 30)), on(false, "button", "Speichern und schließen", (130, 100, 120, 30))];
+        assert_eq!(meant(&save, "speichern", FRAME), [0, 1]);
+        assert_eq!(meant(&save, "speichern unter", FRAME), [0]);
         // One thing the program names twice.
         assert_eq!(meant(&[below(500), below(502)], "antworten", FRAME).len(), 1);
     }
