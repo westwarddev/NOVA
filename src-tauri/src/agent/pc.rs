@@ -663,19 +663,15 @@ fn closeness(name: &str, wanted: &str) -> Option<u8> {
 }
 
 /// The element of a list a name means, the `nth` of them: of the ones with the same words, if there
-/// are any. Otherwise the closest one, and further ones as the list has them.
+/// are any. Otherwise the closest first.
 fn closest_name<'a>(names: impl Iterator<Item = (usize, &'a str)>, name: &str, nth: usize) -> Option<usize> {
     let wanted = plain_name(name);
-    let fits: Vec<(u8, usize)> = names.filter_map(|(i, name)| Some((closeness(&plain_name(name), &wanted)?, i))).collect();
-    let mut same = fits.iter().filter(|(close, _)| *close == 0).peekable();
-    let found = if same.peek().is_some() {
-        same.nth(nth)
-    } else if nth == 0 {
-        fits.iter().min_by_key(|(close, _)| *close)
-    } else {
-        fits.get(nth)
-    };
-    found.map(|(_, i)| *i)
+    let mut fits: Vec<(u8, usize)> = names.filter_map(|(i, name)| Some((closeness(&plain_name(name), &wanted)?, i))).collect();
+    fits.sort_by_key(|(close, _)| *close);
+    if fits.first().is_some_and(|(close, _)| *close == 0) {
+        fits.retain(|(close, _)| *close == 0);
+    }
+    fits.get(nth).map(|(_, i)| *i)
 }
 
 /// SECURITY: a button found by a part of its name can do more than that part says ("Nachricht" of
@@ -2616,7 +2612,7 @@ mod tests {
         let on_page = |many: usize, name: &str, nth: usize| closest_name(page.into_iter().enumerate().take(many), name, nth);
         assert_eq!(on_page(4, "weiter", 0), Some(3));
         assert_eq!(on_page(4, "Weiter", 1), None, "there is only one of that name");
-        assert_eq!((on_page(3, "Weiter", 0), on_page(3, "Weiter", 1)), (Some(1), Some(1)));
+        assert_eq!((on_page(3, "Weiter", 0), on_page(3, "Weiter", 1)), (Some(1), Some(2)));
         assert_eq!((on_page(4, "Weiter lesen", 1), on_page(4, "Zurück", 0)), (Some(2), None));
     }
 
