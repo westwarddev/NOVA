@@ -3,12 +3,12 @@
 //! last used, and whether the PC is locked.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, BOOL};
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, AudioCategory_Other, AudioClientProperties, IAudioCaptureClient, IAudioClient, IAudioClient2, IMMDeviceEnumerator,
+    eCapture, eConsole, eRender, AudioCategory_Other, AudioClientProperties, IAudioCaptureClient, IAudioClient, IAudioClient2, IMMDevice, IMMDeviceEnumerator,
     MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMOPTIONS_RAW, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
@@ -18,6 +18,14 @@ const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 /// How often captured audio is collected.
 const POLL: Duration = Duration::from_millis(20);
+/// Windows keeps so much for whoever collects late (in 100 ns): a second. With less, a busy PC
+/// swallowed words. It delays nothing, as what is there is collected every time.
+const BUFFER: i64 = 10_000_000;
+/// How often NOVA looks whether another microphone is the default one now.
+const LOOK_FOR_ANOTHER: Duration = Duration::from_secs(1);
+/// A microphone delivers something all the time, silence too. One that delivers nothing for so
+/// long isn't there any more, though Windows hasn't said so (seen with wireless headsets).
+const NOTHING_COMES: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MicError {
@@ -95,6 +103,61 @@ pub fn capture(stop: &AtomicBool, sink: impl FnMut(&[f32], u32)) -> Result<(), M
     capture_with(stop, true, sink)
 }
 
+/// The same with Windows' speech processing, and it goes on with the next microphone when this one
+/// goes away or another becomes the default: a headset is put on, a cable pulled. In between
+/// the sink gets a second of silence, so what was being said is over, and then nothing.
+pub fn capture_following(stop: &AtomicBool, sink: &mut dyn FnMut(&[f32], u32)) -> Result<(), MicError> {
+    following(stop, &mut |stop, sink| capture_with(stop, false, sink), sink, REOPENS_WITHIN)
+}
+
+/// So long NOVA waits for a microphone to be there again.
+const REOPENS_WITHIN: Duration = Duration::from_secs(15);
+/// Windows needs a moment after a change; until then the old one may still be the default.
+const BEFORE_REOPENING: Duration = Duration::from_millis(300);
+
+type Open<'a> = &'a mut dyn FnMut(&AtomicBool, &mut dyn FnMut(&[f32], u32)) -> Result<(), MicError>;
+
+fn following(stop: &AtomicBool, open: Open, sink: &mut dyn FnMut(&[f32], u32), within: Duration) -> Result<(), MicError> {
+    let mut heard_at = None;
+    let mut gone_since: Option<Instant> = None;
+    loop {
+        let outcome = open(stop, &mut |samples, rate| {
+            heard_at = Some(rate);
+            if !samples.is_empty() {
+                gone_since = None;
+            }
+            sink(samples, rate);
+        });
+        let Err(error) = outcome else { return Ok(()) };
+        // One that never opened: whoever asked says what is wrong with it.
+        let Some(rate) = heard_at.filter(|_| error != MicError::Denied) else { return Err(error) };
+        if gone_since.is_none() {
+            sink(&vec![0.0; rate as usize], rate);
+        }
+        if gone_since.get_or_insert_with(Instant::now).elapsed() >= within {
+            return Err(error);
+        }
+        let again = Instant::now() + BEFORE_REOPENING;
+        while Instant::now() < again {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            std::thread::sleep(POLL);
+            sink(&[], rate);
+        }
+    }
+}
+
+/// What Windows calls this device, for telling two apart.
+///
+/// SAFETY: needs COM on the calling thread.
+unsafe fn id(device: &IMMDevice) -> Option<String> {
+    let name = device.GetId().ok()?;
+    let text = name.to_string().ok();
+    CoTaskMemFree(Some(name.0 as *const _));
+    text
+}
+
 /// The same; `raw`: without Windows' noise suppression and gain control
 /// (right for claps; speech recognition wants them on).
 pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u32)) -> Result<(), MicError> {
@@ -103,6 +166,7 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
     unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let device = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+        let opened = id(&device);
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
         // Raw audio: noise suppression and automatic gain smear claps.
         if let Some(client2) = raw.then(|| client.cast::<IAudioClient2>().ok()).flatten() {
@@ -116,7 +180,7 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
         }
         let format = client.GetMixFormat()?;
         let layout = layout(format);
-        let initialized = layout.is_ok().then(|| client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2_000_000, 0, format, None));
+        let initialized = layout.is_ok().then(|| client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER, 0, format, None));
         CoTaskMemFree(Some(format as *const _));
         let layout = layout?;
         initialized.transpose()?;
@@ -124,6 +188,7 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
         client.Start()?;
 
         let mut mono = Vec::with_capacity(layout.rate as usize / 10);
+        let (mut looked, mut came) = (Instant::now(), Instant::now());
         let result = (|| -> Result<(), MicError> {
             while !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(POLL);
@@ -141,6 +206,19 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
                     reader.ReleaseBuffer(frames)?;
                 }
                 sink(&mono, layout.rate);
+                if !mono.is_empty() {
+                    came = Instant::now();
+                } else if came.elapsed() >= NOTHING_COMES {
+                    return Err(MicError::Lost);
+                }
+                if looked.elapsed() >= LOOK_FOR_ANOTHER {
+                    looked = Instant::now();
+                    // None at the moment is no change: this one says itself when it is gone.
+                    let default = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole).ok().and_then(|device| id(&device));
+                    if default.is_some() && opened.is_some() && default != opened {
+                        return Err(MicError::Lost);
+                    }
+                }
             }
             Ok(())
         })();
@@ -300,6 +378,53 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    /// Plays microphones one after the other: how many chunks each delivers at which rate, and what
+    /// ends it. What the sink got: rate and samples of each call that had some.
+    fn follow(microphones: &[(usize, u32, MicError)], within: Duration) -> (Result<(), MicError>, Vec<(u32, usize)>) {
+        let stop = AtomicBool::new(false);
+        let mut next = microphones.iter();
+        let mut got = Vec::new();
+        let outcome = following(
+            &stop,
+            &mut |stop, sink| {
+                let Some((chunks, rate, end)) = next.next() else {
+                    stop.store(true, Ordering::SeqCst);
+                    return Ok(());
+                };
+                for _ in 0..*chunks {
+                    sink(&[0.5; 10], *rate);
+                }
+                Err(end.clone())
+            },
+            &mut |samples, rate| {
+                if !samples.is_empty() {
+                    got.push((rate, samples.len()));
+                }
+            },
+            within,
+        );
+        (outcome, got)
+    }
+
+    #[test]
+    fn listening_goes_on_with_the_next_microphone() {
+        // A headset is put on: a second of silence ends what was being said, then it goes on.
+        let (outcome, got) = follow(&[(2, 48_000, MicError::Lost), (1, 16_000, MicError::Lost)], REOPENS_WITHIN);
+        assert_eq!((outcome, got), (Ok(()), vec![(48_000, 10), (48_000, 10), (48_000, 48_000), (16_000, 10), (16_000, 16_000)]));
+        // Unplugged, and for a moment there is none at all: silence only once.
+        let (outcome, got) = follow(&[(1, 48_000, MicError::Lost), (0, 0, MicError::Missing), (1, 48_000, MicError::Lost)], REOPENS_WITHIN);
+        assert_eq!((outcome, got.len()), (Ok(()), 4));
+    }
+
+    #[test]
+    fn a_microphone_that_stays_away_is_reported() {
+        let (outcome, _) = follow(&[(1, 48_000, MicError::Lost), (0, 0, MicError::Missing), (0, 0, MicError::Missing), (0, 0, MicError::Missing)], Duration::from_millis(400));
+        assert_eq!(outcome, Err(MicError::Missing));
+        // None from the beginning, or not allowed any more: at once.
+        assert_eq!(follow(&[(0, 0, MicError::Missing)], REOPENS_WITHIN), (Err(MicError::Missing), vec![]));
+        assert_eq!(follow(&[(1, 48_000, MicError::Denied)], REOPENS_WITHIN).0, Err(MicError::Denied));
     }
 
     #[test]
