@@ -83,9 +83,16 @@ fn for_the_ai(window: &pc::Target, name: &str) -> bool {
 /// an open menu, the Start menu or the desktop, which `front_window` doesn't count. The taskbar and
 /// NOVA's own small windows are none; whoever just clicked there means the window below.
 fn clicked_in() -> Option<pc::Target> {
-    if let Some(front) = front_window() {
-        return Some(front);
-    }
+    front_window().or_else(other_in_front).filter(|window| !for_the_user(&window.label))
+}
+
+/// Windows' own questions for a password, for more rights and about unknown programs are the
+/// user's alone.
+fn for_the_user(label: &str) -> bool {
+    ["()", "(credentialuibroker)", "(consent)", "(smartscreen)", "(lockapp)", "(logonui)"].iter().any(|app| label.ends_with(app))
+}
+
+fn other_in_front() -> Option<pc::Target> {
     let hwnd = input::foreground()?;
     let (pid, class) = win::about(hwnd)?;
     let title = crate::capture::title_of(hwnd).unwrap_or_default();
@@ -97,13 +104,7 @@ fn clicked_in() -> Option<pc::Target> {
     if ours {
         return None;
     }
-    let app = pc::app_of_window(hwnd);
-    // Windows' own questions for a password, for more rights and about unknown programs are the
-    // user's alone.
-    if app.is_empty() || matches!(app.as_str(), "credentialuibroker" | "consent" | "smartscreen" | "lockapp" | "logonui") {
-        return None;
-    }
-    let label = if matches!(class.as_str(), "Progman" | "WorkerW") { pc::DESKTOP.to_string() } else { format!("{title} ({app})") };
+    let label = if matches!(class.as_str(), "Progman" | "WorkerW") { pc::DESKTOP.to_string() } else { format!("{title} ({})", pc::app_of_window(hwnd)) };
     Some(pc::Target { hwnd, pid, label })
 }
 
@@ -1100,6 +1101,8 @@ mod tests {
         assert!(grave([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
         assert!(!grave([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
         assert!(!grave([("item", "Rechnung bezahlt.pdf"), ("button", "Speichern")].into_iter()));
+        assert!(for_the_user("Windows-Sicherheit (credentialuibroker)"));
+        assert!(!for_the_user("Speichern unter (mspaint)"));
     }
 
     #[test]
