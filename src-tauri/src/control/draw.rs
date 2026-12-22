@@ -820,13 +820,30 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let mut said = Vec::new();
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window);
         if job.undo > 0 {
-            said.push(take_back(&mut *hands, &mut last, job.undo, &mut seen)?);
+            match take_back(&mut *hands, &mut last, job.undo, &mut seen) {
+                Ok(how) => said.push(how),
+                Err(why) => {
+                    // Stopped halfway: the rest can still be taken back.
+                    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = last;
+                    return Err(why);
+                }
+            }
         }
         // The window has another size now, and the canvas looks otherwise: nothing to compare with.
         let mut drawn = last.filter(|drawn| (drawn.after.width, drawn.after.height) == (seen.small().width, seen.small().height)).unwrap_or_else(|| Drawn { window, shapes: Vec::new(), after: seen.small() });
         if job.clear {
             let before = seen.small();
-            let steps = emptied(&mut *hands, &mut seen)?;
+            let steps = match emptied(&mut *hands, &mut seen) {
+                Ok(steps) => steps,
+                Err(why) => {
+                    drawn.after = hands.glance().map_or_else(|_| before.clone(), |now| now.small());
+                    if !drawn.after.same_as(&before) {
+                        drawn.shapes.push((before, 1));
+                    }
+                    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(drawn);
+                    return Err(why);
+                }
+            };
             if steps > 0 {
                 said.push(if seen.blank().is_some() { "The sheet was cleared.".into() } else { "The sheet couldn't be cleared.".to_string() });
                 drawn.shapes.push((before, steps));
@@ -1010,35 +1027,14 @@ fn take_back(hands: &mut dyn Hands, last: &mut Option<Drawn>, count: usize, seen
     let steps: u32 = gone.iter().map(|(_, steps)| steps).sum();
     let goal = &gone[0].0;
     let mut undone = 0;
-    // How long this PC takes to show that something was taken back. Where a step changed nothing
-    // that can be seen (white on white) nothing comes, and that needn't cost a second each time.
-    let mut shows: Option<Duration> = None;
-    // Before all steps are done "nearly the same" may still have an eye too many.
-    while !seen.small().exactly(goal) && !(undone >= steps && seen.small().same_as(goal)) && undone < steps + 5 {
-        // The last ones singly: a stroke that got lost was counted but isn't there to undo, and
-        // apps count otherwise now and then.
-        let many = shows.map_or(1, |_| steps.saturating_sub(3 + steps / 4 + undone).max(1));
-        let patience = shows.map_or(watch::CHANGE, |shows| watch::Patience { silent: shows, still: shows, ..watch::CHANGE });
-        let before = seen.clone();
-        hands.undo(many)?;
-        let since = std::time::Instant::now();
-        *seen = watch::watch(hands, &before, patience, &|picture| many == 1 && picture.differing(&before) > 0)?;
-        undone += many;
-        if many > 1 {
-            continue;
+    if let Err(why) = back_to(hands, goal, steps, &mut undone, seen) {
+        // Stopped halfway: what is left of these shapes counts as one.
+        if let Ok(now) = hands.glance() {
+            *seen = now;
         }
-        if seen.differing(&before) > 0 {
-            shows = shows.max(Some((since.elapsed() * 2 + Duration::from_millis(80)).min(watch::CHANGE.silent * 2)));
-        }
-        let further = seen.small().differing(goal) > before.small().differing(goal);
-        if further && (undone > steps || before.small().same_as(goal)) {
-            // That was a shape before these, or the user's own work.
-            let gone = seen.clone();
-            hands.redo()?;
-            *seen = watch::watch(hands, &gone, watch::CHANGE, &|picture| picture.small().same_as(&before.small()))?;
-            undone -= 1;
-            break;
-        }
+        drawn.after = seen.small();
+        drawn.shapes.push((goal.clone(), steps.saturating_sub(undone).max(1)));
+        return Err(why);
     }
     drawn.after = seen.small();
     let back = seen.small().same_as(goal);
@@ -1046,6 +1042,41 @@ fn take_back(hands: &mut dyn Hands, last: &mut Option<Drawn>, count: usize, seen
         *before += steps.saturating_sub(undone);
     }
     Ok(if back { format!("The last {} taken back, the sheet is as it was before.", if gone.len() == 1 { "shape was".to_string() } else { format!("{} shapes were", gone.len()) }) } else { "Undo didn't bring the sheet back to how it was; look at the picture.".into() })
+}
+
+/// Undoes `steps` steps until the canvas looks like `goal`. `undone` counts them.
+fn back_to(hands: &mut dyn Hands, goal: &Picture, steps: u32, undone: &mut u32, seen: &mut Picture) -> Result<(), String> {
+    // How long this PC takes to show that something was taken back. Where a step changed nothing
+    // that can be seen (white on white) nothing comes, and that needn't cost a second each time.
+    let mut shows: Option<Duration> = None;
+    // Before all steps are done "nearly the same" may still have an eye too many.
+    while !seen.small().exactly(goal) && !(*undone >= steps && seen.small().same_as(goal)) && *undone < steps + 5 {
+        // The last ones singly: a stroke that got lost was counted but isn't there to undo, and
+        // apps count otherwise now and then.
+        let many = shows.map_or(1, |_| steps.saturating_sub(3 + steps / 4 + *undone).max(1));
+        let patience = shows.map_or(watch::CHANGE, |shows| watch::Patience { silent: shows, still: shows, ..watch::CHANGE });
+        let before = seen.clone();
+        hands.undo(many)?;
+        let since = std::time::Instant::now();
+        *seen = watch::watch(hands, &before, patience, &|picture| many == 1 && picture.differing(&before) > 0)?;
+        *undone += many;
+        if many > 1 {
+            continue;
+        }
+        if seen.differing(&before) > 0 {
+            shows = shows.max(Some((since.elapsed() * 2 + Duration::from_millis(80)).min(watch::CHANGE.silent * 2)));
+        }
+        let further = seen.small().differing(goal) > before.small().differing(goal);
+        if further && (*undone > steps || before.small().same_as(goal)) {
+            // That was a shape before these, or the user's own work.
+            let gone = seen.clone();
+            hands.redo()?;
+            *seen = watch::watch(hands, &gone, watch::CHANGE, &|picture| picture.small().same_as(&before.small()))?;
+            *undone -= 1;
+            break;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1085,6 +1116,8 @@ mod tests {
         taught: Vec<(Rgb, Rgb)>,
         /// This stroke goes straight from a little before its third point to a little after it.
         cut: Option<usize>,
+        /// So many steps can be taken back until the user takes the mouse.
+        held: Option<usize>,
         /// The mouse is the user's from this stroke on.
         stopped: Option<usize>,
     }
@@ -1092,7 +1125,7 @@ mod tests {
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, stopped: None }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -1184,6 +1217,9 @@ mod tests {
 
         fn undo(&mut self, steps: u32) -> Result<(), String> {
             for _ in 0..steps {
+                if let Some(left) = &mut self.held {
+                    *left = left.checked_sub(1).ok_or("Du hast die Maus übernommen.")?;
+                }
                 if let Some(before) = self.before.pop() {
                     self.after.push(std::mem::replace(&mut self.now, before));
                 }
@@ -1423,6 +1459,21 @@ mod tests {
         take_back(&mut fake, &mut last, 1, &mut seen).unwrap();
         fake.late = 0;
         assert_eq!((fake.colour(430.0, 250.0), fake.colour(300.0, 300.0)), ([255; 3], named("black")));
+    }
+
+    #[test]
+    fn taking_back_that_was_stopped_goes_on_later() {
+        let mut fake = Fake::new(1000, 600);
+        let line = |y: i32| json!({ "line": [[100, y], [600, y]], "width": 6 });
+        let (drawn, mut seen, _) = all(&mut fake, json!([line(100), line(200), line(300), line(400)]));
+        let mut last = Some(drawn);
+        fake.held = Some(1);
+        assert!(take_back(&mut fake, &mut last, 3, &mut seen).is_err());
+        assert_eq!(fake.before.len(), 3);
+        fake.held = None;
+        let said = take_back(&mut fake, &mut last, 1, &mut seen).unwrap();
+        assert!(said.contains("as it was"), "{said}");
+        assert_eq!((fake.before.len(), fake.colour(300.0, 100.0)), (1, named("black")));
     }
 
     #[test]
