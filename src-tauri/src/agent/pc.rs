@@ -678,6 +678,14 @@ fn closest_name<'a>(names: impl Iterator<Item = (usize, &'a str)>, name: &str, n
     found.map(|(_, i)| *i)
 }
 
+/// SECURITY: a button found by a part of its name can do more than that part says ("Nachricht" of
+/// "Nachricht senden"), and the question to the user and the guard only had the part. Then it has
+/// to be called by its whole name first.
+fn by_its_whole_name(asked: &str, found: &str) -> Result<(), String> {
+    let weighs = |name: &str| crate::nova_live::command::careful(name) || super::guard::opens_or_saves(name);
+    if weighs(found) && !weighs(asked) { Err(format!("Dort gibt es nur „{found}“. Wenn das gemeint ist, muss es mit ganzem Namen dastehen.")) } else { Ok(()) }
+}
+
 /// The control a name means: the same words, then one that begins with them, then one that has
 /// them somewhere. What can be clicked goes first. Of two with the same name the first one, as
 /// lists count them, but the button rather than the entry around it.
@@ -1984,6 +1992,9 @@ mod win {
         if is_off(&element) {
             return Err(format!("„{name_found}“ {}", super::GREYED_OUT));
         }
+        if text.is_none() {
+            super::by_its_whole_name(name, &name_found)?;
+        }
         if let Some(text) = text {
             fill_in(&element, &name_found, text)?;
             if submit {
@@ -2222,12 +2233,14 @@ mod win {
         come_up(window);
         let (kind_found, name_found, element) = match named(target, name, kind, nth)? {
             Named::OnView(control) => {
+                super::by_its_whole_name(name, &control.name)?;
                 let (left, top, width, height) = control.rect;
                 uncover(window, (left + width / 2, top + height / 2))?;
                 return Ok((control.kind.to_string(), control.name, left, top, width, height));
             }
             Named::Somewhere(kind, name, element) => (kind, name, element),
         };
+        super::by_its_whole_name(name, &name_found)?;
         let bounds = |element: &IUIAutomationElement| -> Result<(i32, i32, i32, i32), String> {
             // SAFETY: COM call on an interface owned here.
             let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows sagt nicht, wo „{name_found}“ ist: {e}"))?;
@@ -2328,6 +2341,9 @@ mod win {
         };
         if is_off(&element) {
             return Err(format!("„{name_found}“ {}", super::GREYED_OUT));
+        }
+        if text.is_none() {
+            super::by_its_whole_name(name, &name_found)?;
         }
         if let Some(text) = text {
             fill_in(&element, &name_found, text).map_err(|e| if e.ends_with("eintragen") { format!("{e}. Vielleicht geht es mit send_input.") } else { e })?;
@@ -2586,6 +2602,16 @@ mod tests {
         assert_eq!(on_page(4, "Weiter", 1), None, "there is only one of that name");
         assert_eq!((on_page(3, "Weiter", 0), on_page(3, "Weiter", 1)), (Some(1), Some(1)));
         assert_eq!((on_page(4, "Weiter lesen", 1), on_page(4, "Zurück", 0)), (Some(2), None));
+    }
+
+    #[test]
+    fn a_part_of_a_name_presses_nothing_that_does_more_than_it_says() {
+        for (asked, found) in [("Nachricht", "Nachricht senden"), ("Konto", "Konto löschen"), ("unter", "Speichern unter")] {
+            assert!(by_its_whole_name(asked, found).unwrap_err().contains(found), "{asked}");
+            assert!(by_its_whole_name(found, found).is_ok());
+        }
+        assert!(by_its_whole_name("Senden", "Nachricht senden").is_ok(), "that was said");
+        assert!(by_its_whole_name("Pinsel", "Pinsel (B)").is_ok());
     }
 
     #[cfg(windows)]

@@ -229,7 +229,7 @@ fn runs_inside(path: &Path) -> bool {
 }
 
 /// A button that opens a download or saves under a name, whatever window it is in.
-fn opens_or_saves(element: &str) -> bool {
+pub fn opens_or_saves(element: &str) -> bool {
     let element = element.to_lowercase();
     ["öffnen", "open", "ausführen", "run", "speicher", "save", "behalten", "keep", "installier", "install"].iter().any(|word| element.contains(word))
 }
