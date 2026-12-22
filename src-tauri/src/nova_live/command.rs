@@ -1607,6 +1607,7 @@ pub fn unfinished(text: &str) -> bool {
     const BARE: &[&str] = &[
         "öffne", "öffne mir", "starte", "start", "such", "suche", "such nach", "suche nach", "such mir", "such im", "mach", "schreib", "schreibe", "tippe", "tipp", "tipp auf", "klick auf", "drück", "drück auf", "wähl", "schließ", "schließe", "spiel", "spiele", "spiel mir", "zeig mir", "zeig", "wechsel zu", "wechsel", "geh auf", "geh zu", "geh", "stell", "stell einen timer",
         "stell einen timer auf", "stell den timer auf", "timer auf", "timer für", "lautstärke auf", "lautstärke", "stell die lautstärke auf", "mach die lautstärke auf", "ich will", "ich möchte", "kannst du", "könntest du", "kannst du mir", "doppelklick auf", "rechtsklick auf", "minimier", "hol", "bring", "schreib hier", "zeichne", "zeichne mir", "lies",
+        "neuer", "nächster", "nächstes", "nächste", "vorheriger", "vorheriges", "timer", "einen timer", "zeig mir bilder",
     ];
     /// No sentence ends with one of these. ("Mach das zu", "Ton an" do end so, and stay out.)
     const GO_ON: &[&str] = &["und", "oder", "dann", "nach", "bei", "mit", "für", "von", "vom", "beim", "zum", "zur", "im", "am", "einem", "einen", "einer", "ein", "eine", "dem", "den", "des", "dass", "wenn", "weil", "mein", "meine", "meinen", "meinem", "sowie"];
@@ -2595,7 +2596,7 @@ mod tests {
         for said in ["Schreib mit", "Gib Berlin ein", "Blend die Nummern ein", "Füg den Text ein"] {
             assert!(!unfinished(said), "{said}");
         }
-        for said in ["Gib ein", "Öffne einen", "Öffne die", "Such auf", "Such auf YouTube", "Google", "Mach die Musik", "Mach das Fenster", "Mach Paint", "Öffne YouTube und such", "Schieb das Fenster", "Mach einen Timer auf", "Wechsel zu"] {
+        for said in ["Gib ein", "Öffne einen", "Öffne die", "Such auf", "Such auf YouTube", "Google", "Mach die Musik", "Mach das Fenster", "Mach Paint", "Öffne YouTube und such", "Schieb das Fenster", "Mach einen Timer auf", "Wechsel zu", "Nächster", "Neuer", "Timer", "Zeig mir Bilder"] {
             assert!(unfinished(said), "{said}");
         }
         assert_eq!(all_fast(&joined("Such auf YouTube.", "Nach Lofi.")), [search_for("lofi", Some("youtube"))]);
