@@ -20,9 +20,34 @@ const LIVE_EDGE: u32 = 1280;
 /// Good enough for small text in the picture, about a tenth of a PNG to send.
 const QUALITY: u8 = 80;
 
-/// The size of the pictures the model gets right now.
-pub fn model_edge() -> u32 {
-    if crate::nova_live::on() { LIVE_EDGE } else { MAX_EDGE }
+/// The longest edge of the pictures the model gets right now, of something `longest` pixels long
+/// where Windows draws things `scale` times as large. LIVE_EDGE shows 2560 pixels at 100 % half as
+/// large; an ultrawide screen, or 4K at 100 %, would shrink to a third and less, and its words
+/// to a blur: more pixels then.
+fn model_edge(longest: u32, scale: f64) -> u32 {
+    if crate::nova_live::on() { live_edge(longest, scale) } else { MAX_EDGE }
+}
+
+fn live_edge(longest: u32, scale: f64) -> u32 {
+    (f64::from(longest) / (2.0 * scale.max(1.0))).round().clamp(f64::from(LIVE_EDGE), f64::from(MAX_EDGE)) as u32
+}
+
+/// A model takes a picture in squares of this many pixels, and one that would need more than so
+/// many it makes smaller by itself. Its x and y are then those of the smaller picture, and every
+/// click lands too far up and left, on the right of the screen by a hundred pixels and more.
+/// (From the providers' own documentation; larger models would take three times as many.)
+const PATCH: u32 = 28;
+const MOST_PATCHES: u32 = 1568;
+
+/// The longest edge a picture of `width` × `height` may have: at most `max_edge`, and never so
+/// much that the model would make it smaller itself.
+fn seen_edge(width: u32, height: u32, max_edge: u32) -> u32 {
+    let stays = |(w, h): (u32, u32)| w.max(h).div_ceil(PATCH) * PATCH <= MAX_EDGE && w.div_ceil(PATCH) * h.div_ceil(PATCH) <= MOST_PATCHES;
+    let mut edge = width.max(height).min(max_edge);
+    while edge > PATCH && !stays(fitted(width, height, edge)) {
+        edge -= 1;
+    }
+    edge
 }
 
 /// The window the user was in before opening NOVA AI (raw HWND, 0 = none).
@@ -161,15 +186,15 @@ pub fn downscale(rgba: &[u8], width: u32, height: u32, max_edge: u32) -> (Vec<u8
 
 #[cfg(windows)]
 mod win {
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HALFTONE, HDC, SRCCOPY,
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HALFTONE, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, ROP_CODE, SRCCOPY,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
         SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
@@ -205,11 +230,54 @@ mod win {
         }
     }
 
-    pub fn window_center(raw: isize) -> Option<(i32, i32)> {
+    fn class_of(raw: isize) -> String {
+        let mut class = [0u16; 64];
+        // SAFETY: the buffer outlives the call; a handle that has gone away just fails.
+        let len = unsafe { GetClassNameW(hwnd(raw), &mut class) };
+        String::from_utf16_lossy(&class[..len.max(0) as usize])
+    }
+
+    /// The desktop, the taskbar, the hidden icons or the list of windows (Alt+Tab): no window
+    /// anybody works in.
+    pub fn is_shell(raw: isize) -> bool {
+        super::shell_class(&class_of(raw))
+    }
+
+    pub fn is_desktop(raw: isize) -> bool {
+        super::desktop_class(&class_of(raw))
+    }
+
+    /// A point on the display this window is on, also when it is minimized (the display it comes
+    /// back to) or its middle is off the screen. The desktop is one window over all displays:
+    /// there the mouse says which one.
+    pub fn display_point(raw: isize) -> Option<(i32, i32)> {
+        if is_desktop(raw) {
+            let mut point = POINT::default();
+            // SAFETY: valid out pointer.
+            unsafe { GetCursorPos(&mut point).ok()? };
+            return Some((point.x, point.y));
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: plain queries; the struct says its size.
+        unsafe {
+            if !IsWindow(Some(hwnd(raw))).as_bool() || !GetMonitorInfoW(MonitorFromWindow(hwnd(raw), MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                return None;
+            }
+        }
+        let area = info.rcMonitor;
+        Some(((area.left + area.right) / 2, (area.top + area.bottom) / 2))
+    }
+
+    /// Left, top, width and height of a window that is on view.
+    pub fn visible_rect(raw: isize) -> Option<(i32, i32, i32, i32)> {
         let mut rect = RECT::default();
-        // SAFETY: valid out pointer.
-        unsafe { GetWindowRect(hwnd(raw), &mut rect).ok()? };
-        Some(((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
+        // SAFETY: plain queries, valid out pointer.
+        unsafe {
+            if !IsWindowVisible(hwnd(raw)).as_bool() || GetWindowRect(hwnd(raw), &mut rect).is_err() {
+                return None;
+            }
+        }
+        Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
     }
 
     pub fn own_window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
@@ -239,6 +307,13 @@ mod win {
             // SAFETY: changes only how NOVA's own windows appear in captures.
             let _ = unsafe { SetWindowDisplayAffinity(hwnd(raw), if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
         }
+    }
+
+    /// Whether one of NOVA's own windows shows in pictures of the screen.
+    pub fn in_pictures(raw: isize) -> bool {
+        let mut affinity = WDA_NONE.0;
+        // SAFETY: valid out pointer.
+        unsafe { GetWindowDisplayAffinity(hwnd(raw), &mut affinity).is_err() || affinity == WDA_NONE.0 }
     }
 
     /// Waits until Windows has drawn the desktop anew (twice: the frame being drawn now may not know yet).
@@ -305,6 +380,17 @@ mod win {
     /// A rectangle of the desktop, already scaled to `dw` × `dh` by Windows: far fewer pixels
     /// to fetch and pack than the whole screen.
     pub fn capture_scaled(x: i32, y: i32, width: i32, height: i32, dw: i32, dh: i32) -> Result<Vec<u8>, String> {
+        scaled(x, y, width, height, dw, dh, SRCCOPY | CAPTUREBLT)
+    }
+
+    /// The same for a look many times a second. Without asking for every see-through window (many
+    /// menus and hints are such): Windows only promises those when asked, but the mouse pointer
+    /// may flicker for it.
+    pub fn glance(x: i32, y: i32, width: i32, height: i32, dw: i32, dh: i32) -> Result<Vec<u8>, String> {
+        scaled(x, y, width, height, dw, dh, SRCCOPY)
+    }
+
+    fn scaled(x: i32, y: i32, width: i32, height: i32, dw: i32, dh: i32, how: ROP_CODE) -> Result<Vec<u8>, String> {
         if (dw, dh) == (width, height) {
             return capture_rect(x, y, width, height);
         }
@@ -320,7 +406,7 @@ mod win {
             SetStretchBltMode(memory, HALFTONE);
             // Asked for by Windows after choosing HALFTONE.
             let _ = SetBrushOrgEx(memory, 0, 0, None);
-            let copied = StretchBlt(memory, 0, 0, dw, dh, Some(screen), x, y, width, height, SRCCOPY).as_bool();
+            let copied = StretchBlt(memory, 0, 0, dw, dh, Some(screen), x, y, width, height, how).as_bool();
             let pixels = if copied { read_bitmap(memory, bitmap, dw, dh) } else { Err("Der Bildschirm ließ sich nicht aufnehmen".into()) };
             SelectObject(memory, previous);
             let _ = DeleteObject(bitmap.into());
@@ -363,7 +449,8 @@ mod win {
             ReleaseDC(None, screen);
             let pixels = to_rgba(pixels?);
             // Crop to the visible frame.
-            let (cx, cy) = ((frame.left - outer.left).max(0), (frame.top - outer.top).max(0));
+            // (Asked for one after the other: a window on the move may be elsewhere by the second.)
+            let (cx, cy) = ((frame.left - outer.left).clamp(0, width - 1), (frame.top - outer.top).clamp(0, height - 1));
             let (cw, ch) = ((frame.right - frame.left).clamp(1, width - cx), (frame.bottom - frame.top).clamp(1, height - cy));
             let mut cropped = Vec::with_capacity((cw * ch * 4) as usize);
             for row in cy..cy + ch {
@@ -373,6 +460,19 @@ mod win {
             Ok((cropped, cw as u32, ch as u32, outer.left + cx, outer.top + cy))
         }
     }
+}
+
+/// Window classes of Windows' desktop.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn desktop_class(class: &str) -> bool {
+    matches!(class, "Progman" | "WorkerW")
+}
+
+/// Window classes of Windows itself that come to the front without anybody working in them: the
+/// desktop, the taskbar on each display, the hidden icons (Windows 10, 11), Alt+Tab (11, 10).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn shell_class(class: &str) -> bool {
+    desktop_class(class) || matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "ForegroundStaging")
 }
 
 /// Remembers the last window of another app that had focus, so "this window"
@@ -391,12 +491,14 @@ pub fn watch_foreground() {
         let mut pid = 0u32;
         // SAFETY: queries the owner of a window handle Windows just reported.
         unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-        if pid != std::process::id() {
+        // On the way to NOVA (its icon in the taskbar, the hidden icons) those come to the front
+        // for a moment: "this window" is still the one before.
+        if pid != std::process::id() && !win::is_shell(window.0 as isize) {
             PREVIOUS_WINDOW.store(window.0 as isize, Ordering::SeqCst);
         }
     }
 
-    if let Some(window) = win::foreign_foreground() {
+    if let Some(window) = win::foreign_foreground().filter(|window| !win::is_shell(*window)) {
         PREVIOUS_WINDOW.store(window, Ordering::SeqCst);
     }
     // SAFETY: an out-of-context hook with a plain callback; it lives for the app's lifetime.
@@ -431,6 +533,14 @@ struct Display {
     width: u32,
     height: u32,
     primary: bool,
+    /// How much larger Windows draws things there (1.0, 1.5, …).
+    scale: f64,
+}
+
+impl Display {
+    fn contains(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.x && x < self.x + self.width as i32 && y >= self.y && y < self.y + self.height as i32
+    }
 }
 
 fn displays<R: Runtime>(app: &AppHandle<R>) -> Vec<Display> {
@@ -445,18 +555,26 @@ fn displays<R: Runtime>(app: &AppHandle<R>) -> Vec<Display> {
                     width: m.size().width,
                     height: m.size().height,
                     primary: primary == Some(*m.position()),
+                    scale: m.scale_factor(),
                 })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// The display showing the user's previous window, else the primary display.
+/// The display the user works on: the one with the window in front, or with the last one before
+/// NOVA's own or the taskbar, else the primary display.
 fn current_display(all: &[Display]) -> usize {
     let point: Option<(i32, i32)> = {
         #[cfg(windows)]
         {
-            previous_window().and_then(win::window_center)
+            // Asked now: word of a window that just came up may still be on its way.
+            let front = win::foreign_foreground();
+            let window = match front {
+                Some(window) if win::is_desktop(window) || !win::is_shell(window) => front,
+                _ => previous_window().filter(|window| win::visible_rect(*window).is_some()).or(front),
+            };
+            window.and_then(win::display_point)
         }
         #[cfg(not(windows))]
         {
@@ -464,7 +582,7 @@ fn current_display(all: &[Display]) -> usize {
         }
     };
     point
-        .and_then(|(x, y)| all.iter().position(|d| x >= d.x && x < d.x + d.width as i32 && y >= d.y && y < d.y + d.height as i32))
+        .and_then(|point| all.iter().position(|d| d.contains(point)))
         .or_else(|| all.iter().position(|d| d.primary))
         .unwrap_or(0)
 }
@@ -541,13 +659,96 @@ pub fn current_target<R: Runtime>(app: &AppHandle<R>) -> Target {
     Target::Screen { index: current_display(&all) }
 }
 
-fn own_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<isize> {
-    [crate::assistant::PANEL_LABEL]
+#[cfg_attr(not(windows), allow(dead_code))]
+fn own_windows<R: Runtime>(app: &AppHandle<R>, labels: &[&str]) -> Vec<isize> {
+    labels
         .iter()
         .filter_map(|label| app.get_webview_window(label))
         .filter_map(|w| w.hwnd().ok())
         .map(|h| h.0 as isize)
         .collect()
+}
+
+/// Windows of NOVA's that are kept out of every picture of the screen while this is held.
+#[must_use]
+pub struct LeftOut(Vec<isize>);
+
+/// The windows left out right now, once for each `LeftOut` that holds them: two pictures at the
+/// same time (the AI's and the phone's) must not give back what the other still needs gone.
+static LEFT_OUT: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+/// Which of `windows` nobody else holds, after they were added to (`out` true) or taken from `held`.
+fn only_mine(held: &mut Vec<isize>, windows: &[isize], out: bool) -> Vec<isize> {
+    let mut mine = Vec::new();
+    for &window in windows {
+        if out {
+            if !held.contains(&window) {
+                mine.push(window);
+            }
+            held.push(window);
+        } else {
+            if let Some(at) = held.iter().position(|w| *w == window) {
+                held.swap_remove(at);
+            }
+            if !held.contains(&window) {
+                mine.push(window);
+            }
+        }
+    }
+    mine
+}
+
+impl LeftOut {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    fn new(mut windows: Vec<isize>) -> LeftOut {
+        let mut held = LEFT_OUT.lock().unwrap_or_else(|e| e.into_inner());
+        // One that is never in a picture (NOVA's marks and numbers) has to stay so afterwards.
+        #[cfg(windows)]
+        windows.retain(|window| held.contains(window) || win::in_pictures(*window));
+        let mine = only_mine(&mut held, &windows, true);
+        #[cfg(windows)]
+        {
+            win::exclude_from_capture(&mine, true);
+            // They go from the picture with the next frame Windows draws.
+            if mine.iter().any(|window| win::visible_rect(*window).is_some()) {
+                win::next_frame();
+            }
+        }
+        let _ = mine;
+        LeftOut(windows)
+    }
+}
+
+impl Drop for LeftOut {
+    fn drop(&mut self) {
+        let mut held = LEFT_OUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = only_mine(&mut held, &self.0, false);
+        #[cfg(windows)]
+        win::exclude_from_capture(&mine, false);
+        let _ = mine;
+    }
+}
+
+/// NOVA's own face, which lies over everything: its island and its panel. The AI has to see what
+/// is under them, and nothing may move over a canvas that is being compared.
+pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
+    // Before Windows 10 2004 a window left out isn't gone but black, all of it: better the small
+    // island as it is than a black box many times its size.
+    static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let can = *CAN.get_or_init(|| crate::windows_look::windows::windhawk::build().and_then(|build| build.split('.').next()?.parse::<u32>().ok()).is_none_or(|build| build >= 19041));
+    let labels: &[&str] = if can { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[] };
+    LeftOut::new(own_windows(app, labels))
+}
+
+/// Where NOVA's panel is while it is open (left, top, width, height).
+pub fn panel_on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(windows)]
+    return own_windows(app, &[crate::assistant::PANEL_LABEL]).into_iter().find_map(win::visible_rect);
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
+    }
 }
 
 /// Takes the screenshot. Blocking (a few hundred milliseconds); call off the UI thread.
@@ -558,7 +759,7 @@ pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult
             let all = displays(app);
             let display = *all.get(*index).ok_or("Dieser Bildschirm ist nicht mehr angeschlossen")?;
             let label = if all.len() == 1 { "Dein Bildschirm".to_string() } else { format!("Bildschirm {}", index + 1) };
-            capture_area(app, display.x, display.y, display.width as i32, display.height as i32, &label, model_edge())
+            capture_area(app, display.x, display.y, display.width as i32, display.height as i32, &label, model_edge(display.width.max(display.height), display.scale))
         }
         Target::All => {
             let all = displays(app);
@@ -570,8 +771,14 @@ pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult
         Target::Window => {
             let raw = previous_window().ok_or("NOVA weiß nicht, welches Fenster du benutzt hast. Klick es an und öffne NOVA AI noch mal.")?;
             let title = win::window_title(raw).unwrap_or_else(|| "Fenster".into());
-            let (pixels, width, height, x, y) = win::capture_window(raw)?;
-            let (scaled, w, h) = downscale(&pixels, width, height, model_edge());
+            let (mut pixels, width, height, x, y) = win::capture_window(raw)?;
+            // A game doesn't draw itself for others: then as it is on the screen.
+            if all_black(&pixels) {
+                let _left_out = leave_out_nova(app);
+                pixels = win::capture_rect(x, y, width as i32, height as i32)?;
+            }
+            let scale = displays(app).iter().find(|d| d.contains((x + width as i32 / 2, y + height as i32 / 2))).map_or(1.0, |d| d.scale);
+            let (scaled, w, h) = downscale(&pixels, width, height, seen_edge(width, height, model_edge(width.max(height), scale)));
             for_the_model(&scaled, title, Geometry { x, y, width, height, image_width: w, image_height: h })
         }
     }
@@ -596,12 +803,11 @@ fn for_the_model(rgba: &[u8], label: String, geometry: Geometry) -> CommandResul
 /// `PrintWindow` can't render for OpenGL and DirectX windows). NOVA's own windows are left out.
 #[cfg(windows)]
 pub fn capture_area<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width: i32, height: i32, label: &str, max_edge: u32) -> CommandResult<Screenshot> {
-    let own = own_windows(app);
     let (width, height) = (width.max(0) as u32, height.max(0) as u32);
-    let (image_width, image_height) = fitted(width, height, max_edge);
-    win::exclude_from_capture(&own, true);
+    let (image_width, image_height) = fitted(width, height, seen_edge(width, height, max_edge));
+    let left_out = leave_out_nova(app);
     let pixels = win::capture_scaled(x, y, width as i32, height as i32, image_width as i32, image_height as i32);
-    win::exclude_from_capture(&own, false);
+    drop(left_out);
     for_the_model(&pixels?, label.to_string(), Geometry { x, y, width, height, image_width, image_height })
 }
 
@@ -613,7 +819,7 @@ pub fn capture_area<R: Runtime>(_app: &AppHandle<R>, _x: i32, _y: i32, _width: i
 /// A piece of the screen, scaled down by Windows: to tell whether something changed.
 #[cfg(windows)]
 pub fn small(x: i32, y: i32, width: i32, height: i32, to_width: i32, to_height: i32) -> CommandResult<Vec<u8>> {
-    win::capture_scaled(x, y, width, height, to_width, to_height)
+    win::glance(x, y, width, height, to_width, to_height)
 }
 
 #[cfg(not(windows))]
@@ -649,10 +855,9 @@ pub fn capture_as(_x: i32, _y: i32, _width: i32, _height: i32, _image_width: u32
 /// stays the one its x and y refer to. NOVA's own windows are left out.
 #[cfg(windows)]
 pub fn capture_for_person<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width: i32, height: i32, max_edge: u32) -> CommandResult<Screenshot> {
-    let own = own_windows(app);
-    win::exclude_from_capture(&own, true);
+    let left_out = LeftOut::new(own_windows(app, &[crate::assistant::PANEL_LABEL]));
     let pixels = win::capture_rect(x, y, width, height);
-    win::exclude_from_capture(&own, false);
+    drop(left_out);
     let (width, height) = (width.max(0) as u32, height.max(0) as u32);
     let (scaled, w, h) = downscale(&pixels?, width, height, max_edge);
     let png = crate::shell::encode_png(w, h, &scaled)?;
@@ -684,15 +889,11 @@ fn all_black(rgba: &[u8]) -> bool {
 /// its x and y refer to. `hide`: NOVA's windows (labels) left out beside the panel.
 #[cfg(windows)]
 pub fn pixels_for_person<R: Runtime>(app: &AppHandle<R>, target: &Target, hide: &[&str]) -> CommandResult<Pixels> {
-    let mut own = own_windows(app);
-    own.extend(hide.iter().filter_map(|label| app.get_webview_window(label)).filter_map(|w| w.hwnd().ok()).map(|h| h.0 as isize));
+    let mut own = own_windows(app, &[crate::assistant::PANEL_LABEL]);
+    own.extend(own_windows(app, hide));
     let screen = |x: i32, y: i32, width: i32, height: i32| {
-        win::exclude_from_capture(&own, true);
-        // The windows go from the picture with the next frame Windows draws.
-        win::next_frame();
-        let pixels = win::capture_rect(x, y, width, height);
-        win::exclude_from_capture(&own, false);
-        pixels.map_err(|_| "Windows hat den Bildschirm nicht herausgegeben. Versuch es nochmal.".to_string())
+        let _left_out = LeftOut::new(own.clone());
+        win::capture_rect(x, y, width, height).map_err(|_| "Windows hat den Bildschirm nicht herausgegeben. Versuch es nochmal.".to_string())
     };
     let all = displays(app);
     match target {
@@ -806,7 +1007,7 @@ mod tests {
 
     #[test]
     fn all_displays_form_one_box_and_say_where_each_is() {
-        let d = |x, y, primary| Display { x, y, width: 1920, height: 1080, primary };
+        let d = |x, y, primary| Display { x, y, width: 1920, height: 1080, primary, scale: 1.0 };
         let three = [d(0, 0, true), d(1920, 0, false), d(-1920, 0, false)];
         assert_eq!(bounds(&three), Some((-1920, 0, 5760, 1080)));
         assert_eq!(arrangement(&three), "Bildschirm 1 (Haupt) Mitte, Bildschirm 2 rechts, Bildschirm 3 links");
@@ -814,6 +1015,42 @@ mod tests {
         assert_eq!(bounds(&stacked), Some((0, -1080, 1920, 2160)));
         assert!(arrangement(&stacked).contains("Bildschirm 2 Mitte oben"));
         assert_eq!(bounds(&[]), None);
+    }
+
+    #[test]
+    fn a_picture_is_never_so_large_that_the_model_makes_it_smaller() {
+        let size = |w, h, edge| fitted(w, h, seen_edge(w, h, edge));
+        // What the provider's own rule makes of a Full HD or 4K screenshot.
+        assert_eq!((size(1920, 1080, MAX_EDGE), size(3840, 2160, MAX_EDGE)), ((1456, 819), (1456, 819)));
+        assert_eq!(size(1280, 720, LIVE_EDGE), (1280, 720));
+        // 4:3 and 5:4 are too much even in NOVA Live's size, an upright screen likewise.
+        for (w, h, edge) in [(1600, 1200, LIVE_EDGE), (1280, 1024, LIVE_EDGE), (1200, 1920, MAX_EDGE), (3440, 1440, MAX_EDGE), (7680, 2160, MAX_EDGE), (30, 5000, MAX_EDGE)] {
+            let (iw, ih) = size(w, h, edge);
+            assert!(iw.div_ceil(PATCH) * ih.div_ceil(PATCH) <= MOST_PATCHES && iw.max(ih) <= edge, "{w}×{h} as {iw}×{ih}");
+            assert!(iw.max(ih) + PATCH * 2 > edge || iw * ih > 1_000_000, "{w}×{h} needlessly small: {iw}×{ih}");
+        }
+    }
+
+    #[test]
+    fn wide_and_unscaled_screens_keep_their_words_readable_in_live() {
+        assert_eq!((live_edge(1920, 1.0), live_edge(2560, 1.0), live_edge(3840, 1.5), live_edge(2880, 2.0)), (1280, 1280, 1280, 1280));
+        assert_eq!((live_edge(3440, 1.0), live_edge(5120, 1.0), live_edge(3840, 1.0), live_edge(3840, 1.25)), (1568, 1568, 1568, 1536));
+    }
+
+    #[test]
+    fn a_window_left_out_twice_comes_back_with_the_last() {
+        let mut held = Vec::new();
+        assert_eq!(only_mine(&mut held, &[1, 2], true), [1, 2]);
+        assert_eq!(only_mine(&mut held, &[2, 3], true), [3], "2 is out already");
+        assert_eq!(only_mine(&mut held, &[1, 2], false), [1], "somebody else still needs 2 gone");
+        assert_eq!(only_mine(&mut held, &[2, 3], false), [2, 3]);
+        assert!(held.is_empty());
+    }
+
+    #[test]
+    fn the_taskbar_and_the_desktop_are_nobodys_window() {
+        assert!(["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TopLevelWindowForOverflowXamlIsland", "Progman", "WorkerW"].iter().all(|class| shell_class(class)));
+        assert!(!shell_class("CabinetWClass") && !shell_class("Chrome_WidgetWin_1") && !desktop_class("Shell_TrayWnd"));
     }
 
     #[test]
