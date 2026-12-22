@@ -621,6 +621,9 @@ struct Ahead {
 }
 
 static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
+/// One that was called off and may still have the mouse for a moment, and whether nobody but
+/// `abandon` had stopped it.
+static ENDING: Mutex<Option<(mpsc::Receiver<Result<Done, String>>, bool)>> = Mutex::new(None);
 
 /// Draws along while the AI writes: a picture of thirty shapes takes it many seconds, and nobody
 /// wants to watch an empty canvas meanwhile.
@@ -681,9 +684,30 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
 
 /// The AI's answer broke off: what was begun ends there.
 pub fn abandon() {
-    if AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+    if let Some(ahead) = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let ours = !input::stopped();
         input::stop("Die Antwort der KI ist abgebrochen.");
+        *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((ahead.result, ours));
     }
+}
+
+/// Waits until a drawing that was called off has let go of the mouse. The next request sets
+/// NOVA's hands going again (`input::reset`), and with a slow Paint the rest of the old picture
+/// then came along with the new one. True: it was only the broken answer that stopped it, not
+/// the user.
+pub fn has_let_go() -> bool {
+    let ending = ENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    ending.is_some_and(|(result, ours)| {
+        let _ = result.recv_timeout(Duration::from_secs(5));
+        ours
+    })
+}
+
+/// For a call that can't be run as it came (broken JSON, too many shapes): its shapes were drawn
+/// while it was written. Waits for them and says how that went.
+pub fn drawn_along() -> Option<Result<Done, String>> {
+    let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    ahead.result.recv().ok()
 }
 
 /// Draws `job`, or waits for it where it began already.
@@ -1168,6 +1192,20 @@ mod tests {
             assert_eq!((head["what"].as_str(), head["clear"].as_bool()), (whole["what"].as_str(), Some(true)));
             assert_eq!(Value::from(shapes), whole["shapes"], "{size} at a time");
         }
+    }
+
+    #[test]
+    fn a_drawing_that_was_called_off_is_waited_for() {
+        let (tell, result) = mpsc::channel();
+        *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((result, true));
+        let since = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = tell.send(Err("angehalten".into()));
+        });
+        assert!(has_let_go(), "only the answer broke off, the user didn't stop it");
+        assert!(since.elapsed() >= Duration::from_millis(200));
+        assert!(!has_let_go(), "nothing left to wait for");
     }
 
     #[test]

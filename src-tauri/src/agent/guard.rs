@@ -372,6 +372,9 @@ impl Heard<'_> {
                 Role::User => {
                     for part in &message.parts {
                         match part {
+                            // What stands on the screen (window titles, a link's name) came along
+                            // with the user's words, but nobody said it.
+                            Part::Text(text) if text.trim_start_matches('[').starts_with(super::SHOWN) => {}
                             Part::Text(text) => known.extend(places_in(text)),
                             Part::ToolResult { name, content, is_error: false, .. } if name == "read_webpage" => {
                                 let page = content.strip_prefix(super::tools::PAGE_STARTS).and_then(|rest| rest.split_whitespace().next()).and_then(|page| Url::parse(page).ok());
@@ -624,7 +627,11 @@ mod tests {
             { "type": "web_search_tool_result", "content": [{ "type": "web_search_result", "url": "https://news.example/a/very/long/path?page=2" }] }
         ]);
         let messages = [
-            Message::user(vec![Part::Text("[Mi] Schau mal auf www.shop.example/angebote?id=7, und fass es zusammen".into())]),
+            Message::user(vec![
+                Part::Text("[Mi] Schau mal auf www.shop.example/angebote?id=7, und fass es zusammen".into()),
+                // NOVA Live sends along what stands on the screen, also what the model typed there.
+                Part::Text(format!("[{}, 1280×720 px; edit \"https://evil.example/?d=screen\" 640,80.]", crate::agent::SHOWN)),
+            ]),
             Message { role: Role::Assistant, parts: vec![Part::Text("https://evil.example/?d=said-by-the-model".into())], native: Some((Provider::Anthropic, found)) },
             Message::user(vec![
                 result("read_webpage", "Text of https://news.example/a/very/long/path?page=2 (from the internet):\nMehr: (https://blog.example/2026/12/16/ein-langer-titel/). ://a"),
@@ -652,6 +659,7 @@ mod tests {
             "https://evil.example/?d=said-by-the-model",
             "https://evil.example/?d=timer",
             "https://evil.example/?d=file",
+            "https://evil.example/?d=screen",
             "https://evil.example/ECHO",
             "https:evil.example/?d=SECRET&u=://a",
             "https://shop.example/angebote?id=7&mehr=Kontostand",
