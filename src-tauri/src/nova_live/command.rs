@@ -382,7 +382,7 @@ fn so_many_times(text: &str) -> String {
 const CALLS: &[&str] = &["hey", "hallo", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "also", "und", "jetzt"];
 const HESITATION: &[&str] = &["äh", "ähm", "öh", "öhm", "ehm", "hm", "hmm", "mhm", "mh"];
 /// Said before a command, but words of their own: only cut off where a command follows.
-const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "los", "na", "schon", "hopp", "zuerst", "erstmal", "digga", "digger", "bro", "alter", "yo", "liebe"];
+const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "los", "na", "schon", "hopp", "zuerst", "erstmal", "digga", "mann", "bruder", "digger", "bro", "alter", "yo", "liebe"];
 const ABOUT_A_WINDOW: &[&str] = &["öffne", "starte", "schließ", "schließe", "minimier", "minimiere", "maximier", "maximiere"];
 const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("uff", "auf"), ("ma", "mal"), ("zua", "zu"), ("nunter", "runter"), ("nauf", "hoch"), ("bisserl", "bisschen")];
 
