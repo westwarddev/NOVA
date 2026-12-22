@@ -3,6 +3,7 @@
 //! folders, and anything that changes something waits for the user's OK.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -1054,6 +1055,27 @@ fn find_project(projects: &[Project], wanted: &str) -> Result<Project, String> {
     })
 }
 
+/// The `power` tool.
+fn prepare_power(input: &Value) -> Result<Prepared, String> {
+    let safe = |action: Action, title: String| Ok(Prepared { action, risk: Risk::Safe, title, detail: None });
+    // Never "now" for a time that isn't understood.
+    let minutes = if input["in_minutes"].is_null() { 0 } else { input["in_minutes"].as_u64().ok_or("in_minutes sind ganze Minuten ab jetzt, 0 für sofort")? };
+    let seconds = minutes.saturating_mul(60);
+    let later = if seconds > 0 { format!(" in {}", everyday::duration_words(seconds.min(everyday::LONGEST_SHUTDOWN))) } else { String::new() };
+    let down = "Alle Programme schließen sich, auch mit Ungespeichertem. Bis dahin kannst du es noch abbrechen.";
+    match str_arg(input, "action")? {
+        "shutdown" => Ok(Prepared { title: format!("Den PC{later} herunterfahren"), detail: Some(down.into()), action: Action::Power { action: everyday::Power::Shutdown, seconds }, risk: Risk::High }),
+        "restart" => Ok(Prepared { title: format!("Den PC{later} neu starten"), detail: Some(down.into()), action: Action::Power { action: everyday::Power::Restart, seconds }, risk: Risk::High }),
+        // Asleep half an hour early is worse than being told.
+        action @ ("sleep" | "lock") if seconds > 0 => Err(format!("{action} geht nur sofort, nicht später. Für später gibt es shutdown und restart mit in_minutes, oder eine Routine mit Uhrzeit.")),
+        "sleep" => Ok(Prepared { title: "Den PC in den Energiesparmodus schicken".into(), detail: None, action: Action::Power { action: everyday::Power::Sleep, seconds: 0 }, risk: Risk::Confirm }),
+        "lock" => safe(Action::Power { action: everyday::Power::Lock, seconds: 0 }, "Den PC sperren".into()),
+        "cancel" => safe(Action::CancelPower, "Das Herunterfahren abbrechen".into()),
+        "status" => safe(Action::PowerStatus, "Nachsehen, ob der PC an ist".into()),
+        _ => Err("Wähle shutdown, restart, sleep, lock, cancel oder status".into()),
+    }
+}
+
 /// The `memory` tool. Remembering and looking things up run at once; changing and
 /// forgetting ask first and show old → new, so nothing is overwritten unseen.
 fn prepare_memory<R: Runtime>(app: &AppHandle<R>, input: &Value) -> Result<Prepared, String> {
@@ -1286,10 +1308,10 @@ fn prepare_pronunciation_with(entries: &[crate::pronunciation::Entry], input: &V
 
 fn parse_media_action(name: &str) -> Option<(MediaAction, &'static str)> {
     Some(match name {
-        "play" => (MediaAction::Play, "Wiedergabe fortsetzen"),
-        "pause" => (MediaAction::Pause, "Wiedergabe anhalten"),
-        "next" => (MediaAction::Next, "Zum nächsten Titel"),
-        "previous" => (MediaAction::Previous, "Zum vorigen Titel"),
+        "play" | "resume" => (MediaAction::Play, "Wiedergabe fortsetzen"),
+        "pause" | "stop" => (MediaAction::Pause, "Wiedergabe anhalten"),
+        "next" | "skip" => (MediaAction::Next, "Zum nächsten Titel"),
+        "previous" | "prev" | "back" => (MediaAction::Previous, "Zum vorigen Titel"),
         "volume_up" => (MediaAction::VolumeUp, "Lauter stellen"),
         "volume_down" => (MediaAction::VolumeDown, "Leiser stellen"),
         "set_volume" => (MediaAction::SetVolume, "Lautstärke einstellen"),
@@ -1411,9 +1433,56 @@ pub(crate) fn is_system_place(canonical: &Path) -> bool {
 
 /// Resolves a path and checks it lies inside the folders NOVA AI may use.
 pub fn allowed_path<R: Runtime>(app: &AppHandle<R>, raw: &str) -> Result<PathBuf, String> {
+    let given = checked_path(app, raw);
+    match given {
+        // SECURITY: what it is taken for goes through the same checks.
+        Err(why) => match meant_path(raw, &crate::files::known_folders()) {
+            Some(meant) => checked_path(app, &meant).map_err(|other| if Path::new(raw.trim().trim_matches('"')).is_absolute() { why } else { other }),
+            None => Err(why),
+        },
+        given => given,
+    }
+}
+
+/// Where a path leads that a model wrote from memory: "Desktop\Rechnung.pdf", "~/Downloads",
+/// "%USERPROFILE%\Documents", or "C:\Users\Max\Desktop" when the desktop is really in OneDrive or
+/// the user is called something else. None if it isn't about one of the user's own folders.
+fn meant_path(raw: &str, known: &[crate::files::KnownFolder]) -> Option<String> {
+    const HOME: &[&str] = &["~", "%userprofile%", "$env:userprofile", "$home", "%homepath%", "$env:homepath"];
+    const NAMES: &[(&str, &[&str])] = &[
+        ("desktop", &["desktop", "schreibtisch"]),
+        ("documents", &["documents", "dokumente", "my documents", "eigene dokumente"]),
+        ("downloads", &["downloads", "download"]),
+        ("pictures", &["pictures", "bilder", "my pictures", "eigene bilder"]),
+        ("music", &["music", "musik"]),
+        ("videos", &["videos"]),
+    ];
+    let unified = raw.trim().trim_matches('"').replace('/', "\\");
+    if unified.starts_with('\\') {
+        return None;
+    }
+    let parts: Vec<&str> = unified.split('\\').filter(|part| !part.is_empty() && *part != ".").collect();
+    let is = |part: &str, word: &str| part.eq_ignore_ascii_case(word);
+    let mut rest = match parts.as_slice() {
+        [drive, users, _, rest @ ..] if drive.ends_with(':') && (is(users, "users") || is(users, "benutzer")) => rest,
+        [home, rest @ ..] if HOME.iter().any(|word| is(home, word)) => rest,
+        rest => rest,
+    };
+    if let [first, after @ ..] = rest {
+        if first.to_lowercase().starts_with("onedrive") {
+            rest = after;
+        }
+    }
+    let (first, after) = rest.split_first()?;
+    let (id, _) = NAMES.iter().find(|(_, names)| names.contains(&first.to_lowercase().as_str()))?;
+    let folder = known.iter().find(|folder| folder.id == *id)?;
+    Some(std::iter::once(folder.path.trim_end_matches('\\')).chain(after.iter().copied()).collect::<Vec<_>>().join("\\"))
+}
+
+fn checked_path<R: Runtime>(app: &AppHandle<R>, raw: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(raw.trim().trim_matches('"'));
     if !path.is_absolute() {
-        return Err("Es braucht den ganzen Pfad aus einem Suchergebnis".into());
+        return Err("Es braucht den ganzen Pfad aus einem Suchergebnis: Such es erst mit search_files".into());
     }
     // Looking at a network path already contacts that server, so it is checked first.
     if is_network_path(raw.trim().trim_matches('"'), &crate::finder::allowed_roots(app)) {
@@ -1448,6 +1517,25 @@ fn root_allows(roots: &[PathBuf], canonical: &Path) -> bool {
     roots.iter().any(|root| canonical.starts_with(root) && (is_system_place(root) || !is_system_place(canonical)))
 }
 
+/// "24.12.2026" as 2026-12-24; anything else as it came.
+fn plain_date(date: &str) -> String {
+    let parts: Vec<&str> = date.trim().split('.').collect();
+    match parts.as_slice() {
+        [day, month, year] if year.len() == 4 => format!("{year}-{month:0>2}-{day:0>2}"),
+        _ => date.trim().to_string(),
+    }
+}
+
+/// "youtube.com" and "www.kfc.de/filialen" are addresses too: people and models leave the front out.
+fn web_address(raw: &str) -> String {
+    let raw = raw.trim().trim_matches(['"', '<', '>', '„', '“']).trim();
+    let host = raw.split(['/', '?', '#']).next().unwrap_or_default();
+    if raw.contains("://") || raw.contains(char::is_whitespace) || host.contains(':') || !host.trim_matches('.').contains('.') {
+        return raw.to_string();
+    }
+    format!("https://{raw}")
+}
+
 /// "pdf" is one; the "2026" of "Bericht 12.03.2026" and the " 5" of "Nr. 5" aren't.
 fn has_file_extension(name: &str) -> bool {
     Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).is_some_and(|e| e.len() <= 10 && e.starts_with(|c: char| c.is_ascii_alphabetic()) && e.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -1461,8 +1549,100 @@ fn safe_name(raw: &str) -> Result<String, String> {
     Ok(name.trim_end_matches(['.', ' ']).to_string())
 }
 
+/// The arguments in the shape the tool's schema describes. Models send "60" or 60.0 for 60, one key
+/// where a list belongs, a whole list as text, "" or null for what they leave out, "Set Volume" for
+/// set_volume. Taken literally that was refused, or worse, counted as left out: a shutdown "in 60.0
+/// minutes" was one right now. A number that can't be read is an error for the same reason.
+pub(super) fn shaped(name: &str, input: &Value) -> Result<Value, String> {
+    static SCHEMAS: std::sync::OnceLock<std::collections::HashMap<&'static str, Value>> = std::sync::OnceLock::new();
+    // A drawing is read bit by bit while it comes in (control/draw.rs), and both have to see the same.
+    let schema = SCHEMAS.get_or_init(|| definitions().into_iter().map(|tool| (tool.name, tool.schema)).collect()).get(name).filter(|_| name != "draw");
+    let Some(schema) = schema else { return Ok(input.clone()) };
+    let input = fitted(schema, input);
+    for (key, value) in input.as_object().into_iter().flatten() {
+        if let (Some("integer" | "number"), Value::String(text)) = (schema["properties"][key]["type"].as_str(), value) {
+            return Err(format!("„{key}“ muss eine Zahl sein, nicht „{}“", text.chars().take(40).collect::<String>()));
+        }
+    }
+    Ok(input)
+}
+
+/// `value` as `schema` describes it, as far as that is plain; what isn't stays as it came.
+fn fitted(schema: &Value, value: &Value) -> Value {
+    let parsed = |text: &str| serde_json::from_str::<Value>(text.trim()).ok();
+    match (schema["type"].as_str().unwrap_or_default(), value) {
+        ("object", Value::Object(fields)) => {
+            let required = |key: &str| schema["required"].as_array().is_some_and(|names| names.iter().any(|name| name == key));
+            let fields = fields.iter().filter_map(|(key, value)| {
+                let expected = &schema["properties"][key];
+                // An empty project is a wish: a memory comes out of the one it is in.
+                let left_out = value.is_null() || (!expected.is_null() && !required(key) && key != "project" && value.as_str().is_some_and(|text| text.trim().is_empty()));
+                // "40%" is 40 for a volume. Not for x and y, where it would be a wrong place.
+                let bare = value.as_str().filter(|_| matches!(key.as_str(), "level" | "value")).and_then(|text| text.trim().strip_suffix('%')).map(|text| json!(text));
+                (!left_out).then(|| (key.clone(), fitted(expected, bare.as_ref().unwrap_or(value))))
+            });
+            Value::Object(fields.collect())
+        }
+        ("object", Value::String(text)) => parsed(text).filter(Value::is_object).map_or_else(|| value.clone(), |object| fitted(schema, &object)),
+        ("array", Value::Array(items)) => Value::Array(items.iter().map(|item| fitted(&schema["items"], item)).collect()),
+        ("array", Value::String(text)) if text.trim().is_empty() => json!([]),
+        ("array", Value::String(text)) if parsed(text).is_some_and(|list| list.is_array()) => fitted(schema, &parsed(text).unwrap_or_default()),
+        // Points and strokes come in several ways of their own (control/mod.rs).
+        ("array", _) if matches!(schema["items"]["type"].as_str(), Some("array" | "number") | None) => value.clone(),
+        ("array", Value::String(text)) if schema["items"]["enum"].is_array() => Value::Array(text.split(',').map(|item| fitted(&schema["items"], &json!(item.trim()))).collect()),
+        ("array", Value::Null) => value.clone(),
+        ("array", _) => Value::Array(vec![fitted(&schema["items"], value)]),
+        ("integer", Value::Number(number)) if number.is_f64() => whole(number.as_f64().unwrap_or_default()).unwrap_or_else(|| value.clone()),
+        ("integer" | "number", Value::String(text)) => match text.trim().parse::<f64>().ok().filter(|number| number.is_finite()) {
+            Some(number) if schema["type"] == "integer" => whole(number).unwrap_or_else(|| value.clone()),
+            Some(number) => json!(number),
+            None => value.clone(),
+        },
+        ("boolean", Value::String(text)) => match text.trim().to_lowercase().as_str() {
+            "true" | "yes" | "ja" | "1" => json!(true),
+            "false" | "no" | "nein" | "0" => json!(false),
+            _ => value.clone(),
+        },
+        ("boolean", Value::Number(number)) => json!(number.as_f64() != Some(0.0)),
+        ("string", Value::Number(number)) => json!(number.as_f64().filter(|number| number.fract() == 0.0).and_then(whole).unwrap_or_else(|| value.clone()).to_string()),
+        ("string", Value::Bool(on)) => json!(on.to_string()),
+        ("string", Value::Array(items)) if items.len() == 1 => fitted(schema, &items[0]),
+        // Two addresses for one mail.
+        ("string", Value::Array(items)) if !items.is_empty() && items.iter().all(Value::is_string) => json!(items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+        ("string", Value::String(text)) => {
+            // "Set Volume", "set-volume" and "SET_VOLUME" all mean set_volume.
+            let plain = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+            let allowed = || schema["enum"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            match allowed().find(|word| word == text).or_else(|| allowed().find(|word| plain(word) == plain(text))) {
+                Some(word) => json!(word),
+                None => value.clone(),
+            }
+        }
+        _ => value.clone(),
+    }
+}
+
+/// The whole number nearest to this one.
+fn whole(number: f64) -> Option<Value> {
+    (number.abs() < 9e15).then(|| json!(number.round() as i64))
+}
+
+/// How long the window of something that was just opened is waited for.
+const WINDOW_COMES_WITHIN: Duration = Duration::from_secs(8);
+
+/// Whether this call names a window that isn't there yet though something was opened a moment ago.
+/// "Öffne Paint und mach es groß" is two calls in one answer, and the second one came at once and
+/// was told that there is no such window.
+pub fn window_still_coming(input: &Value) -> bool {
+    crate::shell::opened_within(WINDOW_COMES_WITHIN) && input["window"].as_str().map(str::trim).filter(|wanted| !wanted.is_empty() && wanted.trim_start_matches('#').parse::<isize>().is_err()).is_some_and(|wanted| pc::no_such_window(&pc::windows(), wanted))
+}
+
+/// Between two looks for that window, and once more when it is there: it still has to draw itself.
+pub const WINDOW_LOOK: Duration = Duration::from_millis(250);
+
 /// Checks a tool call's arguments and turns it into an action.
 pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Result<Prepared, String> {
+    let input = &shaped(name, input)?;
     let safe = |action: Action, title: String| Ok(Prepared { action, risk: Risk::Safe, title, detail: None });
     match name {
         "search_files" => {
@@ -1470,8 +1650,8 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
                 text: input["text"].as_str().unwrap_or_default().chars().take(200).collect(),
                 kind: input["kind"].as_str().map(str::to_string),
                 extension: input["extension"].as_str().map(str::to_string),
-                modified_within_days: input["modified_within_days"].as_u64().map(|d| d.min(36500) as u32),
-                older_than_days: input["older_than_days"].as_u64().map(|d| d.min(36500) as u32),
+                modified_within_days: input["modified_within_days"].as_u64().filter(|days| *days > 0).map(|d| d.min(36500) as u32),
+                older_than_days: input["older_than_days"].as_u64().filter(|days| *days > 0).map(|d| d.min(36500) as u32),
                 folder: input["folder"].as_str().map(str::to_string),
                 limit: Some(12),
             };
@@ -1534,8 +1714,7 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             safe(Action::OpenApp { id: app_entry.id.clone(), name: app_entry.name.clone() }, format!("{} öffnen", app_entry.name))
         }
         "open_website" => {
-            let url = str_arg(input, "url")?;
-            let parsed = url::Url::parse(url).map_err(|_| "Das ist keine gültige Webadresse".to_string())?;
+            let parsed = url::Url::parse(&web_address(str_arg(input, "url")?)).map_err(|_| "Das ist keine gültige Webadresse".to_string())?;
             if !matches!(parsed.scheme(), "http" | "https") {
                 return Err("Es lassen sich nur Webseiten mit http(s) öffnen".into());
             }
@@ -1544,10 +1723,11 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
         "system_info" => safe(Action::SystemInfo, "Nachsehen, wie es dem PC geht".into()),
         "look_at_screen" => {
             let count = crate::capture::display_count(app);
-            let target = match (input["target"].as_str(), input["display"].as_u64()) {
+            // Some models fill in 0 for what they leave out.
+            let target = match (input["target"].as_str(), input["display"].as_u64().filter(|number| *number > 0)) {
                 (Some("window"), _) => Target::Window,
                 (Some("all"), _) if count > 1 => Target::All,
-                (_, Some(number)) if number >= 1 && (number as usize) <= count => Target::Screen { index: number as usize - 1 },
+                (_, Some(number)) if (number as usize) <= count => Target::Screen { index: number as usize - 1 },
                 (_, Some(number)) => return Err(format!("Einen Bildschirm {number} gibt es nicht; dieser PC hat {count}.")),
                 _ => crate::capture::current_target(app),
             };
@@ -1566,7 +1746,11 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
         }
         "create_document" => {
             let title = str_arg(input, "title")?.chars().take(120).collect::<String>();
-            let format: Format = serde_json::from_value(input["format"].clone()).map_err(|_| "Wähle pdf, txt, md oder html".to_string())?;
+            let format: Format = serde_json::from_value(match input["format"].as_str() {
+                Some("markdown") => json!("md"),
+                Some("text" | "plain") => json!("txt"),
+                _ => input["format"].clone(),
+            }).map_err(|_| "Wähle pdf, txt, md oder html".to_string())?;
             let content = input["content"].as_str().unwrap_or_default().to_string();
             if content.trim().is_empty() {
                 return Err("Das Dokument hat keinen Inhalt".into());
@@ -1659,7 +1843,7 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             safe(Action::SearchWeb(query.clone()), format!("Im Internet suchen: „{query}“"))
         }
         "read_webpage" => {
-            let url = super::web::check_url(str_arg(input, "url")?)?;
+            let url = super::web::check_url(&web_address(str_arg(input, "url")?))?;
             let host = url.host_str().unwrap_or("Die Webseite").to_string();
             safe(Action::ReadWebpage(url), format!("{host} lesen"))
         }
@@ -1678,8 +1862,10 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
         }
         "add_task" => {
             let title: String = str_arg(input, "title")?.chars().take(200).collect();
-            let due_date = optional_str(input, "due_date").map(str::to_string);
-            let due_time = optional_str(input, "due_time").map(str::to_string);
+            // "2026-12-24T18:00" is both.
+            let (date, time) = optional_str(input, "due_date").map(|date| date.split_once(['T', ' ']).map_or((date, None), |(date, time)| (date, Some(time)))).unzip();
+            let due_date = date.map(plain_date);
+            let due_time = optional_str(input, "due_time").or(time.flatten()).map(|time| auto::clock(time).unwrap_or_else(|| time.to_string()));
             if due_date.as_deref().is_some_and(|d| !productivity::is_valid_date(d)) {
                 return Err("due_date muss ein gültiges Datum sein, als JJJJ-MM-TT".into());
             }
@@ -1772,7 +1958,7 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             Ok(Prepared { title: format!("Das Projekt „{name}“ anlegen"), detail: None, action: Action::AddProject(project), risk: Risk::Confirm })
         }
         "media_control" => {
-            let (action, title) = parse_media_action(str_arg(input, "action")?).ok_or("Das kennt die Wiedergabe nicht")?;
+            let (action, title) = parse_media_action(str_arg(input, "action")?).ok_or("Wähle play, pause, next, previous, volume_up, volume_down, set_volume, mute, unmute oder seek")?;
             if action == MediaAction::Seek {
                 let seconds = input["seconds"].as_f64().filter(|s| *s >= 0.0).ok_or("seek braucht die Stelle in Sekunden")?;
                 return safe(Action::Media { action, level: Some(seconds as f32) }, title.to_string());
@@ -1816,11 +2002,11 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
                 return Err(crate::companion::policy::NEVER_FROM_PHONE.into());
             }
             let count = crate::capture::display_count(app);
-            let wanted = match (input["what"].as_str().unwrap_or("screen"), input["screen"].as_u64()) {
+            let wanted = match (input["what"].as_str().unwrap_or("screen"), input["screen"].as_u64().filter(|number| *number > 0)) {
                 ("all_screens", _) => crate::discord_shot::Wanted::All,
                 ("window", _) => crate::discord_shot::Wanted::Window,
                 ("newest_screenshot", _) => crate::discord_shot::Wanted::Newest,
-                (_, Some(number)) if number >= 1 && number <= count as u64 => crate::discord_shot::Wanted::Screen { index: number as usize - 1 },
+                (_, Some(number)) if number <= count as u64 => crate::discord_shot::Wanted::Screen { index: number as usize - 1 },
                 (_, Some(number)) => return Err(format!("Einen Bildschirm {number} gibt es nicht; dieser PC hat {count}.")),
                 _ => match crate::capture::current_target(app) {
                     Target::Screen { index } => crate::discord_shot::Wanted::Screen { index },
@@ -1970,7 +2156,9 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             }
             let raw: Vec<&str> = input["keys"].as_array().map(|keys| keys.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
             let keys = raw.iter().map(|k| pc::parse_combo(k)).collect::<Result<Vec<_>, _>>()?;
-            let text = optional_str(input, "text").map(str::to_string);
+            // With its spaces: " und Tschüss" goes behind what is there. Not with a line's end, which
+            // would be an Enter nobody was told about.
+            let text = input["text"].as_str().map(|text| text.trim_matches(['\r', '\n'])).filter(|text| !text.is_empty()).map(str::to_string);
             let submit = input["submit"].as_bool().unwrap_or(false);
             if keys.is_empty() && text.is_none() && !submit {
                 return Err("Es fehlen Tasten oder Text".into());
@@ -2087,7 +2275,9 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             }
             let mut installers = Vec::new();
             for raw in input["installers"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                installers.push(cleanup::setup_file(raw)?);
+                // Also as find_junk wrote it: "setup.exe (120 MB, 5 days old)".
+                let name = raw.trim().strip_suffix(" days old)").and_then(|line| line.rsplit_once(" (")).map_or(raw, |(name, _)| name);
+                installers.push(cleanup::setup_file(name)?);
             }
             if groups.is_empty() && installers.is_empty() {
                 return Err("Es fehlt, was aufgeräumt werden soll".into());
@@ -2139,7 +2329,8 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             _ => Err("Wähle set, list oder cancel".into()),
         },
         "weather" => {
-            let place = optional_str(input, "place").map(str::to_string);
+            // "Hier" is a village in Austria to the search, and to the user the place they set.
+            let place = optional_str(input, "place").filter(|place| !["hier", "here", "bei mir", "zuhause", "zu hause", "home", "current location", "my location", "aktueller standort", "mein standort", "standort"].contains(&place.to_lowercase().as_str())).map(str::to_string);
             let title = place.as_ref().map_or_else(|| "Nach dem Wetter sehen".to_string(), |place| format!("Nach dem Wetter in {place} sehen"));
             safe(Action::Weather(place), title)
         }
@@ -2292,20 +2483,7 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
             // the user stops it with their own mouse or keys.
             safe(Action::GameControl { steps, view }, title)
         }
-        "power" => {
-            let seconds = input["in_minutes"].as_u64().unwrap_or(0).saturating_mul(60);
-            let later = if seconds > 0 { format!(" in {}", everyday::duration_words(seconds.min(everyday::LONGEST_SHUTDOWN))) } else { String::new() };
-            let down = "Alle Programme schließen sich, auch mit Ungespeichertem. Bis dahin kannst du es noch abbrechen.";
-            match str_arg(input, "action")? {
-                "shutdown" => Ok(Prepared { title: format!("Den PC{later} herunterfahren"), detail: Some(down.into()), action: Action::Power { action: everyday::Power::Shutdown, seconds }, risk: Risk::High }),
-                "restart" => Ok(Prepared { title: format!("Den PC{later} neu starten"), detail: Some(down.into()), action: Action::Power { action: everyday::Power::Restart, seconds }, risk: Risk::High }),
-                "sleep" => Ok(Prepared { title: "Den PC in den Energiesparmodus schicken".into(), detail: None, action: Action::Power { action: everyday::Power::Sleep, seconds: 0 }, risk: Risk::Confirm }),
-                "lock" => safe(Action::Power { action: everyday::Power::Lock, seconds: 0 }, "Den PC sperren".into()),
-                "cancel" => safe(Action::CancelPower, "Das Herunterfahren abbrechen".into()),
-                "status" => safe(Action::PowerStatus, "Nachsehen, ob der PC an ist".into()),
-                _ => Err("Wähle shutdown, restart, sleep, lock, cancel oder status".into()),
-            }
-        }
+        "power" => prepare_power(input),
         "stream" => match str_arg(input, "action")? {
             "start" => {
                 let name = crate::agent::phone(app).map_or_else(|| "Browser".to_string(), |phone| format!("{} (Browser)", phone.device_name));
@@ -2341,17 +2519,20 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
                 optional_str(input, "video").map(|raw| youtube::video_id(raw).ok_or_else(|| "Das ist kein YouTube-Video und kein Link dahin".to_string())).transpose()
             };
             match action {
-                "play" => match (video()?, channel(), query()) {
+                // Something in `video` that isn't one doesn't matter if the rest says what to play.
+                "play" => match (if channel().or_else(&query).is_some() { video().unwrap_or_default() } else { video()? }, channel(), query()) {
                     (Some(id), ..) => safe(Action::YoutubePlay(YoutubeWanted::Video(id)), "Das Video auf YouTube abspielen".into()),
-                    (None, Some(channel), _) => {
-                        let title = format!("Das neueste Video von {channel} abspielen");
-                        safe(Action::YoutubePlay(YoutubeWanted::NewestOf(channel)), title)
-                    }
-                    (None, None, Some(query)) => {
-                        let title = format!("„{query}“ auf YouTube abspielen");
-                        safe(Action::YoutubePlay(YoutubeWanted::Search(query)), title)
-                    }
-                    _ => Err("Es fehlt, was laufen soll".into()),
+                    (None, channel, query) => match what_to_play(channel, query) {
+                        Some(YoutubeWanted::NewestOf(channel)) => {
+                            let title = format!("Das neueste Video von {channel} abspielen");
+                            safe(Action::YoutubePlay(YoutubeWanted::NewestOf(channel)), title)
+                        }
+                        Some(YoutubeWanted::Search(query)) => {
+                            let title = format!("„{query}“ auf YouTube abspielen");
+                            safe(Action::YoutubePlay(YoutubeWanted::Search(query)), title)
+                        }
+                        _ => Err("Es fehlt, was laufen soll".into()),
+                    },
                 },
                 "search" => {
                     let query = query().ok_or("Es fehlt, wonach gesucht werden soll")?;
@@ -2518,8 +2699,10 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
             }
         }
         "storage_usage" => {
-            let wanted = optional_str(input, "place").unwrap_or("C").trim().trim_end_matches(['\\', ':']).to_lowercase();
-            let id = if wanted.len() == 1 { format!("drive-{wanted}") } else { wanted };
+            let wanted = optional_str(input, "place").unwrap_or("C").trim_end_matches(['\\', '/', ':']).to_lowercase();
+            // "Laufwerk D", "drive d".
+            let letter = wanted.rsplit(' ').next().filter(|word| word.len() == 1);
+            let id = letter.map_or(wanted.clone(), |letter| format!("drive-{letter}"));
             safe(Action::StorageUsage(id), "Nachsehen, was den Platz braucht".into())
         }
         "pc_check" => safe(Action::PcCheck, "Nachsehen, wie es dem PC geht".into()),
@@ -2572,6 +2755,23 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
 
 const BROWSER_DETAIL: &str = "Bis diese Bitte erledigt ist, liest NOVA die Seiten in deinem Browser, schickt sie an deinen KI-Anbieter, klickt dort auf Links und füllt Suchfelder aus. Kaufen, bezahlen, anmelden und etwas abschicken bleibt deine Sache.";
 
+/// A channel alone means its newest video. With words of its own ("das Minecraft-Video von Gronkh")
+/// it is a search: the newest one is something else then.
+fn what_to_play(channel: Option<String>, query: Option<String>) -> Option<YoutubeWanted> {
+    let (channel, query) = match (channel, query) {
+        (Some(channel), Some(query)) => (channel, query),
+        (Some(channel), None) => return Some(YoutubeWanted::NewestOf(channel)),
+        (None, query) => return query.map(YoutubeWanted::Search),
+    };
+    let (name, words) = (channel.to_lowercase(), query.to_lowercase());
+    let more = words.replace(&name, " ").split(|c: char| !c.is_alphanumeric()).any(|word| !word.is_empty() && !["neuste", "neustes", "neueste", "neuestes", "neues", "neue", "letztes", "letzte", "newest", "latest", "new", "last", "video", "videos", "das", "von", "vom", "the", "by", "from", "kanal", "channel", "s"].contains(&word));
+    Some(match more {
+        false => YoutubeWanted::NewestOf(channel),
+        true if words.contains(&name) => YoutubeWanted::Search(query),
+        true => YoutubeWanted::Search(format!("{channel} {query}")),
+    })
+}
+
 fn video_card(videos: &[youtube::Video], playing: bool) -> Value {
     json!({ "kind": "videos", "videos": videos, "playing": playing })
 }
@@ -2588,8 +2788,31 @@ fn video_lines(videos: &[youtube::Video]) -> String {
         .join("\n")
 }
 
+/// Stands behind the output that is on in the list, so it can come back with the name.
+const IN_USE: &str = " (gerade an)";
+
+/// The output `wanted` means: its exact name, or the only one containing it. "Lautsprecher" may be
+/// the whole name of one and part of another's.
+fn pick_output<'a>(devices: &'a [crate::media::OutputDevice], wanted: &str) -> Result<&'a crate::media::OutputDevice, String> {
+    let lower = wanted.trim().trim_end_matches(IN_USE.trim()).trim().to_lowercase();
+    if let Some(device) = devices.iter().find(|device| device.name.to_lowercase() == lower) {
+        return Ok(device);
+    }
+    let matching: Vec<_> = devices.iter().filter(|device| device.name.to_lowercase().contains(&lower)).collect();
+    match matching.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(format!("Eine Ausgabe namens „{wanted}“ gibt es nicht. Da sind: {}.", devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(", "))),
+        many => Err(format!("Das könnte eins von diesen sein: {}.", many.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(", "))),
+    }
+}
+
 fn audio_app_lines(apps: &[crate::media::AudioApp]) -> Vec<String> {
     apps.iter().map(|app| format!("{}: {} %{}", if app.name == crate::media::SYSTEM_SOUNDS.0 { crate::media::SYSTEM_SOUNDS.1 } else { &app.name }, (app.level * 100.0).round(), if app.muted { ", stumm" } else { "" })).collect()
+}
+
+fn timer_lines() -> Vec<String> {
+    let now = now_millis();
+    everyday::timers().iter().map(|t| format!("{}: {} left", if t.label.is_empty() { "Timer" } else { &t.label }, everyday::duration_words(((t.ends_at - now).max(0) / 1000) as u64))).collect()
 }
 
 fn pc_check_report<R: Runtime>(app: &AppHandle<R>) -> Result<Outcome, String> {
@@ -3110,12 +3333,12 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         }
         Action::SpotifyPlay { query, kind } => {
             // A video still running in the browser would play over it.
-            crate::media::platform::pause_all(Some("spotify"))?;
+            let _ = crate::media::platform::pause_all(Some("spotify"));
             let played = spotify::play(query, *kind)?;
             Ok(Outcome { for_model: played.said, card: Some(json!({ "kind": "music", "title": played.track })), summary: played.track, image: None })
         }
         Action::SpotifyPlayFromLibrary(name) => {
-            crate::media::platform::pause_all(Some("spotify"))?;
+            let _ = crate::media::platform::pause_all(Some("spotify"));
             let played = spotify::play_from_library(name)?;
             Ok(Outcome { for_model: played.said, card: Some(json!({ "kind": "music", "title": played.track })), summary: played.track, image: None })
         }
@@ -3176,17 +3399,22 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: said, summary: format!("Etwa {} können weg", human_size(total as i64)), ..Outcome::default() })
         }
         Action::CleanUp { groups, installers } => {
-            let mut items = Vec::new();
+            let (mut items, mut failed) = (Vec::new(), Vec::new());
             for group in groups {
-                let freed = cleanup::clear_group(*group)?;
-                items.push(json!({ "label": group.label(), "bytes": freed }));
+                // One that doesn't work is no reason to stop, or to keep quiet about what is gone already.
+                match cleanup::clear_group(*group) {
+                    Ok(freed) => items.push(json!({ "label": group.label(), "bytes": freed })),
+                    Err(why) => failed.push(format!("{}: {why}", group.label())),
+                }
             }
-            let mut failed = Vec::new();
             for file in installers {
                 match cleanup::delete_setup(file) {
                     Ok(freed) => items.push(json!({ "label": file.name, "bytes": freed })),
                     Err(why) => failed.push(why),
                 }
+            }
+            if items.is_empty() && !failed.is_empty() {
+                return Err(failed.join("; "));
             }
             let bytes: u64 = items.iter().filter_map(|item| item["bytes"].as_u64()).sum();
             let list = items.iter().map(|item| format!("{}: {}", item["label"].as_str().unwrap_or_default(), human_size(item["bytes"].as_i64().unwrap_or(0)))).collect::<Vec<_>>().join("; ");
@@ -3240,18 +3468,26 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: format!("The timer runs for {words}. NOVA announces the end by itself."), summary: format!("Läuft {words}"), card: Some(json!({ "kind": "timer", "id": timer.id, "label": timer.label, "endsAt": timer.ends_at, "seconds": seconds })), image: None })
         }
         Action::ListTimers => {
-            let now = now_millis();
-            let lines: Vec<String> = everyday::timers().iter().map(|t| format!("{}: {} left", if t.label.is_empty() { "Timer" } else { &t.label }, everyday::duration_words(((t.ends_at - now).max(0) / 1000) as u64))).collect();
+            let lines = timer_lines();
             Ok(Outcome { for_model: if lines.is_empty() { "No timers are running.".into() } else { lines.join("\n") }, summary: many(lines.len(), "1 Timer läuft", "Timer laufen"), ..Outcome::default() })
         }
         Action::CancelTimers(wanted) => {
             let count = everyday::cancel_timers(wanted.as_deref());
+            if let Some(wanted) = wanted.as_ref().filter(|_| count == 0) {
+                // "0 cancelled" read like done, and the timer went off all the same.
+                let running = timer_lines();
+                return Err(if running.is_empty() { "Es läuft kein Timer.".into() } else { format!("Kein Timer passt zu „{wanted}“. Es laufen: {}. Ohne label brechen alle ab.", running.join("; ")) });
+            }
             Ok(Outcome { for_model: format!("{count} timer(s) cancelled."), summary: many(count, "1 Timer abgebrochen", "Timer abgebrochen"), ..Outcome::default() })
         }
         Action::Weather(place) => {
             let (name, latitude, longitude) = match place {
                 Some(wanted) => {
-                    let places = tauri::async_runtime::block_on(crate::live::weather_search(wanted.clone()))?;
+                    let mut places = tauri::async_runtime::block_on(crate::live::weather_search(wanted.clone()))?;
+                    // The search only knows plain names: "Berlin, Deutschland" finds nothing.
+                    if let Some((name, _)) = wanted.split_once([',', '(']).filter(|(name, _)| places.is_empty() && !name.trim().is_empty()) {
+                        places = tauri::async_runtime::block_on(crate::live::weather_search(name.trim().to_string()))?;
+                    }
                     let found = places.first().ok_or_else(|| format!("Einen Ort namens „{wanted}“ gibt es nicht"))?;
                     let found = serde_json::to_value(found).map_err(|e| e.to_string())?;
                     (found["name"].as_str().unwrap_or(wanted).to_string(), found["latitude"].as_f64().unwrap_or(0.0), found["longitude"].as_f64().unwrap_or(0.0))
@@ -3389,10 +3625,17 @@ It works once within 10 minutes; the page itself explains the rest."),
                 YoutubeWanted::Video(id) => {
                     // No search result to go by; its page knows the title.
                     let about = youtube::about(id).unwrap_or_default();
-                    let title = about.lines().next().and_then(|line| line.strip_prefix("Title: ")).unwrap_or("YouTube").to_string();
+                    let title = about.lines().next().and_then(|line| line.strip_prefix("Title: ")).unwrap_or(youtube::UNTITLED).to_string();
                     youtube::Video { id: id.clone(), title, channel: String::new(), length: None, age: None, live: false }
                 }
-                YoutubeWanted::Search(query) => youtube::search(query)?.into_iter().next().ok_or_else(|| format!("YouTube hat zu „{query}“ nichts gefunden."))?,
+                YoutubeWanted::Search(query) => match youtube::search(query).ok().and_then(|videos| videos.into_iter().next()) {
+                    Some(video) => video,
+                    // YouTube's page changes, or asks for cookies first. The user still sees what there is.
+                    None => {
+                        crate::shell::open_url(&youtube::results_url(query))?;
+                        return Ok(Outcome { for_model: format!("YouTube's results couldn't be read, so its search for “{query}” is open in the browser now; nothing plays yet. Start the right video there if you can work the screen, else tell the user to click it."), summary: "Suche auf YouTube geöffnet".into(), ..Outcome::default() });
+                    }
+                },
                 YoutubeWanted::NewestOf(channel) => {
                     let (id, name) = youtube::find_channel(channel)?;
                     youtube::channel_videos(&id, &name)?.into_iter().next().ok_or_else(|| format!("{name} hat keine Videos."))?
@@ -3430,23 +3673,18 @@ It works once within 10 minutes; the page itself explains the rest."),
             crate::media::platform::set_audio_app(&name, *level, *muted)?;
             let lines = audio_app_lines(&crate::media::platform::audio_apps()?);
             let shown = if name == crate::media::SYSTEM_SOUNDS.0 { crate::media::SYSTEM_SOUNDS.1 } else { &name };
-            let said = lines.iter().find(|line| line.starts_with(shown)).cloned().unwrap_or_else(|| name.clone());
+            // With its colon: "Opera" isn't "Opera GX".
+            let said = lines.iter().find(|line| line.strip_prefix(shown).is_some_and(|rest| rest.starts_with(": "))).cloned().unwrap_or_else(|| name.clone());
             Ok(Outcome { for_model: format!("Now {said}."), summary: said, card: Some(auto::facts_card("volume", "Lautstärke je Programm", lines)), image: None })
         }
         Action::ListOutputs => {
             let devices = crate::media::platform::output_devices()?;
-            let lines: Vec<String> = devices.iter().map(|device| format!("{}{}", device.name, if device.default { " (gerade an)" } else { "" })).collect();
+            let lines: Vec<String> = devices.iter().map(|device| format!("{}{}", device.name, if device.default { IN_USE } else { "" })).collect();
             Ok(Outcome { for_model: lines.join("\n"), summary: many(lines.len(), "1 Ausgabe", "Ausgaben"), card: Some(auto::facts_card("volume", "Tonausgaben", lines)), image: None })
         }
         Action::SetOutput(wanted) => {
             let devices = crate::media::platform::output_devices()?;
-            let lower = wanted.to_lowercase();
-            let matching: Vec<_> = devices.iter().filter(|device| device.name.to_lowercase().contains(&lower)).collect();
-            let device = match matching.as_slice() {
-                [one] => *one,
-                [] => return Err(format!("Eine Ausgabe namens „{wanted}“ gibt es nicht. Da sind: {}.", devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(", "))),
-                many => return Err(format!("Das könnte eins von diesen sein: {}.", many.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(", "))),
-            };
+            let device = pick_output(&devices, wanted)?;
             crate::media::platform::set_output_device(&device.id)?;
             let said = format!("Der Ton kommt jetzt aus {}", device.name);
             Ok(Outcome { for_model: format!("{said}. Programs that were playing may need a moment."), summary: said, ..Outcome::default() })
@@ -3490,6 +3728,10 @@ It works once within 10 minutes; the page itself explains the rest."),
         }
         Action::StopWatching(which) => {
             let count = auto::stop_watchers(app, which.as_deref())?;
+            if let Some(which) = which.as_ref().filter(|_| count == 0) {
+                let kept: Vec<String> = auto::load(app).watchers.iter().map(|watcher| auto::condition_words(&watcher.condition)).collect();
+                return Err(if kept.is_empty() { "NOVA behält gerade nichts im Auge.".into() } else { format!("Nichts davon passt zu „{which}“. Im Auge behält NOVA: {}.", kept.join("; ")) });
+            }
             Ok(Outcome { for_model: format!("{count} stopped."), summary: format!("{count} beendet"), ..Outcome::default() })
         }
         Action::Remember(draft) => match memory::add(app, draft)? {
@@ -3778,6 +4020,104 @@ mod tests {
             assert!(!tool.schema.to_string().contains("additionalProperties"));
             assert!(tool.description.len() > 20);
         }
+    }
+
+    #[test]
+    fn arguments_get_the_shape_the_tool_asked_for() {
+        for (tool, sent, meant) in [
+            // Read as left out before: the PC went down in half a minute.
+            ("power", json!({ "action": "shutdown", "in_minutes": 60.0 }), json!({ "action": "shutdown", "in_minutes": 60 })),
+            ("power", json!({ "action": "Shutdown", "in_minutes": "60" }), json!({ "action": "shutdown", "in_minutes": 60 })),
+            ("media_control", json!({ "action": "Set Volume", "level": "40%" }), json!({ "action": "set_volume", "level": 40 })),
+            ("send_input", json!({ "window": 1234, "keys": "ctrl+s", "repeat": "2", "submit": "false" }), json!({ "window": "1234", "keys": ["ctrl+s"], "repeat": 2, "submit": false })),
+            ("send_input", json!({ "window": "Paint", "keys": "[\"ctrl+a\", \"delete\"]" }), json!({ "window": "Paint", "keys": ["ctrl+a", "delete"] })),
+            ("send_input", json!({ "window": "Paint", "keys": "", "text": null, "submit": 1 }), json!({ "window": "Paint", "submit": true })),
+            ("weather", json!({ "place": "" }), json!({})),
+            ("mail", json!({ "action": "draft", "to": ["a@b.de", "c@d.de"] }), json!({ "action": "draft", "to": "a@b.de, c@d.de" })),
+            ("memory", json!({ "action": "update", "id": 7, "project": "" }), json!({ "action": "update", "id": "7", "project": "" })),
+            // What isn't in the schema stays, and so does a word nobody knows: the tool says what there is.
+            ("power", json!({ "action": "explode", "extra": "x" }), json!({ "action": "explode", "extra": "x" })),
+            ("routine", json!({ "action": "save", "days": ["1", 2.0, "Mo"], "steps": "[{\"tool\": \"timer\", \"input\": \"{\\\"seconds\\\": 60}\"}]" }), json!({ "action": "save", "days": [1, 2, "Mo"], "steps": [{ "tool": "timer", "input": { "seconds": 60 } }] })),
+        ] {
+            assert_eq!(shaped(tool, &sent), Ok(meant), "{tool} {sent}");
+        }
+        assert!(shaped("mouse", &json!({ "action": "click", "x": "50%", "y": 10 })).is_err(), "not 50 pixels");
+        assert!(shaped("power", &json!({ "action": "shutdown", "in_minutes": "eine Stunde" })).unwrap_err().contains("in_minutes"));
+        // Drawings and points come in ways of their own.
+        for (tool, sent) in [("draw", json!({ "what": "", "shapes": "[" })), ("mouse", json!({ "action": "drag", "path": [1, 2, 3, 4] })), ("mouse", json!({ "action": "drag", "path": [{ "x": 1, "y": 2 }] }))] {
+            assert_eq!(shaped(tool, &sent), Ok(sent.clone()));
+        }
+    }
+
+    #[test]
+    fn a_shutdown_for_later_is_never_one_right_now() {
+        let seconds = |input: Value| match shaped("power", &input).and_then(|input| prepare_power(&input)).map(|prepared| prepared.action) {
+            Ok(Action::Power { seconds, .. }) => Ok(seconds),
+            Ok(_) => panic!("{input}"),
+            Err(why) => Err(why),
+        };
+        for minutes in [json!(60), json!(60.0), json!("60")] {
+            assert_eq!(seconds(json!({ "action": "shutdown", "in_minutes": minutes })), Ok(3600), "{minutes}");
+        }
+        assert_eq!(seconds(json!({ "action": "restart" })), Ok(0));
+        for unclear in [json!("eine Stunde"), json!(-5)] {
+            assert!(seconds(json!({ "action": "shutdown", "in_minutes": unclear })).is_err(), "{unclear}");
+        }
+        // These two only work at once.
+        assert!(seconds(json!({ "action": "sleep", "in_minutes": 30 })).unwrap_err().contains("nur sofort"));
+        assert_eq!(seconds(json!({ "action": "lock", "in_minutes": 0 })), Ok(0));
+    }
+
+    #[test]
+    fn paths_from_memory_lead_to_the_users_real_folders() {
+        let known = [("desktop", "Desktop", r"C:\Users\mia\OneDrive\Desktop"), ("documents", "Dokumente", r"C:\Users\mia\Documents"), ("downloads", "Downloads", r"D:\Downloads")].map(|(id, name, path)| crate::files::KnownFolder { id, name, path: path.into() });
+        for (raw, real) in [
+            ("Desktop", r"C:\Users\mia\OneDrive\Desktop"),
+            (r"Desktop\Rechnung.pdf", r"C:\Users\mia\OneDrive\Desktop\Rechnung.pdf"),
+            ("~/Downloads/a b.zip", r"D:\Downloads\a b.zip"),
+            (r"%USERPROFILE%\Documents", r"C:\Users\mia\Documents"),
+            (r"C:\Users\Mia\Desktop\Bilder", r"C:\Users\mia\OneDrive\Desktop\Bilder"),
+            (r"C:\Users\user\OneDrive - Firma\Dokumente", r"C:\Users\mia\Documents"),
+        ] {
+            assert_eq!(meant_path(raw, &known).as_deref(), Some(real), "{raw}");
+        }
+        for raw in ["Rechnung.pdf", r"C:\Windows\System32", r"\\server\Desktop", r"C:\Desktop", "", "Musik"] {
+            assert_eq!(meant_path(raw, &known), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn addresses_and_dates_come_as_people_write_them() {
+        assert_eq!(web_address("youtube.com"), "https://youtube.com");
+        assert_eq!(web_address(" www.kfc.de/filialen?plz=1 "), "https://www.kfc.de/filialen?plz=1");
+        for same in ["http://a.de", "https://a.de", "file:///C:/x.txt", "javascript:alert(1.5)", "mailto:a@b.de", "youtube", "zwei wörter.de"] {
+            assert_eq!(web_address(same), same);
+        }
+        assert_eq!(plain_date("24.12.2026"), "2026-12-24");
+        assert_eq!(plain_date("1.2.2027"), "2027-02-01");
+        assert_eq!(plain_date("morgen"), "morgen");
+    }
+
+    #[test]
+    fn a_channel_with_words_of_its_own_is_a_search() {
+        let play = |channel: Option<&str>, query: Option<&str>| what_to_play(channel.map(str::to_string), query.map(str::to_string));
+        assert_eq!(play(Some("Gronkh"), None), Some(YoutubeWanted::NewestOf("Gronkh".into())));
+        assert_eq!(play(Some("Gronkh"), Some("neuestes Video von Gronkh")), Some(YoutubeWanted::NewestOf("Gronkh".into())));
+        assert_eq!(play(Some("Gronkh"), Some("Minecraft")), Some(YoutubeWanted::Search("Gronkh Minecraft".into())));
+        assert_eq!(play(Some("Gronkh"), Some("Gronkh Minecraft Folge 1")), Some(YoutubeWanted::Search("Gronkh Minecraft Folge 1".into())));
+        assert_eq!(play(None, Some("Lofi")), Some(YoutubeWanted::Search("Lofi".into())));
+        assert_eq!(play(None, None), None);
+    }
+
+    #[test]
+    fn a_sound_output_is_picked_by_its_whole_name_first() {
+        let device = |name: &str| crate::media::OutputDevice { id: name.into(), name: name.into(), default: name == "Lautsprecher" };
+        let devices = [device("Lautsprecher (USB)"), device("Lautsprecher"), device("Kopfhörer")];
+        assert_eq!(pick_output(&devices, "lautsprecher").unwrap().name, "Lautsprecher");
+        assert_eq!(pick_output(&devices, "Lautsprecher (gerade an)").unwrap().name, "Lautsprecher");
+        assert_eq!(pick_output(&devices, "kopf").unwrap().name, "Kopfhörer");
+        assert!(pick_output(&devices, "laut").unwrap_err().contains("Lautsprecher (USB)"));
+        assert!(pick_output(&devices, "Fernseher").unwrap_err().contains("Kopfhörer"));
     }
 
     #[test]

@@ -1129,6 +1129,12 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         Ok(input) => input.clone(),
         Err(raw) => return error(json!({ "INVALID_JSON": raw }).to_string()),
     };
+    if tools::window_still_coming(&input) {
+        while tools::window_still_coming(&input) && !cancelled(app) {
+            tokio::time::sleep(tools::WINDOW_LOOK).await;
+        }
+        tokio::time::sleep(tools::WINDOW_LOOK).await;
+    }
     let mut prepared = match tools::prepare(app, &call.name, &input) {
         Ok(p) => p,
         Err(e) => {

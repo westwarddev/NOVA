@@ -161,7 +161,23 @@ pub struct Automation {
 static SAVING: Mutex<()> = Mutex::new(());
 
 pub fn load<R: Runtime>(app: &AppHandle<R>) -> Automation {
-    app.state::<Database>().with(|c| storage::kv_get(c, KEY)).ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+    app.state::<Database>().with(|c| storage::kv_get(c, KEY)).ok().flatten().and_then(|raw| serde_json::from_str(&raw).ok()).map(in_shape).unwrap_or_default()
+}
+
+/// Steps an earlier version saved get the same shape as new ones, here, so that the warning before
+/// a shutdown and the question about it see what will run.
+fn in_shape(mut automation: Automation) -> Automation {
+    for step in automation.routines.iter_mut().flat_map(|routine| routine.steps.iter_mut()) {
+        if let Ok(input) = tools::shaped(&step.tool, &step.input) {
+            step.input = input;
+        }
+        // SECURITY: a routine never ends a program the hard way (`checked_routine`). A "true" saved
+        // as text went unread before, and must not come to count now.
+        if let Some(fields) = step.input.as_object_mut().filter(|_| step.tool == "end_process") {
+            fields.remove("force");
+        }
+    }
+    automation
 }
 
 fn change<R: Runtime, T>(app: &AppHandle<R>, work: impl FnOnce(&mut Automation) -> Result<T, String>) -> Result<T, String> {
@@ -190,7 +206,8 @@ pub fn checked_routine(name: &str, steps: &Value, prompt: Option<&str>, time: Op
     }
     let steps: Vec<Step> = match steps {
         Value::Null => Vec::new(),
-        other => serde_json::from_value(other.clone()).map_err(|_| "Jeder Schritt braucht ein Werkzeug (tool) und seine Angaben (input).".to_string())?,
+        Value::Array(steps) => steps.iter().map(step_from).collect::<Result<_, _>>()?,
+        other => serde_json::from_value(other.clone()).map_err(|_| NO_STEP.to_string())?,
     };
     if steps.len() > MOST_STEPS {
         return Err(format!("Mehr als {MOST_STEPS} Schritte kann eine Routine nicht haben."));
@@ -213,13 +230,65 @@ pub fn checked_routine(name: &str, steps: &Value, prompt: Option<&str>, time: Op
     if steps.is_empty() && prompt.is_none() {
         return Err("Die Routine braucht mindestens einen Schritt oder eine Bitte an NOVA.".into());
     }
-    if let Some(time) = time {
-        if minutes_of(time).is_none() {
-            return Err("Die Uhrzeit muss wie 07:30 aussehen (HH:MM).".into());
+    let time = time.map(|time| clock(time).ok_or("Die Uhrzeit muss wie 07:30 aussehen (HH:MM).")).transpose()?;
+    let days = weekdays(days)?;
+    Ok(Routine { id: storage::new_id("routine"), name: name.to_string(), steps, prompt, time, days, ..Routine::default() })
+}
+
+const NO_STEP: &str = "Jeder Schritt braucht ein Werkzeug (tool) und seine Angaben (input).";
+
+/// A step as the model wrote it. Its arguments get the shape the tool wants now: the user sees
+/// them, and a routine that runs alone at night has nobody to correct them. Some models write
+/// them beside the tool's name instead of into `input`.
+fn step_from(step: &Value) -> Result<Step, String> {
+    let fields = step.as_object().ok_or(NO_STEP)?;
+    let tool = fields.get("tool").or_else(|| fields.get("name").filter(|_| fields.contains_key("input") || fields.contains_key("arguments"))).and_then(Value::as_str).ok_or(NO_STEP)?.trim().to_string();
+    let input = match ["input", "arguments", "args"].iter().find_map(|key| fields.get(*key)) {
+        Some(input) => input.clone(),
+        None => Value::Object(fields.iter().filter(|(key, _)| *key != "tool").map(|(key, value)| (key.clone(), value.clone())).collect()),
+    };
+    let input = if tool == "wait" { serde_json::json!({ "seconds": wait_seconds(&input) }) } else { tools::shaped(&tool, &input)? };
+    Ok(Step { tool, input })
+}
+
+/// "7:30", "07:30:00", "7.30 Uhr" and "8 Uhr", as 07:30.
+pub(super) fn clock(said: &str) -> Option<String> {
+    let said = said.trim().to_lowercase();
+    let plain = said.trim_start_matches("um ").trim_end_matches("uhr").trim();
+    let mut parts = plain.split([':', '.']);
+    let hours: u32 = parts.next()?.parse().ok()?;
+    let minutes: u32 = match parts.next() {
+        Some(minutes) => minutes.parse().ok().filter(|_| minutes.len() == 2)?,
+        None => said.ends_with("uhr").then_some(0)?,
+    };
+    let seconds = parts.next().is_none_or(|seconds| seconds == "00");
+    (hours < 24 && minutes < 60 && seconds && parts.next().is_none()).then(|| format!("{hours:02}:{minutes:02}"))
+}
+
+/// The weekdays, 0 is Sunday. As names too; one that can't be read is an error, because without
+/// any the routine would run every single day.
+fn weekdays(days: &Value) -> Result<Vec<u8>, String> {
+    const NAMES: &[(&str, &[u8])] = &[
+        ("werktag", &[1, 2, 3, 4, 5]), ("weekday", &[1, 2, 3, 4, 5]), ("wochentag", &[1, 2, 3, 4, 5]), ("wochenende", &[6, 0]), ("weekend", &[6, 0]),
+        ("so", &[0]), ("sun", &[0]), ("mo", &[1]), ("di", &[2]), ("tu", &[2]), ("mi", &[3]), ("we", &[3]), ("do", &[4]), ("th", &[4]), ("fr", &[5]), ("sa", &[6]),
+    ];
+    let mut read: Vec<u8> = Vec::new();
+    let given = days.as_array().map(Vec::as_slice).unwrap_or_default();
+    for day in given {
+        if let Some(name) = day.as_str() {
+            let name = name.trim().to_lowercase();
+            let found = NAMES.iter().find(|(start, _)| name.starts_with(start)).map(|(_, days)| *days);
+            read.extend(found.ok_or_else(|| format!("Den Wochentag „{name}“ kennt NOVA nicht: 0 ist Sonntag, 1 Montag, 6 Samstag"))?);
+        } else if let Some(number) = day.as_u64().filter(|day| *day <= 7) {
+            read.push((number % 7) as u8);
         }
     }
-    let days: Vec<u8> = days.as_array().map(|list| list.iter().filter_map(|day| day.as_u64()).filter(|day| *day < 7).map(|day| day as u8).collect()).unwrap_or_default();
-    Ok(Routine { id: storage::new_id("routine"), name: name.to_string(), steps, prompt, time: time.map(str::to_string), days, ..Routine::default() })
+    if read.is_empty() && !given.is_empty() {
+        return Err("Die Wochentage gehen von 0 (Sonntag) bis 6 (Samstag)".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    read.retain(|day| seen.insert(*day));
+    Ok(read)
 }
 
 /// What each kind of step can't do without, and what that is called in the editor.
@@ -327,11 +396,14 @@ pub fn schedule_words(routine: &Routine) -> Option<String> {
 }
 
 pub fn pick_routine(routines: &[Routine], wanted: &str) -> Result<Routine, String> {
+    // "Gaming Modus", as it is heard, is "Gaming-Modus".
+    let letters = |name: &str| name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let said = letters(wanted);
     let lower = wanted.trim().to_lowercase();
-    if let Some(routine) = routines.iter().find(|r| r.id == wanted || r.name.to_lowercase() == lower) {
+    if let Some(routine) = routines.iter().find(|r| r.id == wanted.trim() || r.name.to_lowercase() == lower).or_else(|| routines.iter().find(|r| !said.is_empty() && letters(&r.name) == said)) {
         return Ok(routine.clone());
     }
-    let similar: Vec<&Routine> = routines.iter().filter(|r| r.name.to_lowercase().contains(&lower)).collect();
+    let similar: Vec<&Routine> = routines.iter().filter(|r| letters(&r.name).contains(&said)).collect();
     match similar.as_slice() {
         [one] => Ok((*one).clone()),
         [] => Err(format!("Eine Routine „{wanted}“ gibt es nicht. Es gibt: {}.", if routines.is_empty() { "noch keine".to_string() } else { routines.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ") })),
@@ -533,6 +605,12 @@ fn forget_routine(automation: &mut Automation, id: &str) {
     });
 }
 
+/// "5", 5.0 and 5 are all five seconds.
+fn wait_seconds(input: &Value) -> u64 {
+    let seconds = input["seconds"].as_f64().or_else(|| input["seconds"].as_str()?.trim().parse().ok()).filter(|seconds| seconds.is_finite());
+    (seconds.unwrap_or(1.0).ceil().max(0.0) as u64).min(LONGEST_WAIT)
+}
+
 /// Runs the steps one after another; each step's own checks still apply, and one
 /// that fails doesn't stop the others. Returns what happened, for each step.
 pub fn run_steps<R: Runtime>(app: &AppHandle<R>, routine: &Routine) -> Vec<(String, Result<String, String>)> {
@@ -540,7 +618,7 @@ pub fn run_steps<R: Runtime>(app: &AppHandle<R>, routine: &Routine) -> Vec<(Stri
     let waited = Instant::now();
     for step in &routine.steps {
         if step.tool == "wait" {
-            let seconds = step.input["seconds"].as_u64().unwrap_or(1).min(LONGEST_WAIT);
+            let seconds = wait_seconds(&step.input);
             if waited.elapsed() < Duration::from_secs(LONGEST_WAIT) {
                 std::thread::sleep(Duration::from_secs(seconds));
             }
@@ -549,6 +627,12 @@ pub fn run_steps<R: Runtime>(app: &AppHandle<R>, routine: &Routine) -> Vec<(Stri
         if !ROUTINE_TOOLS.contains(&step.tool.as_str()) {
             report.push((step.tool.clone(), Err("geht nicht in einer Routine".to_string())));
             continue;
+        }
+        if tools::window_still_coming(&step.input) {
+            while tools::window_still_coming(&step.input) {
+                std::thread::sleep(tools::WINDOW_LOOK);
+            }
+            std::thread::sleep(tools::WINDOW_LOOK);
         }
         let outcome = tools::prepare(app, &step.tool, &step.input).and_then(|prepared| {
             let done = tools::execute(app, &prepared.action).map(|outcome| outcome.summary);
@@ -872,7 +956,7 @@ pub fn add_watcher<R: Runtime>(app: &AppHandle<R>, watcher: Watcher) -> Result<(
 pub fn stop_watchers<R: Runtime>(app: &AppHandle<R>, wanted: Option<&str>) -> Result<usize, String> {
     change(app, |automation| {
         let before = automation.watchers.len();
-        match wanted.map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()) {
+        match wanted.map(|w| w.trim().to_lowercase()).filter(|w| !matches!(w.as_str(), "" | "all" | "alle" | "alles")) {
             None => automation.watchers.clear(),
             Some(lower) => automation.watchers.retain(|w| w.id != lower && !w.say.to_lowercase().contains(&lower) && !condition_words(&w.condition).to_lowercase().contains(&lower)),
         }
@@ -1175,6 +1259,34 @@ mod tests {
     }
 
     #[test]
+    fn routines_are_saved_as_they_were_meant() {
+        // The arguments beside the tool's name, numbers as words, a time and days as people say them.
+        let steps = json!([{ "tool": "open_app", "name": "Discord" }, { "tool": "media_control", "input": { "action": "Set Volume", "level": "50" } }, { "tool": "wait", "input": { "seconds": "5" } }]);
+        let routine = checked_routine("Abend", &steps, None, Some("7:30 Uhr"), &json!(["Montag", "Fri", 7])).unwrap();
+        assert_eq!(routine.steps.iter().map(step_words).collect::<Vec<_>>(), ["Discord öffnen", "Lautstärke auf 50 %", "5 Sekunden warten"]);
+        assert_eq!((routine.time.as_deref(), routine.days.as_slice()), (Some("07:30"), &[1, 5, 0][..]));
+        assert_eq!(weekdays(&json!(["werktags"])), Ok(vec![1, 2, 3, 4, 5]));
+        // Never quietly every day.
+        assert!(checked_routine("x", &steps, None, Some("08:00"), &json!(["Feiertag"])).unwrap_err().contains("feiertag"));
+        assert!(checked_routine("x", &steps, None, Some("08:00"), &json!([9])).is_err());
+        for (said, time) in [("8 Uhr", Some("08:00")), ("07:30:00", Some("07:30")), ("7.30", Some("07:30")), ("8", None), ("7:3", None), ("24:00", None), ("bald", None)] {
+            assert_eq!(clock(said).as_deref(), time, "{said}");
+        }
+    }
+
+    #[test]
+    fn steps_saved_by_an_earlier_version_do_no_more_than_they_did() {
+        let step = |tool: &str, input: Value| Step { tool: tool.into(), input };
+        let routine = Routine { steps: vec![step("end_process", json!({ "process": "blender", "force": "true" })), step("power", json!({ "action": "Shutdown" })), step("wait", json!({ "seconds": 5 }))], ..Routine::default() };
+        let steps = in_shape(Automation { routines: vec![routine], ..Automation::default() }).routines.remove(0).steps;
+        assert_eq!(steps[0].input, json!({ "process": "blender" }), "never the hard way, with nobody there");
+        assert_eq!(steps[1].input["action"], "shutdown", "so the warning before it is given");
+        assert_eq!(steps[2].input, json!({ "seconds": 5 }));
+        let steps = json!([{ "tool": "end_process", "input": { "process": "a", "force": "true" } }]);
+        assert!(checked_routine("x", &steps, None, None, &Value::Null).unwrap_err().contains("nicht hart"), "nor as a new one");
+    }
+
+    #[test]
     fn knows_when_a_routine_is_due() {
         let now = Clock::parse("Saturday, 2026-11-07 08:01").unwrap();
         assert_eq!(now, Clock { weekday: 6, date: "2026-11-07".into(), minutes: 481 });
@@ -1198,6 +1310,7 @@ mod tests {
         let routine = |name: &str| Routine { id: name.into(), name: name.into(), ..Routine::default() };
         let all = [routine("Gaming-Modus"), routine("Morgenbriefing"), routine("Morgensport")];
         assert_eq!(pick_routine(&all, "gaming").unwrap().name, "Gaming-Modus");
+        assert_eq!(pick_routine(&all, "Gaming Modus").unwrap().name, "Gaming-Modus", "a hyphen can't be heard");
         assert_eq!(pick_routine(&all, "Morgenbriefing").unwrap().name, "Morgenbriefing");
         assert!(pick_routine(&all, "morgen").unwrap_err().contains("könnten"));
         assert!(pick_routine(&all, "nichts").unwrap_err().contains("Gaming-Modus"));
