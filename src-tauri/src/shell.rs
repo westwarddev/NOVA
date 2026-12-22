@@ -65,13 +65,78 @@ pub fn with_com<T>(apartment_threaded: bool, f: impl FnOnce() -> Result<T, Strin
     result
 }
 
+/// As `with_com(true, …)`, also from a thread that has the other kind of COM already, as NOVA
+/// Live's have: Windows' shell and what hooks into it may need this one, so there `f` gets a thread
+/// of its own.
+#[cfg(windows)]
+pub fn in_shell<T: Send>(f: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    // SAFETY: balanced with CoUninitialize whenever initialization succeeded.
+    let other_kind = unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if hr.is_ok() {
+            CoUninitialize();
+        }
+        hr == RPC_E_CHANGED_MODE
+    };
+    if !other_kind {
+        return with_com(true, f);
+    }
+    std::thread::scope(|threads| threads.spawn(|| with_com(true, f)).join()).unwrap_or_else(|_| Err("Das ist abgestürzt".into()))
+}
+
+/// Windows' administrator question got a no: trying again would only ask again.
+pub const DECLINED: &str = "Die Nachfrage von Windows wurde abgelehnt, darum ist nichts gestartet";
+
+/// Hands `target` to Windows as a double click would, and returns its answer (above 32: it is
+/// opening), or 0 for a no to Windows' administrator question.
+#[cfg(windows)]
+fn execute(target: &windows::core::HSTRING, arguments: &str) -> windows::Win32::Foundation::HINSTANCE {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    // Nobody clicked: Windows would leave what opens behind the window in front, blinking.
+    if crate::nova_live::on() {
+        may_come_up();
+    }
+    let arguments = HSTRING::from(arguments);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        // These threads have no message loop, and some end right after this: Windows has to be done by then.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(target.as_ptr()),
+        lpParameters: if arguments.is_empty() { PCWSTR::null() } else { PCWSTR(arguments.as_ptr()) },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `info` and the strings it points to live for the whole call.
+    match unsafe { ShellExecuteExW(&mut info) } {
+        // ERROR_CANCELLED
+        Err(error) if error.code().0 as u32 == 0x8007_04C7 => Default::default(),
+        _ => info.hInstApp,
+    }
+}
+
+/// Windows lets the program bring something up that gave the last input, and it may pass that on:
+/// NOVA gives one, a mouse move by nothing.
+#[cfg(windows)]
+fn may_come_up() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT};
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    let nothing = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwExtraInfo: crate::control::input::NOVA_INPUT, ..Default::default() } } };
+    // SAFETY: one well-formed event, and a permission that ends with the next input.
+    unsafe {
+        SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
 /// Opens a file, folder, shortcut or app with its registered handler.
 #[cfg(windows)]
 pub fn open_path(path: &Path) -> Result<(), String> {
-    use windows::core::{w, HSTRING, PCWSTR};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
     // Store apps have no file to check: see `apps::packaged_apps`.
     if !path.starts_with(crate::apps::PACKAGED_PREFIX) && !path.exists() {
         return Err(format!("{} gibt es nicht mehr", path.display()));
@@ -79,15 +144,15 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     if opens_explorer(path) && !explorer_allowed(path)? {
         return Ok(());
     }
-    with_com(true, || {
-        let target = HSTRING::from(path.as_os_str());
-        // SAFETY: all string arguments are valid NUL-terminated wide strings for the call's duration.
-        let result = unsafe { ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    in_shell(|| {
+        let result = execute(&windows::core::HSTRING::from(path.as_os_str()), "");
         let code = result.0 as isize;
         if code > 32 {
             Ok(())
+        } else if code == 0 {
+            Err(DECLINED.into())
         } else {
-            Err(format!("Windows could not open “{}” (error {code})", path.display()))
+            Err(format!("Windows konnte „{}“ nicht öffnen (Fehler {code})", path.display()))
         }
     })
 }
@@ -112,13 +177,8 @@ pub fn open_store(url: &str) -> Result<(), String> {
 
 #[cfg(windows)]
 fn shell_open(url: &str) -> Result<(), String> {
-    use windows::core::{w, HSTRING, PCWSTR};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-    with_com(true, || {
-        // SAFETY: valid NUL-terminated wide strings for the duration of the call.
-        let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    in_shell(|| {
+        let result = execute(&windows::core::HSTRING::from(url), "");
         if result.0 as isize > 32 {
             Ok(())
         } else {
@@ -160,14 +220,12 @@ pub fn open_system_link_owned(link: &str) -> Result<(), String> {
 /// rights gets Windows' prompt. Doesn't wait for it.
 #[cfg(windows)]
 pub fn run_program(program: &str, arguments: &str) -> Result<(), String> {
-    use windows::core::{w, HSTRING};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    with_com(true, || {
-        // SAFETY: valid NUL-terminated wide strings for the duration of the call.
-        let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(program), &HSTRING::from(arguments), None, SW_SHOWNORMAL) };
+    in_shell(|| {
+        let result = execute(&windows::core::HSTRING::from(program), arguments);
         if result.0 as isize > 32 {
             Ok(())
+        } else if result.0.is_null() {
+            Err(DECLINED.into())
         } else {
             Err(format!("Windows konnte das nicht starten (Fehler {})", result.0 as isize))
         }
@@ -188,15 +246,10 @@ pub fn encode_query(query: &str) -> String {
 /// Returns whether the app took it.
 #[cfg(windows)]
 pub fn open_spotify_search(query: &str) -> Result<bool, String> {
-    use windows::core::{w, HSTRING, PCWSTR};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
     let encoded = encode_query(query);
     let link = format!("spotify:search:{encoded}");
-    let opened = with_com(true, || {
-        // SAFETY: valid NUL-terminated wide strings for the duration of the call.
-        let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link.as_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    let opened = in_shell(|| {
+        let result = execute(&windows::core::HSTRING::from(link.as_str()), "");
         Ok(result.0 as isize > 32)
     })?;
     if !opened {
