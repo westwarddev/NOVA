@@ -680,8 +680,12 @@ fn closest_name<'a>(names: impl Iterator<Item = (usize, &'a str)>, name: &str, n
 
 /// SECURITY: a button found by a part of its name can do more than that part says ("Nachricht" of
 /// "Nachricht senden"), and the question to the user and the guard only had the part. Then it has
-/// to be called by its whole name first.
-fn by_its_whole_name(asked: &str, found: &str) -> Result<(), String> {
+/// to be called by its whole name first. An entry of a list is only chosen, whatever it says
+/// ("Max, kannst du mir das schicken?").
+fn by_its_whole_name(asked: &str, kind: &str, found: &str) -> Result<(), String> {
+    if matches!(kind, "item" | "tree" | "cell" | "tab" | "text") {
+        return Ok(());
+    }
     let weighs = |name: &str| crate::nova_live::command::careful(name) || super::guard::opens_or_saves(name);
     if weighs(found) && !weighs(asked) { Err(format!("Dort gibt es nur „{found}“. Wenn das gemeint ist, muss es mit ganzem Namen dastehen.")) } else { Ok(()) }
 }
@@ -1986,11 +1990,11 @@ mod win {
     /// Clicks a link or button on the page, or fills a field and optionally sends it with Enter.
     pub fn use_page_element(target: &Target, name: &str, kind: Option<&str>, nth: usize, text: Option<&str>, submit: bool) -> Result<String, String> {
         let asked = Instant::now();
-        let (name_found, element) = loop {
+        let (kind_found, name_found, element) = loop {
             let found = page_found(target)?;
             let names = found.iter().enumerate().filter(|(_, (k, ..))| k != "document" && kind.is_none_or(|kind| kind == k)).map(|(i, (_, name, ..))| (i, name.as_str()));
             if let Some(at) = super::closest_name(names, name, nth) {
-                break (found[at].1.clone(), found[at].3.clone());
+                break (found[at].0.clone(), found[at].1.clone(), found[at].3.clone());
             }
             // The page may still be building it.
             if asked.elapsed() > Duration::from_millis(1200) {
@@ -2005,7 +2009,7 @@ mod win {
             return Err(format!("„{name_found}“ {}", super::GREYED_OUT));
         }
         if text.is_none() {
-            super::by_its_whole_name(name, &name_found)?;
+            super::by_its_whole_name(name, &kind_found, &name_found)?;
         }
         if let Some(text) = text {
             fill_in(&element, &name_found, text)?;
@@ -2245,14 +2249,14 @@ mod win {
         come_up(window);
         let (kind_found, name_found, element) = match named(target, name, kind, nth)? {
             Named::OnView(control) => {
-                super::by_its_whole_name(name, &control.name)?;
+                super::by_its_whole_name(name, control.kind, &control.name)?;
                 let (left, top, width, height) = control.rect;
                 uncover(window, (left + width / 2, top + height / 2))?;
                 return Ok((control.kind.to_string(), control.name, left, top, width, height));
             }
             Named::Somewhere(kind, name, element) => (kind, name, element),
         };
-        super::by_its_whole_name(name, &name_found)?;
+        super::by_its_whole_name(name, &kind_found, &name_found)?;
         let bounds = |element: &IUIAutomationElement| -> Result<(i32, i32, i32, i32), String> {
             // SAFETY: COM call on an interface owned here.
             let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows sagt nicht, wo „{name_found}“ ist: {e}"))?;
@@ -2355,7 +2359,7 @@ mod win {
             return Err(format!("„{name_found}“ {}", super::GREYED_OUT));
         }
         if text.is_none() {
-            super::by_its_whole_name(name, &name_found)?;
+            super::by_its_whole_name(name, &kind_found, &name_found)?;
         }
         if let Some(text) = text {
             fill_in(&element, &name_found, text).map_err(|e| if e.ends_with("eintragen") { format!("{e}. Vielleicht geht es mit send_input.") } else { e })?;
@@ -2619,11 +2623,12 @@ mod tests {
     #[test]
     fn a_part_of_a_name_presses_nothing_that_does_more_than_it_says() {
         for (asked, found) in [("Nachricht", "Nachricht senden"), ("Konto", "Konto löschen"), ("unter", "Speichern unter")] {
-            assert!(by_its_whole_name(asked, found).unwrap_err().contains(found), "{asked}");
-            assert!(by_its_whole_name(found, found).is_ok());
+            assert!(by_its_whole_name(asked, "button", found).unwrap_err().contains(found), "{asked}");
+            assert!(by_its_whole_name(found, "button", found).is_ok());
         }
-        assert!(by_its_whole_name("Senden", "Nachricht senden").is_ok(), "that was said");
-        assert!(by_its_whole_name("Pinsel", "Pinsel (B)").is_ok());
+        assert!(by_its_whole_name("Senden", "button", "Nachricht senden").is_ok(), "that was said");
+        assert!(by_its_whole_name("Pinsel", "button", "Pinsel (B)").is_ok());
+        assert!(by_its_whole_name("Max", "item", "Max, kannst du mir das schicken? 12:30").is_ok(), "a chat in the list, no button");
     }
 
     #[cfg(windows)]
