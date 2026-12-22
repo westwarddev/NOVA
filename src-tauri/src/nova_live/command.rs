@@ -771,7 +771,7 @@ pub fn parse(text: &str) -> Parsed {
     if matches!(said.as_str(), "fertig" | "danke schön" | "dankeschön" | "vielen dank" | "danke dir" | "super danke" | "ja danke" | "danke danke" | "super" | "perfekt" | "cool" | "geil" | "nice" | "krass" | "prima" | "sehr gut" | "sehr schön" | "gut gemacht" | "super gemacht") {
         return Parsed::Nothing;
     }
-    if refuses(&said) {
+    if refuses(&said) || not_now(&said) {
         return Parsed::Ai;
     }
     // A click first: "Klick auf Schließen" closes nothing called "klick auf".
@@ -880,6 +880,21 @@ fn live_misheard(words: &[&str]) -> bool {
     live && known && (opens || others.is_empty())
 }
 
+/// "Öffne Paint um 5 Uhr", "Schließ Discord später", "Öffne Paint, wenn ich fertig bin": not now.
+/// The button "Später" and the app "Uhr" are something else.
+fn not_now(said: &str) -> bool {
+    const LATER: &[&str] = &["später", "nachher", "morgen"];
+    let words: Vec<&str> = said.split(' ').collect();
+    if SEARCH_VERBS.contains(&words[0]) {
+        // What is looked for can have a time in it: "Such nach Wetter morgen".
+        return words.len() > 3 && LATER.contains(&words[1]) && matches!(words[2], "nach" | "auf" | "bei");
+    }
+    let named = words.len() < 3 || (matches!(words[words.len() - 2], "auf" | "nach") && words.len() == 3);
+    words.iter().any(|w| matches!(*w, "wenn" | "sobald" | "falls" | "nachdem" | "bevor"))
+        || words.windows(3).any(|w| (w[0] == "um" && w[2] == "uhr") || (w[0] == "in" && matches!(w[2], "minuten" | "minute" | "sekunden" | "stunden" | "stunde")))
+        || (!named && (LATER.contains(&words[1]) || LATER.contains(&words[words.len() - 1])))
+}
+
 /// "Öffne Paint und mal ein Haus": what opens is done at once, the AI gets the rest. The
 /// opening, if the phrase begins with one and goes on.
 pub fn lead(text: &str) -> Option<Command> {
@@ -891,8 +906,9 @@ pub fn lead(text: &str) -> Option<Command> {
     if normalize(text.get(at + 1..)?).chars().count() < 3 {
         return None;
     }
-    // "Öffne Paint, nein, warte": taken back.
-    if taken_back(text).is_some() {
+    // "Öffne Paint, nein, warte": taken back. "Öffne Paint, sobald Word zu ist": not yet.
+    let rest = normalize(&text[at + 1..]);
+    if taken_back(text).is_some() || not_now(rest.split(' ').next().unwrap_or_default()) || rest.starts_with("aber erst") || rest.starts_with("erst wenn") {
         return None;
     }
     match parse(text.get(..at)?) {
@@ -1512,7 +1528,7 @@ const CLICK_VERBS: &[(&str, Hand)] = &[
 /// Words of a place or a look: what is meant shows only on the screen, and the AI sees it.
 const ONLY_SEEN: &[&str] = &[
     "oben", "unten", "links", "rechts", "hier", "da", "dort", "daneben", "darunter", "darüber", "drüber", "drunter", "erste", "ersten", "erstes", "zweite", "zweiten", "dritte", "dritten", "letzte", "letzten", "letztes", "das", "es", "ihn", "sie", "irgendwo", "mitte", "rote", "roten", "blaue", "blauen", "grüne", "grünen", "gelbe", "gelben",
-    "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
+    "geht", "klappt", "geklappt", "funktioniert", "sagt", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
 ];
 const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "tab", "feld", "textfeld", "menü", "menüpunkt", "symbol", "icon", "eintrag", "option", "punkt", "ordner", "datei", "wort", "farbe"];
 
@@ -2396,9 +2412,12 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
+        assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
+        assert_eq!(fast("Klick auf Später"), Command::Click { name: "später".into(), how: Hand::Left });
+        assert_eq!(fast("Such nach Wetter morgen"), Command::Search { query: "wetter morgen".into(), site: None });
         for said in ["Klick auf Nicht speichern", "Klick nicht speichern", "Drück Nicht speichern"] {
             assert_eq!(fast(said), Command::Click { name: "nicht speichern".into(), how: Hand::Left }, "{said}");
         }
