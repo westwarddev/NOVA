@@ -6,7 +6,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::vad::{Edge, Segmenter, FRAME};
+use super::vad::{Edge, Segmenter, FRAME, FRAME_MS};
+use super::words::said;
 use super::Recognizer;
 
 /// What happens during the turn.
@@ -47,12 +48,13 @@ pub enum Failure {
 
 /// Silence that ends a phrase (it is transcribed then).
 const PHRASE_END_MS: u32 = 300;
-/// Audio kept from before the start of speech.
-const PRE_ROLL: Duration = Duration::from_millis(200);
 const NOTHING_SAID: Duration = Duration::from_secs(8);
 const LONGEST_TURN: Duration = Duration::from_secs(90);
-/// Phrases are cut at this length, so a long monologue is transcribed as it goes.
-const LONGEST_PHRASE: Duration = Duration::from_secs(15);
+/// Phrases are cut at this length, so a long monologue is transcribed as it goes: in the next
+/// short gap, and anywhere (a word may be lost there) if none comes for some seconds more.
+const LONG_PHRASE: u32 = 12_000 / FRAME_MS;
+const LONGEST_PHRASE: u32 = 18_000 / FRAME_MS;
+const GAP: u32 = 2;
 
 /// Streams microphone audio down to 16 kHz for the VAD (a cheap low-pass and
 /// linear steps; the phrases themselves are resampled properly).
@@ -104,7 +106,7 @@ pub fn listen_to(
     end_pause: &dyn Fn(&str) -> Duration,
 ) -> Result<Turn, Failure> {
     let Recognizer { asr, vad, .. } = recognizer;
-    let (to_decoder, phrases) = std::sync::mpsc::channel::<(usize, Vec<f32>, u32)>();
+    let (to_decoder, phrases) = std::sync::mpsc::channel::<(usize, Vec<f32>, u32, u32)>();
     let (to_listener, results) = std::sync::mpsc::channel::<(usize, String, u128)>();
     let started = Instant::now();
     let mut turn = Turn::default();
@@ -114,11 +116,10 @@ pub fn listen_to(
     let outcome: Result<(), Failure> = std::thread::scope(|scope| {
         // Transcribes each phrase as soon as it is complete.
         let decoder = scope.spawn(move || {
-            for (index, audio, rate) in phrases {
+            for (index, audio, rate, sure) in phrases {
                 let begun = Instant::now();
-                let audio = crate::speech::wav::resample(&audio, rate, 16_000);
-                let text = match asr.transcribe(&audio) {
-                    Ok(text) => text,
+                let text = match asr.transcribe(&super::prepared(&audio, rate)) {
+                    Ok(text) => said(&text, sure, false),
                     Err(error) => {
                         decode_error.get_or_init(|| error);
                         String::new()
@@ -131,75 +132,96 @@ pub fn listen_to(
         });
         let mut texts: Vec<Option<String>> = Vec::new();
         let mut segmenter = Segmenter::new(PHRASE_END_MS);
-        let mut downsampler: Option<Downsampler> = None;
+        let mut downsampler = Downsampler::new(16_000);
         let mut frames: Vec<f32> = Vec::new();
         let mut pre_roll: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
         let mut phrase: Vec<f32> = Vec::new();
-        let mut phrase_started: Option<Instant> = None;
+        // Frames of it so far.
+        let mut phrase_frames: Option<u32> = None;
         let mut last_end: Option<Instant> = None;
         let mut last_change: Option<Instant> = None;
-        let mut rate = 48_000;
+        let mut rate = 0;
         let mut announced = false;
         let mut vad_error = None;
-        let close_phrase = |phrase: &mut Vec<f32>, texts: &mut Vec<Option<String>>, rate: u32| {
+        let close_phrase = |phrase: &mut Vec<f32>, texts: &mut Vec<Option<String>>, rate: u32, sure: u32| {
             if phrase.is_empty() {
                 return;
             }
             texts.push(None);
-            let _ = to_decoder.send((texts.len() - 1, std::mem::take(phrase), rate));
+            let _ = to_decoder.send((texts.len() - 1, std::mem::take(phrase), rate, sure));
         };
-        let captured = source(&capture_stop, &mut |chunk, mic_rate| {
-            rate = mic_rate;
+        let captured = source(&capture_stop, &mut |heard, mic_rate| {
             if !announced {
                 announced = true;
                 send(Event::Listening);
             }
-            let peak = chunk.iter().fold(0f32, |m, s| m.max(s.abs()));
+            let peak = heard.iter().fold(0f32, |m, s| m.max(s.abs()));
             turn.peak = turn.peak.max(peak);
             send(Event::Level(peak.min(1.0)));
-            // Pre-roll and the phrase in progress, at the microphone's rate.
-            if phrase_started.is_some() {
-                phrase.extend_from_slice(chunk);
-            } else {
-                pre_roll.extend(chunk);
-                let keep = (mic_rate as f64 * PRE_ROLL.as_secs_f64()) as usize;
-                while pre_roll.len() > keep {
-                    pre_roll.pop_front();
+            if mic_rate != rate {
+                // Another microphone: what the last one heard is over.
+                if phrase_frames.take().is_some() {
+                    turn.phrases += 1;
+                    last_end = Some(Instant::now());
+                    close_phrase(&mut phrase, &mut texts, rate, segmenter.sure());
+                    segmenter.cut();
                 }
+                rate = mic_rate;
+                pre_roll.clear();
+                frames.clear();
+                downsampler = Downsampler::new(rate);
             }
-            downsampler.get_or_insert_with(|| Downsampler::new(mic_rate)).push(chunk, &mut frames);
-            while frames.len() >= FRAME {
-                let frame: Vec<f32> = frames.drain(..FRAME).collect();
-                let probability = match vad.probability(&frame) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        vad_error = Some(e);
-                        capture_stop.store(true, Ordering::SeqCst);
-                        return;
-                    }
-                };
-                match segmenter.push(probability) {
-                    Some(Edge::Start) => {
+            let samples = |ms: u32| rate as usize * ms as usize / 1_000;
+            // In small steps, also when a busy PC hands over a second at once.
+            for chunk in heard.chunks(samples(20).max(1)) {
+                // Pre-roll and the phrase in progress, at the microphone's rate.
+                if phrase_frames.is_some() {
+                    phrase.extend_from_slice(chunk);
+                } else {
+                    pre_roll.extend(chunk);
+                    let more = pre_roll.len().saturating_sub(samples(super::PRE_ROLL_MS));
+                    pre_roll.drain(..more);
+                }
+                downsampler.push(chunk, &mut frames);
+                while frames.len() >= FRAME {
+                    let frame: Vec<f32> = frames.drain(..FRAME).collect();
+                    let probability = match vad.probability(&frame) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            vad_error = Some(e);
+                            capture_stop.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                    };
+                    let quiet_before = segmenter.quiet();
+                    let edge = segmenter.push(probability);
+                    if edge == Some(Edge::Start) {
                         if !turn.heard_speech {
                             send(Event::Speech);
                         }
                         turn.heard_speech = true;
                         turn.speech_ms.get_or_insert(started.elapsed().as_millis());
-                        phrase_started = Some(Instant::now());
+                        phrase_frames = Some(0);
                         phrase = pre_roll.drain(..).collect();
+                        continue;
                     }
-                    Some(Edge::End) => {
-                        phrase_started = None;
+                    let Some(length) = &mut phrase_frames else { continue };
+                    *length += 1;
+                    let gap = *length >= LONG_PHRASE && segmenter.quiet() >= GAP;
+                    if edge == Some(Edge::End) || gap {
+                        phrase_frames = None;
                         last_end = Some(Instant::now());
                         turn.phrases += 1;
-                        close_phrase(&mut phrase, &mut texts, mic_rate);
+                        pre_roll = super::quiet_end(&phrase, samples(super::PRE_ROLL_MS.min(quiet_before * FRAME_MS)));
+                        close_phrase(&mut phrase, &mut texts, rate, segmenter.sure());
+                        if gap {
+                            segmenter.cut();
+                        }
+                    } else if *length >= LONGEST_PHRASE {
+                        *length = 0;
+                        close_phrase(&mut phrase, &mut texts, rate, segmenter.sure());
                     }
-                    None => {}
                 }
-            }
-            if phrase_started.is_some_and(|t| t.elapsed() >= LONGEST_PHRASE) {
-                phrase_started = Some(Instant::now());
-                close_phrase(&mut phrase, &mut texts, mic_rate);
             }
             // Phrases finished meanwhile.
             while let Ok((index, text, ms)) = results.try_recv() {
@@ -230,9 +252,9 @@ pub fn listen_to(
             send(Event::Processing);
         }
         // Whatever was still being said counts too.
-        if phrase_started.is_some() {
+        if phrase_frames.is_some() {
             turn.phrases += 1;
-            close_phrase(&mut phrase, &mut texts, rate);
+            close_phrase(&mut phrase, &mut texts, rate, segmenter.sure());
         }
         let waiting = Instant::now();
         drop(to_decoder);
@@ -268,7 +290,7 @@ pub fn listen_to(
 #[cfg(windows)]
 pub(crate) fn capture(stop: &AtomicBool, sink: Sink) -> Result<(), crate::wake::mic::MicError> {
     let test_file = if cfg!(debug_assertions) { std::env::var_os("NOVA_DEV_STT_WAV") } else { None };
-    let Some(path) = test_file else { return crate::wake::mic::capture_with(stop, false, sink) };
+    let Some(path) = test_file else { return crate::wake::mic::capture_following(stop, sink) };
     let pcm = std::fs::read(path)
         .ok()
         .and_then(|b| crate::speech::wav::from_wav(&b))
