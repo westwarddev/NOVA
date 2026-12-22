@@ -561,7 +561,9 @@ fn log_action<R: Runtime>(app: &AppHandle<R>, tool: &str, title: &str, risk: Ris
 /// Runs a prepared action off the async runtime.
 async fn run_action<R: Runtime>(app: &AppHandle<R>, action: Action) -> Result<tools::Outcome, String> {
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || tools::execute(&app, &action)).await.map_err(|e| e.to_string())?
+    // "Stopp" ends it for good, however long it takes to notice (control/input.rs).
+    let errand = crate::control::input::errand();
+    tauri::async_runtime::spawn_blocking(move || errand.run(|| tools::execute(&app, &action))).await.map_err(|e| e.to_string())?
 }
 
 /// Waits for the user's decision on a confirmation card; `false` if cancelled.
@@ -1323,6 +1325,7 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         emit(channel, AgentEvent::ConfirmRequired { id: call.id.clone(), title: prepared.title.clone(), detail: prepared.detail.clone(), risk: prepared.risk, picture });
         status(channel, Status::Executing, Some("Wartet auf dein OK"));
         let approved = confirm(app, &call.id).await;
+        crate::control::input::answered();
         if playing {
             crate::control::hud::answered(app, approved);
         }
@@ -1727,6 +1730,8 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
         *last = Some(Instant::now());
         None
     };
+    // Whatever stopped the last request at the PC doesn't hold up this one.
+    crate::control::turn_started();
     let result = run_turn(app, text, false, channel).await;
     if let Some(saved) = saved {
         *lock(&state(app).phone_session) = saved;
@@ -1750,10 +1755,14 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
 
 /// Stops the running request if it is this phone task.
 pub fn cancel_phone<R: Runtime>(app: &AppHandle<R>, task_id: &str) -> bool {
-    let mut run = lock(&state(app).run);
-    let Some(run) = run.as_mut().filter(|run| matches!(&run.origin, Origin::Phone(p) if p.task_id == task_id)) else { return false };
-    run.cancelled.store(true, Ordering::SeqCst);
-    run.cancel.notify_waiters();
+    {
+        let mut run = lock(&state(app).run);
+        let Some(run) = run.as_mut().filter(|run| matches!(&run.origin, Origin::Phone(p) if p.task_id == task_id)) else { return false };
+        run.cancelled.store(true, Ordering::SeqCst);
+        run.cancel.notify_waiters();
+    }
+    // A picture or a row of clicks ends now, not when it is done.
+    crate::control::stop(app);
     true
 }
 

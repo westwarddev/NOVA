@@ -493,7 +493,7 @@ mod tests {
         Action::Remember(crate::agent::memory::Draft { text: text.into(), kind: "fact".into(), project_id: None, new_project: None, pinned: false, manual: false, force_new: false })
     }
     fn mouse(action: MouseAction, window: &str) -> Action {
-        Action::Mouse { action, point: Point { x: 1, y: 1, radius: 9, what: "x".into() }, to: None, amount: 0, window: window.into() }
+        Action::Mouse { action, point: Point { x: 1, y: 1, radius: 9, what: "x".into(), on: None }, to: None, amount: 0, window: window.into() }
     }
 
     fn steps(all: &[(MouseAction, &str)]) -> Action {

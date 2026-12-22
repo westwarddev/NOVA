@@ -927,6 +927,10 @@ mod win {
     /// how many key presses were sent.
     pub fn send_input(target: &Target, combos: &[Combo], repeat: u32, text: Option<&str>) -> Result<u32, String> {
         let window = check(target)?;
+        // Windows drops NOVA's keys there without a word, and nobody would know why nothing came.
+        if crate::control::input::above_nova(target.pid) {
+            return Err(format!("{} läuft mit Administratorrechten. Dort lässt Windows NOVA nicht tippen, das musst du selbst machen.", target.label));
+        }
         bring_to_front(window)?;
         // The app needs a moment before it takes keys.
         std::thread::sleep(Duration::from_millis(120));
@@ -937,6 +941,7 @@ mod win {
         let mut sent = 0;
         for _ in 0..repeat {
             for combo in combos {
+                crate::control::input::called_off()?;
                 // A window that closed itself (the last tab) is done, not an error.
                 if sent > 0 && check(target).is_err() {
                     return Ok(sent);
@@ -968,6 +973,8 @@ mod win {
                 let text = text.replace("\r\n", "\n");
                 let writes = super::is_editor(&target.label);
                 for (i, c) in text.chars().enumerate() {
+                    // A long text takes a while: "Stopp" ends it at the next letter.
+                    crate::control::input::called_off()?;
                     if i % 16 == 15 && !is_foreground(window) {
                         return Err(format!("Nach {i} Zeichen angehalten: Ein anderes Fenster kam nach vorn"));
                     }
@@ -995,6 +1002,7 @@ mod win {
         std::thread::sleep(Duration::from_millis(80));
         let mut left = characters.min(super::MAX_TEXT as u32 + 2);
         while left > 0 {
+            crate::control::input::called_off()?;
             if !is_foreground(window) {
                 return Err("Beim Löschen angehalten: Ein anderes Fenster kam nach vorn".into());
             }
