@@ -84,7 +84,9 @@ pub fn definitions() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "open_website",
-            description: "Open a web page in the default browser.",
+            // The addresses here are the ones guard.rs has no question about. A guessed "/germany/"
+            // behind the home page made one of "Öffne die Seite von Porsche".
+            description: "Open a web page in the default browser. For a company or a site, its plain home page and nothing behind it: https://www.porsche.com/ (no country, language or page you only guess: those are often wrong, and NOVA may have to ask the user about them first). A longer address only if the user gave it, or it stood in a search result or on a page you read. To look for something: https://www.google.com/search?q=Pizza or https://www.youtube.com/results?search_query=Pizza or https://www.google.com/maps/search/?api=1&query=Pizza, and for a route https://www.google.com/maps/dir/?api=1&destination=Berlin",
             schema: json!({ "type": "object", "properties": { "url": string("Full http(s) URL.") }, "required": ["url"] }),
         },
         ToolSpec {
