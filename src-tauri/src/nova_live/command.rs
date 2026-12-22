@@ -897,6 +897,7 @@ fn switch(said: &str) -> Option<String> {
 const CLICK_VERBS: &[(&str, Hand)] = &[
     ("mach einen doppelklick auf ", Hand::Double), ("doppelklick auf ", Hand::Double), ("doppelklick ", Hand::Double), ("klick doppelt auf ", Hand::Double),
     ("mach einen rechtsklick auf ", Hand::Right), ("rechtsklick auf ", Hand::Right), ("rechtsklick ", Hand::Right), ("klick rechts auf ", Hand::Right),
+    ("rechtsklicke auf ", Hand::Right), ("klick mit rechts auf ", Hand::Right), ("klick mit der rechten maustaste auf ", Hand::Right), ("klick nochmal auf ", Hand::Left), ("klick noch einmal auf ", Hand::Left),
     ("klick auf ", Hand::Left), ("klick in ", Hand::Left), ("klick ", Hand::Left), ("drück auf ", Hand::Left), ("drück ", Hand::Left), ("tipp auf ", Hand::Left), ("tippe auf ", Hand::Left), ("wähl ", Hand::Left),
 ];
 /// Words of a place or a look: what is meant shows only on the screen, and the AI sees it.
@@ -1438,6 +1439,8 @@ mod tests {
         assert_eq!(fast("Klick mal auf den Knopf Weiter"), click("weiter", Hand::Left));
         assert_eq!(fast("Doppelklick auf Papierkorb"), click("papierkorb", Hand::Double));
         assert_eq!(fast("Rechtsklick"), click("", Hand::Right));
+        assert_eq!(fast("Klick mit der rechten Maustaste auf Bilder"), click("bilder", Hand::Right));
+        assert_eq!(fast("Klick nochmal auf Weiter"), click("weiter", Hand::Left));
         assert_eq!(fast("Zeig Nummern"), Command::Numbers(true));
         assert_eq!(fast("Nummern weg"), Command::Numbers(false));
         // What only the eye finds, and what sends or deletes, is the AI's.
