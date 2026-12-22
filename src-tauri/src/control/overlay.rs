@@ -6,7 +6,7 @@
 //! doesn't see its own markers) and follows the window a marker belongs to: moved, it
 //! moves along; minimized or closed, the marker hides.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -48,6 +48,9 @@ pub struct GuideView {
     pub banner: Option<String>,
     /// In a game: what NOVA does or asks right now (a small pill, 1.13.1).
     pub status: Option<String>,
+    /// How wide the display is in these pixels. The page goes by its own width: Windows' setting
+    /// for larger text makes its pixels larger than the display's scale alone says.
+    pub width: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -99,7 +102,7 @@ pub fn scale_at<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32) -> f64 {
 
 /// Screen pixels → CSS pixels of the window over `display`.
 pub fn to_view(display: (i32, i32, i32, i32, f64), marks: &[Mark], banner: Option<String>) -> GuideView {
-    let (dx, dy, _, _, scale) = display;
+    let (dx, dy, width, _, scale) = display;
     let scale = if scale > 0.0 { scale } else { 1.0 };
     GuideView {
         marks: marks
@@ -108,6 +111,7 @@ pub fn to_view(display: (i32, i32, i32, i32, f64), marks: &[Mark], banner: Optio
             .collect(),
         banner,
         status: None,
+        width: Some(f64::from(width) / scale),
     }
 }
 
@@ -115,7 +119,7 @@ fn current_view() -> GuideView {
     with(|g| {
         let mut view = match g.display {
             Some(display) => to_view(display, if g.hidden { &[] } else { &g.marks }, g.banner.clone()),
-            None => GuideView { marks: Vec::new(), banner: g.banner.clone(), status: None },
+            None => GuideView { banner: g.banner.clone(), ..GuideView::default() },
         };
         view.status = g.status.clone();
         view
@@ -157,10 +161,10 @@ pub fn show_mark<R: Runtime>(app: &AppHandle<R>, mark: Mark, keep: bool) {
     follow(app);
 }
 
-/// A number on each of these spots of a window, counted from one. They replace the other marks.
-pub fn show_numbers<R: Runtime>(app: &AppHandle<R>, spots: &[(i32, i32)], anchor: (isize, (i32, i32, i32, i32))) {
-    let rect = anchor.1;
-    let display = display_at(app, rect.0 + rect.2 / 2, rect.1 + rect.3 / 2);
+/// A number on each of these spots of a window, counted from one, on the display that is around
+/// `on`. They replace the other marks.
+pub fn show_numbers<R: Runtime>(app: &AppHandle<R>, spots: &[(i32, i32)], anchor: (isize, (i32, i32, i32, i32)), on: (i32, i32)) {
+    let display = display_at(app, on.0, on.1);
     with(|g| {
         g.marks = spots
             .iter()
@@ -221,8 +225,26 @@ pub fn has_marks() -> bool {
     with(|g| !g.marks.is_empty())
 }
 
-/// Puts the window over the right display and shows or hides it.
+/// Counts what `refresh` was asked for.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// Brings the window in line with what is to be seen. Asked for by several threads: the one that
+/// is overtaken in the middle draws once more, or old marks would come back over the newer
+/// nothing and stay.
 fn refresh<R: Runtime>(app: &AppHandle<R>) {
+    let mut asked = ASKED.fetch_add(1, Ordering::SeqCst) + 1;
+    loop {
+        draw_now(app);
+        let newest = ASKED.load(Ordering::SeqCst);
+        if newest == asked {
+            return;
+        }
+        asked = newest;
+    }
+}
+
+/// Puts the window over the right display and shows or hides it.
+fn draw_now<R: Runtime>(app: &AppHandle<R>) {
     let view = current_view();
     let empty = view.marks.is_empty() && view.banner.is_none() && view.status.is_none();
     let Some(window) = app.get_webview_window(GUIDE_LABEL) else {
@@ -291,6 +313,16 @@ pub async fn guide_ready<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>
     Ok(view)
 }
 
+fn is_on((left, top, width, height, _): (i32, i32, i32, i32, f64), x: i32, y: i32) -> bool {
+    x >= left && y >= top && x < left + width && y < top + height
+}
+
+/// Where the marks went, once most of them are no longer on the display.
+fn gone_from(display: (i32, i32, i32, i32, f64), marks: &[Mark]) -> Option<(i32, i32)> {
+    let gone: Vec<&Mark> = marks.iter().filter(|mark| !is_on(display, mark.x, mark.y)).collect();
+    gone.get(gone.len() / 2).filter(|_| gone.len() * 2 > marks.len()).map(|mark| (mark.x, mark.y))
+}
+
 /// Marks of a window move with it and hide while it is minimized or gone.
 fn follow<R: Runtime>(app: &AppHandle<R>) {
     if FOLLOWING.swap(true, Ordering::SeqCst) {
@@ -323,10 +355,20 @@ fn follow<R: Runtime>(app: &AppHandle<R>) {
                 changed
             });
             if changed {
+                // Moved to another display, the marks go there too. (Asked outside `with`: the main
+                // thread answers, and it may be waiting for the same lock.)
+                let left = with(|g| g.display.and_then(|display| gone_from(display, &g.marks)));
+                if let Some(display) = left.and_then(|(x, y)| display_at(&app, x, y).filter(|display| is_on(*display, x, y))) {
+                    with(|g| g.display = Some(display));
+                }
                 refresh(&app);
             }
         }
         FOLLOWING.store(false, Ordering::SeqCst);
+        // New ones came while this one was on its way out.
+        if has_marks() {
+            follow(&app);
+        }
     });
 }
 
@@ -419,5 +461,16 @@ mod tests {
         assert_eq!(view.banner.as_deref(), Some("NOVA steuert"));
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(json["marks"][0]["kind"], "guide");
+        assert_eq!(json["width"], 2560.0);
+    }
+
+    #[test]
+    fn marks_leave_a_display_when_most_of_them_have() {
+        let display = (0, 0, 1920, 1080, 1.0);
+        let marks = |xs: &[i32]| xs.iter().map(|x| Mark { x: *x, y: 100, radius: 0, label: None, step: None, kind: MarkKind::Number, anchor: None }).collect::<Vec<_>>();
+        assert_eq!(gone_from(display, &marks(&[100, 1900])), None);
+        assert_eq!(gone_from(display, &marks(&[100, 1900, 2000])), None);
+        assert_eq!(gone_from(display, &marks(&[1900, 1950, 2000])), Some((2000, 100)));
+        assert_eq!(gone_from(display, &[]), None);
     }
 }
