@@ -633,11 +633,14 @@ pub fn own_window_rect(title: &str) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// A piece of the screen for the model, exactly `image_width` × `image_height`: a drawing in the
-/// coordinates it was drawn in.
+/// coordinates it was drawn in. The last screenshot stays the one that x, y and `area` of the
+/// other tools refer to: a button the model saw in it would else be clicked on the canvas.
 #[cfg(windows)]
 pub fn capture_as(x: i32, y: i32, width: i32, height: i32, image_width: u32, image_height: u32, label: &str) -> CommandResult<Screenshot> {
     let pixels = win::capture_scaled(x, y, width, height, image_width as i32, image_height as i32)?;
-    for_the_model(&pixels, label.to_string(), Geometry { x, y, width: width.max(0) as u32, height: height.max(0) as u32, image_width, image_height })
+    let jpeg = pack(&pixels, image_width, image_height)?;
+    let geometry = Geometry { x, y, width: width.max(0) as u32, height: height.max(0) as u32, image_width, image_height };
+    Ok(Screenshot { label: label.to_string(), mime: "image/jpeg", data: base64::engine::general_purpose::STANDARD.encode(jpeg), width: image_width, height: image_height, geometry })
 }
 
 #[cfg(not(windows))]
