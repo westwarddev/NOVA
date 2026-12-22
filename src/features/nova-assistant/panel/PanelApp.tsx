@@ -1,5 +1,6 @@
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLive, watchLive } from "@/features/nova-live/live";
 import { callNative } from "@/lib/native";
 import { agentStatus, panelHidden, panelReady, retirePanel } from "../api";
 import { onReply, restoreConversation, snapshotConversation, useConversation } from "../conversation";
@@ -79,6 +80,8 @@ export function PanelApp() {
   const novaVoice = useVoice((s) => s.novaVoice);
 
   useEffect(() => watchNovaVoice(), []);
+  // Whether NOVA Live has the microphone, however it was started or ended: talk.ts asks before it opens one.
+  useEffect(() => watchLive(), []);
   // The offline hearing the user waited for is there: NOVA listens by itself, unless a game came up meanwhile.
   useEffect(
     () =>
@@ -196,7 +199,12 @@ export function PanelApp() {
   // Replies are read aloud while they stream in: spoken requests always, typed ones when spoken replies are on.
   useEffect(() => {
     const director = new ReplyDirector();
-    const stop = onReply((event) => director.handle(event, agentRef.current?.prefs));
+    const stop = onReply((event) => {
+      const prefs = agentRef.current?.prefs;
+      // In NOVA Live a request counts as typed and its answer stands in the island: while NOVA
+      // talks, Live hears nothing, not even "Stopp".
+      director.handle(event, prefs && useLive.getState().view.on ? { ...prefs, speakReplies: false } : prefs);
+    });
     return () => {
       stop();
       director.cancel();

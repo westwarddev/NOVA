@@ -95,11 +95,16 @@ export function islandAssistantOf(input: LinkInput): IslandAssistant {
   const confirm: IslandConfirm | null = waiting ? { id: waiting.id, title: waiting.title, detail: waiting.detail, risk: waiting.risk, picture: waiting.picture } : null;
   const streaming = current?.streaming ?? false;
   // What came before and after a step are two thoughts, not one sentence.
-  const written = current ? current.segments.map((segment) => (segment.type === "text" ? segment.text : "\n\n")).join("").trim() : "";
+  const said = current ? current.segments.map((segment) => (segment.type === "text" ? segment.text : "\n\n")).join("").trim() : "";
+  // NOVA Live hears everything in the room: to what wasn't meant for NOVA the AI says just "…"
+  // (LIVE_NOTE in agent/mod.rs), and that is nothing to show, and nothing that was done either.
+  const unmeant = /^[\s.…]+$/.test(said);
+  const written = unmeant ? "" : said;
   const { text: reply, links } = readable(written, streaming);
   const lastStep = current ? current.segments.findLastIndex((segment) => segment.type === "tool") : -1;
   const after = current && lastStep >= 0 ? current.segments.slice(lastStep + 1).map((segment) => (segment.type === "text" ? segment.text : "")).join("") : null;
-  const state = talkState(input, stillOpen, reply !== "");
+  const talk = talkState(input, stillOpen, reply !== "");
+  const state = unmeant && !streaming && tools.length === 0 && talk === "completed" ? "idle" : talk;
   const loading = input.hearing?.wanted && input.hearing.percent !== null ? { percent: input.hearing.percent } : null;
   const problem = loading || listening || voice.waking ? null : problemOf(input, current?.error ?? (input.state === "error" ? input.detail : null));
 
