@@ -38,7 +38,7 @@ const KNOWN: &[(&[&str], &[&str])] = &[
     (&["rechner", "taschenrechner", "calculator", "calc"], &["rechner", "calculator"]),
     (&["editor", "text editor", "windows editor", "notizblock"], &["editor", "notepad"]),
     (&["notepad"], &["notepad", "notepad plus plus", "editor"]),
-    (&["explorer", "datei explorer", "dateien", "dateimanager", "datei manager", "windows explorer", "file explorer"], &["datei explorer", "file explorer", "explorer"]),
+    (&["explorer", "datei explorer", "dateiexplorer", "dateien", "dateimanager", "datei manager", "windows explorer", "file explorer"], &["datei explorer", "file explorer", "explorer"]),
     (&["systemsteuerung", "control panel"], &["systemsteuerung", "control panel"]),
     (&["einstellungen", "windows einstellungen", "pc einstellungen", "systemeinstellungen", "system einstellungen", "settings"], &["einstellungen", "settings"]),
     (&["task manager", "aufgabenmanager", "taskmgr"], &["task manager"]),
@@ -59,6 +59,7 @@ const KNOWN: &[(&[&str], &[&str])] = &[
     (&["smartphone link", "handy link", "phone link", "link zu windows"], &["smartphone link", "phone link", "ihr smartphone"]),
     (&["vs code", "vscode", "visual code"], &["visual studio code"]),
     (&["winword"], &["word"]),
+    (&["adobe reader", "acrobat reader", "adobe acrobat reader", "acrobat"], &["adobe acrobat reader", "acrobat reader", "adobe acrobat", "adobe acrobat dc", "adobe acrobat reader dc"]),
     (&["cs", "cs go", "counter strike", "counter strike go"], &["counter strike 2", "counter strike global offensive"]),
     (&["blizzard", "battle net launcher"], &["battle net"]),
 ];
@@ -117,8 +118,8 @@ fn fit(wanted: &[String], name: &str) -> Option<Fit> {
     if name.len() >= 3 && length >= 3 && wanted.len() <= 2 && initials.starts_with(&together) {
         return Some(Fit::Initials);
     }
-    // Shorter ones begin too many names ("Ein" and "Einstellungen").
-    if length >= 4 && (0..name.len()).any(|at| name[at..].join(" ").starts_with(&said) || name[at..].concat().starts_with(&together)) {
+    // Shorter ones begin too many names ("Ein" and "Einstellungen", "Wind" and "Windows"); "Team" is nearly all of "Teams".
+    if (length == 4 && name.iter().any(|word| word.starts_with(&together) && word.chars().count() <= 5)) || length >= 5 && (0..name.len()).any(|at| name[at..].join(" ").starts_with(&said) || name[at..].concat().starts_with(&together)) {
         return Some(Fit::Starts);
     }
     for around in [WHAT_IT_IS, MAKERS] {
@@ -165,6 +166,10 @@ pub enum Called {
 /// By the program, or by what the title says it is ("Dokument1 - Word", "Lofi - YouTube – Opera"):
 /// whole words only, so that "Schließ ab" closes no "Labor".
 pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option<Called> {
+    // The desktop itself: closing it asks whether to shut the PC down.
+    if process == "explorer" && title == "Program Manager" {
+        return None;
+    }
     let wanted = words(wanted);
     let sure = |name: &str| fit(&wanted, name).is_some_and(|fit| !matches!(fit, Fit::Within | Fit::Initials));
     let known = RUNS_AS.iter().find(|(runs, _)| *runs == process).map(|(_, name)| *name);
@@ -188,7 +193,7 @@ pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option
 /// "Smartphone-Link", and "Öffne das Video" none for the "Video-Editor".
 pub fn is_a_thing(name: &str) -> bool {
     const THINGS: &[&str] = &[
-        "link", "links", "datei", "ordner", "bild", "foto", "video", "clip", "projekt", "dokument", "tabelle", "präsentation", "seite", "fenster", "menü", "chat", "nachricht", "tab", "reiter", "anhang", "spiel", "lied", "song", "album", "playlist", "liste", "ding", "app", "programm", "anwendung", "artikel", "beitrag", "kommentar",
+        "link", "links", "datei", "ordner", "bild", "foto", "video", "clip", "projekt", "dokument", "tabelle", "präsentation", "seite", "fenster", "menü", "chat", "nachricht", "tab", "reiter", "anhang", "spiel", "lied", "song", "musik", "wiedergabe", "download", "player", "launcher", "album", "playlist", "liste", "ding", "app", "programm", "anwendung", "artikel", "beitrag", "kommentar",
         "kommentare", "ergebnis", "termin", "post", "film", "notiz", "eintrag", "profil", "kanal", "gruppe", "tür", "auto", "es", "sie", "ihn", "ihr", "er", "das", "dies", "dieses", "hier", "da", "dort", "was", "etwas", "alles", "beide", "eins", "neu", "neues", "mal", "wieder", "ab", "an", "auf", "zu", "nicht",
     ];
     let words = words(name);
@@ -235,6 +240,9 @@ const PAGES: &[(&[&str], Site)] = &[
     (&["ard mediathek"], Site { name: "ARD Mediathek", home: "https://www.ardmediathek.de/", search: None }),
     (&["zdf mediathek", "zdf"], Site { name: "ZDF", home: "https://www.zdf.de/", search: None }),
     (&["joyn"], Site { name: "Joyn", home: "https://www.joyn.de/", search: None }),
+    (&["gmx"], Site { name: "GMX", home: "https://www.gmx.net/", search: None }),
+    (&["t online"], Site { name: "t-online", home: "https://www.t-online.de/", search: None }),
+    (&["kahoot"], Site { name: "Kahoot", home: "https://kahoot.it/", search: None }),
     (&["tagesschau"], Site { name: "tagesschau", home: "https://www.tagesschau.de/", search: None }),
     (&["spiegel", "spiegel online"], Site { name: "SPIEGEL", home: "https://www.spiegel.de/", search: None }),
     (&["kicker"], Site { name: "kicker", home: "https://www.kicker.de/", search: None }),
@@ -261,10 +269,6 @@ const PAGES: &[(&[&str], Site)] = &[
 /// The page that goes by that name.
 pub fn page(name: &str) -> Option<Site> {
     PAGES.iter().find(|(names, ..)| names.contains(&name)).map(|(_, site)| *site)
-}
-
-pub fn page_names() -> impl Iterator<Item = &'static str> {
-    PAGES.iter().map(|(names, _)| names[0])
 }
 
 /// The pages NOVA can search on.
@@ -356,15 +360,22 @@ pub fn closest<'a>(heard: &str, names: impl Iterator<Item = &'a str>) -> Option<
         return None;
     }
     let its_sound = sound(&heard);
+    let by_letters = nearly(length);
     // (letters that differ, the word that matched, the name)
     let mut found: Vec<(usize, String, &'a str)> = Vec::new();
     for name in names {
-        let words = name.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(letters);
-        let best = std::iter::once(letters(name))
+        let words = name.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(|word| (letters(word), false));
+        let best = std::iter::once((letters(name), true))
             .chain(words)
-            .filter_map(|word| {
+            .filter_map(|(word, whole)| {
                 let differ = crate::closing::edit_distance(&plain(&heard), &plain(&word));
-                let allowed = if sound(&word) == its_sound { length / 2 } else { [0, 1, 2][usize::from(length >= 5) + usize::from(length >= 8)] };
+                // One word of a longer name has to be nearly the same: "Öffne mein Konto" started
+                // "Counter-Strike", and "Öffne Tennis" opened "Microsoft Teams".
+                let allowed = match sound(&word) == its_sound {
+                    true if whole && length > 4 => length / 2,
+                    true => by_letters.max(1),
+                    false => by_letters,
+                };
                 (differ <= allowed).then_some((differ, word))
             })
             .min();
@@ -377,6 +388,21 @@ pub fn closest<'a>(heard: &str, names: impl Iterator<Item = &'a str>) -> Option<
     // "Paint" and "Paint 3D" both answer to "Paint": the plain one. Two different words are no clear case.
     let word = found[0].1.clone();
     found.iter().all(|(_, other, _)| *other == word).then(|| found.iter().map(|(.., name)| *name).min_by_key(|name| name.len())).flatten()
+}
+
+/// How many letters of a word that long may be wrong.
+fn nearly(length: usize) -> usize {
+    [0, 1, 2][usize::from(length >= 5) + usize::from(length >= 8)]
+}
+
+/// The page whose name was nearly said. By its letters only: "Öffne die Bibel" sounds like "PayPal"
+/// and "Öffne die Bank" like "Bing", and there are too many pages for that.
+pub fn closest_page(heard: &str) -> Option<Site> {
+    let heard = plain(&letters(heard));
+    let most = nearly(heard.chars().count());
+    let names = super::command::site_names().chain(PAGES.iter().map(|(names, _)| names[0]));
+    let (_, name) = names.map(|name| (crate::closing::edit_distance(&heard, &plain(&letters(name))), name)).filter(|(differ, _)| *differ <= most).min_by_key(|(differ, _)| *differ)?;
+    super::command::site(name).or_else(|| page(name))
 }
 
 #[cfg(test)]
@@ -463,6 +489,7 @@ mod tests {
             ("youtube", "Lofi - YouTube - Google Chrome", "chrome", true, Some(Page)), ("amazon", "Amazon.de: sneaker - Google Chrome", "chrome", true, Some(Page)), ("whatsapp", "WhatsApp - Google Chrome", "chrome", true, Some(Page)),
             // Only letters or a word in it.
             ("ab", "Labor", "winword", false, None), ("mund", "Rotmund.docx - Word", "winword", false, None), ("team", "Steam", "steam", false, None), ("word", "WordPress installieren - Google Chrome", "chrome", true, None), ("discord", "Discord herunterladen - Google Suche - Google Chrome", "chrome", true, None),
+            ("explorer", "Program Manager", "explorer", false, None), ("explorer", "Downloads - Datei-Explorer", "explorer", false, Some(Program)),
             ("sie", "Sie haben Post - Word", "winword", false, None), ("video", "Video.mp4 - VLC media player", "vlc", false, None), ("spotify", "Freunde - Discord", "discord", false, None),
         ] {
             assert_eq!(called(said, title, process, browser), meant, "{said}: {title}");
@@ -488,6 +515,20 @@ mod tests {
     fn finds_what_was_meant() {
         for (heard, name) in [("Peint", "Paint"), ("Pehnt", "Paint"), ("Pint", "Paint"), ("Bludenz", ""), ("Spotifei", "Spotify"), ("Diskord", "Discord"), ("Diskort", "Discord"), ("Blända", "Blender 4.2"), ("Blenda", "Blender 4.2"), ("Wallpaper Enschin", ""), ("Wallpaper Enginge", "Wallpaper Engine"), ("Stiem", "Steam"), ("Exel", "Excel"), ("Wort", "Word"), ("Opra", "Opera GX Browser")] {
             assert_eq!(meant(heard), (!name.is_empty()).then_some(name), "{heard}");
+        }
+    }
+
+    #[test]
+    fn everyday_words_that_sound_like_a_part_of_a_name_open_nothing() {
+        let names = ["Counter-Strike 2", "Microsoft Teams", "Epic Games Launcher", "Zoom Workplace", "Docker Desktop", "Sticky Notes", "Windows Fax and Scan", "Xbox Game Bar", "Uhr", "Red Dead Redemption 2"];
+        for heard in ["Konto", "Tennis", "Gemüse", "Sommer", "Decke", "Stecker", "Schnee", "Chemie", "Jahr", "Theater"] {
+            assert_eq!(closest(heard, names.iter().copied()), None, "{heard}");
+        }
+        for heard in ["Bibel", "Bank", "Küche", "Terrasse", "Konto", "Schule"] {
+            assert_eq!(closest_page(heard), None, "{heard}");
+        }
+        for (heard, page) in [("Pinterist", "Pinterest"), ("Redit", "Reddit"), ("Instagramm", "Instagram"), ("Wikipedija", "Wikipedia")] {
+            assert_eq!(closest_page(heard).map(|page| page.name), Some(page), "{heard}");
         }
     }
 

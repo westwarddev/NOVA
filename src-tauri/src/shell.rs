@@ -89,10 +89,9 @@ pub fn in_shell<T: Send>(f: impl FnOnce() -> Result<T, String> + Send) -> Result
 /// Windows' administrator question got a no: trying again would only ask again.
 pub const DECLINED: &str = "Die Nachfrage von Windows wurde abgelehnt, darum ist nichts gestartet";
 
-/// Hands `target` to Windows as a double click would, and returns its answer (above 32: it is
-/// opening), or 0 for a no to Windows' administrator question.
+/// Hands `target` to Windows as a double click would. The error is Windows' number for it.
 #[cfg(windows)]
-fn execute(target: &windows::core::HSTRING, arguments: &str) -> windows::Win32::Foundation::HINSTANCE {
+fn execute(target: &windows::core::HSTRING, arguments: &str) -> Result<(), u32> {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -113,12 +112,12 @@ fn execute(target: &windows::core::HSTRING, arguments: &str) -> windows::Win32::
         ..Default::default()
     };
     // SAFETY: `info` and the strings it points to live for the whole call.
-    match unsafe { ShellExecuteExW(&mut info) } {
-        // ERROR_CANCELLED
-        Err(error) if error.code().0 as u32 == 0x8007_04C7 => Default::default(),
-        _ => info.hInstApp,
-    }
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|error| error.code().0 as u32 & 0xFFFF)
 }
+
+/// ERROR_CANCELLED: a no to Windows' administrator question.
+#[cfg(windows)]
+const CANCELLED: u32 = 1223;
 
 /// Windows lets the program bring something up that gave the last input, and it may pass that on:
 /// NOVA gives one, a mouse move by nothing.
@@ -145,15 +144,10 @@ pub fn open_path(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     in_shell(|| {
-        let result = execute(&windows::core::HSTRING::from(path.as_os_str()), "");
-        let code = result.0 as isize;
-        if code > 32 {
-            Ok(())
-        } else if code == 0 {
-            Err(DECLINED.into())
-        } else {
-            Err(format!("Windows konnte „{}“ nicht öffnen (Fehler {code})", path.display()))
-        }
+        execute(&windows::core::HSTRING::from(path.as_os_str()), "").map_err(|code| match code {
+            CANCELLED => DECLINED.into(),
+            code => format!("Windows konnte „{}“ nicht öffnen (Fehler {code})", path.display()),
+        })
     })
 }
 
@@ -177,14 +171,7 @@ pub fn open_store(url: &str) -> Result<(), String> {
 
 #[cfg(windows)]
 fn shell_open(url: &str) -> Result<(), String> {
-    in_shell(|| {
-        let result = execute(&windows::core::HSTRING::from(url), "");
-        if result.0 as isize > 32 {
-            Ok(())
-        } else {
-            Err("Windows konnte den Link nicht öffnen".into())
-        }
-    })
+    in_shell(|| execute(&windows::core::HSTRING::from(url), "").map_err(|_| "Windows konnte den Link nicht öffnen".into()))
 }
 
 #[cfg(not(windows))]
@@ -221,14 +208,10 @@ pub fn open_system_link_owned(link: &str) -> Result<(), String> {
 #[cfg(windows)]
 pub fn run_program(program: &str, arguments: &str) -> Result<(), String> {
     in_shell(|| {
-        let result = execute(&windows::core::HSTRING::from(program), arguments);
-        if result.0 as isize > 32 {
-            Ok(())
-        } else if result.0.is_null() {
-            Err(DECLINED.into())
-        } else {
-            Err(format!("Windows konnte das nicht starten (Fehler {})", result.0 as isize))
-        }
+        execute(&windows::core::HSTRING::from(program), arguments).map_err(|code| match code {
+            CANCELLED => DECLINED.into(),
+            code => format!("Windows konnte das nicht starten (Fehler {code})"),
+        })
     })
 }
 
@@ -249,8 +232,7 @@ pub fn open_spotify_search(query: &str) -> Result<bool, String> {
     let encoded = encode_query(query);
     let link = format!("spotify:search:{encoded}");
     let opened = in_shell(|| {
-        let result = execute(&windows::core::HSTRING::from(link.as_str()), "");
-        Ok(result.0 as isize > 32)
+        Ok(execute(&windows::core::HSTRING::from(link.as_str()), "").is_ok())
     })?;
     if !opened {
         open_url(&format!("https://open.spotify.com/search/{encoded}"))?;
@@ -389,6 +371,34 @@ pub fn icon_data_url(_path: &Path, _size: i32) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_shell_gets_its_kind_of_thread_from_lives_threads_too() {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
+        std::thread::spawn(|| {
+            // SAFETY: each success is balanced with CoUninitialize on the same thread.
+            unsafe {
+                assert!(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
+                // On its own thread COM is there already, and of the kind the shell wants.
+                let right_kind = in_shell(|| {
+                    let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                    if hr.is_ok() {
+                        CoUninitialize();
+                    }
+                    Ok(hr.is_ok())
+                });
+                assert_eq!(right_kind, Ok(true));
+                // What isn't there is an error to tell, not a no to Windows' question.
+                let error = run_program("nova-gibt-es-nicht.exe", "").unwrap_err();
+                assert_ne!(error, DECLINED);
+                assert!(error.contains("Fehler 2"), "{error}");
+                CoUninitialize();
+            }
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn explorer_opens_once_per_place_and_only_so_often() {

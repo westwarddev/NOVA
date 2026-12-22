@@ -333,6 +333,8 @@ struct Hands {
     no_field: bool,
     /// The site NOVA Live opened last ("Öffne Pinterest", then "Such nach …").
     opened: Option<(Site, Instant)>,
+    /// When it opened a program last: a search is for that one then.
+    started: Option<Instant>,
     /// "Such auf YouTube nach …": the rest is still to come.
     held: Option<Held>,
     /// What was done last, for "nochmal" and "noch mehr".
@@ -478,7 +480,7 @@ fn broke_off<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Han
 /// "Such nach einem Por…": the words go into the page's search field as they come.
 fn type_along(memory: &mut Hands, text: &str) {
     let said = command::normalize(text);
-    let Some((None, Some(query))) = command::search(&said) else { return };
+    let Some(query) = command::to_type_along(&said) else { return };
     if memory.no_field || memory.typed.as_deref() == Some(query.as_str()) {
         return;
     }
@@ -764,7 +766,9 @@ pub fn wait_for_front(before: Option<isize>) {
 /// takes its time, and shows something small of its own first.
 fn comes_up(name: &str, before: Option<isize>) {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(8) && !input::stopped() {
+    // A "Stopp" from before stays noted until the next work; only a new one counts.
+    let stopped_before = input::stopped();
+    while started.elapsed() < Duration::from_secs(8) && (stopped_before || !input::stopped()) {
         let front = pc::windows().into_iter().find(|w| w.foreground);
         let named = front.as_ref().is_some_and(|w| goes_by(w, name).is_some());
         let changed = input::foreground() != before;
@@ -817,26 +821,23 @@ pub fn open_only<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<St
 #[derive(Debug, PartialEq)]
 enum Wanted {
     Video(String),
-    Music(String),
+    /// And what it is, as the AI's `spotify_play` names it.
+    Music(String, &'static str),
     /// "Spiel das Video ab": what is there already.
     Start,
 }
 
-/// Music and videos NOVA's own words already know ("spiel … auf YouTube", "spiele …" on Spotify).
-/// None: nothing of the kind, or it isn't said what.
+/// "Spiel … auf YouTube", "Spiele …" on Spotify, without the AI. None: nothing of the kind, or it
+/// isn't said what.
 fn wanted(text: &str) -> Option<Wanted> {
-    use crate::agent::local::{self, Intent};
-    let (query, mut video) = match local::parse(text) {
-        Intent::YouTube(query) => (query, true),
-        Intent::Spotify(query) => (query, false),
-        _ => return None,
-    };
-    let said = command::normalize(&query);
-    let mut query = said.as_str();
+    let said = command::normalize(text);
+    let mut query = ["spiel ", "spiele ", "play "].iter().find_map(|verb| said.strip_prefix(verb))?.trim();
+    query = ["mir ", "uns ", "einfach ", "doch "].iter().find_map(|word| query.strip_prefix(word)).unwrap_or(query);
+    let mut video = false;
     // Where: "auf YouTube Lofi", "Daft Punk bei Spotify", "Lofi auf YouTube ab".
     query = query.strip_suffix(" ab").or_else(|| query.strip_suffix(" vor")).unwrap_or(query);
     for (place, is_video) in [("youtube", true), ("spotify", false)] {
-        for prep in ["auf ", "bei ", "in ", "über "] {
+        for prep in ["auf ", "bei ", "in ", "über ", "on "] {
             let named = format!("{prep}{place}");
             let rest = query.strip_prefix(&named).filter(|rest| rest.starts_with(' ')).or_else(|| query.strip_suffix(&named).filter(|rest| rest.ends_with(' ')));
             if let Some(rest) = rest {
@@ -852,9 +853,15 @@ fn wanted(text: &str) -> Option<Wanted> {
             video = true;
         }
     }
-    for start in ["das lied ", "den song ", "den titel ", "ein lied von ", "einen song von ", "lieder von ", "songs von ", "etwas musik von ", "musik von ", "was von ", "etwas von "] {
+    let mut kind = "song";
+    for (start, is) in [
+        ("das lied ", "song"), ("den song ", "song"), ("den titel ", "song"), ("das album ", "album"), ("die playlist ", "playlist"), ("ein lied von ", "artist"), ("einen song von ", "artist"), ("lieder von ", "artist"), ("songs von ", "artist"), ("etwas musik von ", "artist"), ("musik von ", "artist"), ("was von ", "artist"), ("etwas von ", "artist"),
+    ] {
         // "Das Lied vom Tod" is one.
-        query = query.strip_prefix(start).filter(|rest| !["von ", "vom ", "der ", "des ", "aus "].iter().any(|of| rest.starts_with(of))).unwrap_or(query);
+        if let Some(rest) = query.strip_prefix(start).filter(|rest| !["von ", "vom ", "der ", "des ", "aus "].iter().any(|of| rest.starts_with(of))) {
+            query = rest;
+            kind = is;
+        }
     }
     if matches!(query, "das video" | "dieses video" | "das lied" | "den song" | "dieses lied" | "diesen song" | "den film" | "das" | "es" | "das hier" | "weiter" | "video") {
         return Some(Wanted::Start);
@@ -863,6 +870,7 @@ fn wanted(text: &str) -> Option<Wanted> {
     // Lofi und mach leiser": the AI chooses, asks, or does both.
     let words: Vec<&str> = query.split(' ').collect();
     let vague = names::is_a_thing(query)
+        || matches!(words.as_slice(), [.., "mit", "mir" | "uns"] | [.., "nochmal" | "nochmals" | "vorne" | "mit"] | ["eine", "runde", ..])
         || matches!(query, "musik" | "etwas musik" | "ein bisschen musik" | "die musik" | "ein lied" | "einen song" | "ein video" | "lieder" | "songs" | "ein spiel" | "das spiel")
         || matches!(words[0], "was" | "etwas" | "irgendwas" | "mein" | "meine" | "meinen" | "unsere" | "mit")
         || (words[0] == "das" && words.get(1).is_some_and(|w| matches!(*w, "erste" | "zweite" | "dritte" | "nächste" | "letzte" | "nochmal" | "wieder" | "neue" | "neueste")))
@@ -871,32 +879,62 @@ fn wanted(text: &str) -> Option<Wanted> {
         return None;
     }
     let query = command::corrected(query);
-    Some(if video { Wanted::Video(query) } else { Wanted::Music(query) })
+    Some(if video { Wanted::Video(query) } else { Wanted::Music(query, kind) })
 }
 
 fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<Result<String, String>> {
-    let (tool, input, did) = match wanted(text)? {
-        Wanted::Start => ("media_control", json!({ "action": "play" }), "Weiter".to_string()),
-        Wanted::Video(query) => ("youtube", json!({ "action": "play", "query": query }), format!("Spielt „{query}“ auf YouTube")),
-        Wanted::Music(query) => {
-            // "Spiel Minecraft" is no song.
-            if matches!(tools::find_app(app, &query), Ok(tools::Found::Sure(names::Fit::Exact | names::Fit::Known(_) | names::Fit::Begins | names::Fit::Initials, ..))) {
-                return match open(app, memory, &query) {
-                    Ok(Done::Did(did)) => Some(Ok(did)),
-                    Ok(_) => None,
-                    Err(problem) => Some(Err(problem)),
-                };
-            }
-            ("search_on_spotify", json!({ "query": query }), format!("Sucht „{query}“ auf Spotify"))
+    let wanted = wanted(text)?;
+    if let Wanted::Music(query, "song") = &wanted {
+        // "Spiel Minecraft" is no song.
+        if matches!(tools::find_app(app, query), Ok(tools::Found::Sure(names::Fit::Exact | names::Fit::Known(_) | names::Fit::Begins | names::Fit::Initials, ..))) {
+            return match open(app, memory, query) {
+                Ok(Done::Did(did)) => Some(Ok(did)),
+                Ok(_) => None,
+                Err(problem) => Some(Err(problem)),
+            };
+        }
+    }
+    update(app, |state| state.phase = Phase::Doing);
+    let stopped_before = input::stopped();
+    let run = |tool: &str, input: serde_json::Value| -> Option<Result<tools::Outcome, String>> {
+        match tools::prepare(app, tool, &input) {
+            Ok(prepared) if prepared.risk == tools::Risk::Safe => Some(tools::execute(app, &prepared.action)),
+            Ok(_) => None,
+            Err(problem) => Some(Err(problem)),
         }
     };
-    update(app, |state| state.phase = Phase::Doing);
-    let prepared = match tools::prepare(app, tool, &input) {
-        Ok(prepared) if prepared.risk == tools::Risk::Safe => prepared,
-        Ok(_) => return None,
-        Err(problem) => return Some(Err(problem)),
-    };
-    Some(tools::execute(app, &prepared.action).map(|_| did))
+    Some(match wanted {
+        Wanted::Start => run("media_control", json!({ "action": "play" }))?.map(|_| "Weiter".to_string()),
+        // It may only have opened: some browsers want a click first.
+        Wanted::Video(query) => run("youtube", json!({ "action": "play", "query": query }))?.map(|video| {
+            if video.for_model.starts_with("Now playing") { format!("Spielt „{}“ auf YouTube", video.summary) } else { format!("„{}“ ist auf YouTube offen", if video.summary.is_empty() { query } else { video.summary }) }
+        }),
+        Wanted::Music(query, _) if !has_spotify(app) => search_spotify(app, &query),
+        Wanted::Music(query, kind) => match tools::prepare(app, "spotify_play", &json!({ "query": query, "kind": kind })) {
+            Ok(prepared) => match tools::execute(app, &prepared.action) {
+                Ok(played) => Ok(format!("Spielt {}", played.summary)),
+                Err(_) if !stopped_before && input::stopped() => Ok("Angehalten".into()),
+                // Not signed in, or it looks different: at least the search is there.
+                Err(_) => search_spotify(app, &query),
+            },
+            // Not in the middle of a game.
+            Err(problem) => Err(problem),
+        },
+    })
+}
+
+fn has_spotify<R: Runtime>(app: &AppHandle<R>) -> bool {
+    matches!(tools::find_app(app, "spotify"), Ok(tools::Found::Sure(names::Fit::Exact, ..)))
+}
+
+/// In the app if it is here: without it Windows may ask for one instead of saying that there is none.
+fn search_spotify<R: Runtime>(app: &AppHandle<R>, query: &str) -> Result<String, String> {
+    if has_spotify(app) {
+        crate::shell::open_spotify_search(query)?;
+    } else {
+        crate::shell::open_url(&format!("https://open.spotify.com/search/{}", crate::shell::encode_query(query)))?;
+    }
+    Ok(format!("Sucht „{query}“ auf Spotify"))
 }
 
 /// Anything else: NOVA's AI, as if it had been typed into the Island.
@@ -917,7 +955,7 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
     match command {
         Command::Stop => Ok(Done::Did("Live beendet".into())),
         Command::Open(name) => open(app, memory, &name),
-        Command::Search { query, site } => search(memory, &query, site),
+        Command::Search { query, site } => search(app, memory, &query, site),
         Command::Scroll(how) => deeds::scroll(how),
         Command::Browser(step) => deeds::browser(step),
         Command::Tabs(by) => deeds::tabs(by),
@@ -990,7 +1028,8 @@ fn capitalized(name: &str) -> String {
 }
 
 fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Result<Done, String> {
-    let name = &command::corrected(name);
+    // "Paint Punkt net" is the app's name as well as an address.
+    let name = &command::corrected(name).replace(" punkt ", ".");
     // "Öffne Spotify im Browser": the page, although there is an app.
     let in_the_browser = [" im browser", " im internet", " im web", " web"].iter().find_map(|end| name.strip_suffix(end)).and_then(page_called);
     if let Some(site) = command::site(name).or(in_the_browser) {
@@ -1009,18 +1048,18 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     if !matches!(found, tools::Found::Sure(names::Fit::Exact | names::Fit::Known(_), ..)) {
         if let Some(url) = command::address(name) {
             crate::shell::open_url(&url)?;
-            return Ok(Done::Did(format!("{} geöffnet", name.replace(" punkt ", "."))));
+            return Ok(Done::Did(format!("{name} geöffnet")));
         }
     }
     // "Öffne den Link", "Öffne das Video": in the app in front, where the AI looks.
     let thing = names::is_a_thing(name);
     let page = names::page(name);
     match found {
-        tools::Found::Sure(names::Fit::Exact, action, title) => return start_app(app, &action, &title),
+        tools::Found::Sure(names::Fit::Exact, action, title) => return start_app(app, memory, &action, &title),
         _ if thing => return Ok(Done::Ai),
         // Only a part of its name: a page of just that name is meant rather.
         tools::Found::Sure(names::Fit::Initials | names::Fit::Starts | names::Fit::Within, ..) if page.is_some() => {}
-        tools::Found::Sure(_, action, title) => return start_app(app, &action, &title),
+        tools::Found::Sure(_, action, title) => return start_app(app, memory, &action, &title),
         tools::Found::Several(_) => return Ok(Done::Ai),
         tools::Found::Nothing => {}
     }
@@ -1040,10 +1079,10 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     let games = crate::agent::games::library();
     if let Some(meant) = names::closest(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
         if let tools::Found::Sure(_, action, title) = tools::find_app(app, meant)? {
-            return start_app(app, &action, &title);
+            return start_app(app, memory, &action, &title);
         }
     }
-    match names::closest(name, command::site_names().chain(names::page_names())).and_then(page_called) {
+    match names::closest_page(name) {
         Some(page) => open_page(memory, page),
         // The AI works out what was meant.
         None => Ok(Done::Ai),
@@ -1062,16 +1101,21 @@ fn page_called(name: &str) -> Option<Site> {
 
 fn open_page(memory: &mut Hands, site: Site) -> Result<Done, String> {
     open_link(site.home)?;
-    memory.opened = Some((site, Instant::now()));
+    (memory.opened, memory.started) = (Some((site, Instant::now())), None);
     Ok(Done::Did(format!("{} geöffnet", site.name)))
 }
 
-fn start_app<R: Runtime>(app: &AppHandle<R>, action: &tools::Action, title: &str) -> Result<Done, String> {
+fn start_app<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, action: &tools::Action, title: &str) -> Result<Done, String> {
     // "Öffne Windows Terminal" and what else runs commands stays with the AI, by whatever name.
     if command::careful(title) {
         return Ok(Done::Ai);
     }
-    match tools::execute(app, action) {
+    let started = tools::execute(app, action);
+    if started.is_ok() {
+        // What comes next is about this one, not about the page before it.
+        (memory.started, memory.opened) = (Some(Instant::now()), None);
+    }
+    match started {
         Ok(_) => Ok(Done::Did(title.strip_suffix(" öffnen").map(|n| format!("{n} geöffnet")).or_else(|| title.strip_suffix(" starten").map(|n| format!("{n} gestartet"))).unwrap_or_else(|| title.to_string()))),
         Err(problem) if problem == crate::shell::DECLINED => Ok(Done::No(format!("{problem}."))),
         Err(problem) => Err(problem),
@@ -1118,11 +1162,12 @@ fn go_to<R: Runtime>(app: &AppHandle<R>, place: places::Place) -> Result<Done, S
     Ok(Done::Did(format!("{name} geöffnet")))
 }
 
-fn search(memory: &mut Hands, query: &str, site: Option<Site>) -> Result<Done, String> {
+fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site: Option<Site>) -> Result<Done, String> {
     let on_site = |site: Site| -> Result<Done, String> {
         if site.name == "Spotify" {
-            crate::shell::open_spotify_search(query)?;
-        } else if site.search.is_some() {
+            return search_spotify(app, query).map(Done::Did);
+        }
+        if site.search.is_some() {
             open_link(&command::search_url(Some(site), query))?;
         } else {
             return Ok(Done::Ai);
@@ -1151,8 +1196,8 @@ fn search(memory: &mut Hands, query: &str, site: Option<Site>) -> Result<Done, S
         }
     } else {
         // The Microsoft Store or Spotify in front, or a site just opened that isn't in front yet.
-        let app = front.as_ref().and_then(|w| if w.label.ends_with("(winstore.app)") { command::site("store") } else if w.label.ends_with("(spotify)") { names::page("spotify") } else { None });
-        if let Some(site) = app.or(just_opened) {
+        let its_own = front.as_ref().and_then(|w| if w.label.ends_with("(winstore.app)") { command::site("store") } else if w.label.ends_with("(spotify)") { names::page("spotify") } else { None });
+        if let Some(site) = its_own.or(just_opened) {
             return on_site(site);
         }
         // Another app with a search field: Explorer, Discord, Steam.
@@ -1163,6 +1208,10 @@ fn search(memory: &mut Hands, query: &str, site: Option<Site>) -> Result<Done, S
         }
         if let Some(site) = recent {
             return on_site(site);
+        }
+        // "Öffne Steam und such nach GTA" was no wish for Google: the AI finds where to type it.
+        if memory.started.is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
+            return Ok(Done::Ai);
         }
     }
     crate::shell::open_url(&command::search_url(None, query))?;
@@ -1255,12 +1304,12 @@ mod tests {
 
     #[test]
     fn what_to_play_and_where_is_found_in_what_is_said() {
-        let (video, music) = (|query: &str| Some(Wanted::Video(query.into())), |query: &str| Some(Wanted::Music(query.into())));
+        let (video, music) = (|query: &str| Some(Wanted::Video(query.into())), |query: &str| Some(Wanted::Music(query.into(), "song")));
         for (said, meant) in [
             ("Spiel Lofi auf YouTube", video("lofi")), ("Spiel auf YouTube Lofi", video("lofi")), ("Spiel ein Video über Katzen", video("katzen")), ("Spiel Lofi auf YouTube ab", video("lofi")), ("Spiel Daft Punk", music("daft punk")), ("Spiel auf Spotify Daft Punk", music("daft punk")), ("Spiel Daft Punk bei Spotify", music("daft punk")),
-            ("Spiel den Song Thunderstruck", music("thunderstruck")), ("Spiel mir das Lied vom Tod", music("das lied vom tod")), ("Spiel Musik von Queen", music("queen")), ("Spiel Simon und Garfunkel", music("simon und garfunkel")), ("Spiel Minecraft", music("minecraft")), ("Spiele Entspannungsmusik", music("entspannungsmusik")),
+            ("Spiel den Song Thunderstruck", music("thunderstruck")), ("Spiel mir das Lied vom Tod", music("das lied vom tod")), ("Spiel Musik von Queen", Some(Wanted::Music("queen".into(), "artist"))), ("Spiel das Album Discovery", Some(Wanted::Music("discovery".into(), "album"))), ("Spiel Simon und Garfunkel", music("simon und garfunkel")), ("Spiel Minecraft", music("minecraft")), ("Spiele Entspannungsmusik", music("entspannungsmusik")),
             ("Spiel das Video ab", Some(Wanted::Start)), ("Spiel es ab", Some(Wanted::Start)),
-            ("Spiel Musik", None), ("Spiel ein Lied", None), ("Spiel meine Playlist", None), ("Spiel das erste Video ab", None), ("Spiel was Schönes", None), ("Spiel Lofi und mach leiser", None), ("Öffne Spotify", None),
+            ("Spiel Musik", None), ("Spiel ein Lied", None), ("Spiel meine Playlist", None), ("Spiel das erste Video ab", None), ("Spiel was Schönes", None), ("Spiel Schach mit mir", None), ("Spiel mit mir", None), ("Spiel das Lied nochmal", None), ("Wo ist das Spiel Hogwarts", None), ("Spiel Lofi und mach leiser", None), ("Öffne Spotify", None),
         ] {
             assert_eq!(wanted(said), meant, "{said}");
         }

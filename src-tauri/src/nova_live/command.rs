@@ -1075,6 +1075,13 @@ const NOTHING_TO_SEARCH: &[&str] = &["was", "etwas", "es", "das", "ihn", "sie", 
 const OWN_THINGS: &[&str] = &["datei", "dateien", "ordner", "dokument", "dokumente", "mein", "meine", "meinen", "meinem", "meiner", "unsere", "unseren", "unserem"];
 const ON_THIS_PC: &[&str] = &["auf meinem ", "auf dem pc", "auf dem computer", "auf dem rechner", "auf der festplatte", "in meinen ", "in meinem ", "im explorer", "im ordner", "in den downloads", "in downloads", "in dokumenten", "in den dokumenten", "auf dem desktop"];
 
+/// What goes into the search field of the page in front while it is still being said. Not "auf
+/// YouT…" and "in Dis…": where to search, and that is no search on this page.
+pub fn to_type_along(said: &str) -> Option<String> {
+    let (None, Some(query)) = search(said)? else { return None };
+    (!matches!(query.split(' ').next(), Some("auf" | "bei" | "in" | "im" | "nach" | "mir" | "mal"))).then_some(query)
+}
+
 /// "such nach X", "such auf YouTube nach X", "such X auf Pinterest", "google X":
 /// the site if one is named, and the words (none yet: still being said).
 pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
@@ -1125,6 +1132,9 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         if let Some((found, query)) = named {
             site_named = Some(found);
             rest = query;
+        } else if words.iter().skip(1).take(4).any(|w| *w == "nach") {
+            // "Such in Discord nach Max": in an app, not for all of these words at Google.
+            return None;
         }
         break;
     }
@@ -1208,6 +1218,9 @@ fn name_said(said: &str) -> Option<String> {
     }
     // "Meine Downloads", "meinen Browser", "mein YouTube": NOVA knows which. "Mein Projekt" the AI finds.
     let own = ["meinen ", "meinem ", "meiner ", "meine ", "mein ", "unsere ", "unseren "].iter().find_map(|w| name.strip_prefix(w));
+    if own.is_some() && places::place(name).is_some() {
+        return Some(name.to_string());
+    }
     if let Some(rest) = own {
         return (places::place(rest).is_some() || site(page_name(rest)).is_some()).then(|| page_name(rest).to_string());
     }
@@ -1405,6 +1418,14 @@ mod tests {
         assert_eq!(search("such nach"), Some((None, None)));
         assert_eq!(search("such nach einem"), Some((None, None)));
         assert_eq!(search("öffne youtube"), None);
+        // Typed along only once it is clear that it is for the page in front.
+        for (said, typed) in [("such nach por", Some("por")), ("such rote sneaker", Some("rote sneaker")), ("such auf", None), ("such auf you", None), ("such auf youtube nach lo", None), ("such in dis", None), ("such bei", None), ("such", None)] {
+            assert_eq!(to_type_along(said).as_deref(), typed, "{said}");
+        }
+        // In an app or a file: no words for Google.
+        for said in ["Such in Discord nach Max", "Such in der Datei nach Preis", "Such bei Steam in der Bibliothek nach Portal"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
     }
 
     #[test]

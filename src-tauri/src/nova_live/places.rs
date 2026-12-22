@@ -29,19 +29,25 @@ impl Place {
 }
 
 const PLACES: &[(&[&str], Place)] = &[
-    (&["downloads", "download", "heruntergeladene dateien", "heruntergeladenen dateien"], Place::Folder("downloads")),
+    (&["downloads", "heruntergeladene dateien", "heruntergeladenen dateien"], Place::Folder("downloads")),
     (&["dokumente", "eigene dokumente", "eigenen dokumente", "eigene dateien", "eigenen dateien"], Place::Folder("documents")),
     (&["bilder", "eigene bilder", "eigenen bilder"], Place::Folder("pictures")),
     (&["videos", "eigene videos", "eigenen videos"], Place::Folder("videos")),
+    (&["meine musik", "eigene musik", "eigenen musik"], Place::Folder("music")),
     (&["screenshots", "bildschirmfotos"], Place::Screenshots),
     (&["papierkorb", "mülleimer"], Place::Shell("shell:RecycleBinFolder", "Papierkorb")),
     (&["dieser pc", "diesen pc", "arbeitsplatz", "computer", "laufwerke", "festplatte", "festplatten"], Place::Shell("shell:MyComputerFolder", "Dieser PC")),
+    (&["geräte manager", "gerätemanager"], Place::Shell("devmgmt.msc", "Geräte-Manager")),
     (&["desktop", "schreibtisch"], Place::Desktop),
     (&["startmenü", "windows menü", "start menü", "windows startmenü"], Place::StartMenu),
     (&["browser", "internet", "internetbrowser", "webbrowser", "web browser", "internet browser", "standardbrowser"], Place::Browser),
     (&["nova", "nova app", "nova fenster", "nova ai"], Place::Nova(None)),
     (&["nova einstellungen", "einstellungen von nova", "einstellungen in nova"], Place::Nova(Some("settings"))),
     (&["windows update", "windows updates"], Place::Setting("ms-settings:windowsupdate", "Windows Update")),
+    (&["bluetooth"], Place::Setting("ms-settings:bluetooth", "Bluetooth")),
+    (&["wlan", "w lan", "wifi"], Place::Setting("ms-settings:network-wifi", "WLAN")),
+    (&["drucker"], Place::Setting("ms-settings:printers", "Drucker & Scanner")),
+    (&["autostart"], Place::Setting("ms-settings:startupapps", "Autostart")),
 ];
 
 /// Windows' own programs, should they not be in the Start menu by a name NOVA knows.
@@ -66,12 +72,12 @@ pub fn place(name: &str) -> Option<Place> {
     if let Some(folder) = folder.map(str::trim) {
         return match folder {
             "musik" => Some(Place::Folder("music")),
+            "download" => Some(Place::Folder("downloads")),
             "desktop" => Some(Place::Folder("desktop")),
             "bild" | "bilder" | "foto" | "fotos" => Some(Place::Folder("pictures")),
             "video" | "videos" => Some(Place::Folder("videos")),
             "dokument" | "dokumenten" | "dokumente" => Some(Place::Folder("documents")),
             "screenshot" => Some(Place::Screenshots),
-            "eigene musik" => Some(Place::Folder("music")),
             other => of(PLACES, other).filter(|place| matches!(place, Place::Folder(_) | Place::Screenshots)),
         };
     }
