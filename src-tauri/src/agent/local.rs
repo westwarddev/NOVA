@@ -211,6 +211,11 @@ fn to_play(query: &str) -> Option<Intent> {
     if words.windows(2).any(|pair| pair[0].trim_end_matches(',') == "aber" || (pair[0] == "und" && matches!(pair[1], "mach" | "stell" | "öffne" | "such" | "dann" | "geh" | "zeig" | "klick" | "schließ" | "scroll" | "minimier" | "dreh"))) {
         return None;
     }
+    // "Spiel Stranger Things auf Netflix", "Spiel Lofi auf dem Handy": somewhere else.
+    const ELSEWHERE: &[&str] = &["netflix", "disney", "prime", "amazon", "twitch", "soundcloud", "deezer", "tidal", "handy", "tablet", "fernseher", "browser"];
+    if words.windows(3).any(|w| matches!(w[0], "auf" | "bei" | "im" | "am") && (ELSEWHERE.contains(&w[1]) || ELSEWHERE.contains(&w[2]))) || matches!(words.as_slice(), [.., "auf" | "bei" | "im" | "am", place] if ELSEWHERE.contains(place)) {
+        return None;
+    }
     // A film or a clip isn't on Spotify.
     if let Some(rest) = begins(&query, &["ein video von ", "videos von ", "ein video über ", "videos über ", "ein youtube video von "]) {
         return Some(Intent::YouTube(rest));
@@ -220,7 +225,7 @@ fn to_play(query: &str) -> Option<Intent> {
     }
     // What stands on the screen, was on just now, or is the user's own: a search finds something else.
     let refers = match words.as_slice() {
-        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts" | "und" | "des", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["vorbei" | "aus" | "fertig" | "leiser" | "lauter"] | ["zu", "ende"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
+        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts" | "und" | "des", ..] | ["keine" | "kein", "musik" | "lieder" | "lied" | "song" | "video" | "videos", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["vorbei" | "aus" | "fertig" | "leiser" | "lauter"] | ["zu", "ende"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
         ["das" | "den" | "die", which, ..] => matches!(*which, "video" | "spiel" | "film" | "nächste" | "vorherige" | "andere" | "gleiche") || ORDINALS.iter().any(|(ordinal, _)| ordinal == which),
         ["mein" | "meine" | "meinen", what, ..] => ["playlist", "musik", "lieder", "lieblings"].iter().any(|own| what.starts_with(own)),
         _ => false,
@@ -338,7 +343,7 @@ mod tests {
         assert_eq!(parse("Spiel das Lied Bohemian Rhapsody"), Intent::Spotify("Bohemian Rhapsody".into()));
         assert_eq!(parse("Spiel Musik"), Intent::Media("play"));
         // No titles to look for.
-        for said in ["Spiel das erste Video", "Spiel dieses Video ab", "Spiel das letzte Lied nochmal", "Spiel was anderes", "Spiel mit mir", "Spiel Drake und mach lauter", "Spiel meine Playlist", "Spiel vorbei", "Spiel leiser"] {
+        for said in ["Spiel das erste Video", "Spiel dieses Video ab", "Spiel das letzte Lied nochmal", "Spiel was anderes", "Spiel mit mir", "Spiel Stranger Things auf Netflix", "Spiel auf Netflix Stranger Things", "Spiel Lofi auf dem Handy", "Spiel keine Musik", "Spiel Drake und mach lauter", "Spiel meine Playlist", "Spiel vorbei", "Spiel leiser"] {
             assert!(!matches!(parse(said), Intent::Spotify(_) | Intent::YouTube(_)), "{said}");
         }
         // Not taken for music or the web.
