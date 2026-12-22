@@ -3101,7 +3101,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             // In NOVA Live a button that takes no order from outside is clicked instead, there and
             // then: the mouse is free there, and nobody has to hear that it didn't work.
             let said = match used {
-                Err(problem) if text.is_none() && crate::nova_live::on() => crate::control::click_named(app, target, element, kind.as_deref(), *index).map_err(|_| problem)?,
+                Err(problem) if text.is_none() && crate::nova_live::on() && !problem.ends_with(pc::GREYED_OUT) => crate::control::click_named(app, target, element, kind.as_deref(), *index).map_err(|_| problem)?,
                 used => used?,
             };
             Ok(Outcome { for_model: said.clone(), summary: said, ..Outcome::default() })

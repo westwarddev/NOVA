@@ -517,7 +517,8 @@ impl Place {
 }
 
 fn is_paint(window: &pc::WindowInfo) -> bool {
-    window.process == "mspaint"
+    // Its dialogs have no canvas.
+    window.process == "mspaint" && !pc::is_dialog(window.hwnd)
 }
 
 /// Reads what the AI wants, and where. Nothing is drawn yet.
@@ -621,8 +622,7 @@ struct Ahead {
 }
 
 static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
-/// One that was called off and may still have the mouse for a moment, and whether nobody but
-/// `abandon` had stopped it.
+/// One that was called off and may still have the mouse for a moment.
 static ENDING: Mutex<Option<mpsc::Receiver<Result<Done, String>>>> = Mutex::new(None);
 
 /// Draws along while the AI writes: a picture of thirty shapes takes it many seconds, and nobody
