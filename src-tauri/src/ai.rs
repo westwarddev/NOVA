@@ -157,6 +157,36 @@ pub fn extract_delta(provider: Provider, event: &SseEvent) -> Result<Option<Stri
     })
 }
 
+/// How the reply ended, once the provider says so: as it should, or what the user has to know.
+fn ending(provider: Provider, event: &SseEvent) -> Option<Result<(), &'static str>> {
+    let value = serde_json::from_str::<Value>(&event.data).ok()?;
+    let reason = match provider {
+        Provider::Openai => &value["choices"][0]["finish_reason"],
+        Provider::Anthropic => &value["delta"]["stop_reason"],
+        Provider::Gemini => &value["candidates"][0]["finishReason"],
+    };
+    Some(match reason.as_str()? {
+        "length" | "max_tokens" | "model_context_window_exceeded" | "MAX_TOKENS" => Err("Die Antwort wurde zu lang und bricht hier ab."),
+        "content_filter" | "refusal" | "SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII" | "RECITATION" => Err("Die KI möchte dabei nicht helfen. Frag es anders."),
+        _ => Ok(()),
+    })
+}
+
+/// Waits for `work`, but not longer than the user wants to: `None` once they stopped it.
+async fn unless_stopped<T>(stopped: &AtomicBool, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let watch = async {
+        while !stopped.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        done = work => Some(done),
+        () = watch => None,
+    }
+}
+
+const STOPPED: &str = "Du hast die Antwort angehalten.";
+
 // --- Requests ---------------------------------------------------------------------
 
 struct Turn<'a> {
@@ -182,7 +212,8 @@ fn build_request(
             }
             messages.extend(turns.iter().map(|t| json!({ "role": t.role, "content": t.content })));
             let mut body = json!({ "model": model, "messages": messages, "stream": true });
-            if let Some(t) = temperature {
+            // Only the older ones take it; those that think refuse the whole request.
+            if let Some(t) = temperature.filter(|_| model.starts_with("gpt-4") || model.starts_with("gpt-3")) {
                 body["temperature"] = json!(t);
             }
             client.post("https://api.openai.com/v1/chat/completions").bearer_auth(key).json_body(&body)
@@ -193,9 +224,8 @@ fn build_request(
             if let Some(system) = system {
                 body["system"] = json!(system);
             }
-            if let Some(t) = temperature {
-                body["temperature"] = json!(t);
-            }
+            // No temperature: the current models refuse a request with one, and an older version
+            // of NOVA may have saved one.
             client
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", key)
@@ -243,7 +273,13 @@ pub struct ModelInfo {
 
 const NON_CHAT_MODELS: &[&str] = &[
     "embedding", "tts", "whisper", "dall-e", "moderation", "image", "audio", "realtime", "transcribe", "search", "babbage", "davinci",
+    // These answer elsewhere only, never in a chat.
+    "-pro", "codex", "instruct", "deep-research", "sora",
 ];
+
+/// Gemini's that make pictures, voices or music, or only write down what they hear: they are in
+/// its list like the others, and refuse every chat.
+const GEMINI_NO_CHAT: &[&str] = &["tts", "image", "banana", "audio", "transcribe", "lyria"];
 
 pub fn parse_models(provider: Provider, body: &Value) -> Vec<ModelInfo> {
     let mut models: Vec<ModelInfo> = match provider {
@@ -270,7 +306,7 @@ pub fn parse_models(provider: Provider, body: &Value) -> Vec<ModelInfo> {
             .flatten()
             .filter(|m| m["supportedGenerationMethods"].as_array().is_some_and(|a| a.iter().any(|x| x == "generateContent")))
             .filter_map(|m| {
-                let id = m["name"].as_str()?.strip_prefix("models/")?;
+                let id = m["name"].as_str()?.strip_prefix("models/").filter(|id| !GEMINI_NO_CHAT.iter().any(|n| id.contains(n)))?;
                 Some(ModelInfo { id: id.into(), name: m["displayName"].as_str().unwrap_or(id).into() })
             })
             .collect(),
@@ -405,7 +441,7 @@ pub async fn ai_chat(
 
     let turns: Vec<Turn<'_>> = history
         .iter()
-        .filter(|m| m.error.is_none() || !m.content.is_empty())
+        .filter(|m| !m.content.trim().is_empty())
         .map(|m| Turn { role: m.role.as_str(), content: m.content.as_str() })
         .collect();
     let outcome = stream_reply(
@@ -449,11 +485,8 @@ async fn stream_reply(
     cancelled: &AtomicBool,
 ) -> Result<String, (String, String)> {
     let mut reply = String::new();
-    let mut response = request
-        .timeout(Duration::from_secs(300))
-        .send()
-        .await
-        .map_err(|e| (String::new(), http::describe(e)))?;
+    let sent = unless_stopped(cancelled, request.timeout(Duration::from_secs(300)).send()).await;
+    let mut response = sent.ok_or_else(|| (String::new(), STOPPED.to_string()))?.map_err(|e| (String::new(), http::describe(e)))?;
     let status = response.status();
     if !status.is_success() {
         let body = http::read_limited(response, 256 * 1024).await.unwrap_or_default();
@@ -461,16 +494,16 @@ async fn stream_reply(
     }
 
     let mut parser = SseParser::default();
+    let mut ended = None;
     loop {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err((reply, "Stopped".into()));
-        }
-        let chunk = match response.chunk().await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => break,
-            Err(e) => return Err((reply, http::describe(e))),
+        let chunk = match unless_stopped(cancelled, response.chunk()).await {
+            None => return Err((reply, STOPPED.into())),
+            Some(Ok(Some(chunk))) => chunk,
+            Some(Ok(None)) => break,
+            Some(Err(e)) => return Err((reply, http::describe(e))),
         };
         for event in parser.push(&chunk) {
+            ended = ending(provider, &event).or(ended);
             match extract_delta(provider, &event) {
                 Ok(Some(text)) => {
                     reply.push_str(&text);
@@ -482,15 +515,19 @@ async fn stream_reply(
         }
     }
     for event in parser.finish() {
+        ended = ending(provider, &event).or(ended);
         if let Ok(Some(text)) = extract_delta(provider, &event) {
             reply.push_str(&text);
             let _ = on_event.send(ChatEvent::Delta { text });
         }
     }
-    if reply.is_empty() {
-        return Err((reply, "Das Modell hat nichts geantwortet".into()));
+    match ended {
+        Some(Err(why)) => Err((reply, why.into())),
+        _ if reply.trim().is_empty() => Err((String::new(), "Das Modell hat nichts geantwortet".into())),
+        Some(Ok(())) => Ok(reply),
+        // The connection was closed before the end: half an answer must not pass for a whole one.
+        None => Err((reply, "Die KI hat mittendrin aufgehört. Versuch es noch mal.".into())),
     }
-    Ok(reply)
 }
 
 #[tauri::command]
@@ -568,6 +605,43 @@ mod tests {
     }
 
     #[test]
+    fn knows_a_whole_answer_from_one_that_was_cut_off() {
+        assert_eq!(ending(Provider::Anthropic, &data(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#)), Some(Ok(())));
+        assert_eq!(ending(Provider::Openai, &data(r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#)), Some(Ok(())));
+        assert_eq!(ending(Provider::Gemini, &data(r#"{"candidates":[{"content":{"parts":[{"text":"A"}]},"finishReason":"STOP"}]}"#)), Some(Ok(())));
+        assert!(ending(Provider::Anthropic, &data(r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#)).unwrap().unwrap_err().contains("zu lang"));
+        assert!(ending(Provider::Anthropic, &data(r#"{"type":"message_delta","delta":{"stop_reason":"refusal"}}"#)).unwrap().unwrap_err().contains("nicht helfen"));
+        assert_eq!(ending(Provider::Anthropic, &data(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#)), None);
+        assert_eq!(ending(Provider::Openai, &data(r#"{"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}"#)), None);
+        assert_eq!(ending(Provider::Openai, &data("[DONE]")), None);
+    }
+
+    #[tokio::test]
+    async fn stopping_works_while_nothing_has_come_yet() {
+        let stopped = AtomicBool::new(false);
+        assert_eq!(unless_stopped(&stopped, async { 7 }).await, Some(7));
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            stopped.store(true, Ordering::Relaxed);
+        };
+        let waiting = tokio::time::timeout(Duration::from_secs(5), unless_stopped(&stopped, std::future::pending::<()>()));
+        assert_eq!(tokio::join!(stop, waiting).1.expect("doesn't wait for the answer"), None);
+    }
+
+    #[test]
+    fn a_temperature_from_an_older_version_spoils_no_request() {
+        let turns = [Turn { role: "user", content: "hi" }];
+        let request = build_request(Provider::Anthropic, "k", "claude-haiku-5-5", &turns, None, Some(0.7), 512).build().unwrap();
+        let body: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert!(body.get("temperature").is_none());
+        let openai = |model| {
+            let request = build_request(Provider::Openai, "k", model, &turns, None, Some(0.5), 512).build().unwrap();
+            serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap().get("temperature").cloned()
+        };
+        assert_eq!((openai("gpt-4.1"), openai("gpt-5.5"), openai("o3")), (Some(json!(0.5)), None, None));
+    }
+
+    #[test]
     fn validates_model_ids() {
         assert!(is_valid_model_id("claude-sonnet-5-5"));
         assert!(is_valid_model_id("models/gemini-pro"));
@@ -578,10 +652,12 @@ mod tests {
 
     #[test]
     fn parses_model_lists() {
-        let openai = json!({ "data": [{ "id": "gpt-x" }, { "id": "text-embedding-3" }, { "id": "o-mini" }] });
+        let openai = json!({ "data": [{ "id": "gpt-x" }, { "id": "text-embedding-3" }, { "id": "gpt-x-pro" }, { "id": "gpt-x-codex" }, { "id": "o-mini" }] });
         assert_eq!(parse_models(Provider::Openai, &openai).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["o-mini", "gpt-x"]);
         let gemini = json!({ "models": [
             { "name": "models/gemini-a", "displayName": "Gemini A", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-a-flash-tts", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-a-pro-image", "supportedGenerationMethods": ["generateContent"] },
             { "name": "models/embed", "supportedGenerationMethods": ["embedContent"] }
         ]});
         let parsed = parse_models(Provider::Gemini, &gemini);

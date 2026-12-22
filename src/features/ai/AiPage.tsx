@@ -7,6 +7,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Markdown } from "@/components/ui/Markdown";
 import { StatusMessage } from "@/components/ui/StatusMessage";
+import { aiProblem } from "@/features/nova-assistant/problems";
 import { notifyError } from "@/features/notifications/store";
 import { LOCKED_MODEL, useAiLocked } from "@/features/settings/DevKeyCard";
 import { cn } from "@/lib/cn";
@@ -71,11 +72,11 @@ export default function AiPage() {
           },
           onDelta: (delta) => setStreaming((s) => (s ? { ...s, reply: s.reply + delta } : s)),
           onDone: () => {},
-          onFailed: (error) => setFailure(error),
+          onFailed: (error) => setFailure(aiProblem(error).message),
         },
       );
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(aiProblem(error instanceof Error ? error.message : String(error)).message);
     } finally {
       setStreaming(null);
       void client.invalidateQueries({ queryKey: aiKeys.conversations });
@@ -366,7 +367,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
         <div className="text-[14px] text-fg-muted select-text">
           {message.content ? <Markdown source={message.content} /> : <span className="inline-block h-4 w-2 animate-[nova-pulse_1s_ease-in-out_infinite] bg-fg-muted" />}
         </div>
-        {message.error && <p className="mt-2 text-[12px] text-warning">Vorzeitig beendet: {message.error}</p>}
+        {message.error && <p className="mt-2 text-[12px] text-warning">Vorzeitig beendet: {aiProblem(message.error).message}</p>}
         {!streaming && message.content && (
           <button
             type="button"
