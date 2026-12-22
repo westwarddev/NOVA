@@ -331,10 +331,14 @@ struct CollapseEvent {
 fn show_panel<R: Runtime>(app: &AppHandle<R>, panel: &WebviewWindow<R>) {
     crate::desktop::set_page_visible(panel, true);
     let wake = state(app).lock().pending_wake.take();
+    let asks = wake.as_ref().is_some_and(|wake| wake.request.is_some());
     let _ = app.emit_to(PANEL_LABEL, EVENT_EXPAND, ExpandEvent { origin: Corner::default(), wake });
     // A question is likely next: warm the AI provider's cache (skipped while
     // it's still warm) and NOVA's voice.
     crate::tts::warm(app);
+    if asks {
+        return;
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
 }
@@ -649,12 +653,16 @@ fn wake_with<R: Runtime>(app: &AppHandle<R>, source: crate::wake::Source, listen
         crate::voice::prepare(app);
     }
     crate::tts::warm(app);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
     let (open, loaded) = {
         let inner = state(app).lock();
         (inner.panel_open && !inner.collapsing, inner.panel_loaded && !inner.panel_retiring)
     };
+    // The question is here already and goes out in a moment: warming the cache beside it is the
+    // whole prompt twice, and with a small plan's limit per minute the question was refused.
+    if call.request.is_none() || !loaded {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
+    }
     if headless {
         wake_without_panel(app, call, loaded);
         return;

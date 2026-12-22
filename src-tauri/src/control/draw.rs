@@ -621,6 +621,9 @@ struct Ahead {
 }
 
 static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
+/// One that was called off and may still have the mouse for a moment, and whether nobody but
+/// `abandon` had stopped it.
+static ENDING: Mutex<Option<mpsc::Receiver<Result<Done, String>>>> = Mutex::new(None);
 
 /// Draws along while the AI writes: a picture of thirty shapes takes it many seconds, and nobody
 /// wants to watch an empty canvas meanwhile.
@@ -683,9 +686,26 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
 /// The AI's answer broke off: what was begun ends there, and only that. The user stopped nothing,
 /// so what they said meanwhile still gets its turn (`nova_live::work_done`).
 pub fn abandon() {
-    if AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+    if let Some(ahead) = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take() {
         input::call_off();
+        *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(ahead.result);
     }
+}
+
+/// Waits until a drawing that was called off has let go of the mouse: with a slow Paint its last
+/// stroke may still be under way, and the next request would find the mouse taken.
+pub fn has_let_go() {
+    let ending = ENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(result) = ending {
+        let _ = result.recv_timeout(Duration::from_secs(5));
+    }
+}
+
+/// For a call that can't be run as it came (broken JSON, too many shapes): its shapes were drawn
+/// while it was written. Waits for them and says how that went.
+pub fn drawn_along() -> Option<Result<Done, String>> {
+    let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    ahead.result.recv().ok()
 }
 
 /// Draws `job`, or waits for it where it began already.
@@ -1186,6 +1206,22 @@ mod tests {
         let other = input::errand();
         abandon();
         assert!(other.run(input::check).is_ok());
+    }
+
+    #[test]
+    fn a_drawing_that_was_called_off_is_waited_for() {
+        let (tell, result) = mpsc::channel();
+        *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        let since = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = tell.send(Err("angehalten".into()));
+        });
+        has_let_go();
+        assert!(since.elapsed() >= Duration::from_millis(200));
+        let since = std::time::Instant::now();
+        has_let_go();
+        assert!(since.elapsed() < Duration::from_millis(200), "nothing left to wait for");
     }
 
     #[test]

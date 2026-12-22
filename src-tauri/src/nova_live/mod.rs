@@ -558,9 +558,16 @@ fn working<R: Runtime>(app: &AppHandle<R>) -> bool {
     crate::agent::busy(app) || lock(&HANDED).is_some_and(|at| at.elapsed() < Duration::from_millis(2500))
 }
 
+fn call_off() {
+    if let Some((_, called_off)) = lock(&HANDED_ON).as_mut() {
+        *called_off = true;
+    }
+}
+
 fn halt<R: Runtime>(app: &AppHandle<R>) {
     lock(&NEXT).clear();
     *lock(&HANDED) = None;
+    call_off();
     crate::agent::cancel_run(app);
     crate::control::stop(app);
 }
@@ -711,6 +718,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if command == Command::Halt {
             let since = lock(&ENDED).map(|at| at.elapsed());
             lock(&NEXT).clear();
+            call_off();
             if clicks::numbers_shown() {
                 clicks::hide_numbers(app);
                 did.push("Nummern weg".to_string());
@@ -771,6 +779,16 @@ static AHEAD: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// For the AI: which part of `request` is done, or what of it failed.
 pub fn done_ahead(request: &str) -> Option<String> {
     lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, note)| note)
+}
+
+/// The request on its way from here to the AI, and whether the user said "Stopp" meanwhile.
+static HANDED_ON: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Whether `request` comes from NOVA Live, which opened and searched what it could itself; and
+/// then whether it was called off on the way. The page may take a second or two to pass it on,
+/// and until then there is nothing running that "Stopp" could end.
+pub fn handed_on(request: &str) -> Option<bool> {
+    lock(&HANDED_ON).take_if(|(text, _)| text == request.trim()).map(|(_, called_off)| called_off)
 }
 
 /// An app that was just started: until its window is in front (it is elsewhere than `before`)
@@ -844,6 +862,7 @@ fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
         state.did = None;
     });
     *lock(&HANDED) = Some(Instant::now());
+    *lock(&HANDED_ON) = Some((text.trim().to_string(), false));
     crate::assistant::hand_on(app, text.trim().to_string());
     update(app, |state| state.phase = Phase::Listening);
 }
@@ -1051,6 +1070,20 @@ mod tests {
         assert_eq!(value["final"], false);
         assert_eq!(value["did"], serde_json::Value::Null);
         assert!(value.get("complete").is_none());
+    }
+
+    #[test]
+    fn what_live_hands_on_is_known_once_as_its_own() {
+        *lock(&HANDED_ON) = Some(("Öffne Paint und Foo".into(), false));
+        assert_eq!(handed_on("Öffne Pinterest"), None, "typed meanwhile: that wasn't tried yet");
+        assert_eq!(handed_on(" Öffne Paint und Foo "), Some(false));
+        assert_eq!(handed_on("Öffne Paint und Foo"), None, "typed later it is a new wish");
+        // "Stopp" before the page has passed it on.
+        *lock(&HANDED_ON) = Some(("Mal ein Haus".into(), false));
+        call_off();
+        assert_eq!(handed_on("Mal ein Haus"), Some(true));
+        call_off();
+        assert_eq!(handed_on("Mal ein Haus"), None);
     }
 
     #[test]
