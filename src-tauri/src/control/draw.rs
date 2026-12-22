@@ -273,6 +273,10 @@ trait Hands {
     fn clear(&mut self) -> Result<u32, String>;
     /// Its window, and what can be drawn on: left, top, right, bottom, in screen pixels.
     fn canvas(&self) -> (isize, (i32, i32, i32, i32));
+    /// What the AI has to know: something is missing here, so the drawing can't be as planned.
+    fn lacks(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// How much of a stroke has to be there.
@@ -833,6 +837,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         if done > 0 {
             said.push(format!("{done} {} drawn{}.", if done == 1 { "shape" } else { "shapes" }, if problems.is_empty() { ", every stroke checked on the canvas".to_string() } else { format!("; not right: {}", problems.join("; ")) }));
         }
+        said.extend(hands.lacks().map(str::to_string));
         #[cfg(debug_assertions)]
         eprintln!("[NOVA] drew {done} shapes in {:?}: {}", since.elapsed(), said.join(" "));
         let (x, y, width, height) = sheet.area();

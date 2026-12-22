@@ -1760,6 +1760,13 @@ mod win {
             self.press()
         }
 
+        /// Where it is by now: `rect` is from when it was looked up. None: it is gone.
+        pub fn place(&self) -> Option<(i32, i32, i32, i32)> {
+            // SAFETY: a COM call on an interface owned here.
+            let rect = unsafe { self.element.CurrentBoundingRectangle() }.ok()?;
+            Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+        }
+
         /// Moves a slider, as far as it goes.
         pub fn set(&self, value: f64) -> Result<(), String> {
             let fail = |e: windows::core::Error| format!("„{}“ ließ sich nicht verstellen: {e}", self.name);
@@ -2478,6 +2485,7 @@ mod win {
         pub fn press(&self) -> Result<(), String> { Err(NO.into()) }
         pub fn switch_on(&self) -> Result<(), String> { Err(NO.into()) }
         pub fn set(&self, _: f64) -> Result<(), String> { Err(NO.into()) }
+        pub fn place(&self) -> Option<(i32, i32, i32, i32)> { None }
     }
     pub fn controls(_: &Target, _: std::time::Duration) -> Result<Vec<Control>, String> { Err(NO.into()) }
     pub fn control_at(_: i32, _: i32, _: std::time::Duration) -> Option<Control> { None }
