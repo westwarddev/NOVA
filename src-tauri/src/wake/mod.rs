@@ -867,6 +867,21 @@ pub fn nova_speaks<R: Runtime>(app: &AppHandle<R>) -> bool {
     speaking(&state(app).lock())
 }
 
+/// Whether what the microphone hears since `began` can have NOVA's own voice in it. The moment
+/// `nova_speaks` adds afterwards belongs to whoever began to speak in it.
+pub fn hears_nova<R: Runtime>(app: &AppHandle<R>, began: Option<Instant>) -> bool {
+    has_novas_voice(state(app).lock().speaking_until, began, Instant::now())
+}
+
+fn has_novas_voice(until: Option<Instant>, began: Option<Instant>, now: Instant) -> bool {
+    /// The last word leaves the loudspeaker and the room a little later than the page says so.
+    const ECHO: Duration = Duration::from_millis(350);
+    let Some(left) = until.and_then(|until| until.checked_duration_since(now)).filter(|left| !left.is_zero()) else { return false };
+    // More than the moment afterwards: NOVA still speaks.
+    let Some(quiet_for) = SPEAKING_SETTLE.checked_sub(left) else { return true };
+    began.is_none_or(|began| now.saturating_duration_since(began) + ECHO > quiet_for)
+}
+
 /// The page NOVA speaks from is gone. If it was in the middle of something, no "done" comes
 /// anymore: the microphone for cutting in closes and "Hey NOVA" listens again.
 pub fn voice_gone<R: Runtime>(app: &AppHandle<R>) {
@@ -894,6 +909,22 @@ fn set_speaking<R: Runtime>(app: &AppHandle<R>, speaking: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_answers_right_after_nova_is_not_taken_for_nova() {
+        let now = Instant::now() + Duration::from_secs(60);
+        let ago = |ms: u64| Some(now - Duration::from_millis(ms));
+        let left = |ms: u64| Some(now + Duration::from_millis(ms));
+        assert!(!has_novas_voice(None, ago(500), now));
+        assert!(has_novas_voice(left(80_000), ago(500), now), "it still speaks");
+        // Quiet for 1.2 seconds, "Weiter" began 0.6 seconds ago.
+        assert!(!has_novas_voice(left(300), ago(600), now));
+        // That began while NOVA spoke, or in its echo; or nobody knows.
+        assert!(has_novas_voice(left(300), ago(2_000), now));
+        assert!(has_novas_voice(left(300), ago(1_100), now));
+        assert!(has_novas_voice(left(300), None, now));
+        assert!(!has_novas_voice(Some(now), ago(5_000), now), "long over");
+    }
 
     /// Prints what the wake listeners make of the real microphone for 150 seconds
     /// (decisions and levels only, nothing is kept), by hand:

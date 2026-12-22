@@ -87,6 +87,14 @@ pub fn stopped() -> bool {
     STOP.load(Ordering::SeqCst)
 }
 
+/// Why NOVA stopped, where it wasn't the user: the AI's answer broke off in the middle.
+pub const BROKE_OFF: &str = "Die Antwort der KI ist abgebrochen.";
+
+/// "Stopp", the user's hand on the mouse, Esc.
+pub fn stopped_by_user() -> bool {
+    stopped() && *lock(&WHY) != BROKE_OFF
+}
+
 /// `Err` with the reason once NOVA has to stop.
 pub fn check() -> Result<(), String> {
     if stopped() {
@@ -1033,8 +1041,14 @@ mod tests {
         stop("Stopped by test");
         assert_eq!(check(), Err("Stopped by test".into()));
         assert!(pause(Duration::from_secs(5)).is_err());
+        assert!(stopped_by_user());
         reset();
         assert!(check().is_ok());
+        // The AI's answer broke off: that wasn't the user, who may still have wishes waiting.
+        stop(BROKE_OFF);
+        assert!(stopped() && !stopped_by_user());
+        reset();
+        assert!(!stopped_by_user());
     }
 
     /// Real input on this PC: `cargo test --lib real_input -- --ignored --test-threads=1`.

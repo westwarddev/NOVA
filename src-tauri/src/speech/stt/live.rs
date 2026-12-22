@@ -28,6 +28,8 @@ pub enum LiveEvent {
     Partial(String),
     /// A phrase that has ended.
     Final(String),
+    /// A phrase that has ended and was none: a cough, a door.
+    Nothing,
 }
 
 /// Quiet that ends a phrase. Short: a command is done the moment the user stops.
@@ -36,6 +38,17 @@ pub const PHRASE_END_MS: u32 = 300;
 const DICTATED_END_MS: u32 = 900;
 /// NOVA takes dictation (`nova_live::writing`).
 pub static PATIENT: AtomicBool = AtomicBool::new(false);
+/// Somebody is talking, or has just stopped and the words aren't understood yet. The words of a
+/// phrase are always sent before this ends: whoever waits for the rest of a sentence knows.
+pub static UNDER_WAY: AtomicBool = AtomicBool::new(false);
+/// See `began`.
+static BEGAN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// When the phrase began whose words were sent last. The next one may be under way already.
+pub fn began() -> Option<Instant> {
+    *BEGAN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// How often the phrase in progress is transcribed again.
 const PARTIAL_EVERY: Duration = Duration::from_millis(280);
 /// Too short to say anything yet.
@@ -55,6 +68,10 @@ struct Queue {
     finals: std::collections::VecDeque<Job>,
     partial: Option<Job>,
     closed: bool,
+}
+
+fn under_way(speaking: bool, finished: Option<u64>, understood: Option<u64>) -> bool {
+    speaking || finished > understood
 }
 
 /// Runs until `stop` is set (or the microphone or recognizer fails).
@@ -134,6 +151,10 @@ pub fn listen_to(
         let mut id = 0u64;
         // The newest phrase that has been handed over as finished.
         let mut finished: Option<u64> = None;
+        // The newest one whose words have come back.
+        let mut understood: Option<u64> = None;
+        // When each phrase began whose words may still come.
+        let mut beginnings: std::collections::VecDeque<(u64, Instant)> = std::collections::VecDeque::new();
         let mut announced = false;
         let mut vad_error = None;
         let captured = source(&capture_stop, &mut |chunk, rate| {
@@ -167,6 +188,7 @@ pub fn listen_to(
                     Some(Edge::Start) => {
                         id += 1;
                         started = Some(Instant::now());
+                        beginnings.push_back((id, Instant::now()));
                         last_look = Instant::now();
                         phrase = pre_roll.drain(..).collect();
                     }
@@ -185,6 +207,7 @@ pub fn listen_to(
                     push(Job::Final(id, std::mem::take(&mut phrase), rate));
                     id += 1;
                     started = Some(Instant::now());
+                    beginnings.push_back((id, Instant::now()));
                 } else if begun.elapsed() >= PARTIAL_FROM && last_look.elapsed() >= PARTIAL_EVERY && !busy.load(Ordering::SeqCst) {
                     last_look = Instant::now();
                     busy.store(true, Ordering::SeqCst);
@@ -192,18 +215,23 @@ pub fn listen_to(
                 }
             }
             while let Ok((of, done, text)) = results.try_recv() {
+                while beginnings.front().is_some_and(|(id, _)| *id < of) {
+                    beginnings.pop_front();
+                }
+                *BEGAN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = beginnings.front().map(|(_, at)| *at);
                 if done {
-                    if !text.is_empty() {
-                        send(LiveEvent::Final(text));
-                    }
+                    understood = Some(of);
+                    send(if text.is_empty() { LiveEvent::Nothing } else { LiveEvent::Final(text) });
                 } else if finished.is_none_or(|f| of > f) && !text.is_empty() {
                     send(LiveEvent::Partial(text));
                 }
             }
+            UNDER_WAY.store(under_way(started.is_some(), finished, understood), Ordering::SeqCst);
             if decode_error.get().is_some() || stop.load(Ordering::SeqCst) {
                 capture_stop.store(true, Ordering::SeqCst);
             }
         });
+        UNDER_WAY.store(false, Ordering::SeqCst);
         {
             let (mutex, ready) = &*queue;
             lock(mutex).closed = true;
@@ -296,6 +324,23 @@ mod tests {
         assert!(finals[0].len() >= first.last().unwrap().len(), "the end of a phrase has all its words");
         // What comes after the first phrase ended is the second one, never the first again.
         assert!(partials_of(&events[first_final..]).iter().all(|t| t.len() <= finals[1].len()), "{events:?}");
+    }
+
+    #[test]
+    fn a_phrase_is_under_way_until_its_words_are_there() {
+        assert!(!under_way(false, None, None), "nothing said yet");
+        assert!(under_way(true, None, None), "being said");
+        assert!(under_way(false, Some(1), None), "said, not understood yet");
+        assert!(!under_way(false, Some(1), Some(1)));
+        assert!(under_way(true, Some(1), Some(1)), "the next one has begun");
+        assert!(under_way(false, Some(2), Some(1)));
+    }
+
+    #[test]
+    fn a_noise_without_words_ends_too() {
+        // 80 ms are no word yet for the recognizer above.
+        let events = run(&[(200, 280)], 1_200);
+        assert_eq!(events, vec![LiveEvent::Listening, LiveEvent::Nothing]);
     }
 
     #[test]

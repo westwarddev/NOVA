@@ -682,7 +682,7 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
 /// The AI's answer broke off: what was begun ends there.
 pub fn abandon() {
     if AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
-        input::stop("Die Antwort der KI ist abgebrochen.");
+        input::stop(input::BROKE_OFF);
     }
 }
 
