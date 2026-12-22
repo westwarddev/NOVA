@@ -400,6 +400,21 @@ pub enum WindowVerb {
     Place { x: i32, y: i32, width: i32, height: i32 },
 }
 
+/// The title of NOVA's main window (tauri.conf.json).
+pub const OWN_TITLE: &str = "NOVA";
+
+/// Where a window goes that was meant for `x` to `x + width` but is `wide`: its right edge stays
+/// where it should be, as long as its left one is still on the screen (which begins at `left`).
+fn beside(x: i32, width: i32, wide: i32, left: i32) -> i32 {
+    (x + width - wide).max(x.min(left)).min(x)
+}
+
+/// The middle of `area` (x, y, width, height) for a window of that size, no larger than it is.
+fn centered((width, height): (i32, i32), area: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let (width, height) = (width.min(area.2), height.min(area.3));
+    (area.0 + (area.2 - width) / 2, area.1 + (area.3 - height) / 2, width, height)
+}
+
 /// One key press with its modifiers, as virtual-key codes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Combo {
@@ -600,7 +615,7 @@ pub enum PageScroll {
     Ask,
 }
 
-pub use win::{erase, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+pub use win::{comes_up, dialog_in_front, erase, fills_display, focused, half_of_screen, has_tabs, own_in_front, scaling_of, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// The kinds of control a click does something with.
 pub fn can_be_clicked(kind: &str) -> bool {
@@ -615,8 +630,9 @@ mod win {
     use std::time::{Duration, Instant};
 
     use windows::core::{w, Interface, BOOL, BSTR, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -627,9 +643,9 @@ mod win {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-        PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, GWL_EXSTYLE, GW_HWNDNEXT, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE,
-        WS_EX_TOOLWINDOW,
+        BringWindowToTop, EnumChildWindows, EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+        PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, SET_WINDOW_POS_FLAGS, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE,
+        WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_THICKFRAME,
     };
 
     use super::{closest_control, Combo, Focused, PageScroll, Target, WindowInfo, WindowVerb, MAX_ELEMENTS, MAX_LOOKED_AT};
@@ -780,8 +796,10 @@ mod win {
     /// Brings the window to the front; Windows only allows this while attached
     /// to the input of the window that is in front now.
     fn bring_to_front(window: HWND) -> Result<(), String> {
-        // Attaching to its input would drop keys still on their way to it.
-        if is_foreground(window) {
+        // Attaching to its input would drop keys still on their way to it. Minimized with no other
+        // window to go to, it can still count as the one in front.
+        // SAFETY: a plain query.
+        if is_foreground(window) && !unsafe { IsIconic(window) }.as_bool() {
             return Ok(());
         }
         // SAFETY: the thread input is detached again right after; handles are only queried.
@@ -855,35 +873,128 @@ mod win {
         }
     }
 
+    /// Where a window is: left, top, width, height. None: it has gone.
+    fn rect_of(window: HWND) -> Option<(i32, i32, i32, i32)> {
+        let mut rect = RECT::default();
+        // SAFETY: valid out pointer; a window that has gone away just fails.
+        unsafe { GetWindowRect(window, &mut rect) }.ok()?;
+        Some((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+    }
+
+    /// Puts a window there. One that doesn't answer is only told to: SetWindowPos waits for it as
+    /// ShowWindow does.
+    fn put(window: HWND, (x, y, width, height): (i32, i32, i32, i32)) -> Result<(), String> {
+        // SAFETY: plain calls on a handle that was just checked.
+        unsafe {
+            let wait = if IsHungAppWindow(window).as_bool() { SWP_ASYNCWINDOWPOS } else { SET_WINDOW_POS_FLAGS(0) };
+            SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | wait).map_err(|e| format!("Windows hat das Fenster nicht bewegt: {e}"))
+        }
+    }
+
+    /// The display around that point: all of it, and without the taskbar.
+    fn display_at(x: i32, y: i32) -> Option<(RECT, RECT)> {
+        // SAFETY: a plain query.
+        display(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+    }
+
+    /// The display a window is on (a minimized one: was on).
+    fn display_of(window: HWND) -> Option<(RECT, RECT)> {
+        // SAFETY: a plain query.
+        display(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) })
+    }
+
+    fn display(monitor: HMONITOR) -> Option<(RECT, RECT)> {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: the struct has the size it says.
+        unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some((info.rcMonitor, info.rcWork))
+    }
+
+    /// Minimizes, maximizes or restores a window, and looks whether it did: a program with
+    /// administrator rights ignores what NOVA asks, without saying so.
+    fn change(window: HWND, how: SHOW_WINDOW_CMD) -> Result<(), String> {
+        // SAFETY: plain queries.
+        let now = || unsafe { (IsWindowVisible(window).as_bool(), IsIconic(window).as_bool(), IsZoomed(window).as_bool()) };
+        let (before, place) = (now(), rect_of(window));
+        let (visible, small, large) = before;
+        let there = !visible || match how {
+            SW_MINIMIZE => small,
+            SW_MAXIMIZE => large && !small,
+            _ => !small && !large,
+        };
+        show(window, how);
+        if there {
+            return Ok(());
+        }
+        // Anything that changed is an answer; how a program minimizes is its own business.
+        let asked = Instant::now();
+        while now() == before && rect_of(window) == place {
+            if asked.elapsed() > Duration::from_millis(1500) {
+                return Err("Das Fenster lässt sich von NOVA gerade nicht ändern. Vielleicht läuft das Programm mit Administratorrechten, oder es antwortet nicht.".into());
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
     pub fn window_action(target: &Target, verb: WindowVerb) -> Result<(), String> {
         let window = check(target)?;
         // SAFETY: plain calls on a checked handle.
-        unsafe {
-            match verb {
-                WindowVerb::Focus => return bring_to_front(window),
-                WindowVerb::Minimize => show(window, SW_MINIMIZE),
-                WindowVerb::Maximize => show(window, SW_MAXIMIZE),
-                WindowVerb::Restore => show(window, SW_RESTORE),
-                WindowVerb::Close => PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(|e| e.to_string())?,
-                WindowVerb::Place { x, y, width, height } => {
-                    if IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
+        let (small, large) = unsafe { (IsIconic(window).as_bool(), IsZoomed(window).as_bool()) };
+        match verb {
+            WindowVerb::Focus => bring_to_front(window)?,
+            WindowVerb::Minimize => change(window, SW_MINIMIZE)?,
+            WindowVerb::Maximize => change(window, SW_MAXIMIZE)?,
+            WindowVerb::Restore => change(window, SW_RESTORE)?,
+            // SAFETY: posting to a handle is safe even if it has just gone away.
+            WindowVerb::Close => unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?,
+            WindowVerb::Place { x, y, width, height } => {
+                if small || large {
+                    show(window, SW_RESTORE);
+                }
+                put(window, (x, y, width, height))?;
+                // Discord, Spotify and others don't get as narrow as half a (scaled) screen: on the
+                // right they would hang over its edge.
+                // SAFETY: a plain query. One that doesn't answer hasn't moved yet.
+                let moved = !unsafe { IsHungAppWindow(window) }.as_bool();
+                if let (true, Some((_, _, wide, high)), Some((_, work))) = (moved, rect_of(window), display_at(x + width / 2, y + height / 2)) {
+                    let left = super::beside(x, width, wide, work.left);
+                    if left != x {
+                        put(window, (left, y, wide, high))?;
+                    }
+                }
+            }
+            WindowVerb::MoveTo { x, y, width, height } => {
+                // A game or a video over the whole display is that on the other one as well.
+                let full = !small && !large && fills_display(target.hwnd);
+                if small || large {
+                    show(window, SW_RESTORE);
+                    // A minimized one that was maximized before is that again now.
+                    // SAFETY: a plain query.
+                    if small && unsafe { IsZoomed(window) }.as_bool() {
                         show(window, SW_RESTORE);
                     }
-                    SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE).map_err(|e| format!("Windows hat das Fenster nicht bewegt: {e}"))?;
                 }
-                WindowVerb::MoveTo { x, y, width, height } => {
-                    let maximized = IsZoomed(window).as_bool();
-                    if maximized || IsIconic(window).as_bool() {
-                        let _ = ShowWindow(window, SW_RESTORE);
+                let area = display_at(x + width / 2, y + height / 2).map(|(all, work)| if full { all } else { work });
+                let area = area.map_or((x, y, width, height), |r| (r.left, r.top, r.right - r.left, r.bottom - r.top));
+                let fit = |now: (i32, i32, i32, i32)| if full { area } else { super::centered((now.2, now.3), area) };
+                let gone = || format!("{} wurde inzwischen geschlossen", target.label);
+                // Its size where it fits, centered on the other display.
+                let now = rect_of(window).ok_or_else(gone)?;
+                let there = fit(now);
+                let scaling = scaling_of(target.hwnd);
+                put(window, there)?;
+                // It grows by itself when it gets to a display with a larger scaling, and would
+                // hang over its edges.
+                if scaling_of(target.hwnd) != scaling {
+                    let asked = Instant::now();
+                    while rect_of(window).is_some_and(|now| (now.2, now.3) == (there.2, there.3)) && asked.elapsed() < Duration::from_millis(400) {
+                        std::thread::sleep(Duration::from_millis(20));
                     }
-                    let mut rect = windows::Win32::Foundation::RECT::default();
-                    GetWindowRect(window, &mut rect).map_err(|e| e.to_string())?;
-                    // Its size where it fits, centered on the other display.
-                    let (w, h) = ((rect.right - rect.left).min(width), (rect.bottom - rect.top).min(height));
-                    SetWindowPos(window, None, x + (width - w) / 2, y + (height - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE).map_err(|e| format!("Windows hat das Fenster nicht bewegt: {e}"))?;
-                    if maximized {
-                        let _ = ShowWindow(window, SW_MAXIMIZE);
-                    }
+                    let now = rect_of(window).ok_or_else(gone)?;
+                    put(window, fit(now))?;
+                }
+                if large {
+                    show(window, SW_MAXIMIZE);
                 }
             }
         }
@@ -1506,21 +1617,16 @@ mod win {
     /// The left or right half of the display the window is on, without the taskbar: x, y, width,
     /// height. Windows draws an unseen border around a window; it goes over the edge.
     pub fn half_of_screen(target: &Target, right: bool) -> Option<(i32, i32, i32, i32)> {
-        use windows::Win32::Foundation::RECT;
         use windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS;
-        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
         let window = check(target).ok()?;
+        // Before it is made smaller: some programs come back on another display than they were on.
+        let (_, area) = display_of(window)?;
         // SAFETY: plain queries into structs of the right size; ShowWindow on a checked handle.
         unsafe {
             if IsZoomed(window).as_bool() || IsIconic(window).as_bool() {
                 show(window, SW_RESTORE);
                 std::thread::sleep(Duration::from_millis(60));
             }
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            if !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
-                return None;
-            }
-            let area = info.rcWork;
             let half = (area.right - area.left) / 2;
             let (mut outer, mut seen) = (RECT::default(), RECT::default());
             let border = if GetWindowRect(window, &mut outer).is_ok() && DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut seen).cast(), size_of::<RECT>() as u32).is_ok() {
@@ -1531,6 +1637,72 @@ mod win {
             let x = if right { area.left + half } else { area.left };
             Some((x - border.0, area.top, half + border.0 + border.1, area.bottom - area.top + border.2))
         }
+    }
+
+    /// How large the display that window is on shows things: 1.5 at 150 %.
+    pub fn scaling_of(window: isize) -> f64 {
+        #[link(name = "shcore", kind = "raw-dylib")]
+        unsafe extern "system" {
+            fn GetDpiForMonitor(monitor: *mut core::ffi::c_void, kind: i32, x: *mut u32, y: *mut u32) -> i32;
+        }
+        let (mut x, mut y) = (0u32, 0u32);
+        // SAFETY: a plain query with valid out pointers; 0 asks for the scaling the user has set.
+        let asked = unsafe { GetDpiForMonitor(MonitorFromWindow(handle(window), MONITOR_DEFAULTTONEAREST).0, 0, &mut x, &mut y) };
+        if asked == 0 && x > 0 { (f64::from(x) / 96.0).clamp(1.0, 5.0) } else { 1.0 }
+    }
+
+    /// The window fills its display to the edges, as in a full screen. A maximized one can as well
+    /// where no taskbar is shown (NOVA's dock is there instead); it keeps its frame, though.
+    pub fn fills_display(window: isize) -> bool {
+        let window = handle(window);
+        // SAFETY: plain queries; a window that has gone away has no style.
+        let maximized = unsafe { IsZoomed(window).as_bool() && GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 };
+        !maximized && display_of(window).zip(rect_of(window)).is_some_and(|((all, _), (left, top, width, height))| [left - all.left, top - all.top, left + width - all.right, top + height - all.bottom].iter().all(|off| off.abs() <= 2))
+    }
+
+    /// Whether Windows brings that window up like a program's: not an overlay (a graphics driver's,
+    /// a recorder's), which lies above everything and takes neither clicks nor keys. And whether
+    /// it always stays on top, like a small video.
+    pub fn comes_up(window: isize) -> (bool, bool) {
+        // SAFETY: a plain query; a window that has gone away has no styles.
+        let style = WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(handle(window), GWL_EXSTYLE) } as u32);
+        (style.contains(WS_EX_APPWINDOW) || !(style.contains(WS_EX_NOACTIVATE) || style.contains(WS_EX_TRANSPARENT)), style.contains(WS_EX_TOPMOST))
+    }
+
+    /// Whether that window of File Explorer or the editor has tabs, as since Windows 11. Explorer's
+    /// are in its title bar; the "ShellTabWindowClass" below it is there in Windows 10 as well,
+    /// where Ctrl+W closes the whole window.
+    pub fn has_tabs(window: isize) -> bool {
+        [w!("TITLE_BAR_SCAFFOLDING_WINDOW_CLASS"), w!("NotepadTextBox")].into_iter().any(|class| {
+            // SAFETY: a plain query with a constant class name.
+            unsafe { FindWindowExW(Some(handle(window)), None, class, PCWSTR::null()) }.is_ok_and(|child| !child.is_invalid())
+        })
+    }
+
+    fn in_front() -> Option<(HWND, u32)> {
+        // SAFETY: plain queries.
+        unsafe {
+            let window = GetAncestor(GetForegroundWindow(), GA_ROOT);
+            let mut pid = 0u32;
+            (!window.is_invalid() && GetWindowThreadProcessId(window, Some(&mut pid)) != 0 && IsWindowVisible(window).as_bool()).then_some((window, pid))
+        }
+    }
+
+    /// A program's dialog that is in front of its window ("Speichern unter", "Änderungen
+    /// speichern?"): `windows` doesn't list those, and the keyboard is in it.
+    pub fn dialog_in_front() -> Option<Target> {
+        let (window, pid) = in_front()?;
+        // SAFETY: a plain query.
+        let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok_and(|owner| !owner.is_invalid());
+        // Windows' own questions for a password or for more rights are the user's alone.
+        let locked = ["credentialuibroker", "consent"].contains(&app_of(window.0 as isize).as_str());
+        (owned && !locked && pid != std::process::id()).then(|| Target { hwnd: window.0 as isize, pid, label: format!("{} ({})", window_title(window), app_of(window.0 as isize)) })
+    }
+
+    /// NOVA's own main window, if the user has that in front.
+    pub fn own_in_front() -> Option<Target> {
+        let (window, pid) = in_front()?;
+        (pid == std::process::id() && window_title(window) == super::OWN_TITLE).then(|| Target { hwnd: window.0 as isize, pid, label: format!("{} (nova)", super::OWN_TITLE) })
     }
 
     /// What starts with Windows, by the names Windows lists it under.
@@ -1772,6 +1944,12 @@ mod win {
     pub fn focused(_: std::time::Duration) -> Option<Focused> { None }
     pub fn erase(_: &Target, _: u32) -> Result<(), String> { Err(NO.into()) }
     pub fn half_of_screen(_: &Target, _: bool) -> Option<(i32, i32, i32, i32)> { None }
+    pub fn scaling_of(_: isize) -> f64 { 1.0 }
+    pub fn fills_display(_: isize) -> bool { false }
+    pub fn comes_up(_: isize) -> (bool, bool) { (true, false) }
+    pub fn has_tabs(_: isize) -> bool { false }
+    pub fn dialog_in_front() -> Option<Target> { None }
+    pub fn own_in_front() -> Option<Target> { None }
     pub struct Control {
         pub kind: &'static str,
         pub name: String,
@@ -1823,6 +2001,23 @@ mod tests {
         assert_eq!(pick_window(&windows, "rechnung").unwrap().hwnd, 10);
         assert_eq!(pick_window(&windows, "WINWORD.exe").unwrap().hwnd, 10);
         assert!(pick_window(&windows, "spotify").is_err());
+    }
+
+    #[test]
+    fn a_window_too_wide_for_half_the_screen_stays_on_it() {
+        // A 1920 px screen at 125 %: Discord doesn't get narrower than 1175 px, half are 960.
+        assert_eq!(beside(953, 974, 974, 0), 953, "it fits");
+        assert_eq!(beside(953, 974, 1189, 0), 738, "its right edge stays at the screen's");
+        assert_eq!(beside(-7, 974, 1189, 0), -7, "on the left it only reaches further");
+        assert_eq!(beside(1913, 974, 1189, 1920), 1913, "the screen on the right");
+        assert_eq!(beside(953, 974, 2400, 0), 0, "wider than the screen: its left edge is there");
+    }
+
+    #[test]
+    fn a_window_goes_to_the_middle_of_a_display_and_is_no_larger() {
+        assert_eq!(centered((800, 600), (1920, 0, 1920, 1040)), (2480, 220, 800, 600));
+        // 1400 × 900 grown by 1.5 on the way to a display that is smaller.
+        assert_eq!(centered((2100, 1350), (-1920, 0, 1920, 1040)), (-1920, 0, 1920, 1040));
     }
 
     #[test]
@@ -1933,6 +2128,70 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    /// A window of the test's own that gets no narrower than 1175 px, like Discord's, is put
+    /// beside others, minimized and moved: `cargo test --lib -- --ignored a_real_window_stays`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn a_real_window_stays_on_the_screen_and_comes_back() {
+        use windows::core::w;
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetSystemMetrics, IsIconic, IsZoomed, RegisterClassW, MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_GETMINMAXINFO, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE};
+        const NARROWEST: i32 = 1175;
+        unsafe extern "system" fn answer(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            // SAFETY: Windows hands a MINMAXINFO along with this message.
+            unsafe {
+                if message == WM_GETMINMAXINFO {
+                    (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize.x = NARROWEST;
+                    return LRESULT(0);
+                }
+                DefWindowProcW(window, message, w, l)
+            }
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: a plain window whose messages this thread sees to until the test is over.
+            unsafe {
+                let class = w!("NovaTestWide");
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(answer), lpszClassName: class, ..Default::default() });
+                let window = CreateWindowExW(Default::default(), class, w!("Breit"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 1300, 700, None, None, None, None).unwrap();
+                tell.send(window.0 as isize).unwrap();
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+        });
+        let hwnd = told.recv().unwrap();
+        let window = HWND(hwnd as *mut core::ffi::c_void);
+        let target = Target { hwnd, pid: std::process::id(), label: "Breit (test)".into() };
+        let place = || crate::control::overlay::rect_of(hwnd);
+        // SAFETY: plain queries.
+        let (screen, state) = (unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }, || unsafe { (IsIconic(window).as_bool(), IsZoomed(window).as_bool()) });
+        std::thread::sleep(Duration::from_millis(300));
+
+        let (x, y, width, height) = half_of_screen(&target, true).unwrap();
+        window_action(&target, WindowVerb::Place { x, y, width, height }).unwrap();
+        let (left, _, wide, _) = place().unwrap();
+        assert!(wide >= NARROWEST && left < x && (left + wide - x - width).abs() <= 1, "its right edge is where it should be: {:?} for {:?}", place(), (x, width));
+
+        window_action(&target, WindowVerb::Maximize).unwrap();
+        assert_eq!(state(), (false, true));
+        assert!(!fills_display(hwnd), "large isn't full screen: {:?}", place());
+        window_action(&target, WindowVerb::Minimize).unwrap();
+        assert_eq!((state().0, place()), (true, None));
+        window_action(&target, WindowVerb::Focus).unwrap();
+        assert_eq!(state(), (false, true), "it comes back as large as it was");
+
+        window_action(&target, WindowVerb::MoveTo { x: 0, y: 0, width: screen.0, height: screen.1 }).unwrap();
+        assert_eq!(state(), (false, true), "large stays large on the other display");
+        window_action(&target, WindowVerb::Restore).unwrap();
+        window_action(&target, WindowVerb::Place { x: 0, y: 0, width: screen.0, height: screen.1 }).unwrap();
+        assert!(fills_display(hwnd), "{:?}", place());
+        window_action(&target, WindowVerb::MoveTo { x: 0, y: 0, width: screen.0, height: screen.1 }).unwrap();
+        assert!(fills_display(hwnd), "a full screen stays one: {:?}", place());
     }
 
     /// Against the real desktop: a small test window of its own is typed into, read
