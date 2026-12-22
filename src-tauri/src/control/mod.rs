@@ -319,6 +319,10 @@ fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo])
         if action == MouseAction::Click && crate::capture::title_of(hwnd).as_deref() == Some(crate::dock::TITLE) {
             return Ok(pc::DESKTOP.into());
         }
+        // Its main window scrolls like any other; the wheel says yes to nothing.
+        if action == MouseAction::Scroll && crate::capture::title_of(hwnd).as_deref() == Some(pc::OWN_TITLE) {
+            return Ok(format!("{} (nova)", pc::OWN_TITLE));
+        }
         return Err("Dort ist NOVAs eigenes Fenster. Sich selbst klickt NOVA nicht an; das machst du.".into());
     }
     // Not in the list: the desktop, the taskbar or an open menu. The guard needs its program.

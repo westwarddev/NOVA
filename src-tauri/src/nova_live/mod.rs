@@ -679,6 +679,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
                 clicks::hide_numbers(app);
                 did.push("Nummern weg".to_string());
             } else if let Done::Did(what) = deeds::halt(text, since) {
+                if what == "Pause" {
+                    memory.last = Some(deeds::Last::Command(Command::Media("pause"), Instant::now()));
+                }
                 did.push(what);
             }
             continue;
@@ -821,7 +824,7 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
         Command::Browser(step) => deeds::browser(step),
         Command::Tabs(by) => deeds::tabs(by),
         Command::Tab(number) => deeds::tab(number),
-        Command::Media(action) => deeds::media(app, action),
+        Command::Media(action) => deeds::media(action),
         Command::Volume(level) => deeds::volume(level),
         Command::Brightness(level) => deeds::brightness(level),
         Command::Close(name) => close(app, &name),
@@ -908,7 +911,8 @@ fn search(memory: &mut Hands, query: &str, site: Option<Site>) -> Result<String,
         open_link(&command::search_url(Some(site), query))?;
         Ok(format!("Sucht „{query}“ auf {}", site.name))
     };
-    let front = front_window();
+    // Not a dialog: the search field of "Speichern unter" finds files.
+    let front = pc::windows().iter().find(|w| w.foreground).map(labelled);
     if let Some(browser) = front.as_ref().filter(|w| is_browser(w)) {
         // Typed along already, or the page's field now; Enter sends it.
         let field = match memory.field.take() {
@@ -957,15 +961,31 @@ fn labelled(window: &pc::WindowInfo) -> pc::Target {
     pc::Target { hwnd: window.hwnd, pid: window.pid, label: format!("{} ({})", window.title, window.process) }
 }
 
-/// The window in front.
+/// A dialog that asks whether to send, delete, buy or run something ("Möchten Sie die Datei
+/// wirklich löschen?"): its "Ja" is the thing itself, and as careful. So is one that doesn't say.
+fn grave(window: &pc::Target) -> bool {
+    if pc::dialog_in_front().is_none_or(|dialog| dialog.hwnd != window.hwnd) {
+        return false;
+    }
+    command::careful(&window.label) || pc::controls(window, Duration::from_millis(1500)).map_or(true, |all| asks_gravely(all.iter().map(|c| (c.kind, c.name.as_str()))))
+}
+
+/// By what it says and what its buttons are called. Not by the files it lists: a "Rechnung
+/// bezahlt.pdf" in "Speichern unter" asks nothing.
+fn asks_gravely<'a>(mut controls: impl Iterator<Item = (&'static str, &'a str)>) -> bool {
+    controls.any(|(kind, name)| matches!(kind, "text" | "button") && command::careful(name))
+}
+
+/// The window in front, or the dialog a program has in front of it ("Speichern unter"): that is
+/// where keys go and what there is to click.
 fn front_window() -> Option<pc::Target> {
-    pc::windows().iter().find(|w| w.foreground).map(labelled)
+    pc::windows().iter().find(|w| w.foreground).map(labelled).or_else(pc::dialog_in_front)
 }
 
 /// The window in front, or the topmost one where NOVA itself or the desktop is in front.
 fn window_to_use() -> Option<pc::Target> {
     let windows = pc::windows();
-    windows.iter().find(|w| w.foreground).or_else(|| windows.iter().find(|w| !w.minimized)).map(labelled)
+    windows.iter().find(|w| w.foreground).or_else(|| windows.iter().find(|w| !w.minimized && pc::comes_up(w.hwnd).0)).map(labelled)
 }
 
 fn is_browser(target: &pc::Target) -> bool {
@@ -973,7 +993,7 @@ fn is_browser(target: &pc::Target) -> bool {
 }
 
 fn front_browser() -> Option<pc::Target> {
-    front_window().filter(is_browser)
+    pc::windows().iter().find(|w| w.foreground).map(labelled).filter(is_browser)
 }
 
 fn now_ms() -> i64 {
@@ -1038,6 +1058,14 @@ mod tests {
     /// scroll control and a search field NOVA Live can type into? Prints the program and
     /// the field's name only. By hand: `cargo test --lib -- --ignored live_hands_on_this_pc --nocapture`.
     #[cfg(windows)]
+    #[test]
+    fn the_yes_of_a_dialog_is_as_careful_as_its_question() {
+        assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
+        assert!(asks_gravely([("text", "Bist du sicher?"), ("button", "Senden"), ("button", "Abbrechen")].into_iter()));
+        assert!(!asks_gravely([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
+        assert!(!asks_gravely([("list item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
+    }
+
     #[test]
     #[ignore]
     fn live_hands_on_this_pc() {

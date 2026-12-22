@@ -100,6 +100,8 @@ pub enum WindowMove {
     Maximize,
     Restore,
     FullScreen,
+    /// "Vollbild aus".
+    NoFullScreen,
     LeftHalf,
     RightHalf,
     OtherScreen,
@@ -559,7 +561,8 @@ fn fixed(said: &str) -> Option<Command> {
         "minimieren" | "minimier" | "fenster klein" | "fenster kleiner" | "fenster minimieren" | "fenster weg" | "klein machen" => window(WindowMove::Minimize),
         "maximieren" | "maximier" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
         "fenster wiederherstellen" | "fenster normal" | "normale größe" | "stell das fenster wieder her" | "stell fenster her" => window(WindowMove::Restore),
-        "vollbild" | "vollbildmodus" | "vollbild an" | "vollbild aus" | "vollbild beenden" | "vollbildmodus an" | "vollbildmodus aus" | "ganzer bildschirm" | "video groß" | "video vollbild" | "video in vollbild" | "fullscreen" | "full screen" => window(WindowMove::FullScreen),
+        "vollbild aus" | "vollbild beenden" | "vollbild verlassen" | "vollbild weg" | "beende vollbild" | "beende das vollbild" | "vollbildmodus aus" | "vollbildmodus beenden" | "vollbildmodus verlassen" => window(WindowMove::NoFullScreen),
+        "vollbild" | "vollbildmodus" | "vollbild an" | "vollbildmodus an" | "ganzer bildschirm" | "video groß" | "video vollbild" | "video in vollbild" | "fullscreen" | "full screen" => window(WindowMove::FullScreen),
         "fenster links" | "fenster nach links" | "fenster auf linke seite" | "fenster linke hälfte" | "fenster linke seite" => window(WindowMove::LeftHalf),
         "fenster rechts" | "fenster nach rechts" | "fenster auf rechte seite" | "fenster rechte hälfte" | "fenster rechte seite" => window(WindowMove::RightHalf),
         "anderer bildschirm" | "anderer monitor" | "fenster auf anderen bildschirm" | "fenster auf anderen monitor" | "auf den anderen bildschirm" | "auf den anderen monitor" | "auf anderen bildschirm" | "auf anderen monitor" | "fenster rüber" => window(WindowMove::OtherScreen),

@@ -10,7 +10,7 @@ use tauri::{AppHandle, Runtime};
 
 use super::command::{self, Hand};
 use super::deeds::hands_off;
-use super::{front_window, is_browser, names, Done};
+use super::{front_window, grave, is_browser, names, Done};
 use crate::agent::pc;
 use crate::control::{self, input, overlay, MouseAction};
 
@@ -82,7 +82,7 @@ pub fn named(name: &str, hand: Hand) -> Result<Done, String> {
         pc::closest_control(known(), meant)
     });
     let Some(control) = found.map(|at| &controls[at]) else { return Ok(Done::Ai) };
-    if for_the_ai(&front, &control.name) {
+    if for_the_ai(&front, &control.name) || grave(&front) {
         return Ok(Done::Ai);
     }
     let (left, top, width, height) = control.rect;
@@ -223,7 +223,7 @@ pub fn number<R: Runtime>(app: &AppHandle<R>, number: u32, hand: Hand) -> Result
         return Ok(Picked::Done(Done::No("Das Fenster ist jetzt anders groß. Hier sind neue Nummern.".into())));
     }
     hide_numbers(app);
-    if for_the_ai(&window, &spot.name) {
+    if for_the_ai(&window, &spot.name) || grave(&window) {
         return Ok(Picked::Ask(format!("Klick auf „{}“", spot.name)));
     }
     if let Err(why) = control::click_now(spot.x + now.0 - before.0, spot.y + now.1 - before.1, action(hand)) {

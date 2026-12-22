@@ -73,6 +73,9 @@ pub fn once(typed: &Typed) -> Result<Done, String> {
         _ if typed.sure => return Err("Der Cursor steht in keinem Textfeld.".into()),
         _ => return Ok(Done::Ai),
     }
+    if typed.enter && super::grave(&front) {
+        return Ok(Done::Ai);
+    }
     write(&front, &typed.text)?;
     if typed.enter {
         pc::send_input(&front, &[pc::parse_combo("enter")?], 1, None)?;
