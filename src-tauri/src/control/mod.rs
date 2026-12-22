@@ -500,18 +500,30 @@ pub fn click_named<R: Runtime>(app: &AppHandle<R>, target: &pc::Target, name: &s
     Ok(format!("„{found}“ angeklickt"))
 }
 
+/// Until when a click of NOVA Live's own is on its way.
+static CLICKS: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// NOVA has the mouse: what NOVA shows on the screen lets it through.
+pub fn has_mouse() -> bool {
+    input::in_takeover() || lock(&CLICKS).is_some_and(|until| Instant::now() < until)
+}
+
 /// NOVA Live's own click, outside any request to the AI: nothing is taken over or shown, and
 /// what an earlier "Stopp" held up doesn't hold up this.
 pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> {
     let window = may_click(&Point { x, y, radius: 0, what: String::new() }, action)?;
     input::reset();
     input::set_quick(true);
-    match action {
+    // The browser's tabs lie behind the island, which takes the mouse once the pointer is over it.
+    *lock(&CLICKS) = Some(Instant::now() + Duration::from_secs(3));
+    let clicked = match action {
         MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
         MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
         _ => input::click(x, y, input::Button::Left, 1),
-    }?;
-    Ok(window)
+    };
+    // A slow program looks only a moment later where the click went.
+    *lock(&CLICKS) = Some(Instant::now() + Duration::from_millis(200));
+    clicked.map(|()| window)
 }
 
 /// NOVA Live's own turn of the wheel over a window, where nothing better scrolls it.
