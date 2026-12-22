@@ -324,7 +324,7 @@ pub fn normalize(text: &str) -> String {
         }
         // "Scroll dann runter"; "Drück nochmal Enter", "Klick wieder auf Weiter".
         let presses = matches!(words[0], "klick" | "doppelklick" | "rechtsklick" | "drück");
-        while words.len() > 2 && (words[1] == "dann" || (presses && matches!(words[1], "nochmal" | "wieder" | "auch"))) {
+        while words.len() > 2 && (words[1] == "dann" || (presses && matches!(words[1], "nochmal" | "wieder" | "auch")) || (words[1] == "nochmal" && matches!(words[0], "geh" | "zeig" | "wechsel" | "scroll"))) {
             words.remove(1);
         }
         // "Lad die Seite nochmal neu", "Mach nochmal lauter"; "Spiel das Lied nochmal ab" is from its start.
@@ -414,7 +414,7 @@ fn begins_command(word: &str) -> bool {
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
     ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
-    ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("schließe", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
+    ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
 ];
@@ -1087,7 +1087,7 @@ fn fixed(said: &str) -> Option<Command> {
         "screenshot" | "screenshot machen" | "mach screenshot" | "screen shot" | "mach einen screenshot vom bildschirm" | "mach ein foto vom bildschirm" | "mach noch einen screenshot" | "mach einen screenshot davon" | "mach einen screenshot" | "mach ein screenshot" | "bildschirmfoto" | "mach ein bildschirmfoto" | "bildschirmfoto machen" => Command::Screenshot,
         // `normalize` cuts "mal" off the end: "noch mal" arrives as "noch".
         "nochmal" | "nochmals" | "noch" | "noch einmal" | "noch eins" | "wiederholen" | "wiederhol" | "wiederhol das" | "mach es nochmal" | "mach nochmal" | "mach das nochmal" | "das nochmal" | "das gleiche nochmal" => again(None),
-        "noch mehr" | "mehr" | "noch weiter" | "noch ein stück" | "noch ein bisschen" | "ein bisschen mehr" | "noch etwas" | "scroll weiter" | "weiter scrollen" => again(Some(Command::Scroll(Scroll::Down))),
+        "noch mehr" | "mehr" | "noch weiter" | "noch ein stück" | "noch ein bisschen" | "ein bisschen mehr" | "noch etwas" | "scroll weiter" | "scroll noch weiter" | "weiter scrollen" => again(Some(Command::Scroll(Scroll::Down))),
         "weiter" => again(Some(Command::Media("next"))),
         "wie spät ist es" | "wie spät ist es gerade" | "wie spät ist es denn" | "wie spät ist es denn gerade" | "wie spät ist es eigentlich" | "wie spät haben wir" | "wie spät haben wir es" | "wie spät" | "wie spät is es" | "wie spät haben wirs" | "sag mal wie spät ist es" | "sag wie spät ist es" | "sag mal wie spät es ist" | "wie viel uhr" | "wie viel uhr is es" | "wie viel uhr ist es" | "wieviel uhr ist es" | "wie viel uhr haben wir" | "wieviel uhr haben wir" | "welche uhrzeit haben wir" | "was ist die uhrzeit" | "zeig mir die uhrzeit" | "sag mir die uhrzeit" | "sag die uhrzeit" | "sag mir wie spät es ist" | "uhrzeit" => Command::Tell(Fact::Time),
         "welcher tag ist heute" | "was ist heute für ein tag" | "was für ein tag ist heute" | "welcher wochentag ist heute" | "welches datum haben wir" | "welchen tag haben wir" | "den wievielten haben wir heute" | "den wievielten haben wir" | "was für ein datum haben wir heute" | "was für ein datum ist heute" | "was ist heute für ein datum" | "was ist das heutige datum" | "sag mir das datum" | "welchen tag haben wir heute" | "welches datum ist heute" | "welches datum haben wir heute" | "der wievielte ist heute" | "datum" => Command::Tell(Fact::Date),
@@ -1397,7 +1397,7 @@ const PROGRAMS: &[&str] = &[
 const PROGRAM_KINDS: &[&str] = &["launcher", "browser", "player", "mediaplayer", "explorer", "dateiexplorer", "editor", "manager", "rechner", "taschenrechner", "kalender", "app", "studio", "engine", "client", "store", "tool"];
 
 fn is_program(name: &str) -> bool {
-    name.split(' ').count() <= 4 && (PROGRAMS.contains(&name) || site(name).is_some() || name.split(' ').next_back().is_some_and(|last| PROGRAM_KINDS.contains(&last)))
+    name.split(' ').count() <= 4 && (PROGRAMS.contains(&name) || site(name).is_some() || (name.split(' ').next_back().is_some_and(|last| PROGRAM_KINDS.contains(&last)) && !name.split(' ').next().is_some_and(begins_command)))
 }
 
 /// Words that are in no program's name: with one of them, more was said than a name.
@@ -1995,8 +1995,8 @@ fn close(said: &str) -> Option<Command> {
         ""
     } else if let Some(name) = said.strip_prefix("mach ").and_then(|rest| rest.strip_suffix(" zu")) {
         name
-    } else if let Some(name) = said.strip_prefix("mach ").and_then(|rest| rest.strip_suffix(" aus")).filter(|name| is_program(name) && site(name).is_none()) {
-        // "Mach Spotify aus."
+    } else if let Some(name) = said.strip_prefix("mach ").and_then(|rest| rest.strip_suffix(" aus")).filter(|name| is_program(name) && site(name).is_none() && !matches!(name.rsplit(' ').next(), Some("rechner" | "computer"))) {
+        // "Mach Spotify aus." "Mach den Rechner aus" is the PC.
         name
     } else if let Some(verb) = CLOSE_VERBS.iter().find(|v| said.starts_with(&format!("{v} "))) {
         &said[verb.len()..]
@@ -2180,6 +2180,8 @@ mod tests {
     #[test]
     fn windows_close_by_name() {
         assert_eq!(fast("Schließ Paint"), Command::Close("paint".into()));
+        assert_eq!(fast("Mach den Browser aus"), Command::Close("browser".into()));
+        assert_eq!(fast("Schließt Paint"), Command::Close("paint".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
         assert_eq!(fast("Beende Spotify"), Command::Close("spotify".into()));
@@ -2412,7 +2414,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
