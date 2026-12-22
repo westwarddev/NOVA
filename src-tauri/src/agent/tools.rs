@@ -2772,6 +2772,12 @@ fn what_to_play(channel: Option<String>, query: Option<String>) -> Option<Youtub
     })
 }
 
+/// Instead of a video that couldn't be found out: YouTube's own results, in the browser.
+fn youtube_results(query: &str) -> Result<Outcome, String> {
+    crate::shell::open_url(&youtube::results_url(query))?;
+    Ok(Outcome { for_model: format!("NOVA couldn't read a video from YouTube's page, so the search for “{query}” is open in the browser now; nothing plays yet. Start the right video there if you can work the screen, else tell the user to click it."), summary: "Suche auf YouTube geöffnet".into(), ..Outcome::default() })
+}
+
 fn video_card(videos: &[youtube::Video], playing: bool) -> Value {
     json!({ "kind": "videos", "videos": videos, "playing": playing })
 }
@@ -3628,18 +3634,15 @@ It works once within 10 minutes; the page itself explains the rest."),
                     let title = about.lines().next().and_then(|line| line.strip_prefix("Title: ")).unwrap_or(youtube::UNTITLED).to_string();
                     youtube::Video { id: id.clone(), title, channel: String::new(), length: None, age: None, live: false }
                 }
+                // YouTube's page changes, or asks for cookies first. The user still sees what there is.
                 YoutubeWanted::Search(query) => match youtube::search(query).ok().and_then(|videos| videos.into_iter().next()) {
                     Some(video) => video,
-                    // YouTube's page changes, or asks for cookies first. The user still sees what there is.
-                    None => {
-                        crate::shell::open_url(&youtube::results_url(query))?;
-                        return Ok(Outcome { for_model: format!("YouTube's results couldn't be read, so its search for “{query}” is open in the browser now; nothing plays yet. Start the right video there if you can work the screen, else tell the user to click it."), summary: "Suche auf YouTube geöffnet".into(), ..Outcome::default() });
-                    }
+                    None => return youtube_results(query),
                 },
-                YoutubeWanted::NewestOf(channel) => {
-                    let (id, name) = youtube::find_channel(channel)?;
-                    youtube::channel_videos(&id, &name)?.into_iter().next().ok_or_else(|| format!("{name} hat keine Videos."))?
-                }
+                YoutubeWanted::NewestOf(channel) => match youtube::find_channel(channel).and_then(|(id, name)| youtube::channel_videos(&id, &name)).ok().and_then(|videos| videos.into_iter().next()) {
+                    Some(video) => video,
+                    None => return youtube_results(channel),
+                },
             };
             let playing = youtube::play(&video)?;
             let said = if playing { format!("Now playing: {} ({}).", video.title, video.channel) } else { format!("Opened “{}” in the browser, but Windows doesn't report it playing yet. An ad may run first, or the browser wants a click. Say that.", video.title) };
