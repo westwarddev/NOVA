@@ -505,6 +505,11 @@ pub fn answer_pending<R: Runtime>(app: &AppHandle<R>, approved: bool) -> bool {
     sender.is_some_and(|sender| sender.send(approved).is_ok())
 }
 
+/// A question of NOVA's waits for the user's yes or no.
+pub fn asks<R: Runtime>(app: &AppHandle<R>) -> bool {
+    lock(&state(app).run).as_ref().is_some_and(|run| !run.confirmations.is_empty())
+}
+
 /// Stops the request NOVA is working on (panel, voice, or the user taking back the mouse).
 pub fn cancel_run<R: Runtime>(app: &AppHandle<R>) {
     if let Some(run) = lock(&state(app).run).as_mut() {

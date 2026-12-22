@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, type Ref, useEffect, useMemo, useSt
 import { NovaGlyph } from "@/components/icons";
 import { type IslandActions, type IslandData, type IslandLive, layoutOf } from "./data";
 import type { IslandAssistant } from "./assistant";
-import { LiveBubble, liveCard, type LiveLabel, novaInLive, useLiveLabel } from "./LiveBubble";
+import { LiveBubble, liveCard, type LiveLabel, novaInLive, useLiveLabel, useNovaMoment, usePassed } from "./LiveBubble";
 import { islandTone, islandVariables, type MorphCurve, morphCurves, motionTiming, shownTheme } from "./look";
 import { CallOpen, CallRinging, Compact, Indicator, IslandActionsProvider, MusicOpen, NoticeOpen, Orb, SystemOpen } from "./modules";
 import { type NovaView, novaSize, novaView } from "./nova";
@@ -79,12 +79,15 @@ export function IslandView({ prefs, data, actions, expanded, lyrics, hovered, on
   // NOVA Live's bubble never opens and never goes: what there is to say stands under it, in a
   // line or on a card.
   const heardLive = live ? (data.live ?? null) : null;
-  const forLive: IslandAssistant | null = useMemo(() => (heardLive && (data.novaFocus || typing) ? novaInLive(data.nova) : null), [heardLive, data.novaFocus, data.nova, typing]);
+  const moment = useNovaMoment(data.nova);
+  // Of an answer and what Live did after it, the newer one stands there.
+  const passed = usePassed(heardLive, data.nova, moment, hovered) && !typing;
+  const forLive: IslandAssistant | null = useMemo(() => (heardLive && !passed && (data.novaFocus || typing) ? novaInLive(data.nova) : null), [heardLive, passed, data.novaFocus, data.nova, typing]);
   const card = heardLive && forLive ? liveCard(heardLive, forLive, typing) : null;
-  const line = useLiveLabel(heardLive, hovered, forLive);
+  const line = useLiveLabel(heardLive, hovered, forLive, moment.begunAt);
   const label = card ? null : line;
   const cardSize = card && forLive ? novaSize(card, forLive) : undefined;
-  const liveNow = live ? liveSize(label?.kind ?? null, prefs.edge, cardSize) : undefined;
+  const liveNow = live ? liveSize(label?.kind ?? null, prefs.edge, cardSize, label?.lines) : undefined;
   const open = (expanded || ringing) && primary !== null && !live;
   const timing = useMemo(() => motionTiming(prefs.motion), [prefs.motion]);
   const edge = prefs.edge;

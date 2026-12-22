@@ -1339,6 +1339,9 @@
   text-align: center;
 }
 .live-text { display: inline-block; }
+/* A sentence that needs more than the one line, a problem above all: read whole, not cut off. */
+.live-label[data-lines] { border-radius: 22px; }
+.live-label[data-lines] .live-words { white-space: normal; line-height: 18px; text-align: left; text-wrap: pretty; }
 .live-label[data-kind="words"] .live-words { display: flex; justify-content: flex-end; }
 .live-label[data-kind="words"] .live-text { flex-shrink: 0; }
 .live-words[data-cut] { mask-image: linear-gradient(90deg, transparent, #000 18px); }

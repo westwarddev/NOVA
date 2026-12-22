@@ -102,6 +102,10 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
 /// Done with a phrase: what came of it.
 fn show<R: Runtime>(app: &AppHandle<R>, did: Option<String>, problem: Option<String>) {
     update(app, |state| {
+        // A command that ran on while Live ended: why it ended stays there to be read.
+        if !state.on {
+            return;
+        }
         state.phase = Phase::Listening;
         state.did = did;
         state.problem = problem;
@@ -161,9 +165,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) -> LiveState {
     }
     // The Island shows it off at once; the microphone closes a moment later.
     update(app, |state| {
-        state.on = false;
-        state.phase = Phase::Off;
-        state.level = 0.0;
+        *state = LiveState { heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
     state()
 }
@@ -192,8 +194,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
         }
     }
     update(app, |state| {
-        let problem = outcome.err().or_else(|| state.problem.take());
-        *state = LiveState { problem, did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
+        // Off, both only say why it ended by itself: not what the last phrase came to.
+        *state = LiveState { problem: outcome.err(), did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
 }
 
@@ -252,7 +254,7 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 }
             }
             if last_words.elapsed() >= IDLE_END && !stop.swap(true, Ordering::SeqCst) {
-                update(app, |state| state.did = Some("Nach 10 Minuten Stille beendet".into()));
+                update(app, |state| state.did = Some("Zehn Minuten war es still, darum habe ich NOVA Live beendet.".into()));
             }
         }
         // NOVA's own voice (a reply read aloud) is not the user's.
@@ -420,6 +422,12 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         update(app, |state| state.phase = Phase::Listening);
         return;
     }
+    // What the phrase before came to is over. Without this, the same twice ("Angehalten", "Was
+    // soll ich öffnen?") would look to the island like the one it has shown already.
+    update(app, |state| {
+        state.did = None;
+        state.problem = None;
+    });
     if memory.writing.is_some() && !writing::heard(app, memory, text) {
         return;
     }
@@ -567,6 +575,9 @@ fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str)
     let did = if command::is_halt(text) {
         halt(app);
         Some("Angehalten".to_string())
+    } else if let Some(yes) = command::answers(text).filter(|_| crate::agent::asks(app)) {
+        // SECURITY: a no counts, a yes has to be clicked: the microphone hears videos and visitors too.
+        (!yes && crate::agent::answer_pending(app, false)).then(|| "Okay, dann nicht.".to_string())
     } else if let Some(command) = command::beside_work(text) {
         // The sound, the clock: nothing NOVA works on minds.
         match run_command(app, memory, command) {
@@ -631,7 +642,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     if parsed.contains(&Parsed::Fast(Command::Stop)) {
         stop.store(true, Ordering::SeqCst);
         update(app, |state| {
-            state.did = Some("Live beendet".into());
+            state.did = None;
             state.on = false;
             state.phase = Phase::Off;
         });
