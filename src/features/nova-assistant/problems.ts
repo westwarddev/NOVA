@@ -18,15 +18,15 @@ const AI_PROBLEMS: readonly [RegExp, string, readonly IslandFix[]][] = [
   [/Monatslimit für NOVA AI|monthly NOVA AI limit/i, "Dein Monatslimit für die KI ist erreicht. Du kannst es in den Einstellungen erhöhen.", [{ label: "Limit ändern", command: { kind: "openNova", section: "assistant-brain" } }]],
   [/API-Schlüssel wurde abgelehnt|gültigen API-Schlüssel|API key was rejected|invalid.{0,12}api.?key|authentication_error|permission_error/i, "Dein KI-Schlüssel wird nicht angenommen. Schau ihn dir kurz in den Einstellungen an.", [AI_SETTINGS]],
   [/noch an deiner letzten Bitte|still working on your last request/i, "Einen Moment, ich bin noch beim letzten Auftrag. Versuch es gleich noch mal.", []],
-  // A free plan's limit per minute also calls itself "quota" and says when to come back.
-  [/retry in|per.?minute|requests per/i, "Das waren gerade zu viele Anfragen. Warte einen Moment und versuch es noch mal.", []],
+  // A free plan's limit per minute also calls itself "quota" or names the billing page, and says when to come back.
+  [/retry in|try again in|per.?min|requests per/i, "Das waren gerade zu viele Anfragen. Warte einen Moment und versuch es noch mal.", []],
   [/credit balance|insufficient|billing|quota/i, "Dein Guthaben bei der KI ist aufgebraucht. Lade es auf oder nimm eine andere KI.", [AI_SETTINGS]],
   [/Zu viele Anfragen|Rate limited|too many requests|HTTP 429/i, "Das waren gerade zu viele Anfragen. Warte einen Moment und versuch es noch mal.", []],
   [/zu lange gedauert|timed out|timeout/i, "Die KI hat zu lange gebraucht. Versuch es noch mal.", []],
   [/Keine Verbindung|Netzwerkfehler|Couldn't connect|Network error|dns|connection/i, "Ich erreiche die KI gerade nicht. Bist du online?", []],
   [/overloaded|high demand|unavailable|HTTP 5\d\d|internal (server )?error/i, "Die KI ist gerade überlastet. Versuch es in einer Minute noch mal.", []],
   [/möchte dabei nicht helfen|diese Bitte blockiert|declined this request|blocked this request/i, "Dabei kann ich dir nicht helfen. Frag mich gern etwas anderes.", []],
-  [/prompt is too long|context.{0,20}(length|window)|maximum context/i, "Unser Gespräch ist zu lang geworden. Fang ein neues an, dann geht es weiter.", [{ label: "Neues Gespräch", command: { kind: "newChat" } }]],
+  [/prompt is too long|context.{0,20}(length|window|limit)|maximum context|input token count|request exceeds the maximum/i, "Unser Gespräch ist zu lang geworden. Fang ein neues an, dann geht es weiter.", [{ label: "Neues Gespräch", command: { kind: "newChat" } }]],
   [/Antwort (brach ab|wurde zu lang)|cut off|length limit/i, "Die Antwort wurde zu lang. Frag mich nach weniger auf einmal.", []],
   [/zu viele Schritte|too many steps/i, "Das waren zu viele Schritte auf einmal. Teil es in kleinere Aufgaben.", []],
   [/darf höchstens \d+ Zeichen|braucht 1 bis|can be up to|must be 1/i, "Das ist zu viel für eine Nachricht. Kürz es ein bisschen.", []],

@@ -2,7 +2,9 @@
 //! and streaming parsers for Anthropic, OpenAI and Google Gemini that support
 //! tool calls, images and usage reporting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{json, Value};
 
@@ -96,7 +98,7 @@ const MAX_WEB_SEARCHES: u32 = 3;
 
 /// Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
 fn anthropic_supports_fallbacks(model: &str) -> bool {
-    ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"].contains(&model)
+    ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"].contains(&model)
 }
 
 pub const ANTHROPIC_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -105,7 +107,7 @@ pub const ANTHROPIC_MESSAGE_EFFORT_BETA: &str = "mid-conversation-output-config-
 
 /// Models that take an effort change as a message (with adaptive thinking, NOVA's default).
 pub fn anthropic_supports_message_effort(model: &str) -> bool {
-    ["claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"].iter().any(|p| model == *p || model.starts_with(&format!("{p}-")))
+    ["claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"].iter().any(|p| model == *p || model.starts_with(&format!("{p}-")))
 }
 
 /// Cache breakpoint: the provider keeps everything up to here for a few minutes.
@@ -120,6 +122,18 @@ pub fn dev_endpoint() -> Option<String> {
         std::env::var("NOVA_DEV_ANTHROPIC_URL").ok().filter(|u| u.starts_with("http://127.0.0.1:"))
     } else {
         None
+    }
+}
+
+/// What a picture is by its first bytes, for the kinds every provider takes. Not by its name: many
+/// a "photo.jpg" from the web is a WebP, and a request that calls it a JPEG is refused.
+pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
     }
 }
 
@@ -144,7 +158,12 @@ pub fn build(request: &Request<'_>) -> reqwest::RequestBuilder {
             anthropic_request(client, request.key, &betas).json_body(&body)
         }
         Provider::Openai => {
-            let mut messages = vec![json!({ "role": "system", "content": request.system })];
+            let (tools, rest) = openai_tools(request.tools);
+            let way = openai_ways().get(request.model).copied();
+            if way == Some(OpenaiWay::Responses) {
+                return client.post("https://api.openai.com/v1/responses").bearer_auth(request.key).json_body(&openai_response_body(request, tools, &rest));
+            }
+            let mut messages = vec![json!({ "role": "system", "content": format!("{}{rest}", request.system) })];
             messages.extend(openai_messages(request.messages));
             let mut body = json!({
                 "model": request.model,
@@ -152,23 +171,26 @@ pub fn build(request: &Request<'_>) -> reqwest::RequestBuilder {
                 "stream": true,
                 "stream_options": { "include_usage": true },
             });
-            if !request.tools.is_empty() {
-                body["tools"] = request
-                    .tools
-                    .iter()
-                    .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } }))
-                    .collect();
+            if !tools.is_empty() {
+                body["tools"] = Value::Array(tools);
+            }
+            if way == Some(OpenaiWay::WithoutThinking) && !request.tools.is_empty() {
+                body["reasoning_effort"] = json!("none");
+            } else if request.effort == Effort::Low && openai_thinks_by_itself(request.model) {
+                body["reasoning_effort"] = json!("low");
             }
             client.post("https://api.openai.com/v1/chat/completions").bearer_auth(request.key).json_body(&body)
         }
         Provider::Gemini => {
             let model = request.model.strip_prefix("models/").unwrap_or(request.model);
+            // No limit of NOVA's own: thinking counts as output here, and a big drawing after it
+            // broke off half way. Left out, it is what the model can do.
             let mut body = json!({
                 "contents": gemini_contents(request.messages),
                 "systemInstruction": { "parts": [{ "text": request.system }] },
-                "generationConfig": { "maxOutputTokens": 16384 },
             });
             if !request.tools.is_empty() {
+                let parameters = if OPEN_OBJECTS.load(Ordering::Relaxed) { "parametersJsonSchema" } else { "parameters" };
                 body["tools"] = json!([{ "functionDeclarations": request
                     .tools
                     .iter()
@@ -177,10 +199,13 @@ pub fn build(request: &Request<'_>) -> reqwest::RequestBuilder {
                         if t.schema["properties"].as_object().is_some_and(|p| p.is_empty()) {
                             json!({ "name": t.name, "description": t.description })
                         } else {
-                            json!({ "name": t.name, "description": t.description, "parameters": t.schema })
+                            json!({ "name": t.name, "description": t.description, parameters: t.schema })
                         }
                     })
                     .collect::<Vec<_>>() }]);
+            }
+            if request.effort == Effort::Low && gemini_takes_a_level(model) && !gemini_without_level().contains(model) {
+                body["generationConfig"] = json!({ "thinkingConfig": { "thinkingLevel": "LOW" } });
             }
             client
                 .post(format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"))
@@ -190,6 +215,94 @@ pub fn build(request: &Request<'_>) -> reqwest::RequestBuilder {
     }
 }
 
+/// OpenAI refuses a request with a longer tool description ("string too long. Expected a string
+/// with maximum length 1024"), and with it everything the user asks for.
+const OPENAI_DESCRIPTION: usize = 1024;
+
+/// The tools as OpenAI takes them, and what didn't fit into their descriptions for the system prompt.
+fn openai_tools(tools: &[ToolSpec]) -> (Vec<Value>, String) {
+    let mut rest = String::new();
+    let tools = tools
+        .iter()
+        .map(|t| {
+            let mut description = t.description;
+            if let Some((limit, _)) = description.char_indices().nth(OPENAI_DESCRIPTION) {
+                let end = description[..limit].rfind(". ").map_or(limit, |stop| stop + 1);
+                rest.push_str(&format!("\n\nMore about the tool {}: {}", t.name, description[end..].trim()));
+                description = &description[..end];
+            }
+            json!({ "type": "function", "function": { "name": t.name, "description": description, "parameters": t.schema } })
+        })
+        .collect();
+    (tools, rest)
+}
+
+/// How a model of OpenAI's has to be asked that refused a request with tools the usual way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenaiWay {
+    /// It takes tools there only if it doesn't think first.
+    WithoutThinking,
+    /// It always thinks, and takes tools only at OpenAI's newer address (`/v1/responses`).
+    Responses,
+}
+
+fn openai_ways() -> MutexGuard<'static, BTreeMap<String, OpenaiWay>> {
+    static WAYS: Mutex<BTreeMap<String, OpenaiWay>> = Mutex::new(BTreeMap::new());
+    WAYS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// OpenAI's models that think at "medium" unless told otherwise. Those before them don't think at
+/// all by themselves, so "low" would only make them slower.
+fn openai_thinks_by_itself(model: &str) -> bool {
+    ["gpt-5.5", "gpt-5.6", "gpt-6"].iter().any(|p| model.starts_with(p))
+}
+
+/// Gemini's models that can be told to think less (from 3 on; the ones before refuse the field).
+/// The "lite" ones do the least by themselves already.
+fn gemini_takes_a_level(model: &str) -> bool {
+    ["gemini-3", "gemini-4", "gemini-helium", "gemini-flash-latest", "gemini-pro-latest"].iter().any(|p| model.starts_with(p)) && !["lite", "image", "banana"].iter().any(|p| model.contains(p))
+}
+
+/// Gemini's models that didn't take the level after all.
+fn gemini_without_level() -> MutexGuard<'static, BTreeSet<String>> {
+    static MODELS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    MODELS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Whether the same request, built again, goes through now, because NOVA leaves out from here on
+/// what was refused; true only the first time. The newer OpenAI models answer "Function tools with
+/// reasoning_effort are not supported for … use /v1/responses or set reasoning_effort to 'none'",
+/// also when nobody set one, and the newest don't take "none" either. And whoever switched the web search off in their Anthropic account gets no answer at all to
+/// a request that offers it ("web search is not enabled"). Some of Gemini's take no arguments that
+/// are objects of any kind (`steps`), unless they are described another way.
+pub fn adapts(provider: Provider, model: &str, error: &str) -> bool {
+    match provider {
+        Provider::Openai => {
+            let about_thinking = error.contains("reasoning_effort") && error.contains("none");
+            let elsewhere = error.contains("v1/responses");
+            let mut ways = openai_ways();
+            let next = match ways.get(model) {
+                None if about_thinking => OpenaiWay::WithoutThinking,
+                None | Some(OpenaiWay::WithoutThinking) if about_thinking || elsewhere => OpenaiWay::Responses,
+                _ => return false,
+            };
+            ways.insert(model.to_string(), next);
+            true
+        }
+        Provider::Anthropic => web_search_is_off(error) && !NO_WEB_SEARCH.swap(true, Ordering::Relaxed),
+        Provider::Gemini if error.to_lowercase().replace(['_', ' '], "").contains("thinkinglevel") => gemini_without_level().insert(model.strip_prefix("models/").unwrap_or(model).to_string()),
+        Provider::Gemini => error.contains("non-empty for OBJECT type") && !OPEN_OBJECTS.swap(true, Ordering::Relaxed),
+    }
+}
+
+static NO_WEB_SEARCH: AtomicBool = AtomicBool::new(false);
+static OPEN_OBJECTS: AtomicBool = AtomicBool::new(false);
+
+fn web_search_is_off(error: &str) -> bool {
+    let error = error.to_lowercase().replace('_', " ");
+    error.contains("web search") && error.contains("not enabled")
+}
+
 /// The parts every Anthropic request shares, so a prewarm and the real request
 /// cache the same prefix byte for byte.
 fn anthropic_body(request: &Request<'_>) -> Value {
@@ -197,14 +310,14 @@ fn anthropic_body(request: &Request<'_>) -> Value {
         "model": request.model,
         "max_tokens": 32000,
         "system": [{ "type": "text", "text": request.system, "cache_control": ephemeral() }],
-        "messages": anthropic_messages(request.messages),
+        "messages": anthropic_messages(request.messages, anthropic_supports_message_effort(request.model)),
     });
     if !request.tools.is_empty() {
         body["tools"] = request
             .tools
             .iter()
             .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema, "eager_input_streaming": true }))
-            .chain((request.web && anthropic_supports_web_search(request.model)).then(|| json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": MAX_WEB_SEARCHES })))
+            .chain((request.web && anthropic_supports_web_search(request.model) && !NO_WEB_SEARCH.load(Ordering::Relaxed)).then(|| json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": MAX_WEB_SEARCHES })))
             .collect();
     }
     if anthropic_supports_effort(request.model) {
@@ -215,7 +328,7 @@ fn anthropic_body(request: &Request<'_>) -> Value {
 
 fn anthropic_betas(request: &Request<'_>) -> Vec<&'static str> {
     let mut betas = Vec::new();
-    if request.messages.iter().any(|m| m.role == Role::Control) {
+    if anthropic_supports_message_effort(request.model) && request.messages.iter().any(|m| m.role == Role::Control) {
         betas.push(ANTHROPIC_MESSAGE_EFFORT_BETA);
     }
     betas
@@ -243,7 +356,7 @@ pub fn build_prewarm(request: &Request<'_>) -> Option<reqwest::RequestBuilder> {
     if let Some(messages) = body["messages"].as_array_mut() {
         if let Some(blocks) = messages.last_mut().and_then(|m| m["content"].as_array_mut()) {
             // Thinking blocks can't carry a breakpoint; the newest other block can.
-            if let Some(block) = blocks.iter_mut().rev().find(|b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking" | "server_tool_use" | "web_search_tool_result"))) {
+            if let Some(block) = blocks.iter_mut().rev().find(|b| !is_thinking(b) && !matches!(b["type"].as_str(), Some("server_tool_use" | "web_search_tool_result"))) {
                 block["cache_control"] = ephemeral();
             }
         }
@@ -264,10 +377,47 @@ pub fn anthropic_usage(body: &Value) -> Usage {
     }
 }
 
-fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
+/// Anthropic refuses a request with an empty text, or one of nothing but spaces, anywhere in it.
+fn says_something(text: &str) -> bool {
+    !text.trim().is_empty()
+}
+
+fn anthropic_image(media_type: &str, data: &str) -> Value {
+    json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } })
+}
+
+fn is_thinking(block: &Value) -> bool {
+    matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking" | "reasoning"))
+}
+
+/// Whoever changes or drops earlier messages calls this: a model's thinking is only taken back
+/// while everything before it is as it was, else this request and every later one of the
+/// conversation is refused. What it said and did stays. True if there was any.
+pub fn forget_thinking(messages: &mut [Message]) -> bool {
+    let mut any = false;
+    for message in messages {
+        if let Some((Provider::Anthropic | Provider::Openai, Value::Array(blocks))) = &mut message.native {
+            let before = blocks.len();
+            blocks.retain(|block| !is_thinking(block));
+            any |= blocks.len() != before;
+        }
+    }
+    any
+}
+
+/// The provider doesn't take the thinking in the conversation back (see `forget_thinking`).
+pub fn refuses_thinking(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("bound to a different conversation") || error.contains("encrypted content") || error.contains("encrypted_content") || (error.contains("thinking") && (error.contains("cannot be modified") || error.contains("signature")))
+}
+
+/// `effort_messages`: the model takes effort changes as messages. The conversation can hold some
+/// from another model that did.
+fn anthropic_messages(messages: &[Message], effort_messages: bool) -> Vec<Value> {
     let mut out = Vec::new();
     for message in messages {
         match message.role {
+            Role::Control if !effort_messages => {}
             Role::Control => {
                 for part in &message.parts {
                     if let Part::Effort(effort) = part {
@@ -283,7 +433,7 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
                             .parts
                             .iter()
                             .filter_map(|p| match p {
-                                Part::Text(t) if !t.is_empty() => Some(json!({ "type": "text", "text": t })),
+                                Part::Text(t) if says_something(t) => Some(json!({ "type": "text", "text": t })),
                                 Part::ToolCall { id, name, input } => Some(json!({ "type": "tool_use", "id": id, "name": name, "input": input })),
                                 _ => None,
                             })
@@ -301,15 +451,11 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
                     .iter()
                     .filter_map(|p| match p {
                         Part::ToolResult { id, content, is_error, image, .. } => {
-                            // "content cannot contain image blocks if `is_error` is true": one click
-                            // that missed (NOVA Live sends the screen along with it) got a 400 for
-                            // an answer, and so did every request after it. With a picture the
-                            // words say that it failed.
-                            let failed = *is_error && image.is_some();
-                            let is_error = *is_error && !failed;
-                            let mut blocks = vec![json!({ "type": "text", "text": if failed { format!("Error: {content}") } else { content.clone() } })];
-                            if let Some((media_type, data)) = image {
-                                blocks.push(json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } }));
+                            let mut blocks = vec![json!({ "type": "text", "text": if says_something(content) { content.as_str() } else { "(no output)" } })];
+                            // Only words in one that failed, or the whole request is refused
+                            // ("all content must be type text"): its picture comes after them all.
+                            if let Some((media_type, data)) = image.as_ref().filter(|_| !is_error) {
+                                blocks.push(anthropic_image(media_type, data));
                             }
                             Some(json!({ "type": "tool_result", "tool_use_id": id, "content": blocks, "is_error": is_error }))
                         }
@@ -317,8 +463,8 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
                     })
                     .collect();
                 content.extend(message.parts.iter().filter_map(|p| match p {
-                    Part::Image { media_type, data } => Some(json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } })),
-                    Part::Text(t) if !t.is_empty() => Some(json!({ "type": "text", "text": t })),
+                    Part::Image { media_type, data } | Part::ToolResult { is_error: true, image: Some((media_type, data)), .. } => Some(anthropic_image(media_type, data)),
+                    Part::Text(t) if says_something(t) => Some(json!({ "type": "text", "text": t })),
                     _ => None,
                 }));
                 if !content.is_empty() {
@@ -386,12 +532,115 @@ fn openai_messages(messages: &[Message]) -> Vec<Value> {
     out
 }
 
+/// The same request for OpenAI's newer address. NOVA keeps the conversation itself (`store`), so
+/// the model's thinking comes along encrypted and goes back with it.
+fn openai_response_body(request: &Request<'_>, mut tools: Vec<Value>, rest: &str) -> Value {
+    // There a tool is described without the box around it, and squeezed into a stricter form unless one says no.
+    for tool in &mut tools {
+        let mut function = tool["function"].take();
+        function["type"] = json!("function");
+        function["strict"] = json!(false);
+        *tool = function;
+    }
+    let mut body = json!({
+        "model": request.model,
+        "instructions": format!("{}{rest}", request.system),
+        "input": openai_items(request.messages),
+        "reasoning": { "effort": request.effort.as_str() },
+        "include": ["reasoning.encrypted_content"],
+        "store": false,
+        "stream": true,
+    });
+    if !tools.is_empty() {
+        body["tools"] = Value::Array(tools);
+    }
+    body
+}
+
+fn openai_items(messages: &[Message]) -> Vec<Value> {
+    let image = |media_type: &str, data: &str| json!({ "type": "input_image", "image_url": data_url(media_type, data) });
+    let mut out = Vec::new();
+    for message in messages {
+        match (message.role, &message.native) {
+            (Role::Control, _) => {}
+            (Role::Assistant, Some((Provider::Openai, Value::Array(items)))) => out.extend(items.iter().cloned()),
+            (Role::Assistant, _) => out.extend(message.parts.iter().filter_map(|p| match p {
+                Part::Text(t) if says_something(t) => Some(json!({ "role": "assistant", "content": t })),
+                Part::ToolCall { id, name, input } => Some(json!({ "type": "function_call", "call_id": id, "name": name, "arguments": input.to_string() })),
+                _ => None,
+            })),
+            (Role::User, _) => {
+                for part in &message.parts {
+                    if let Part::ToolResult { id, content, image: picture, .. } = part {
+                        let output = match picture {
+                            Some((media_type, data)) => json!([{ "type": "input_text", "text": content }, image(media_type, data)]),
+                            None => json!(content),
+                        };
+                        out.push(json!({ "type": "function_call_output", "call_id": id, "output": output }));
+                    }
+                }
+                let content: Vec<Value> = message
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Text(t) if says_something(t) => Some(json!({ "type": "input_text", "text": t })),
+                        Part::Image { media_type, data } => Some(image(media_type, data)),
+                        _ => None,
+                    })
+                    .collect();
+                if !content.is_empty() {
+                    out.push(json!({ "role": "user", "content": content }));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One piece of an answer from OpenAI's newer address the way it is sent back: without its id,
+/// which only means something to those who let OpenAI keep the conversation.
+fn openai_item_back(item: &Value) -> Option<Value> {
+    let mut back = match item["type"].as_str()? {
+        "message" => {
+            let content: Vec<Value> = item["content"]
+                .as_array()?
+                .iter()
+                .filter_map(|part| match part["type"].as_str()? {
+                    "output_text" => Some(json!({ "type": "output_text", "text": part["text"] })).filter(|_| says_something(part["text"].as_str().unwrap_or_default())),
+                    "refusal" => Some(json!({ "type": "refusal", "refusal": part["refusal"] })),
+                    _ => None,
+                })
+                .collect();
+            if content.is_empty() {
+                return None;
+            }
+            json!({ "type": "message", "role": "assistant", "content": content })
+        }
+        "reasoning" => json!({ "type": "reasoning", "summary": item["summary"].as_array().cloned().unwrap_or_default(), "encrypted_content": item["encrypted_content"].as_str()? }),
+        "function_call" => {
+            // Half a call can't go back as it is.
+            let arguments = item["arguments"].as_str().filter(|raw| serde_json::from_str::<Value>(raw).is_ok_and(|v| v.is_object())).unwrap_or("{}");
+            json!({ "type": "function_call", "call_id": item["call_id"], "name": item["name"], "arguments": arguments })
+        }
+        _ => return None,
+    };
+    if let Some(phase) = item["phase"].as_str() {
+        back["phase"] = json!(phase);
+    }
+    Some(back)
+}
+
 fn gemini_contents(messages: &[Message]) -> Vec<Value> {
     let mut out = Vec::new();
+    // The calls Gemini gave an id of its own: it wants it back with the result.
+    let mut its_ids = BTreeSet::new();
     for message in messages {
         let parts: Vec<Value> = match (message.role, &message.native) {
             (Role::Control, _) => continue,
-            (Role::Assistant, Some((Provider::Gemini, Value::Array(native)))) => native.clone(),
+            (Role::Assistant, Some((Provider::Gemini, Value::Array(native)))) => {
+                its_ids.extend(native.iter().filter_map(|part| part["functionCall"]["id"].as_str()));
+                native.clone()
+            }
             (Role::Assistant, _) => message
                 .parts
                 .iter()
@@ -404,8 +653,12 @@ fn gemini_contents(messages: &[Message]) -> Vec<Value> {
             (Role::User, _) => {
                 let mut parts = Vec::new();
                 for part in &message.parts {
-                    if let Part::ToolResult { name, content, is_error, .. } = part {
-                        parts.push(json!({ "functionResponse": { "name": name, "response": { "content": content, "is_error": is_error } } }));
+                    if let Part::ToolResult { id, name, content, is_error, .. } = part {
+                        let mut response = json!({ "name": name, "response": { "content": content, "is_error": is_error } });
+                        if its_ids.contains(id.as_str()) {
+                            response["id"] = json!(id);
+                        }
+                        parts.push(json!({ "functionResponse": response }));
                     }
                 }
                 for part in &message.parts {
@@ -506,6 +759,8 @@ pub struct Accumulator {
     web_search_started: bool,
     // OpenAI: index → (id, name, arguments)
     openai_calls: BTreeMap<u64, (String, String, String)>,
+    // OpenAI's newer address: the finished pieces of the answer, by their place in it.
+    openai_items: BTreeMap<u64, Value>,
     // Gemini
     gemini_parts: Vec<Value>,
     gemini_calls: Vec<ToolCall>,
@@ -524,6 +779,7 @@ impl Accumulator {
             invalid_inputs: BTreeMap::new(),
             web_search_started: false,
             openai_calls: BTreeMap::new(),
+            openai_items: BTreeMap::new(),
             gemini_parts: Vec::new(),
             gemini_calls: Vec::new(),
         }
@@ -545,6 +801,7 @@ impl Accumulator {
         }
         let shown = match self.provider {
             Provider::Anthropic => self.anthropic(&value),
+            Provider::Openai if value["type"].is_string() => self.openai_response(&value)?,
             Provider::Openai => self.openai(&value),
             Provider::Gemini => self.gemini(&value)?,
         };
@@ -552,6 +809,19 @@ impl Accumulator {
             self.text.push_str(text);
         }
         Ok(shown)
+    }
+
+    /// What came can't be used, once the stream is over, and why: the connection was closed before
+    /// the end (its last tool call may be half a one), or the model's own call came out garbled.
+    /// The same request can work a moment later.
+    pub fn broke_off(&self) -> Option<String> {
+        let why = match &self.stop {
+            // Gemini's parts are whole ones, so what there is of them can be used.
+            None if self.provider != Provider::Gemini || (self.text.is_empty() && self.gemini_calls.is_empty()) => "Verbindung",
+            Some(Stop::Other(reason)) if self.gemini_calls.is_empty() && ["MALFORMED_FUNCTION_CALL", "MALFORMED_RESPONSE", "UNEXPECTED_TOOL_CALL"].contains(&reason.as_str()) => reason.as_str(),
+            _ => return None,
+        };
+        Some(format!("Die KI hat mittendrin aufgehört ({why}). Versuch es noch mal."))
     }
 
     /// The input of a call of `tool` that is just being written, if it is the first call of this
@@ -650,7 +920,7 @@ impl Accumulator {
                     self.stop = Some(match reason {
                         "end_turn" | "stop_sequence" => Stop::EndTurn,
                         "tool_use" => Stop::ToolUse,
-                        "max_tokens" => Stop::MaxTokens,
+                        "max_tokens" | "model_context_window_exceeded" => Stop::MaxTokens,
                         "refusal" => Stop::Refusal(value["delta"]["stop_details"]["category"].as_str().map(str::to_string)),
                         other => Stop::Other(other.to_string()),
                     });
@@ -693,7 +963,35 @@ impl Accumulator {
                 other => Stop::Other(other.to_string()),
             });
         }
-        choice["delta"]["content"].as_str().filter(|t| !t.is_empty()).map(str::to_string)
+        // A refusal in the model's own words comes in a field of its own.
+        ["content", "refusal"].iter().find_map(|field| choice["delta"][field].as_str().filter(|t| !t.is_empty())).map(str::to_string)
+    }
+
+    /// The stream of OpenAI's newer address.
+    fn openai_response(&mut self, value: &Value) -> Result<Option<String>, String> {
+        let kind = value["type"].as_str().unwrap_or_default();
+        let response = &value["response"];
+        match kind {
+            "error" => return Err(value["message"].as_str().unwrap_or("Die KI hat einen Fehler gemeldet.").to_string()),
+            "response.failed" => return Err(response["error"]["message"].as_str().unwrap_or("Die KI hat einen Fehler gemeldet.").to_string()),
+            "response.output_text.delta" | "response.refusal.delta" => return Ok(value["delta"].as_str().filter(|t| !t.is_empty()).map(str::to_string)),
+            "response.output_item.done" => {
+                self.openai_items.insert(value["output_index"].as_u64().unwrap_or(self.openai_items.len() as u64), value["item"].clone());
+            }
+            "response.completed" | "response.incomplete" => {
+                let usage = &response["usage"];
+                self.usage = Usage { input: usage["input_tokens"].as_u64().unwrap_or(0), output: usage["output_tokens"].as_u64().unwrap_or(0), ..Usage::default() };
+                self.model = response["model"].as_str().map(str::to_string);
+                self.stop = Some(match response["incomplete_details"]["reason"].as_str() {
+                    None => Stop::EndTurn,
+                    Some("max_output_tokens") => Stop::MaxTokens,
+                    Some("content_filter") => Stop::Refusal(Some("content_filter".into())),
+                    Some(other) => Stop::Other(other.to_string()),
+                });
+            }
+            _ => {}
+        }
+        Ok(None)
     }
 
     fn gemini(&mut self, value: &Value) -> Result<Option<String>, String> {
@@ -714,11 +1012,14 @@ impl Accumulator {
         let candidate = &value["candidates"][0];
         let mut shown = String::new();
         for part in candidate["content"]["parts"].as_array().into_iter().flatten() {
-            self.gemini_parts.push(part.clone());
+            // It often ends with an empty text, and doesn't take one back unless a signature is on it.
+            if part["text"] != "" || part.get("thoughtSignature").is_some() {
+                self.gemini_parts.push(part.clone());
+            }
             if let Some(call) = part.get("functionCall") {
                 // Gemini often sends no id; ours must stay unique across replies, because tool cards are found by id.
-                static NEXT_CALL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-                let id = call["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("gemini-call-{}", NEXT_CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+                static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
+                let id = call["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("gemini-call-{}", NEXT_CALL.fetch_add(1, Ordering::Relaxed)));
                 let input = call.get("args").cloned().unwrap_or_else(|| json!({}));
                 self.gemini_calls.push(ToolCall { id, name: call["name"].as_str().unwrap_or_default().to_string(), input: Ok(input) });
             } else if part["thought"] != true {
@@ -741,43 +1042,55 @@ impl Accumulator {
     pub fn finish(mut self) -> Turn {
         let (calls, native) = match self.provider {
             Provider::Anthropic => {
+                // An input without its end is half a one, never one without arguments.
+                self.invalid_inputs.append(&mut self.partial_json);
                 // After a mid-reply fallback, drop what the declined attempt left
                 // before the last `fallback` marker except its text (API rule).
-                if let Some(last) = self.blocks.iter().rposition(|b| b["type"] == "fallback") {
-                    let mut index = 0;
-                    self.blocks.retain(|b| {
-                        let keep = index >= last || matches!(b["type"].as_str(), Some("text") | Some("fallback"));
-                        index += 1;
-                        keep
-                    });
-                    self.invalid_inputs.clear();
-                }
-                let calls = self
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, b)| b["type"] == "tool_use")
-                    .map(|(i, b)| ToolCall {
-                        id: b["id"].as_str().unwrap_or_default().to_string(),
-                        name: b["name"].as_str().unwrap_or_default().to_string(),
-                        input: match self.invalid_inputs.get(&i) {
-                            Some(raw) => Err(raw.clone()),
-                            None => Ok(b["input"].clone()),
-                        },
-                    })
-                    .collect();
-                let mut blocks: Vec<Value> = self.blocks.into_iter().filter(|b| !b.is_null()).collect();
-                // Text blocks start with `citations: null`, which the API doesn't take back.
-                for block in &mut blocks {
+                let fallback = self.blocks.iter().rposition(|b| b["type"] == "fallback").unwrap_or(0);
+                let mut calls = Vec::new();
+                let mut blocks = Vec::new();
+                let mut left_out = false;
+                for (index, mut block) in self.blocks.into_iter().enumerate() {
+                    let declined = index < fallback && !matches!(block["type"].as_str(), Some("text" | "fallback"));
+                    if block.is_null() || declined {
+                        continue;
+                    }
+                    // The model writes a text of nothing but line breaks before a tool call now and
+                    // then, and the API doesn't take it back; nor the thinking after it without it.
+                    if block["type"] == "text" && !says_something(block["text"].as_str().unwrap_or_default()) {
+                        left_out = true;
+                        continue;
+                    }
+                    if left_out && is_thinking(&block) {
+                        continue;
+                    }
+                    if block["type"] == "tool_use" {
+                        calls.push(ToolCall {
+                            id: block["id"].as_str().unwrap_or_default().to_string(),
+                            name: block["name"].as_str().unwrap_or_default().to_string(),
+                            input: self.invalid_inputs.remove(&index).map_or_else(|| Ok(block["input"].clone()), Err),
+                        });
+                    }
+                    // Text blocks start with `citations: null`, which the API doesn't take back.
                     if block["citations"].is_null() {
                         if let Some(fields) = block.as_object_mut() {
                             fields.remove("citations");
                         }
                     }
+                    blocks.push(block);
                 }
                 (calls, Some((Provider::Anthropic, Value::Array(blocks))))
             }
             Provider::Openai => {
+                let mut native: Vec<Value> = self.openai_items.values().filter_map(openai_item_back).collect();
+                // Thinking that nothing came of isn't taken back.
+                while native.last().is_some_and(is_thinking) {
+                    native.pop();
+                }
+                for item in self.openai_items.into_values().filter(|item| item["type"] == "function_call") {
+                    let text = |field: &str| item[field].as_str().unwrap_or_default().to_string();
+                    self.openai_calls.insert(self.openai_calls.len() as u64, (text("call_id"), text("name"), text("arguments")));
+                }
                 let calls = self
                     .openai_calls
                     .into_values()
@@ -791,7 +1104,7 @@ impl Accumulator {
                         },
                     })
                     .collect();
-                (calls, None)
+                (calls, (!native.is_empty()).then_some((Provider::Openai, Value::Array(native))))
             }
             Provider::Gemini => (self.gemini_calls, Some((Provider::Gemini, Value::Array(self.gemini_parts)))),
         };
@@ -809,18 +1122,21 @@ impl Accumulator {
 // ---------------------------------------------------------------------------
 
 /// US dollars per million input / output / cache-read tokens, from
-/// Anthropic's published prices (as of 2026-10-06; cache writes cost 1.25x
+/// Anthropic's published prices (as of 2026-12-10; cache writes cost 1.25x
 /// input). Other providers' prices change too often to hard-code, so NOVA
 /// shows their token counts without a cost estimate.
 const ANTHROPIC_PRICES: &[(&str, f64, f64, f64)] = &[
+    ("claude-fable-5-2", 8.0, 40.0, 0.20),
     ("claude-fable-5-1", 10.0, 50.0, 0.25),
     ("claude-fable-5", 10.0, 50.0, 1.0),
+    ("claude-opus-5-6", 4.0, 20.0, 0.20),
     ("claude-opus-5-5", 4.0, 20.0, 0.20),
     ("claude-opus-5", 5.0, 25.0, 0.50),
     ("claude-opus-4-8", 5.0, 25.0, 0.50),
     ("claude-opus-4-7", 5.0, 25.0, 0.50),
     ("claude-opus-4-6", 5.0, 25.0, 0.50),
-    ("claude-sonnet-5-5", 2.0, 10.0, 0.20),
+    ("claude-sonnet-5-6", 2.0, 10.0, 0.10),
+    ("claude-sonnet-5-5", 2.0, 10.0, 0.10),
     ("claude-sonnet-5", 2.0, 10.0, 0.20),
     ("claude-sonnet-4-6", 3.0, 15.0, 0.30),
     ("claude-haiku-5-5", 0.10, 0.50, 0.01),
@@ -964,8 +1280,10 @@ mod tests {
             &[
                 r#"{"candidates":[{"content":{"parts":[{"text":"Moment."}],"role":"model"}}]}"#,
                 r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"search_files","args":{"text":"drucker"}},"thoughtSignature":"abc"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":7,"thoughtsTokenCount":3}}"#,
+                r#"{"candidates":[{"content":{"parts":[{"text":""},{"text":"","thoughtSignature":"end"}],"role":"model"}}]}"#,
             ],
         );
+        assert_eq!(turn.native.as_ref().unwrap().1.as_array().unwrap().len(), 3, "an empty text goes back only with a signature");
         assert_eq!(shown, ["Moment."]);
         assert_eq!(turn.stop, Stop::ToolUse, "a function call means tool use even with STOP");
         assert_eq!(turn.usage, Usage { input: 50, output: 10, ..Usage::default() });
@@ -1016,20 +1334,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_failed_step_with_a_picture_is_not_marked_as_an_error() {
-        let failed = |image| Message::user(vec![Part::ToolResult { id: "c1".into(), name: "mouse".into(), content: "Da ist kein Knopf".into(), is_error: true, image }]);
-        let result = |message: Message| anthropic_messages(&[message])[0]["content"][0].clone();
-        // Anthropic takes no picture in a result with `is_error`, and refuses the whole conversation.
-        let shown = result(failed(Some(("image/jpeg".into(), "AAAA".into()))));
-        assert_eq!(shown["is_error"], false);
-        assert_eq!(shown["content"][0]["text"], "Error: Da ist kein Knopf");
-        assert_eq!(shown["content"][1]["type"], "image");
-        let told = result(failed(None));
-        assert_eq!(told["is_error"], true);
-        assert_eq!(told["content"][0]["text"], "Da ist kein Knopf");
     }
 
     #[test]
@@ -1125,6 +1429,293 @@ mod tests {
         let body = |model: &str| anthropic_body(&Request { provider: Provider::Anthropic, key: "k", model, system: "s", messages: &[], tools: &tools, effort: Effort::Medium, web: true });
         assert_eq!(body("claude-haiku-5-5")["tools"][1]["type"], "web_search_20250305");
         assert!(body("claude-3-haiku")["tools"].as_array().unwrap().len() == 1);
+    }
+
+    fn sent(provider: Provider, model: &str, messages: &[Message], tools: &[ToolSpec]) -> Value {
+        let request = build(&Request { provider, key: "k", model, system: "s", messages, tools, effort: Effort::Medium, web: false }).build().unwrap();
+        serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_picture_with_a_failed_result_goes_beside_it() {
+        let result = |id: &str, is_error| Part::ToolResult { id: id.into(), name: "mouse".into(), content: "x".into(), is_error, image: Some(("image/jpeg".into(), id.into())) };
+        let history = [Message::user(vec![result("a", true), result("b", false), Part::Text("weiter".into())])];
+        let body = sent(Provider::Anthropic, "claude-haiku-5-5", &history, &[]);
+        let content = &body["messages"][0]["content"];
+        assert_eq!(content[0]["content"], json!([{ "type": "text", "text": "x" }]), "only words, or everything is refused");
+        assert_eq!(content[1]["content"][1]["type"], "image");
+        assert_eq!((content[2]["type"].as_str(), content[2]["source"]["data"].as_str()), (Some("image"), Some("a")), "after all results");
+        assert_eq!(content[3]["text"], "weiter");
+    }
+
+    #[test]
+    fn nothing_empty_is_sent_to_anthropic() {
+        let empty = Part::ToolResult { id: "t".into(), name: "read_clipboard".into(), content: "\n".into(), is_error: false, image: None };
+        let history = [Message::user(vec![Part::Text(" ".into()), Part::Text("a".into())]), Message { role: Role::Assistant, parts: vec![Part::Text("\n\n".into())], native: None }, Message::user(vec![empty])];
+        let body = sent(Provider::Anthropic, "claude-haiku-5-5", &history, &[]);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(body["messages"][0]["content"], json!([{ "type": "text", "text": "a" }]));
+        assert_eq!(body["messages"][1]["content"][0]["content"][0]["text"], "(no output)");
+    }
+
+    #[test]
+    fn a_text_of_line_breaks_before_a_tool_call_is_not_sent_back() {
+        let (_, turn) = feed(
+            Provider::Anthropic,
+            &[
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":"one"}}"#,
+                r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+                r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"\n\n"}}"#,
+                r#"{"type":"content_block_stop","index":1}"#,
+                r#"{"type":"content_block_start","index":2,"content_block":{"type":"thinking","thinking":"","signature":"two"}}"#,
+                r#"{"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"t","name":"open_app","input":{}}}"#,
+                r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"name\":\"Paint\"}"}}"#,
+                r#"{"type":"content_block_stop","index":3}"#,
+                r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}"#,
+            ],
+        );
+        assert_eq!(turn.calls[0].input, Ok(json!({ "name": "Paint" })));
+        let native = turn.native.unwrap().1;
+        assert_eq!(native.as_array().unwrap().iter().map(|b| b["type"].as_str().unwrap()).collect::<Vec<_>>(), ["thinking", "tool_use"]);
+        assert_eq!(native[0]["signature"], "one", "the second one was thought with that text before it");
+    }
+
+    #[test]
+    fn half_an_answer_is_known_and_half_a_call_never_runs() {
+        let half = [
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"draw","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"shapes\":[{\"re"}}"#,
+        ];
+        let mut acc = Accumulator::new(Provider::Anthropic);
+        for data in half {
+            acc.push(&SseEvent { event: None, data: data.into() }).unwrap();
+        }
+        assert!(acc.broke_off().unwrap().contains("mittendrin aufgehört"));
+        assert!(acc.finish().calls[0].input.is_err());
+        let after = |provider, data: &str| {
+            let mut acc = Accumulator::new(provider);
+            acc.push(&SseEvent { event: None, data: data.into() }).unwrap();
+            acc.broke_off()
+        };
+        assert_eq!(after(Provider::Anthropic, r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#), None);
+        assert!(after(Provider::Openai, r#"{"choices":[{"delta":{"content":"Hal"}}]}"#).is_some());
+        assert_eq!(after(Provider::Openai, r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#), None);
+        assert_eq!(after(Provider::Gemini, r#"{"candidates":[{"content":{"parts":[{"text":"Hallo"}]}}]}"#), None, "its parts are whole");
+        assert!(after(Provider::Gemini, r#"{"candidates":[{"content":{},"finishReason":"MALFORMED_FUNCTION_CALL"}]}"#).is_some());
+    }
+
+    #[test]
+    fn a_broken_call_after_a_fallback_is_still_a_broken_one() {
+        let (_, turn) = feed(
+            Provider::Anthropic,
+            &[
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+                r#"{"type":"content_block_start","index":1,"content_block":{"type":"fallback"}}"#,
+                r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t","name":"open_file","input":{}}}"#,
+                r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\": "}}"#,
+                r#"{"type":"content_block_stop","index":2}"#,
+                r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}"#,
+            ],
+        );
+        assert!(turn.calls[0].input.is_err());
+    }
+
+    #[test]
+    fn a_picture_is_what_its_bytes_say_and_not_its_name() {
+        assert_eq!(image_type(b"RIFF\x10\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_type(&[0xFF, 0xD8, 0xFF, 0xE0, 0]), Some("image/jpeg"));
+        assert_eq!(image_type(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
+        assert_eq!(image_type(b"GIF89a"), Some("image/gif"));
+        assert_eq!(image_type(b"\0\0\0\x1cftypavif"), None);
+        assert_eq!(image_type(b""), None);
+    }
+
+    #[test]
+    fn thinking_is_forgotten_without_what_was_said_and_done() {
+        let native = json!([{ "type": "thinking", "thinking": "", "signature": "s" }, { "type": "redacted_thinking", "data": "x" }, { "type": "text", "text": "Ja." }, { "type": "tool_use", "id": "t", "name": "mouse", "input": {} }]);
+        let mut messages = vec![Message::user(vec![Part::Text("a".into())]), Message { role: Role::Assistant, parts: vec![], native: Some((Provider::Anthropic, native)) }];
+        assert!(forget_thinking(&mut messages));
+        assert_eq!(messages[1].native.as_ref().unwrap().1.as_array().unwrap().iter().map(|b| b["type"].as_str().unwrap()).collect::<Vec<_>>(), ["text", "tool_use"]);
+        assert!(!forget_thinking(&mut messages), "nothing left: asking again wouldn't help");
+        assert!(refuses_thinking("messages.3.content.0: The block is bound to a different conversation"));
+        assert!(!refuses_thinking("Overloaded"));
+    }
+
+    #[test]
+    fn effort_messages_of_another_model_stay_behind() {
+        let history = [Message { role: Role::Control, parts: vec![Part::Effort(Effort::Low)], native: None }, Message::user(vec![Part::Text("a".into())])];
+        assert_eq!(sent(Provider::Anthropic, "claude-haiku-5-5", &history, &[])["messages"].as_array().unwrap().len(), 2);
+        let request = build(&Request { provider: Provider::Anthropic, key: "k", model: "claude-haiku-4-5", system: "s", messages: &history, tools: &[], effort: Effort::Low, web: false }).build().unwrap();
+        assert!(request.headers().get("anthropic-beta").is_none());
+        assert_eq!(sent(Provider::Anthropic, "claude-haiku-4-5", &history, &[])["messages"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn long_tool_descriptions_fit_openai_and_lose_nothing() {
+        let tools = crate::agent::tools::definitions();
+        let body = sent(Provider::Openai, "gpt-x", &[], &tools);
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        for (tool, sent) in tools.iter().zip(body["tools"].as_array().unwrap()) {
+            let description = sent["function"]["description"].as_str().unwrap();
+            assert!(description.chars().count() <= OPENAI_DESCRIPTION, "{}", tool.name);
+            let rest = tool.description.strip_prefix(description).unwrap().trim();
+            assert!(system.contains(rest), "{}", tool.name);
+        }
+        assert!(system.contains("More about the tool draw: "));
+        assert_eq!(sent(Provider::Anthropic, "claude-haiku-5-5", &[], &tools)["system"][0]["text"], "s");
+    }
+
+    #[test]
+    fn an_openai_model_that_always_thinks_is_asked_at_the_newer_address() {
+        let tools = [ToolSpec { name: "draw", description: "Draws.", schema: json!({ "type": "object", "properties": { "steps": { "type": "array" } } }) }];
+        let model = "gpt-test-3";
+        assert!(adapts(Provider::Openai, model, "Function tools with reasoning_effort are not supported for gpt-test-3 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."));
+        assert!(adapts(Provider::Openai, model, "Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'."));
+        assert!(!adapts(Provider::Openai, model, "Unsupported value: 'reasoning_effort' does not support 'none'"), "nothing else to try");
+        assert!(adapts(Provider::Openai, "gpt-test-4", "Function tools are not supported for gpt-test-4 in /v1/chat/completions. Use /v1/responses."));
+        // What came before from another model goes along, a picture with the result it belongs to.
+        let mut history = vec![
+            Message::user(vec![Part::Text("Mal eine Katze".into())]),
+            Message { role: Role::Assistant, parts: vec![Part::Text("Gern.".into()), Part::ToolCall { id: "toolu_1".into(), name: "draw".into(), input: json!({ "steps": [] }) }], native: Some((Provider::Anthropic, json!([{ "type": "thinking" }]))) },
+            Message::user(vec![Part::ToolResult { id: "toolu_1".into(), name: "draw".into(), content: "Done.".into(), is_error: false, image: Some(("image/png".into(), "AAAA".into())) }, Part::Text("Weiter".into())]),
+        ];
+        let (shown, turn) = feed(
+            Provider::Openai,
+            &[
+                r#"{"type":"response.created","response":{"id":"resp_1","model":"gpt-test-3","error":null}}"#,
+                r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[],"encrypted_content":"geheim"}}"#,
+                r#"{"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","status":"in_progress","role":"assistant","content":[]}}"#,
+                r#"{"type":"response.output_text.delta","item_id":"msg_1","output_index":1,"content_index":0,"delta":"Ich "}"#,
+                r#"{"type":"response.output_text.delta","item_id":"msg_1","output_index":1,"content_index":0,"delta":"male."}"#,
+                r#"{"type":"response.output_item.done","output_index":1,"item":{"id":"msg_1","type":"message","status":"completed","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Ich male.","annotations":[]}]}}"#,
+                r#"{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":2,"delta":"{\"steps\":"}"#,
+                r#"{"type":"response.output_item.done","output_index":2,"item":{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1","name":"draw","arguments":"{\"steps\":[1]}"}}"#,
+                r#"{"type":"response.output_item.done","output_index":3,"item":{"id":"rs_2","type":"reasoning","summary":[],"encrypted_content":"rest"}}"#,
+                r#"{"type":"response.completed","response":{"model":"gpt-test-3-2026","status":"completed","incomplete_details":null,"usage":{"input_tokens":50,"output_tokens":9}}}"#,
+            ],
+        );
+        assert_eq!(shown, ["Ich ", "male."]);
+        assert_eq!((turn.stop.clone(), turn.usage.input, turn.usage.output, turn.model.as_deref()), (Stop::ToolUse, 50, 9, Some("gpt-test-3-2026")));
+        assert_eq!(turn.calls, [ToolCall { id: "call_1".into(), name: "draw".into(), input: Ok(json!({ "steps": [1] })) }]);
+        history.push(turn.message());
+        history.push(Message::user(vec![Part::ToolResult { id: "call_1".into(), name: "draw".into(), content: "Done.".into(), is_error: false, image: None }]));
+        let request = build(&Request { provider: Provider::Openai, key: "k", model, system: "Be NOVA", messages: &history, tools: &tools, effort: Effort::Low, web: true }).build().unwrap();
+        assert_eq!(request.url().as_str(), "https://api.openai.com/v1/responses");
+        let body: Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!((&body["instructions"], &body["reasoning"], &body["store"], &body["stream"]), (&json!("Be NOVA"), &json!({ "effort": "low" }), &json!(false), &json!(true)));
+        assert_eq!(body["tools"], json!([{ "type": "function", "name": "draw", "description": "Draws.", "parameters": tools[0].schema, "strict": false }]));
+        assert_eq!(
+            body["input"],
+            json!([
+                { "role": "user", "content": [{ "type": "input_text", "text": "Mal eine Katze" }] },
+                { "role": "assistant", "content": "Gern." },
+                { "type": "function_call", "call_id": "toolu_1", "name": "draw", "arguments": "{\"steps\":[]}" },
+                { "type": "function_call_output", "call_id": "toolu_1", "output": [{ "type": "input_text", "text": "Done." }, { "type": "input_image", "image_url": "data:image/png;base64,AAAA" }] },
+                { "role": "user", "content": [{ "type": "input_text", "text": "Weiter" }] },
+                { "type": "reasoning", "summary": [], "encrypted_content": "geheim" },
+                { "type": "message", "role": "assistant", "phase": "commentary", "content": [{ "type": "output_text", "text": "Ich male." }] },
+                { "type": "function_call", "call_id": "call_1", "name": "draw", "arguments": "{\"steps\":[1]}" },
+                { "type": "function_call_output", "call_id": "call_1", "output": "Done." },
+            ])
+        );
+        assert!(refuses_thinking("The encrypted content for item rs_1 could not be verified."));
+        assert!(forget_thinking(&mut history));
+        assert_eq!(openai_items(&history).iter().filter(|item| item["type"] == "reasoning").count(), 0);
+    }
+
+    #[test]
+    fn an_answer_from_the_newer_address_that_fails_or_stops_says_so() {
+        let push = |data: &str| {
+            let mut acc = Accumulator::new(Provider::Openai);
+            let pushed = acc.push(&SseEvent { event: None, data: data.into() });
+            (pushed, acc.broke_off().is_some(), acc.finish().stop)
+        };
+        assert_eq!(push(r#"{"type":"error","code":"rate_limit_exceeded","message":"Rate limit reached","param":null}"#).0, Err("Rate limit reached".into()));
+        assert_eq!(push(r#"{"type":"response.failed","response":{"error":{"code":"server_error","message":"The server had an error"}}}"#).0, Err("The server had an error".into()));
+        assert_eq!(push(r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#), (Ok(None), false, Stop::MaxTokens));
+        assert_eq!(push(r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}}"#).2, Stop::Refusal(Some("content_filter".into())));
+        assert!(push(r#"{"type":"response.output_text.delta","delta":"Ich"}"#).1, "closed before its end");
+    }
+
+    #[test]
+    fn only_models_that_know_it_are_told_to_think_less() {
+        let body = |provider, model: &str, effort| {
+            let request = build(&Request { provider, key: "k", model, system: "s", messages: &[], tools: &[], effort, web: false }).build().unwrap();
+            serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap()
+        };
+        let openai = |model, effort| body(Provider::Openai, model, effort).get("reasoning_effort").cloned();
+        assert_eq!(openai("gpt-5.5", Effort::Low), Some(json!("low")));
+        assert_eq!(openai("gpt-5.5", Effort::Medium), None, "as the model likes it");
+        for model in ["gpt-4o", "gpt-4.1-mini", "gpt-5.1", "gpt-5.4"] {
+            assert_eq!(openai(model, Effort::Low), None, "{model} doesn't think by itself");
+        }
+        let gemini = |model, effort| body(Provider::Gemini, model, effort)["generationConfig"]["thinkingConfig"]["thinkingLevel"].clone();
+        for model in ["gemini-3.6-flash", "models/gemini-3.1-pro-preview", "gemini-4-carbon", "gemini-flash-latest"] {
+            assert_eq!((gemini(model, Effort::Low), gemini(model, Effort::Medium)), (json!("LOW"), Value::Null), "{model}");
+        }
+        for model in ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.5-flash-lite", "gemini-3.1-flash-image"] {
+            assert_eq!(gemini(model, Effort::Low), Value::Null, "{model}");
+        }
+        assert!(adapts(Provider::Gemini, "gemini-3-test", "Thinking level LOW is not supported for this model."));
+        assert!(!adapts(Provider::Gemini, "gemini-3-test", "Thinking level LOW is not supported for this model."));
+        assert_eq!(gemini("gemini-3-test", Effort::Low), Value::Null);
+    }
+
+    #[test]
+    fn an_openai_model_that_wants_no_thinking_with_tools_gets_none() {
+        let tools = [ToolSpec { name: "t", description: "d", schema: json!({ "type": "object" }) }];
+        let error = "Function tools with reasoning_effort are not supported for gpt-test-1 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.";
+        assert!(sent(Provider::Openai, "gpt-test-1", &[], &tools).get("reasoning_effort").is_none());
+        assert!(!adapts(Provider::Openai, "gpt-test-1", "Overloaded"));
+        assert!(adapts(Provider::Openai, "gpt-test-1", error));
+        assert_eq!(sent(Provider::Openai, "gpt-test-1", &[], &tools)["reasoning_effort"], "none");
+        assert!(adapts(Provider::Openai, "gpt-test-1", error) && !adapts(Provider::Openai, "gpt-test-1", error), "the newer address is left to try, then nothing");
+        assert!(sent(Provider::Openai, "gpt-test-2", &[], &tools).get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn knows_when_an_account_has_the_web_search_switched_off() {
+        // Not through `adapts`: it is remembered for the whole program, and other tests look for the search.
+        assert!(web_search_is_off("Web search is not enabled for this organization."));
+        assert!(web_search_is_off("tools.78: web_search_20250305 is not enabled"));
+        assert!(!web_search_is_off("messages.3.content.1.web_search_tool_result.content: Field required"));
+        assert!(!adapts(Provider::Anthropic, "claude-haiku-5-5", "Overloaded"));
+    }
+
+    #[test]
+    fn a_gemini_that_takes_no_open_objects_gets_them_described_another_way() {
+        let tools = [ToolSpec { name: "t", description: "d", schema: json!({ "type": "object", "properties": { "input": { "type": "object" } } }) }];
+        let declared = || sent(Provider::Gemini, "gemini-x", &[], &tools)["tools"][0]["functionDeclarations"][0].clone();
+        assert!(declared()["parameters"].is_object());
+        let error = "* GenerateContentRequest.tools[0].function_declarations[60].parameters.properties[steps].items.properties: should be non-empty for OBJECT type";
+        assert!(adapts(Provider::Gemini, "gemini-x", error) && !adapts(Provider::Gemini, "gemini-x", error));
+        assert!(declared().get("parameters").is_none() && declared()["parametersJsonSchema"].is_object());
+    }
+
+    #[test]
+    fn gemini_gets_its_own_call_ids_back_and_no_limit() {
+        let result = |id: &str| Part::ToolResult { id: id.into(), name: "mouse".into(), content: "ok".into(), is_error: false, image: None };
+        let native = json!([{ "functionCall": { "id": "its-own", "name": "mouse", "args": {} } }, { "functionCall": { "name": "mouse", "args": {} } }]);
+        let history = [Message { role: Role::Assistant, parts: vec![], native: Some((Provider::Gemini, native)) }, Message::user(vec![result("its-own"), result("gemini-call-1")])];
+        let body = sent(Provider::Gemini, "gemini-x", &history, &[]);
+        assert_eq!(body["contents"][1]["parts"][0]["functionResponse"]["id"], "its-own");
+        assert!(body["contents"][1]["parts"][1]["functionResponse"].get("id").is_none(), "NOVA's, it never saw that one");
+        assert!(body.pointer("/generationConfig/maxOutputTokens").is_none());
+    }
+
+    #[test]
+    fn openai_declining_in_its_own_words_is_not_silence() {
+        let (shown, _) = feed(Provider::Openai, &[r#"{"choices":[{"delta":{"content":null,"refusal":"Dabei helfe ich nicht."}}]}"#, r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#]);
+        assert_eq!(shown, ["Dabei helfe ich nicht."]);
+    }
+
+    #[test]
+    fn the_newest_models_have_a_price_and_quick_answers() {
+        let usage = Usage { input: 1_000_000, output: 100_000, ..Usage::default() };
+        for (model, cost) in [("claude-fable-5-2", 12_000_000), ("claude-opus-5-6", 6_000_000), ("claude-sonnet-5-6", 3_000_000)] {
+            assert_eq!(estimate_cost_micros(Provider::Anthropic, model, usage), Some(cost), "or the monthly limit never comes");
+            assert!(anthropic_supports_message_effort(model) && anthropic_supports_fallbacks(model), "{model}");
+        }
     }
 
     #[test]
