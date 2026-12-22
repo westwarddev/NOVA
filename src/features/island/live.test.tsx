@@ -359,6 +359,13 @@ describe("NOVA Live's bubble", () => {
     expect(label().dataset.shown).toBeUndefined();
   });
 
+  it("doesn't call something done when there was nothing to do, also under the pointer", () => {
+    const { rerender } = render(<Island data={{ live: live(), nova: nova({ state: "completed" }), novaFocus: true }} hovered />);
+    expect(words().textContent).toBe("Erledigt");
+    rerender(<Island data={{ live: live(), nova: nova({ state: "idle" }), novaFocus: true }} hovered />);
+    expect(words().textContent).toBe("Ich höre zu");
+  });
+
   it("says on a question that the answer has to be clicked", () => {
     const question = { confirm: { id: "c", title: "Mail an Lena senden", detail: null, risk: "confirm" as const } };
     render(<Island data={{ live: live(), nova: nova(question), novaFocus: true }} />);

@@ -220,6 +220,10 @@ export function IslandApp() {
     setDismissed(false);
     setCalled({ ...IDLE_ASSISTANT, active: true, ...(problem ? { problem: `NOVA Live ist aus. ${problem}` } : { line: did }) });
   }, [liveView]);
+  // Something new is on its way to NOVA AI: what was sent away before doesn't hide it.
+  useEffect(() => {
+    if (handedAt !== null) setDismissed(false);
+  }, [handedAt]);
 
   const call = calls.find((c) => c.state === "ringing") ?? calls.find((c) => c.state === "active") ?? null;
   const real: IslandData = useMemo(

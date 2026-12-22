@@ -12,7 +12,7 @@ import { BUBBLE, BUBBLE_GAP, drop, flower, pane } from "./bubble";
 import type { IslandAssistant } from "./assistant";
 import type { IslandLive } from "./data";
 import { useIslandActions } from "./modules";
-import { heardTail, isWorking, lineCount, type NovaView, novaView, shownText, type TextStyle } from "./nova";
+import { heardTail, isWorking, lineCount, type NovaView, novaView, showsSomething, shownText, type TextStyle } from "./nova";
 import { NovaOpen } from "./NovaViews";
 import { LIVE_CARD_GAP, LIVE_LABEL_WIDTH, liveLabelHeight, type LiveLabelKind } from "./priority";
 import type { IslandAnchor } from "./types";
@@ -155,7 +155,8 @@ export function useLiveLabel(live: IslandLive | null, hovered: boolean, nova: Is
   if (busy) return say("work", nova?.task ?? "Denkt nach");
   // On its way to NOVA AI, which hasn't begun yet.
   if (handed && !nova) return { ...say("work", "Denkt nach"), busy: true };
-  if (nova) {
+  // Under the pointer NOVA keeps the island a little longer, also with nothing on it any more.
+  if (nova && showsSomething(nova)) {
     const reply = shortReply(nova);
     return reply ? say("say", reply) : say("did", "Erledigt");
   }

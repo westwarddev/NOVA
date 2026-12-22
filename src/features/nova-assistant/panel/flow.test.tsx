@@ -925,6 +925,41 @@ describe("with NOVA Live on", () => {
     expect(view()).toBeNull();
   });
 
+  it("doesn't open an old answer again when Live ends, and shows the next one", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Schick Jana die Mail"));
+    await pass(200);
+    await now(() => {
+      pc.run!.send({ type: "toolStarted", id: "t1", name: "mail_send", title: "Mail senden", risk: "high" });
+      pc.run!.send({ type: "confirmRequired", id: "t1", title: "Mail senden", detail: "An: jana@example.com", risk: "high" });
+      // agent/mod.rs: a question brings the panel up, and the conversation stays open a while afterwards.
+      pc.open = true;
+      pc.generation++;
+      void pc.emit("assistant://expand", { origin: "topLeft", wake: null });
+    });
+    await pass(500);
+    expect(document.querySelector<HTMLElement>(".live-card")?.dataset.view).toBe("confirm");
+    await now(() => {
+      pc.run!.send({ type: "toolFinished", id: "t1", ok: true, summary: "Gesendet", card: null });
+      pc.reply("Die Mail ist raus.");
+    });
+    await pass(1_000);
+    expect(label()).toBe("Die Mail ist raus.");
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await pass(500);
+    expect(view()).toBeNull();
+    expect(pc.open).toBe(true);
+    // On again at once, with the conversation still open: what NOVA says then is seen.
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie hoch ist der Eiffelturm?"));
+    await pass(200);
+    await now(() => pc.reply("330 Meter."));
+    await pass(200);
+    expect(label()).toBe("330 Meter.");
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
   it("switched off, the island still shows the open microphone, and why it closed", async () => {
     await now(() => void pc.emit("island://prefs", { ...DEFAULT_ISLAND_PREFS, enabled: false }));
     await pass(500);
