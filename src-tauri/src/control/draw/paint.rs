@@ -310,6 +310,10 @@ impl Hands for Pen {
         input::trace(path, if calm { CALM } else { 2.4 })
     }
 
+    fn grain(&self) -> f64 {
+        1.0
+    }
+
     fn pours(&self) -> bool {
         false
     }
