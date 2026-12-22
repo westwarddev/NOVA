@@ -258,8 +258,13 @@ fn take_over<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// NOVA types, presses or clicks something now: the pointer shows it until the request ends.
+/// In Live, Esc stops it like everything else, a long text too; their mouse stays the user's
+/// (`input::in_live`: these aren't NOVA's hands on it).
 pub fn at_work<R: Runtime>(app: &AppHandle<R>) {
     pointer::show(app);
+    if crate::nova_live::on() && !input::in_takeover() {
+        take_over(app);
+    }
 }
 
 /// NOVA asks the user something (a confirmation card): mouse and keyboard are theirs
@@ -351,13 +356,19 @@ pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String>
     Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) im letzten Screenshot"), on: None })
 }
 
+const ITSELF: &str = "Dort ist NOVAs eigenes Fenster. Sich selbst klickt NOVA nicht an; das machst du.";
+
 /// The window under a point may take NOVA's clicks: not the Registry Editor or Windows'
 /// management consoles, not a game with anti-cheat, not NOVA itself. Terminals since 1.13.4,
 /// but no right or middle click there: that pastes the clipboard and runs it, unseen.
 pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
     let windows = pc::windows();
-    // What lies over it now isn't what gets clicked.
+    // What lies over it now isn't what gets clicked. Only NOVA's panel stays on top of anything
+    // that comes up.
     if let Some(on) = point.on.as_ref().filter(|on| on.covered((point.x, point.y), &windows)) {
+        if under(point.x, point.y).is_some_and(|(hwnd, pid)| pid == std::process::id() && input::stays_on_top(hwnd)) {
+            return Err(ITSELF.into());
+        }
         return in_window(on.target.label.clone(), on.target.pid, action);
     }
     may_click_at(point.x, point.y, action, &windows)
@@ -385,7 +396,7 @@ fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo])
         if action == MouseAction::Click && crate::capture::title_of(hwnd).as_deref() == Some(crate::dock::TITLE) {
             return Ok(pc::DESKTOP.into());
         }
-        return Err("Dort ist NOVAs eigenes Fenster. Sich selbst klickt NOVA nicht an; das machst du.".into());
+        return Err(ITSELF.into());
     }
     // Not in the list: the desktop, the taskbar, an open menu or a dialog. The guard needs its program.
     let label = match windows.iter().find(|w| w.hwnd == hwnd) {
@@ -469,7 +480,12 @@ pub struct Done {
 pub fn guide<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str, step: Option<&str>, wait: bool, timeout: Duration) -> Result<Done, String> {
     // Here the user is the one who clicks: that is no taking back of control.
     pause_takeover(app);
-    let point = &uncovered(point)?;
+    let point = &match uncovered(point) {
+        // Under a window that stays on top, NOVA's own for instance: the user sees the mark and
+        // can move that one away.
+        Err(_) if input::on_a_screen(point.x, point.y) => point.clone(),
+        found => found?,
+    };
     let anchor = overlay::anchor_at(point.x, point.y);
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: step.map(str::to_string), kind: MarkKind::Guide, anchor }, false);
     if !wait {
@@ -584,7 +600,8 @@ pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point,
 pub fn click_named<R: Runtime>(app: &AppHandle<R>, target: &pc::Target, name: &str, kind: Option<&str>, nth: usize) -> Result<String, String> {
     let on = On { target: target.clone(), name: name.to_string(), kind: kind.map(str::to_string), nth };
     // First the window: minimized its controls are nowhere, and they move when it comes back.
-    if input::foreground() != Some(target.hwnd) {
+    // With one of its dialogs in front it is up already.
+    if input::foreground().map(input::owner_of) != Some(target.hwnd) {
         on.bring_up()?;
     }
     let (point, found) = on.look()?;

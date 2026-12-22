@@ -512,11 +512,29 @@ pub fn has_the_mouse() -> bool {
         return false;
     }
     let live = QUICK.load(Ordering::SeqCst) && !RELAXED.load(Ordering::SeqCst);
-    !live || hands_busy(since_start_ms()) || cursor().is_some_and(|at| lock(&SENT_TO)[1] == Some(at))
+    !live || hands_busy(since_start_ms()) || cursor().is_some_and(|at| lock(&SENT_TO).last().is_some_and(|sent| sent.0 == at))
 }
 
 fn hands_busy(now_ms: u64) -> bool {
-    LAST_SENT.load(Ordering::Relaxed).checked_add(HANDS_BUSY_MS).is_some_and(|until| now_ms < until)
+    AT_IT.load(Ordering::SeqCst) > 0 || LAST_SENT.load(Ordering::Relaxed).checked_add(HANDS_BUSY_MS).is_some_and(|until| now_ms < until)
+}
+
+/// NOVA is in the middle of something (`at_it`).
+static AT_IT: AtomicU32 = AtomicU32::new(0);
+
+/// Work whose parts belong together, like the strokes of one shape: NOVA's hands count as busy all
+/// the way. On a slow PC the look between two strokes takes longer than they would otherwise, and
+/// the user's click to stop would leave a dot in the picture and stop nothing.
+pub fn at_it<T>(work: impl FnOnce() -> T) -> T {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            AT_IT.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    AT_IT.fetch_add(1, Ordering::SeqCst);
+    let _done = Done;
+    work()
 }
 
 /// Live clicks or scrolls by itself, without a request (`by_itself`).
@@ -537,15 +555,31 @@ pub fn by_itself<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-/// Where NOVA sent the pointer, the last two times.
-static SENT_TO: Mutex<[Option<(i32, i32)>; 2]> = Mutex::new([None, None]);
+/// Where NOVA sent the pointer lately, and when (`since_start_ms`).
+static SENT_TO: Mutex<Vec<((i32, i32), u64)>> = Mutex::new(Vec::new());
+/// On a loaded PC a move of the user's may be looked at so much later than it happened.
+const LATE_MS: u64 = 40;
 
-/// How far the user's own move goes that would end at `to`. Windows adds it to where the pointer
-/// was when the hand moved, and NOVA may have sent it elsewhere since then: NOVA's own jump must
+/// NOVA sends the pointer there.
+fn sent(sent: &mut Vec<((i32, i32), u64)>, to: (i32, i32), now_ms: u64) {
+    if sent.last().is_some_and(|last| last.0 == to) {
+        return;
+    }
+    // Where it was when the oldest of these moves came: one more than the late ones.
+    while sent.get(1).is_some_and(|next| now_ms.saturating_sub(next.1) > LATE_MS) {
+        sent.remove(0);
+    }
+    sent.push((to, now_ms));
+}
+
+/// How far the user's own move goes that would end at `to`; `at`: where the pointer may have been.
+/// Windows adds it to where the pointer
+/// was when the hand moved, and NOVA may have sent it elsewhere since then: NOVA's own way must
 /// not count as the user's.
-fn went(to: (i32, i32), at: Option<(i32, i32)>, sent: [Option<(i32, i32)>; 2]) -> f64 {
+fn went(to: (i32, i32), at: [Option<(i32, i32)>; 2], sent: &[((i32, i32), u64)], now_ms: u64) -> f64 {
     let far = |from: (i32, i32)| f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1));
-    at.into_iter().chain(sent.into_iter().flatten()).map(far).min_by(f64::total_cmp).unwrap_or(0.0)
+    let late = sent.iter().enumerate().filter(|(i, _)| sent.get(i + 1).is_none_or(|next| now_ms.saturating_sub(next.1) <= LATE_MS)).map(|(_, sent)| sent.0);
+    at.into_iter().flatten().chain(late).map(far).min_by(f64::total_cmp).unwrap_or(0.0)
 }
 
 /// When the user last answered one of NOVA's questions (`since_start_ms`).
@@ -809,6 +843,11 @@ pub fn window_behind(above: isize, x: i32, y: i32) -> Option<(isize, u32)> {
     win::window_behind(above, x, y)
 }
 
+/// Whether a window lies over all the others, whichever is in front.
+pub fn stays_on_top(window: isize) -> bool {
+    win::stays_on_top(window)
+}
+
 /// The window a dialog belongs to; any other window is its own.
 pub fn owner_of(window: isize) -> isize {
     win::owner_of(window)
@@ -854,7 +893,7 @@ mod win {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, ClipCursor, GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW,
-        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GW_HWNDNEXT, WINDOW_EX_STYLE, WS_EX_TRANSPARENT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL,
+        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GW_HWNDNEXT, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL,
         WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
 
@@ -890,10 +929,7 @@ mod win {
         }
         let nx = (((x - vx) as f64 + 0.5) * 65536.0 / vw as f64).round() as i32;
         let ny = (((y - vy) as f64 + 0.5) * 65536.0 / vh as f64).round() as i32;
-        let mut sent = super::lock(&super::SENT_TO);
-        if sent[1] != Some((x, y)) {
-            *sent = [sent[1], Some((x, y))];
-        }
+        super::sent(&mut super::lock(&super::SENT_TO), (x, y), super::since_start_ms());
         Ok(mouse(nx.clamp(0, 65535), ny.clamp(0, 65535), 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK))
     }
 
@@ -1040,6 +1076,11 @@ mod win {
         None
     }
 
+    pub fn stays_on_top(window: isize) -> bool {
+        // SAFETY: a plain query; a window that has gone away has no style.
+        WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(HWND(window as *mut core::ffi::c_void), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
+    }
+
     pub fn owner_of(window: isize) -> isize {
         // SAFETY: a plain query; a window that has gone away has none.
         let owner = unsafe { GetAncestor(HWND(window as *mut core::ffi::c_void), GA_ROOTOWNER) };
@@ -1050,6 +1091,16 @@ mod win {
         // SAFETY: plain query.
         let window = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) };
         (!window.0.is_null()).then_some(window.0 as isize)
+    }
+
+    /// Where the user's own last move put the pointer.
+    static PUT: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
+    /// How far this move of the user's goes. The pointer is still where it was, `to` is where the
+    /// move would put it.
+    fn own_way(to: (i32, i32)) -> f64 {
+        let from = [cursor(), *super::lock(&PUT)];
+        super::went(to, from, &super::lock(&super::SENT_TO), super::since_start_ms())
     }
 
     /// The user's button whose way up belongs to a press that went nowhere (0: none).
@@ -1068,8 +1119,7 @@ mod win {
                     return LRESULT(1);
                 }
                 let event = match message {
-                    // The pointer is still where it was, `pt` is where this move would put it.
-                    WM_MOUSEMOVE => Some(UserInput::Move { by: super::went((info.pt.x, info.pt.y), cursor(), *super::lock(&super::SENT_TO)) }),
+                    WM_MOUSEMOVE => Some(UserInput::Move { by: own_way((info.pt.x, info.pt.y)) }),
                     WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => Some(UserInput::Press { x: info.pt.x, y: info.pt.y }),
                     WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::Wheel),
                     _ => None,
@@ -1083,7 +1133,7 @@ mod win {
                     // click means "stop", not another dot in the picture or a poured colour.
                     let aimless = pressed && super::in_takeover() && super::QUICK.load(Ordering::SeqCst) && !super::in_relaxed_takeover();
                     match super::judge(event, super::since_start_ms()) {
-                        super::Verdict::Pass => {}
+                        super::Verdict::Pass => *super::lock(&PUT) = Some((info.pt.x, info.pt.y)),
                         super::Verdict::Hold => return LRESULT(1),
                         super::Verdict::Stop => {
                             *super::lock(&super::TRIGGER) = format!("mouse {:#x} flags {:#x} extra {:#x}", wparam.0, info.flags, info.dwExtraInfo);
@@ -1217,6 +1267,9 @@ mod win {
     }
     pub fn window_behind(_: isize, _: i32, _: i32) -> Option<(isize, u32)> {
         None
+    }
+    pub fn stays_on_top(_: isize) -> bool {
+        false
     }
     pub fn owner_of(window: isize) -> isize {
         window
@@ -1376,10 +1429,14 @@ pub(crate) mod tests {
         assert!(!has_the_mouse());
         TAKEOVER.store(true, Ordering::SeqCst);
         let sent = LAST_SENT.swap(0, Ordering::Relaxed);
-        *lock(&SENT_TO) = [None, None];
+        lock(&SENT_TO).clear();
         assert!(!has_the_mouse(), "Live, and the hands rest");
         LAST_SENT.store(since_start_ms(), Ordering::Relaxed);
         assert!(has_the_mouse());
+        LAST_SENT.store(0, Ordering::Relaxed);
+        // Between two strokes of a shape NOVA looks, and that may take a while.
+        let click = || judge(UserInput::Press { x: 1, y: 1 }, since_start_ms());
+        assert_eq!((at_it(click), click()), (Verdict::Stop, Verdict::Pass));
         LAST_SENT.store(sent, Ordering::Relaxed);
         set_quick(false);
         assert!(has_the_mouse(), "outside Live it is NOVA's until the request ends");
@@ -1390,13 +1447,21 @@ pub(crate) mod tests {
 
     #[test]
     fn novas_own_jump_is_not_the_users() {
-        // The hand moved two pixels while NOVA sent the pointer from (100, 100) to (600, 400).
-        let sent = [Some((100, 100)), Some((600, 400))];
-        assert_eq!(went((102, 100), Some((600, 400)), sent), 2.0);
-        assert_eq!(went((600, 402), Some((100, 100)), sent), 2.0);
+        let mut way = Vec::new();
+        for (to, at) in [((0, 700), 100), ((100, 100), 900), ((600, 400), 1_000), ((620, 400), 1_010), ((620, 400), 1_020)] {
+            sent(&mut way, to, at);
+        }
+        assert_eq!(way, [((100, 100), 900), ((600, 400), 1_000), ((620, 400), 1_010)]);
+        // The hand moved two pixels, just before NOVA sent the pointer on.
+        assert_eq!(went((102, 100), [Some((620, 400)), None], &way, 1_015), 2.0);
+        assert_eq!(went((600, 402), [Some((620, 400)), None], &way, 1_015), 2.0);
+        assert_eq!(went((620, 402), [Some((600, 400)), None], &way, 1_015), 2.0);
+        // Nobody is that late: the user moves the pointer from where NOVA left it.
+        assert_eq!(went((600, 400), [Some((620, 400)), None], &way, 2_000), 20.0);
         // Far from where NOVA was, the user's way counts whole.
-        assert_eq!(went((900, 900), Some((900, 860)), sent), 40.0);
-        assert_eq!(went((5, 5), None, [None, None]), 0.0);
+        assert_eq!(went((900, 900), [Some((900, 860)), None], &way, 1_015), 40.0);
+        assert_eq!(went((900, 900), [Some((620, 400)), Some((900, 890))], &way, 1_015), 10.0, "and from where they put it last");
+        assert_eq!(went((5, 5), [None, None], &[], 0), 0.0);
     }
 
     #[test]

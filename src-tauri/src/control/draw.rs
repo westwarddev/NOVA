@@ -761,12 +761,12 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let mut said = Vec::new();
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window && drawn.canvas == canvas);
         if job.undo > 0 {
-            said.push(take_back(&mut *hands, &mut last, job.undo, &mut seen)?);
+            said.push(input::at_it(|| take_back(&mut *hands, &mut last, job.undo, &mut seen))?);
         }
         let mut drawn = last.unwrap_or_else(|| Drawn { window, canvas, shapes: Vec::new(), after: seen.small() });
         if job.clear && seen.blank().is_none() {
             let before = seen.small();
-            let steps = hands.clear()?;
+            let steps = input::at_it(|| hands.clear())?;
             hands.aside()?;
             seen = hands.look()?;
             // Paint takes a moment to let go of the selection's frame.
@@ -784,7 +784,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let mut stopped = None;
         for shape in shapes {
             let before = seen.small();
-            match put(&mut *hands, &sheet, &shape, &mut seen) {
+            match input::at_it(|| put(&mut *hands, &sheet, &shape, &mut seen)) {
                 Ok((steps, problem)) => {
                     done += 1;
                     drawn.shapes.push((before, steps));
