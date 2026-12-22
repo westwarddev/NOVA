@@ -843,6 +843,35 @@ describe("with NOVA Live on", () => {
     await atRest();
   });
 
+  it("shows what comes back at once, an answer as well as a refusal", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie spät ist es?"));
+    // Before the island is told anything the next time.
+    await now(() => pc.reply("Es ist 14:05 Uhr."));
+    await pass(200);
+    expect(label()).toBe("Es ist 14:05 Uhr.");
+    await pass(20_000);
+    await now(() => pc.handOn("Mal ein Haus"));
+    await now(() => pc.fail("Das Monatslimit für NOVA AI ist erreicht."));
+    await pass(200);
+    expect(document.querySelector<HTMLElement>(".live-card")?.dataset.view).toBe("problem");
+    expect(document.querySelector(".live-card")?.textContent).toContain("Monatslimit");
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
+  it("leaves a long answer there long enough to read it", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Erklär mir, wie ein Regenbogen entsteht"));
+    await now(() => pc.reply("Ein Regenbogen entsteht, wenn die Sonne hinter dir steht und es vor dir regnet. Jeder Tropfen bricht das Licht und wirft es zurück. ".repeat(5)));
+    await pass(25_000);
+    expect(document.querySelector<HTMLElement>(".live-card")?.dataset.view).toBe("reply");
+    await pass(20_000);
+    expect(document.querySelector(".live-card")).toBeNull();
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest();
+  });
+
   it("loses no request that comes in just as the one before is put away", async () => {
     // The engine's page alone, as in its window: there it draws when it gets to it.
     cleanup();

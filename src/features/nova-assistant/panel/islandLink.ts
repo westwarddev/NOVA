@@ -274,6 +274,7 @@ export function useIslandLink(open: boolean): void {
       quietTimer = null;
     };
     const send = () => {
+      if (timer) clearTimeout(timer);
       timer = null;
       const next = current();
       // A conversation with nothing going on ends by itself after a while.
@@ -309,7 +310,10 @@ export function useIslandLink(open: boolean): void {
     pokeRef.current = poke;
 
     const stops = [
-      useConversation.subscribe(poke),
+      // That a request began goes out at once. A refusal (the month's limit is reached) or an answer
+      // without the AI is there before the timer, and the island leaves standing only what came of
+      // something it knew was going on.
+      useConversation.subscribe((now, before) => (now.busy && !before.busy ? send() : poke())),
       // The level changes many times a second and goes its own way (assistant://activity).
       useVoice.subscribe((now, before) => {
         if (SHOWN_OF_VOICE.some((key) => now[key] !== before[key])) poke();

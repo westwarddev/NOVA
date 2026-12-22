@@ -191,14 +191,22 @@ export function wholeText(confirm: Question): string | null {
   return [cutTitle ? confirm.title : "", detail].filter(Boolean).join("\n\n");
 }
 
-/** How long a finished reply stays readable after the conversation ends (ms). */
+/** Reading takes this long, up to a minute: the same as the engine gives an open conversation (islandLink.ts). */
+const READ_MS_PER_CHAR = 45;
+const LONGEST_READ_MS = 60_000;
+
+/**
+ * How long a finished reply stays readable after the conversation ends (ms). What NOVA Live hands
+ * on opens no conversation, so this is all the time there is to read a long answer.
+ */
 export function lingerMs(nova: IslandAssistant): number {
   if (!showsSomething(nova)) return 0;
   if (nova.problem) return 8000;
-  if (nova.result) return 12_000;
   const text = shownText(nova);
+  const read = Math.min(LONGEST_READ_MS, text.length * READ_MS_PER_CHAR);
+  if (nova.result) return Math.max(12_000, read);
   if (!text) return 1600;
-  return Math.min(12_000, 4500 + text.length * 40);
+  return Math.max(Math.min(12_000, 4500 + text.length * 40), read);
 }
 
 /** The one line the closed pill says while NOVA leads. */
