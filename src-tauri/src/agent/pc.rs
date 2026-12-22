@@ -249,15 +249,31 @@ pub struct Target {
     pub label: String,
 }
 
-/// `wanted`: a window id from list_windows, a program name or part of a title.
-/// Several fit: the one nearest the top of the screen.
+/// A title to compare: Edge has a character of no width in its name ("Microsoft\u{200b} Edge"),
+/// programs put a long dash where people and the AI write a short one.
+fn plain_title(title: &str) -> String {
+    let kept: String = title.chars().filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')).map(|c| if matches!(c, '‐'..='―') { '-' } else { c }).collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// `wanted`: a window id from list_windows, a program name or part of a title, or the whole
+/// line list_windows wrote. Several fit: the one nearest the top of the screen.
 pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, String> {
-    let wanted = wanted.trim().trim_start_matches('#').to_lowercase();
-    let id = wanted.parse::<isize>().ok();
-    let program = stem(&wanted);
+    let listed = plain_title(wanted.trim());
+    let wanted = listed.trim_start_matches('#').trim();
+    if wanted.is_empty() {
+        return Err("Es fehlt, welches Fenster gemeint ist.".into());
+    }
+    let id = wanted.split(' ').next().and_then(|first| first.parse::<isize>().ok());
+    // That window is gone, but there may be a new one by its title.
+    let wanted = wanted.split_once(' ').filter(|_| listed.starts_with('#') && id.is_some()).map_or(wanted, |(_, title)| title);
+    let program = stem(wanted);
+    // "Unbenannt – Editor (notepad)": the title may be cut off there.
+    let named = wanted.split_once(") ·").map_or(wanted, |(line, _)| line).trim_end_matches(')').rsplit_once(" (");
     let found = windows
         .iter()
         .find(|w| Some(w.hwnd) == id)
+        .or_else(|| named.and_then(|(title, process)| windows.iter().find(|w| w.process == process && plain_title(&w.title).starts_with(title))))
         .or_else(|| windows.iter().find(|w| w.process == program))
         // "Word" is winword, even with a "WordPress" tab open above it.
         .or_else(|| windows.iter().find(|w| w.process.contains(&program)));
@@ -273,7 +289,7 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
 /// By title: the exact one, one starting with it, or one containing it, as long
 /// as that can't be two programs (a browser tab about the app, beside the app).
 fn window_by_title<'a>(windows: &'a [WindowInfo], wanted: &str) -> Result<Option<&'a WindowInfo>, String> {
-    let titled = |fits: &dyn Fn(&str) -> bool| windows.iter().filter(|w| fits(&w.title.to_lowercase())).collect::<Vec<_>>();
+    let titled = |fits: &dyn Fn(&str) -> bool| windows.iter().filter(|w| fits(&plain_title(&w.title))).collect::<Vec<_>>();
     let mut found = titled(&|title| title == wanted);
     if found.is_empty() {
         found = titled(&|title| title.starts_with(wanted));
@@ -417,29 +433,66 @@ impl Combo {
             0x0D | 0x2D | 0x2E => true,
             0x56 if ctrl => true,
             // Letters, digits and the number pad. Ctrl and Alt together are AltGr: "@", "|".
-            0x30..=0x39 | 0x41..=0x5A | 0x60..=0x6F => ctrl == alt,
+            0x30..=0x39 | 0x41..=0x5A | 0x60..=0x6F | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2 => ctrl == alt,
             _ => false,
         }
     }
 }
 
-/// "ctrl+shift+w", "enter", "f5". The Windows key is refused: with it, keys
-/// would reach Windows itself (Run, Start) instead of the chosen window.
+/// "ctrl+shift+w", "enter", "f5", as the AI and people write them: "Ctrl-C", "ctrl++", "Strg+Entf",
+/// "PageDown". The Windows key is refused: with it, keys would reach Windows itself (Run, Start)
+/// instead of the chosen window.
 pub fn parse_combo(raw: &str) -> Result<Combo, String> {
     let mut modifiers = Vec::new();
     let mut key = None;
-    for part in raw.split('+').map(|p| p.trim().to_lowercase()) {
+    let mut parts: Vec<String> = raw.split('+').map(|p| p.trim().to_lowercase()).collect();
+    // "ctrl++" is the plus itself.
+    if parts.len() > 1 && parts[parts.len() - 2..].iter().all(String::is_empty) {
+        parts.truncate(parts.len() - 2);
+        parts.push("plus".into());
+    }
+    // "ctrl-c", "ctrl-shift-s". ("ctrl+-" has its plus already.)
+    if let [one] = parts.as_slice() {
+        let split: Vec<String> = one.split('-').map(str::to_string).collect();
+        if split.len() > 1 && split.iter().all(|part| !part.is_empty()) && modifier(&split[0]).is_some() {
+            parts = split;
+        }
+    }
+    for part in &parts {
         match part.as_str() {
-            "ctrl" | "control" | "strg" => modifiers.push(0x11),
-            "shift" => modifiers.push(0x10),
-            "alt" => modifiers.push(0x12),
             "win" | "windows" | "meta" | "cmd" | "super" => return Err("Die Windows-Taste geht nicht: Tasten kommen nur im gewählten Fenster an".into()),
-            _ if key.is_some() => return Err(format!("„{raw}“ hat mehr als eine Haupttaste")),
-            name => key = Some(key_code(name).ok_or_else(|| format!("Die Taste „{name}“ kennt NOVA nicht"))?),
+            name => match modifier(name) {
+                Some(held) => modifiers.extend(held.iter().filter(|m| !modifiers.contains(*m)).copied().collect::<Vec<u16>>()),
+                None if key.is_some() => return Err(format!("„{raw}“ hat mehr als eine Haupttaste")),
+                None => {
+                    // Zooming in is "ctrl+=" to many: the plus, on an American keyboard.
+                    let name = if name == "=" && modifiers.contains(&0x11) { "plus" } else { name };
+                    let (code, held) = key_code(name).map(|code| (code, Vec::new())).or_else(|| key_of(name)).ok_or_else(|| format!("Die Taste „{name}“ kennt NOVA nicht"))?;
+                    key = Some(code);
+                    modifiers.extend(held.into_iter().filter(|m| !modifiers.contains(m)).collect::<Vec<u16>>());
+                }
+            },
         }
     }
     let (key, extended) = key.ok_or_else(|| format!("In „{raw}“ fehlt die Haupttaste"))?;
     Ok(Combo { modifiers, key, extended })
+}
+
+/// Another character ("/", "ä", "#"): where it is on the user's keyboard, and what is held for it.
+fn key_of(name: &str) -> Option<((u16, bool), Vec<u16>)> {
+    let mut chars = if name == "slash" { "/" } else { name }.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else { return None };
+    win::key_of(c)
+}
+
+fn modifier(name: &str) -> Option<&'static [u16]> {
+    Some(match name {
+        "ctrl" | "control" | "strg" | "steuerung" => &[0x11],
+        "shift" | "umschalt" | "umschalttaste" => &[0x10],
+        "alt" => &[0x12],
+        "altgr" | "alt gr" => &[0x11, 0x12],
+        _ => return None,
+    })
 }
 
 fn key_code(name: &str) -> Option<(u16, bool)> {
@@ -448,37 +501,47 @@ fn key_code(name: &str) -> Option<(u16, bool)> {
         return match c {
             'a'..='z' => Some((c.to_ascii_uppercase() as u16, false)),
             '0'..='9' => Some((c as u16, false)),
+            // These are the same keys on every keyboard.
+            ',' => Some((0xBC, false)),
+            '-' => Some((0xBD, false)),
+            '.' => Some((0xBE, false)),
             _ => None,
         };
     }
+    // "page_down", "Page Down", "arrow-left".
+    let name = &name.replace([' ', '_', '-'], "");
     if let Some(number) = name.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=24).contains(n)) {
         return Some((0x6F + number, false));
     }
     // The number pad: Blender's views (num1 front, num3 side, num7 top) and others.
-    if let Some(digit) = name.strip_prefix("num").and_then(|n| n.parse::<u16>().ok()).filter(|n| *n <= 9) {
+    if let Some(digit) = name.strip_prefix("numpad").or(name.strip_prefix("num")).and_then(|n| n.parse::<u16>().ok()).filter(|n| *n <= 9) {
         return Some((0x60 + digit, false));
     }
-    Some(match name {
+    Some(match name.as_str() {
         "numdecimal" => (0x6E, false),
-        "numplus" => (0x6B, false),
-        "numminus" => (0x6D, false),
+        "numplus" | "numpadplus" => (0x6B, false),
+        "numminus" | "numpadminus" => (0x6D, false),
         "nummultiply" => (0x6A, false),
         "numdivide" => (0x6F, true),
-        "enter" | "return" => (0x0D, false),
+        "plus" => (0xBB, false),
+        "comma" | "komma" => (0xBC, false),
+        "minus" => (0xBD, false),
+        "period" | "dot" | "punkt" => (0xBE, false),
+        "enter" | "return" | "eingabe" | "eingabetaste" => (0x0D, false),
         "esc" | "escape" => (0x1B, false),
-        "tab" => (0x09, false),
-        "space" => (0x20, false),
-        "backspace" => (0x08, false),
-        "delete" | "del" => (0x2E, true),
-        "insert" | "ins" => (0x2D, true),
-        "home" => (0x24, true),
-        "end" => (0x23, true),
-        "pageup" => (0x21, true),
-        "pagedown" => (0x22, true),
-        "left" => (0x25, true),
-        "up" => (0x26, true),
-        "right" => (0x27, true),
-        "down" => (0x28, true),
+        "tab" | "tabulator" => (0x09, false),
+        "space" | "spacebar" | "leertaste" | "leerzeichen" => (0x20, false),
+        "backspace" | "back" | "rücktaste" | "löschtaste" => (0x08, false),
+        "delete" | "del" | "entf" | "entfernen" => (0x2E, true),
+        "insert" | "ins" | "einfg" => (0x2D, true),
+        "home" | "pos1" => (0x24, true),
+        "end" | "ende" => (0x23, true),
+        "pageup" | "pgup" | "bildauf" => (0x21, true),
+        "pagedown" | "pgdn" | "pgdown" | "bildab" => (0x22, true),
+        "left" | "arrowleft" | "leftarrow" | "links" | "pfeillinks" => (0x25, true),
+        "up" | "arrowup" | "uparrow" | "hoch" | "oben" | "pfeilhoch" | "pfeiloben" => (0x26, true),
+        "right" | "arrowright" | "rightarrow" | "rechts" | "pfeilrechts" => (0x27, true),
+        "down" | "arrowdown" | "downarrow" | "runter" | "unten" | "pfeilrunter" | "pfeilunten" => (0x28, true),
         _ => return None,
     })
 }
@@ -525,6 +588,10 @@ const PAGE_NO_TYPING: &[&str] = &["passwort", "password", "kreditkarte", "credit
 /// Why NOVA leaves this element to the user, if so.
 pub fn refused_on_page(name: &str, typing: bool) -> Option<String> {
     let lower = format!("{} ", name.to_lowercase());
+    // "Passende Produkte" and "Tausende" have a "send" in them and send nothing; "Sendungen" are
+    // programmes.
+    let harmless = |word: &str| ["passend", "reisend", "tausend", "anwesend", "abwesend"].iter().any(|part| word.contains(part)) || word.starts_with("sendungen");
+    let lower = lower.split_inclusive(|c: char| !c.is_alphanumeric()).filter(|word| typing || !harmless(word)).collect::<String>();
     let hands_off = if typing { PAGE_NO_TYPING } else { PAGE_HANDS_OFF };
     hands_off.iter().any(|word| lower.contains(word)).then(|| format!("„{name}“ bleibt deine Sache: Auf Webseiten kauft NOVA nichts, meldet dich nirgends an und schickt nichts ab. Den Klick machst du selbst."))
 }
@@ -557,27 +624,39 @@ fn plain_name(name: &str) -> String {
     name.replace('&', "").replace(['…', '\u{a0}'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
 }
 
+/// How well `name` answers to `wanted` (both as `plain_name` makes them): 0 the same words, 1 it
+/// begins with them, 2 with part of a word, 3 it has them somewhere.
+fn closeness(name: &str, wanted: &str) -> Option<u8> {
+    if name == wanted {
+        return Some(0);
+    }
+    // "Datei" begins "Datei speichern" as a whole word, before "Dateien".
+    let whole = |rest: &str| rest.starts_with(|c: char| !c.is_alphanumeric());
+    match name.strip_prefix(wanted) {
+        Some(rest) if whole(rest) => Some(1),
+        Some(_) => Some(2),
+        None => name.contains(wanted).then_some(3),
+    }
+}
+
 /// The control a name means: the same words, then one that begins with them, then one that has
-/// them somewhere. What can be clicked goes first, and the smaller of two.
+/// them somewhere. What can be clicked goes first. Of two with the same name the first one, as
+/// lists count them, but the button rather than the entry around it.
 pub fn closest_control<'a>(controls: impl Iterator<Item = (&'static str, &'a str, (i32, i32, i32, i32))>, name: &str) -> Option<usize> {
     let wanted = plain_name(name);
     if wanted.is_empty() {
         return None;
     }
-    let fits = |name: &str| {
-        let name = plain_name(name);
-        if name == wanted {
-            return Some(0);
+    let inside = |inner: (i32, i32, i32, i32), outer: (i32, i32, i32, i32)| inner.0 >= outer.0 && inner.1 >= outer.1 && inner.0 + inner.2 <= outer.0 + outer.2 && inner.1 + inner.3 <= outer.1 + outer.3;
+    let mut best: Option<((u8, bool), usize, (i32, i32, i32, i32))> = None;
+    for (i, (kind, name, rect)) in controls.enumerate().filter(|(_, (_, _, rect))| rect.2 > 0 && rect.3 > 0) {
+        let Some(close) = closeness(&plain_name(name), &wanted) else { continue };
+        let rank = (close, !can_be_clicked(kind));
+        if best.is_none_or(|(known, _, around)| rank < known || (rank == known && rect != around && inside(rect, around))) {
+            best = Some((rank, i, rect));
         }
-        // "Datei" begins "Datei speichern" as a whole word, before "Dateien".
-        let whole = |rest: &str| rest.starts_with(|c: char| !c.is_alphanumeric());
-        match name.strip_prefix(&wanted) {
-            Some(rest) if whole(rest) => Some(1),
-            Some(_) => Some(2),
-            None => name.contains(&wanted).then_some(3),
-        }
-    };
-    controls.enumerate().filter(|(_, (_, _, rect))| rect.2 > 0 && rect.3 > 0).filter_map(|(i, (kind, name, rect))| Some(((fits(name)?, !can_be_clicked(kind), i64::from(rect.2) * i64::from(rect.3)), i))).min().map(|(_, i)| i)
+    }
+    best.map(|(_, i, _)| i)
 }
 
 /// What has the keyboard right now.
@@ -607,8 +686,14 @@ pub fn can_be_clicked(kind: &str) -> bool {
     matches!(kind, "button" | "checkbox" | "dropdown" | "input" | "link" | "item" | "menu" | "radio" | "slider" | "tab" | "tree" | "cell")
 }
 
-/// How a web page names its search field (NOVA Live types into it).
-const SEARCH_FIELD_NAMES: &[&str] = &["such", "search", "find", "durchsuch"];
+/// Whether a field goes by the name of a search ("Suchen", "Wikipedia durchsuchen", "Produktsuche",
+/// "Find or start a conversation"): NOVA Live types into it. A "Grund des Besuchs" is none.
+fn names_a_search(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| {
+        let other = ["besuch", "versuch", "untersuch", "gesuch", "ersuch"].iter().any(|part| word.contains(part));
+        ["such", "search", "find"].iter().any(|start| word.starts_with(start)) || (!other && ["durchsuch", "suche", "search"].iter().any(|part| word.contains(part)))
+    })
+}
 
 #[cfg(windows)]
 mod win {
@@ -625,7 +710,7 @@ mod win {
         IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ToggleState_On, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_InvokePatternId,
         IUIAutomationCacheRequest, IUIAutomationExpandCollapsePattern, IUIAutomationScrollItemPattern, UIA_ExpandCollapsePatternId, UIA_ScrollItemPatternId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_ValueValuePropertyId, UIA_RangeValuePatternId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, IsWindowEnabled, SendInput, VkKeyScanExW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
         PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, GWL_EXSTYLE, GW_HWNDNEXT, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE,
@@ -908,6 +993,18 @@ mod win {
         events.push(key(combo.key, 0, extended | KEYEVENTF_KEYUP));
         events.extend(combo.modifiers.iter().rev().map(|m| key(*m, 0, KEYEVENTF_KEYUP)));
         events
+    }
+
+    /// The key a character is on, and what is held for it, with the user's keyboard.
+    pub(super) fn key_of(c: char) -> Option<((u16, bool), Vec<u16>)> {
+        let unit = u16::try_from(u32::from(c)).ok()?;
+        // SAFETY: plain queries.
+        let found = unsafe { VkKeyScanExW(unit, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None))) } as u16;
+        let (key, held) = (found & 0xFF, found >> 8);
+        if key == 0xFF || key == 0 || held > 7 {
+            return None;
+        }
+        Some(((key, false), [(1, 0x10), (2, 0x11), (4, 0x12)].into_iter().filter(|(bit, _)| held & bit != 0).map(|(_, code)| code).collect()))
     }
 
     /// A key combination to whatever window is in front (NOVA Stream: the person on the
@@ -1398,10 +1495,9 @@ mod win {
                     for index in 0..all.Length().unwrap_or(0).min(300) {
                         let Ok(element) = all.GetElement(index) else { continue };
                         let name = element.CachedName().map(|n| n.to_string()).unwrap_or_default();
-                        let lower = name.to_lowercase();
                         let secret = element.CachedIsPassword().is_ok_and(|secret| secret.as_bool());
                         let off = element.CachedIsEnabled().is_ok_and(|on| !on.as_bool());
-                        if secret || off || !super::SEARCH_FIELD_NAMES.iter().any(|word| lower.contains(word)) || super::refused_on_page(&name, true).is_some() {
+                        if secret || off || !super::names_a_search(&name) || super::refused_on_page(&name, true).is_some() {
                             continue;
                         }
                         // One in view before one that is folded away.
@@ -1746,6 +1842,10 @@ mod win {
     use super::{Combo, Focused, PageScroll, Target, WindowInfo, WindowVerb};
     const NO: &str = "Das geht nur unter Windows";
     pub fn windows() -> Vec<WindowInfo> { Vec::new() }
+    pub fn main_windows() -> Vec<WindowInfo> { Vec::new() }
+    pub fn is_dialog(_: isize) -> bool { false }
+    pub fn main_window(window: isize) -> isize { window }
+    pub fn key_of(_: char) -> Option<((u16, bool), Vec<u16>)> { None }
     pub fn app_of(_: isize) -> String { String::new() }
     pub fn steam_folder() -> Option<std::path::PathBuf> { None }
     pub fn close_windows_of(_: &[u32]) -> usize { 0 }
@@ -1826,6 +1926,19 @@ mod tests {
     }
 
     #[test]
+    fn a_window_is_found_by_the_line_the_list_wrote_for_it() {
+        let windows = [window(10, "Fragen an Paint - Editor", "notepad"), window(20, "Unbenannt – Paint", "mspaint"), window(30, "Neuer Tab und 2 weitere Seiten - Persönlich – Microsoft\u{200b} Edge", "msedge")];
+        for wanted in ["#20 Unbenannt – Paint (mspaint) · in front", "20", "#20", "Unbenannt – Paint (mspaint)", "Unbenannt - Paint", "unbenannt – paint", "Unbenannt – Pa (mspaint) · not responding"] {
+            assert_eq!(pick_window(&windows, wanted).map(|w| w.hwnd), Ok(20), "{wanted}");
+        }
+        assert_eq!(pick_window(&windows, "Microsoft Edge").unwrap().hwnd, 30, "it writes a character of no width into its name");
+        assert_eq!(pick_window(&windows, "2 weitere Seiten").unwrap().hwnd, 30, "a title, not the window with the number 2");
+        assert_eq!(pick_window(&windows, "#77 Unbenannt – Paint (mspaint)").unwrap().hwnd, 20, "opened again since");
+        assert!(pick_window(&windows, " ").is_err(), "nothing isn't the topmost window");
+        assert!(pick_window(&windows, "#").is_err());
+    }
+
+    #[test]
     fn terminals_take_input_and_windows_own_consoles_dont() {
         assert!(accepts_input("Administrator: cmd (cmd)"));
         assert!(accepts_input("✳ Claude Code (windowsterminal)"));
@@ -1887,6 +2000,25 @@ mod tests {
         assert_eq!(parse_combo("num7").unwrap().key, 0x67);
         assert_eq!(parse_combo("numdecimal").unwrap().key, 0x6E);
         assert!(parse_combo("num10").is_err());
+        // As the AI and people write them.
+        for (written, meant) in [("Ctrl-C", "ctrl+c"), ("ctrl-shift-s", "ctrl+shift+s"), ("Strg+Entf", "ctrl+delete"), ("Page_Down", "pagedown"), ("PgDn", "pagedown"), ("ArrowLeft", "left"), ("Pfeil links", "left"), ("Umschalt+Tab", "shift+tab"), ("Eingabe", "enter"), ("Leertaste", "space"), ("ctrl+=", "ctrl++"), ("AltGr+q", "ctrl+alt+q"), ("numpad3", "num3"), ("spacebar", "space")] {
+            assert_eq!(parse_combo(written), parse_combo(meant), "{written}");
+            assert!(parse_combo(written).is_ok(), "{written}");
+        }
+        assert_eq!(parse_combo("ctrl++").unwrap(), Combo { modifiers: vec![0x11], key: 0xBB, extended: false });
+        assert_eq!(parse_combo("ctrl+plus").unwrap().key, 0xBB);
+        assert_eq!(parse_combo("ctrl+-").unwrap().key, 0xBD);
+        assert_eq!(parse_combo("ctrl+minus").unwrap().key, 0xBD);
+        assert_eq!(parse_combo("+").unwrap().key, 0xBB);
+        assert_eq!(parse_combo("-").unwrap().key, 0xBD);
+        assert_eq!(parse_combo("ctrl+,").unwrap().key, 0xBC);
+        assert!(parse_combo("ctrl+").is_err());
+        assert!(parse_combo("").is_err());
+        assert!(parse_combo("cmd-c").is_err() && parse_combo("win-r").is_err());
+        assert!(parse_combo("-").unwrap().types() && parse_combo("ctrl+alt+-").unwrap().types(), "signs are text too");
+        assert!(!parse_combo("ctrl+-").unwrap().types(), "zooming isn't");
+        #[cfg(windows)]
+        assert!(parse_combo("/").unwrap().types() && parse_combo("#").unwrap().types(), "wherever the keyboard has them");
         assert_eq!(clamp_repeat(0), 1);
         assert_eq!(clamp_repeat(10_000), MAX_REPEAT);
     }
