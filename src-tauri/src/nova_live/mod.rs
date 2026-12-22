@@ -667,7 +667,8 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     }
     update(app, |state| state.phase = Phase::Doing);
     let mut did = Vec::new();
-    let mut opening: Option<(String, Option<isize>)> = None;
+    // What the command before this one opened (a search: no name), and what was in front before.
+    let mut opening: Option<(Option<String>, Option<isize>)> = None;
     for command in commands {
         let command = match command {
             Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| *c)) {
@@ -694,16 +695,22 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if numbers && elsewhere {
             clicks::hide_numbers(app);
         }
-        // "Öffne Spotify und such nach Daft Punk": the search is for what just opened.
+        // "Öffne Spotify und such nach Daft Punk": the search is for what just opened. "Such nach
+        // Katzen und scroll runter": in the page with what was found.
         if let Some((name, before)) = opening.take_if(|_| elsewhere && !matches!(command, Command::Open(_) | Command::Search { site: Some(_), .. })) {
-            comes_up(&name, before);
+            match name {
+                Some(name) => comes_up(&name, before),
+                None => wait_for_front(before),
+            }
         }
         let front = input::foreground();
         match run_command(app, memory, command.clone()) {
             Ok(Done::Did(what)) => {
                 did.push(what);
-                if let Command::Open(name) = &command {
-                    opening = Some((name.clone(), front));
+                match &command {
+                    Command::Open(name) => opening = Some((Some(name.clone()), front)),
+                    Command::Search { .. } => opening = Some((None, front)),
+                    _ => {}
                 }
                 if deeds::repeats(&command) {
                     memory.last = Some(deeds::Last::Command(command, Instant::now()));
