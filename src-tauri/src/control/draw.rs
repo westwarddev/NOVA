@@ -22,7 +22,7 @@ use tauri::{AppHandle, Runtime};
 
 use super::{input, may_click_at, Done, MouseAction};
 use crate::agent::pc;
-use pixels::{apart, arrived, gaps, hatch, Area, Picture, Rgb, Spot};
+use pixels::{apart, arrived, gaps, hatch, Area, Inside, Picture, Rgb, Spot};
 
 /// The sheet the AI draws on.
 pub const SHEET: (f64, f64) = (1000.0, 600.0);
@@ -114,6 +114,8 @@ pub fn read_shape(value: &Value) -> Result<Shape, String> {
     let points = |key: &str| numbers(key).map(|flat| flat.chunks_exact(2).map(|p| (p[0], p[1])).collect::<Vec<_>>());
     let four = |key: &str| numbers(key).filter(|n| n.len() >= 4).map(|n| (n[0], n[1], n[2], n[3]));
     let mut closed = true;
+    // Of letters, as they are written in the end.
+    let mut high = 0.0;
     let paths = if let Some((x, y, w, h)) = four("rect") {
         let (x, w) = if w < 0.0 { (x + w, -w) } else { (x, w) };
         let (y, h) = if h < 0.0 { (y + h, -h) } else { (y, h) };
@@ -140,7 +142,8 @@ pub fn read_shape(value: &Value) -> Result<Shape, String> {
     } else if let Some(text) = value["text"].as_str() {
         let at = numbers("at").filter(|n| n.len() >= 2).map_or((SHEET.0 / 2.0, SHEET.1 / 2.0), |n| (n[0], n[1]));
         closed = false;
-        let strokes = letters::write(text, at, value["size"].as_f64().unwrap_or(60.0).clamp(10.0, 500.0), SHEET.0 * 0.96);
+        let (strokes, size) = letters::write(text, at, value["size"].as_f64().unwrap_or(60.0).clamp(10.0, 500.0), SHEET);
+        high = size;
         if strokes.is_empty() {
             return Err(format!("Von „{text}“ kann NOVA nichts schreiben"));
         }
@@ -167,8 +170,9 @@ pub fn read_shape(value: &Value) -> Result<Shape, String> {
         // A filled shape needs no outline; anything else is black where nothing is said.
         None => fill.is_none().then_some(COLOURS[0].1),
     };
-    let usual = if writing { (value["size"].as_f64().unwrap_or(60.0) / 11.0).clamp(3.0, 14.0) } else { 4.0 };
-    Ok(Shape { paths, closed, line, fill, width: value["width"].as_f64().unwrap_or(usual).clamp(1.0, 80.0) })
+    // Letters that were made smaller to fit need a thinner pen, or they are only blots.
+    let (usual, most) = if writing { ((high / 11.0).clamp(1.5, 14.0), (high / 5.0).max(1.5)) } else { (4.0, 80.0) };
+    Ok(Shape { paths, closed, line, fill, width: value["width"].as_f64().unwrap_or(usual).clamp(1.0, most) })
 }
 
 fn together(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -256,6 +260,11 @@ trait Hands {
     fn mix(&self, colour: Rgb) -> Option<Rgb>;
     /// One stroke, `width` screen pixels wide. `calm`: slowly, after a quick one got lost.
     fn stroke(&mut self, path: &[Spot], colour: Rgb, width: f64, calm: bool) -> Result<(), String>;
+    /// How many pixels of the screen one of the picture takes: more than one on a small picture
+    /// that is shown big. No pen is thinner than that.
+    fn grain(&self) -> f64 {
+        1.0
+    }
     /// Whether there is a paint bucket.
     fn pours(&self) -> bool;
     fn pour(&mut self, at: Spot, colour: Rgb) -> Result<(), String>;
@@ -299,13 +308,14 @@ fn put(hands: &mut dyn Hands, sheet: &Sheet, shape: &Shape, seen: &mut Picture) 
             ring.push(ring[0]);
         }
         let ring = begun_inside(ring, sheet.canvas);
-        // A little thinner than the outline that comes on top: its soft edge lies under that one.
-        let rim = if shape.line.is_some() { (sheet.pixels(shape.width) - 2.0).clamp(2.0, 8.0) } else { 4.0 };
-        let (count, what) = fill_in(hands, &ring, fill, rim, shape.line.is_none(), seen)?;
+        // A thin outline doesn't hide the soft edge of what lies below.
+        let line = shape.line.map(|_| sheet.pixels(shape.width)).filter(|line| shape.width >= 3.5 && *line >= 3.5 * hands.grain().max(1.0));
+        let (count, what) = fill_in(hands, &ring, fill, line, seen)?;
         steps += count;
         note(what);
     }
-    if let Some(line) = shape.line {
+    // A pen that stays as it is has drawn the outline already, with the rim of what was to be filled.
+    if let Some(line) = shape.line.filter(|line| shape.fill.is_none() || hands.mix(*line).is_some()) {
         for path in &shape.paths {
             let (count, what) = draw_line(hands, &sheet.path(path), line, sheet.pixels(shape.width), seen)?;
             steps += count;
@@ -334,12 +344,14 @@ fn draw_line(hands: &mut dyn Hands, path: &[Spot], colour: Rgb, width: f64, seen
         tries += 1;
         hands.stroke(path, colour, width, tries > 1)?;
         let mut now = hands.look()?;
-        let mut share = arrived(path, look, seen, &now);
+        // Between two pixels of the picture a line is shared out, however big they are on the screen.
+        let own = width / hands.grain().max(1.0);
+        let mut share = arrived(path, look, own, seen, &now);
         if share < ENOUGH {
             // Maybe the app is only slow to show it.
             input::pause(Duration::from_millis(90))?;
             now = hands.look()?;
-            share = arrived(path, look, seen, &now);
+            share = arrived(path, look, own, seen, &now);
         }
         // White on white is a step to undo as well, though nobody sees it.
         let changed = share >= ENOUGH || now.differing(seen) > 0;
@@ -360,26 +372,77 @@ fn draw_line(hands: &mut dyn Hands, path: &[Spot], colour: Rgb, width: f64, seen
 }
 
 /// Fills a closed outline: its rim with the pen, the inside from the bucket, or with the pen where
-/// the paint would run out. `bare`: no outline comes on top.
-fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, rim: f64, bare: bool, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
+/// the paint would run out. `line`: how thick the outline is that comes on top and hides the edge.
+fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
+    /// Beside an outline of its own a shape reaches a pixel further: two that touch leave no hair.
+    const OVER: f64 = 1.0;
     let (left, right) = (ring.iter().map(|p| p.0).min().unwrap_or(0), ring.iter().map(|p| p.0).max().unwrap_or(0));
     let (top, bottom) = (ring.iter().map(|p| p.1).min().unwrap_or(0), ring.iter().map(|p| p.1).max().unwrap_or(0));
-    let slim = (right - left).min(bottom - top);
-    // Hardly wider than the pen: the pen alone does it.
-    if slim < 6 {
-        return draw_line(hands, ring, fill, f64::from(slim.max(3)), seen);
+    let inside = Inside::of(ring, hands.canvas().1);
+    // The thinnest pen that covers what it goes over.
+    let fine = (2.0 * hands.grain()).max(4.0);
+    let (mut steps, mut problem) = (0, None);
+    let look = hands.mix(fill);
+    // A small shape is done with one stroke along its rim, as wide as it takes to the middle, a
+    // narrow one with one through its middle. With corners a thin one along the rim goes ahead.
+    // A pixel more than it takes: apps round how thick a pen is.
+    let pen = inside.most() + 2.0 + OVER;
+    if let Some(look) = look.filter(|_| pen <= 60.0) {
+        let rim = |pen: f64| inside.inset(pen / 2.0 - OVER).map(|path| (path, pen));
+        let through = |pen: f64| inside.spine(pen).map(|path| (path, pen));
+        let slim = 2.0 * inside.most();
+        let ways: [(&dyn Fn() -> Option<Vec<(Vec<Spot>, f64)>>, f64); 5] = [
+            (&|| Some(vec![rim(pen)?]), 2.5),
+            (&|| Some(vec![through((slim + 1.0).max(fine))?]), 2.5),
+            (&|| Some(vec![rim(fine)?, rim(pen)?]), -0.5),
+            (&|| Some(vec![(ring.to_vec(), fine), through((slim - 1.0).max(fine))?]), 0.3),
+            (&|| Some(vec![(ring.to_vec(), fine), through(slim - 1.0)?, through(slim * 0.5)?]), 0.3),
+        ];
+        if let Some(strokes) = ways.iter().find_map(|(way, beside)| way().filter(|strokes| inside.is_done_by(strokes, *beside))) {
+            for (path, pen) in &strokes {
+                let (more, what) = draw_line(hands, path, fill, *pen, seen)?;
+                steps += more;
+                problem = problem.or(what);
+            }
+            // The edge of a stroke is soft, the wider the more the canvas is zoomed.
+            let full = |seen: &Picture| inside.covered(seen, look, 1.5) >= 0.75 && inside.covered(seen, look, 3.0) >= 0.97;
+            if !full(seen) {
+                // Under the pointer some apps show how thick the pen is.
+                hands.aside()?;
+                *seen = hands.look()?;
+            }
+            if full(seen) {
+                return Ok((steps, problem));
+            }
+            // The pen isn't as thick as it was told to be: the long way.
+        }
     }
-    let (mut steps, mut problem) = draw_line(hands, ring, fill, rim, seen)?;
-    let area = Area::within(ring, (rim / 2.0).round() as i32 + 1);
-    let Some(look) = hands.mix(fill).filter(|_| hands.pours()) else {
-        let (more, what) = hatch_in(hands, ring, &area, fill, seen)?;
+    let before = seen.clone();
+    // Under an outline half as thick: its soft edge lies below.
+    let (path, pen) = match line {
+        Some(line) => (None, (line / 2.0).clamp(2.0, 8.0)),
+        None => (inside.inset(fine / 2.0 - OVER).filter(|path| inside.has_tips(path, fine / 2.0)), fine),
+    };
+    let rim = path.as_deref().unwrap_or(ring);
+    let (more, what) = draw_line(hands, rim, fill, pen, seen)?;
+    steps += more;
+    problem = problem.or(what);
+    // Some apps have a pen that stays as it is, whatever NOVA wants.
+    let real = pixels::pen(rim, &before, seen);
+    let within = if path.is_some() { pen - OVER } else { pen / 2.0 }.round() as i32 + 1;
+    let area = Area::within(ring, within);
+    let Some(look) = look else {
+        // The ink isn't the colour that was meant: a sky, a wall and a door filled with it would
+        // only be one black patch. The outline says more. And nobody waits minutes for a surface.
+        let Some((ink, pen)) = real.filter(|(ink, pen)| apart(*ink, fill) < 100.0 && area.size() as f64 / pen < 24_000.0) else { return Ok((steps, problem)) };
+        let (more, what) = hatch_in(hands, ring, &area, fill, ink, Some(pen), seen)?;
         return Ok((steps + more, problem.or(what)));
     };
-    let outside = |now: &Picture, before: &Picture| {
-        let far = Area::within(&widened((left, top, right, bottom), 6), 0);
-        // Everything that changed, less what changed in and around the shape.
-        now.differing(before).saturating_sub((far.changed(before, now) * far.size() as f64).ceil() as usize)
-    };
+    let fixed = real.map(|(_, real)| real).filter(|real| (real - pen).abs() > (pen * 0.35).max(2.5));
+    if !hands.pours() {
+        let (more, what) = hatch_in(hands, ring, &area, fill, look, fixed, seen)?;
+        return Ok((steps + more, problem.or(what)));
+    }
     let mut poured = 0;
     while let Some(pour) = area.next_pour(seen, look, 14) {
         // Many small pieces (a detailed drawing below), or an outline that isn't closed.
@@ -393,7 +456,7 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, rim: f64, bare: bool
             now = hands.look()?;
         }
         let changed = now.differing(seen) > 0;
-        if outside(&now, seen) > 40 {
+        if now.spilled(seen, look, (left - 6, top - 6, right + 6, bottom + 6)) > 40 {
             // It did run out: back, and by hand.
             hands.undo(1)?;
             *seen = hands.look()?;
@@ -411,13 +474,13 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, rim: f64, bare: bool
         }
     }
     if area.covered(seen, look) < 0.97 {
-        let (more, what) = hatch_in(hands, ring, &area, fill, seen)?;
+        let (more, what) = hatch_in(hands, ring, &area, fill, look, fixed, seen)?;
         steps += more;
         problem = problem.or(what);
     }
     // Twice at most: what still shows after that is too little to see.
     for _ in 0..2 {
-        let (hairs, patches) = pixels::hairs(&area, &Area::within(ring, (rim / 2.0).round() as i32 + 1 + pixels::INSET), seen, look);
+        let (hairs, patches) = pixels::hairs(&inside, &Area::within(ring, within + pixels::INSET), seen, look);
         if hairs.is_empty() && patches.is_empty() {
             break;
         }
@@ -430,50 +493,43 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, rim: f64, bare: bool
             const ROOM: i32 = 9;
             let part = pixels::cut(ring, (left - ROOM, top - ROOM, right + ROOM, bottom + ROOM));
             if part.len() > 3 {
-                let (more, what) = hatch_in(hands, &part, &Area::within(&part, (rim / 2.0).round() as i32 + 1), fill, seen)?;
+                let (more, what) = hatch_in(hands, &part, &Area::within(&part, within), fill, look, fixed, seen)?;
                 steps += more;
                 problem = problem.or(what);
             }
         }
         *seen = hands.look()?;
     }
-    if bare {
+    if line.is_none() {
         // Once more along the rim: between pen and paint a hair of the ground shows.
-        hands.stroke(ring, fill, rim + 4.0, false)?;
+        let (path, pen) = [2.0, 1.5].into_iter().find_map(|times| Some((inside.inset(fine * times / 2.0 - OVER)?, fine * times))).unwrap_or_else(|| (ring.to_vec(), fine + 1.0));
+        hands.stroke(&path, fill, pen, false)?;
         *seen = hands.look()?;
         steps += 1;
     }
     Ok((steps, problem))
 }
 
-fn widened((left, top, right, bottom): (i32, i32, i32, i32), by: i32) -> Vec<Spot> {
-    vec![(left - by, top - by), (right + by, top - by), (right + by, bottom + by), (left - by, bottom + by), (left - by, top - by)]
-}
-
-fn hatch_in(hands: &mut dyn Hands, ring: &[Spot], area: &Area, fill: Rgb, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
+/// Fills with the pen alone. `look`: how the colour looks; `fixed`: how thick the pen is, where
+/// NOVA can't choose that.
+fn hatch_in(hands: &mut dyn Hands, ring: &[Spot], area: &Area, fill: Rgb, look: Rgb, fixed: Option<f64>, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
     let slim = (ring.iter().map(|p| p.0).max().unwrap_or(0) - ring.iter().map(|p| p.0).min().unwrap_or(0)).min(ring.iter().map(|p| p.1).max().unwrap_or(0) - ring.iter().map(|p| p.1).min().unwrap_or(0));
     let mut steps = 0;
-    let before = seen.clone();
-    // A pen whose width NOVA can't choose is taken for a thin one.
-    let look = hands.mix(fill);
-    let pen = if look.is_some() { (f64::from(slim) / 6.0).clamp(4.0, 22.0) } else { 4.0 };
+    let fine = fixed.unwrap_or((2.0 * hands.grain()).max(4.0));
+    let pen = fixed.unwrap_or((f64::from(slim) / 6.0).clamp(fine, 22.0f64.max(fine)));
     for stroke in hatch(ring, pen) {
         hands.stroke(&stroke, fill, pen, false)?;
         steps += 1;
     }
     *seen = hands.look()?;
-    if let Some(look) = look {
-        for stroke in gaps(area, seen, look, 4.0) {
-            hands.stroke(&stroke, fill, 4.0, false)?;
-            steps += 1;
-        }
-        *seen = hands.look()?;
+    for stroke in gaps(area, seen, look, fine) {
+        hands.stroke(&stroke, fill, fine, false)?;
+        steps += 1;
     }
-    let covered = match look {
-        Some(look) => area.covered(seen, look),
-        None => area.changed(&before, seen),
-    };
-    Ok((steps, (covered < 0.85).then(|| format!("only {:.0} % of a surface is filled", covered * 100.0))))
+    *seen = hands.look()?;
+    let covered = area.covered(seen, look);
+    // Of a hair there is no inside to speak of.
+    Ok((steps, (covered < 0.85 && area.size() > 40).then(|| format!("only {:.0} % of a surface is filled", covered * 100.0))))
 }
 
 /// What NOVA drew last, to take it back.
@@ -838,6 +894,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
             said.push(format!("{done} {} drawn{}.", if done == 1 { "shape" } else { "shapes" }, if problems.is_empty() { ", every stroke checked on the canvas".to_string() } else { format!("; not right: {}", problems.join("; ")) }));
         }
         said.extend(hands.lacks().map(str::to_string));
+        if done > 0 && matches!(job.place, Place::Area(..)) {
+            said.push("The pen in hand here keeps its colour and width, so only surfaces of its own colour were filled; of all others there is the outline. That is as intended: don't draw them again because of it.".into());
+        }
         #[cfg(debug_assertions)]
         eprintln!("[NOVA] drew {done} shapes in {:?}: {}", since.elapsed(), said.join(" "));
         let (x, y, width, height) = sheet.area();
@@ -903,12 +962,14 @@ mod tests {
         pours: usize,
         bucket: bool,
         blind: bool,
+        /// Its pen has soft edges, as Paint's brushes have.
+        soft: bool,
     }
 
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -943,6 +1004,20 @@ mod tests {
             }
             self.before.push(self.now.clone());
             let colour = if self.blind { [0, 0, 0] } else { self.mix(colour).unwrap() };
+            if self.soft {
+                let reach = width.ceil() as i32 + 1;
+                let (xs, ys) = (path.iter().map(|p| p.0 - AT.0), path.iter().map(|p| p.1 - AT.1));
+                let (left, right) = (xs.clone().min().unwrap_or(0) - reach, xs.max().unwrap_or(0) + reach);
+                let (top, bottom) = (ys.clone().min().unwrap_or(0) - reach, ys.max().unwrap_or(0) + reach);
+                for (x, y) in (top.max(0)..=bottom.min(self.now.height - 1)).flat_map(|y| (left..=right).map(move |x| (x, y))).collect::<Vec<_>>() {
+                    let far = path.windows(2).map(|p| pixels::aside((x + AT.0, y + AT.1), p[0], p[1])).fold(f64::MAX, f64::min);
+                    let share = (width / 2.0 + 0.5 - far).clamp(0.0, 1.0).min(width);
+                    if let Some(was) = self.now.at((x + AT.0, y + AT.1)).filter(|_| share > 0.0) {
+                        self.set(x, y, [0, 1, 2].map(|i| (f64::from(was[i]) * (1.0 - share) + f64::from(colour[i]) * share).round() as u8));
+                    }
+                }
+                return Ok(());
+            }
             let (r, spots) = ((width / 2.0).max(0.6), pixels::along(path, 1.0));
             let hole = if self.holed.contains(&number) { spots.len() / 3..spots.len() * 2 / 3 } else { 0..0 };
             for (_, (x, y)) in spots.iter().copied().enumerate().filter(|(i, _)| !hole.contains(i)) {
@@ -1043,6 +1118,60 @@ mod tests {
             // As many steps as the app counted: all of it can be taken back.
             assert_eq!(drawn.iter().map(|(steps, _)| *steps as usize).sum::<usize>(), fake.before.len());
         }
+    }
+
+    #[test]
+    fn a_soft_brush_leaves_no_seams() {
+        // Each with how many steps it may take: a small one is done with a stroke or two.
+        for (mut shape, most) in [
+            (json!({ "rect": [200, 100, 300, 200] }), 3),
+            (json!({ "ellipse": [500, 300, 200, 120] }), 3),
+            (json!({ "ellipse": [500, 300, 9, 9] }), 1),
+            (json!({ "rect": [200, 100, 45, 45] }), 3),
+            (json!({ "polygon": [[200, 100], [320, 100], [320, 160]] }), 4),
+            // A ray of the sun, a slanting bar, a road marking.
+            (json!({ "polygon": [[200, 100], [290, 145], [197, 106]] }), 3),
+            (json!({ "polygon": [[400, 200], [560, 360], [564, 356], [404, 196]] }), 2),
+            (json!({ "rect": [200, 100, 300, 8] }), 2),
+            // A star in one go: its lines part the middle from the tips.
+            (json!({ "polygon": [[500, 100], [618, 461], [311, 238], [689, 238], [382, 461]] }), 12),
+        ] {
+            shape["fill"] = json!("red");
+            for scale in [1.0, 1.2] {
+                let mut fake = Fake::new((1000.0 * scale) as i32, (600.0 * scale) as i32);
+                fake.soft = true;
+                let drawn = fake.draw(json!([shape]));
+                assert!(drawn[0].1.is_none() && drawn[0].0 <= most && drawn[0].0 as usize == fake.before.len(), "{shape} at {scale}: {drawn:?}");
+                let ring = Sheet::on(fake.canvas().1).path(&read_shape(&shape).unwrap().paths[0]);
+                let area = Area::within(&ring, 0);
+                assert!(Area::within(&ring, 1).bare(&fake.now, named("red")) <= 2, "{shape} at {scale}: {} bare", Area::within(&ring, 1).bare(&fake.now, named("red")));
+                // And it is no bigger than it was meant to be.
+                let red = fake.now.rgba.chunks_exact(4).filter(|c| apart([c[0], c[1], c[2]], named("red")) < 60.0).count();
+                let around = pixels::along(&ring, 1.0).len();
+                assert!(red <= area.size() + around * 5 / 2, "{shape} at {scale}: {red} for {} and {around} around", area.size());
+            }
+        }
+    }
+
+    #[test]
+    fn thin_lines_arrive_at_the_first_try() {
+        let mut fake = Fake::new(1152, 648);
+        fake.soft = true;
+        let drawn = fake.draw(json!([{ "line": [[100, 100], [300, 133]], "color": "black", "width": 1 }, { "line": [[0, 400], [1000, 400]], "color": "gray", "width": 0.5 }, { "ellipse": [600, 200, 80, 60], "color": "light_gray", "width": 1 }]));
+        assert!(drawn.iter().all(|(steps, problem)| *steps == 1 && problem.is_none()) && fake.before.len() == 3, "{drawn:?}");
+    }
+
+    #[test]
+    fn a_pen_that_keeps_its_colour_draws_outlines_only() {
+        let mut fake = Fake::new(1000, 600);
+        (fake.bucket, fake.blind) = (false, true);
+        let drawn = fake.draw(house());
+        assert!(drawn.iter().all(|(steps, problem)| *steps == 1 && problem.is_none()), "{drawn:?}");
+        // Nothing is one black patch, and the outlines are there.
+        assert_eq!((fake.colour(20.0, 20.0), fake.colour(400.0, 340.0), fake.colour(330.0, 300.0)), ([255; 3], [255; 3], [0; 3]));
+        // What is meant to be black is.
+        assert!(fake.draw(json!([{ "ellipse": [150, 350, 60, 40], "fill": "black" }]))[0].1.is_none());
+        assert_eq!((fake.colour(150.0, 350.0), fake.colour(180.0, 340.0)), ([0; 3], [0; 3]));
     }
 
     #[test]

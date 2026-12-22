@@ -452,8 +452,7 @@ impl Paint {
 
     /// As thick as so many pixels of the screen.
     fn thick(&mut self, width: f64) -> Result<(), String> {
-        let zoom = self.found.own.map_or(1.0, |(own, _)| f64::from(self.found.canvas.2) / f64::from(own.max(1)));
-        let wanted = (width / zoom.max(0.05)).round().max(1.0) as i32;
+        let wanted = (width / self.grain().max(0.05)).round().max(1.0) as i32;
         if self.width == Some(wanted) {
             return Ok(());
         }
@@ -562,6 +561,10 @@ impl Hands for Paint {
         self.pick(colour)?;
         self.mine(*from)?;
         input::trace(&path, if calm { CALM } else { QUICK })
+    }
+
+    fn grain(&self) -> f64 {
+        self.found.own.map_or(1.0, |(own, _)| f64::from(self.found.canvas.2) / f64::from(own.max(1)))
     }
 
     fn pours(&self) -> bool {
