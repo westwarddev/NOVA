@@ -220,7 +220,7 @@ fn to_play(query: &str) -> Option<Intent> {
     }
     // What stands on the screen, was on just now, or is the user's own: a search finds something else.
     let refers = match words.as_slice() {
-        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["vorbei" | "aus" | "fertig"] | ["zu", "ende"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
+        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts" | "und" | "des", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["vorbei" | "aus" | "fertig"] | ["zu", "ende"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
         ["das" | "den" | "die", which, ..] => matches!(*which, "video" | "spiel" | "film" | "nächste" | "vorherige" | "andere" | "gleiche") || ORDINALS.iter().any(|(ordinal, _)| ordinal == which),
         ["mein" | "meine" | "meinen", what, ..] => ["playlist", "musik", "lieder", "lieblings"].iter().any(|own| what.starts_with(own)),
         _ => false,
