@@ -600,7 +600,7 @@ pub enum PageScroll {
     Ask,
 }
 
-pub use win::{erase, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+pub use win::{before_cursor, erase, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// The kinds of control a click does something with.
 pub fn can_be_clicked(kind: &str) -> bool {
@@ -1503,6 +1503,31 @@ mod win {
         }
     }
 
+    /// The text right in front of the cursor, so many characters at most; less where the text begins.
+    /// None: the app doesn't tell, or it is a password.
+    pub fn before_cursor(most: usize, patience: Duration) -> Option<String> {
+        use windows::Win32::UI::Accessibility::{IUIAutomationTextPattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId};
+        let automation = patient(patience).ok()?;
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let element = automation.GetFocusedElement().ok()?;
+            if element.CurrentIsPassword().is_ok_and(|secret| secret.as_bool()) {
+                return None;
+            }
+            let selected = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?.GetSelection().ok()?;
+            if selected.Length().ok()? < 1 {
+                return None;
+            }
+            // What is selected goes when something is typed, so only what stands before it counts.
+            let range = selected.GetElement(0).ok()?;
+            range.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range.Clone().ok()?, TextPatternRangeEndpoint_Start).ok()?;
+            let moved = range.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -(most as i32)).ok()?;
+            let text = range.GetText(most as i32 * 2).ok()?.to_string();
+            // Something is there, but not as text.
+            (moved == 0 || !text.is_empty()).then_some(text)
+        }
+    }
+
     /// The left or right half of the display the window is on, without the taskbar: x, y, width,
     /// height. Windows draws an unseen border around a window; it goes over the edge.
     pub fn half_of_screen(target: &Target, right: bool) -> Option<(i32, i32, i32, i32)> {
@@ -1771,6 +1796,7 @@ mod win {
     pub fn scroll_page(_: &Target, _: PageScroll) -> Result<(), String> { Err(NO.into()) }
     pub fn focused(_: std::time::Duration) -> Option<Focused> { None }
     pub fn erase(_: &Target, _: u32) -> Result<(), String> { Err(NO.into()) }
+    pub fn before_cursor(_: usize, _: std::time::Duration) -> Option<String> { None }
     pub fn half_of_screen(_: &Target, _: bool) -> Option<(i32, i32, i32, i32)> { None }
     pub struct Control {
         pub kind: &'static str,
