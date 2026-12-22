@@ -506,6 +506,28 @@ pub fn meanwhile(text: &str) -> Meanwhile {
     }
 }
 
+/// Words around an answer that change nothing about it.
+const AROUND_AN_ANSWER: &[&str] = &[
+    "hey", "nova", "bitte", "danke", "mal", "doch", "jetzt", "aber", "und", "also", "dann", "einfach", "lieber", "ruhig", "es", "das", "sie", "ihn", "ihm", "ihr", "die", "den", "mail", "nachricht", "bild", "ich", "du", "will", "möchte", "auf", "fall", "darfst", "ab", "los", "raus",
+];
+
+/// Said while a question of NOVA's waits for a click: yes, no, or nothing of the kind. "Ja, schick
+/// sie ab" is an answer and no wish for afterwards.
+pub fn answers(text: &str) -> Option<bool> {
+    let said = text.to_lowercase();
+    let (mut yes, mut no) = (false, false);
+    for word in said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        match word {
+            "ja" | "jo" | "jap" | "jep" | "jawohl" | "klar" | "genau" | "gern" | "gerne" | "ok" | "okay" | "passt" | "richtig" => yes = true,
+            "nein" | "nee" | "ne" | "nö" | "nicht" | "keinen" | "ablehnen" | "abgelehnt" | "niemals" => no = true,
+            "mach" | "machs" | "tu" | "tus" | "schick" | "schicke" | "schicken" | "abschicken" | "senden" | "sende" | "absenden" | "erlaub" | "erlaube" | "erlauben" | "erlaubt" | "bestätige" | "bestätigen" => yes = true,
+            word if AROUND_AN_ANSWER.contains(&word) => {}
+            _ => return None,
+        }
+    }
+    if no { Some(false) } else { yes.then_some(true) }
+}
+
 /// Ends NOVA Live: by its name, the microphone's, or a goodbye. A bare "Stopp" is about what
 /// NOVA does (`is_halt`): said a moment after it was done, it used to end Live.
 fn is_stop(said: &str) -> bool {
@@ -1509,6 +1531,19 @@ mod tests {
         assert_eq!(meanwhile("Nein, mal lieber eine Katze!"), Meanwhile::Instead("mal lieber eine katze".into()));
         assert_eq!(meanwhile("Stopp, mach das Dach blau."), Meanwhile::Instead("mach das dach blau".into()));
         assert_eq!(meanwhile("Live beenden"), Meanwhile::End);
+    }
+
+    #[test]
+    fn an_answer_to_a_question_is_no_wish_for_afterwards() {
+        for said in ["Ja", "Ja, schick sie ab.", "Okay, mach das.", "Ja, schick die Mail ab", "Mach das", "Erlauben", "Klar, mach ruhig"] {
+            assert_eq!(answers(said), Some(true), "{said}");
+        }
+        for said in ["Nein", "Nein, danke.", "Nee, lieber nicht", "Schick es nicht ab", "Mach das nicht", "Ablehnen", "Auf keinen Fall!"] {
+            assert_eq!(answers(said), Some(false), "{said}");
+        }
+        for said in ["Mach danach Musik an", "Nein, schreib lieber Hallo", "Nicht schlecht", "Ja, und öffne YouTube", "Schick Max das Bild von gestern", "Das ist das Bild", ""] {
+            assert_eq!(answers(said), None, "{said}");
+        }
     }
 
     #[test]
