@@ -1,5 +1,6 @@
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { watchLive } from "@/features/nova-live/live";
 import { callNative } from "@/lib/native";
 import { agentStatus, panelHidden, panelReady, retirePanel } from "../api";
 import { onReply, restoreConversation, snapshotConversation, useConversation } from "../conversation";
@@ -79,6 +80,9 @@ export function PanelApp() {
   const novaVoice = useVoice((s) => s.novaVoice);
 
   useEffect(() => watchNovaVoice(), []);
+  // NOVA Live is mostly started and ended elsewhere (by voice, from the island). Without this,
+  // listening on after a spoken reply would take the microphone from Live and end it.
+  useEffect(() => watchLive(), []);
   // The offline hearing the user waited for is there: NOVA listens by itself, unless a game came up meanwhile.
   useEffect(
     () =>
