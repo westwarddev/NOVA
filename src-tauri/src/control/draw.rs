@@ -1237,6 +1237,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
     super::take_over(app);
     #[cfg(debug_assertions)]
     let since = std::time::Instant::now();
+    // The canvas is compared stroke by stroke: NOVA's island over it would look like paint.
+    let _left_out = crate::capture::leave_out_nova(app);
     crate::shell::with_com(false, || {
         let mut hands: Box<dyn Hands> = match &job.place {
             Place::Paint(Some(target)) => Box::new(paint::Paint::open(target.clone())?),
