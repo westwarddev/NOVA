@@ -718,7 +718,12 @@ pub enum PageScroll {
     Ask,
 }
 
-pub use win::{erase, is_dialog, main_window, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+pub use win::{erase, is_dialog, main_window, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+
+/// What starts with Windows, by the names Windows lists it under: not what the user switched off.
+pub fn startup_programs() -> Vec<String> {
+    crate::startup_apps::list().into_iter().filter(|app| app.enabled).map(|app| app.name).collect()
+}
 
 /// What is said of a control that can't be used at the moment.
 pub const GREYED_OUT: &str = "ist gerade ausgegraut und tut nichts";
@@ -746,7 +751,7 @@ mod win {
     use windows::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, ERROR_SUCCESS, ERROR_TIMEOUT, E_ACCESSDENIED, FILETIME, HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-    use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
+    use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
     use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Accessibility::{
@@ -1744,7 +1749,7 @@ mod win {
             unsafe {
                 let pattern = self.element.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId).map_err(fail)?;
                 let (low, high) = (pattern.CurrentMinimum().map_err(fail)?, pattern.CurrentMaximum().map_err(fail)?);
-                pattern.SetValue(value.clamp(low, high.max(low))).map_err(fail)
+                given(pattern.SetValue(value.clamp(low, high.max(low)))).map_err(fail)
             }
         }
     }
@@ -2186,30 +2191,6 @@ mod win {
         }
     }
 
-    /// What starts with Windows, by the names Windows lists it under.
-    pub fn startup_programs() -> Vec<String> {
-        let mut names = Vec::new();
-        for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-            let mut key = HKEY::default();
-            // SAFETY: valid strings and out pointers; the opened key is closed.
-            unsafe {
-                if RegOpenKeyExW(hive, w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"), None, KEY_READ, &mut key) != ERROR_SUCCESS {
-                    continue;
-                }
-                for index in 0.. {
-                    let mut name = [0u16; 256];
-                    let mut len = name.len() as u32;
-                    if RegEnumValueW(key, index, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) != ERROR_SUCCESS {
-                        break;
-                    }
-                    names.push(String::from_utf16_lossy(&name[..len as usize]));
-                }
-                let _ = RegCloseKey(key);
-            }
-        }
-        names
-    }
-
     /// Shows a minimized window without taking the focus (`visible`), or minimizes
     /// it again, also without. Apps often ignore clicks from outside while minimized.
     pub fn show_quietly(target: &Target, visible: bool) -> Result<(), String> {
@@ -2474,7 +2455,6 @@ mod win {
     }
     pub fn controls(_: &Target, _: std::time::Duration) -> Result<Vec<Control>, String> { Err(NO.into()) }
     pub fn control_at(_: i32, _: i32, _: std::time::Duration) -> Option<Control> { None }
-    pub fn startup_programs() -> Vec<String> { Vec::new() }
 }
 
 #[cfg(test)]
