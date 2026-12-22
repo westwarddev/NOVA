@@ -1750,10 +1750,14 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
 
 /// Stops the running request if it is this phone task.
 pub fn cancel_phone<R: Runtime>(app: &AppHandle<R>, task_id: &str) -> bool {
-    let mut run = lock(&state(app).run);
-    let Some(run) = run.as_mut().filter(|run| matches!(&run.origin, Origin::Phone(p) if p.task_id == task_id)) else { return false };
-    run.cancelled.store(true, Ordering::SeqCst);
-    run.cancel.notify_waiters();
+    {
+        let mut run = lock(&state(app).run);
+        let Some(run) = run.as_mut().filter(|run| matches!(&run.origin, Origin::Phone(p) if p.task_id == task_id)) else { return false };
+        run.cancelled.store(true, Ordering::SeqCst);
+        run.cancel.notify_waiters();
+    }
+    // A picture or a row of clicks ends now, not when it is done.
+    crate::control::stop(app);
     true
 }
 
