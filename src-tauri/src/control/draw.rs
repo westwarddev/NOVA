@@ -670,8 +670,9 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
     let (tell, result) = mpsc::channel();
     *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ahead { undo: job.undo, clear: job.clear, result });
     let app = app.clone();
+    let errand = input::errand();
     let spawned = std::thread::Builder::new().name("nova-draw".into()).spawn(move || {
-        let _ = tell.send(run(&app, &job, &mut shapes.into_iter()));
+        let _ = tell.send(errand.run(|| run(&app, &job, &mut shapes.into_iter())));
     });
     if spawned.is_err() {
         abandon();
@@ -679,10 +680,11 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
     send
 }
 
-/// The AI's answer broke off: what was begun ends there.
+/// The AI's answer broke off: what was begun ends there, and only that. The user stopped nothing,
+/// so what they said meanwhile still gets its turn (`nova_live::work_done`).
 pub fn abandon() {
     if AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
-        input::stop("Die Antwort der KI ist abgebrochen.");
+        input::call_off();
     }
 }
 
@@ -1168,6 +1170,22 @@ mod tests {
             assert_eq!((head["what"].as_str(), head["clear"].as_bool()), (whole["what"].as_str(), Some(true)));
             assert_eq!(Value::from(shapes), whole["shapes"], "{size} at a time");
         }
+    }
+
+    #[test]
+    fn a_broken_off_answer_stops_its_picture_and_nothing_else() {
+        let _one = input::tests::FLAGS.lock().unwrap_or_else(|e| e.into_inner());
+        input::reset();
+        let (_tell, result) = mpsc::channel();
+        *AHEAD.lock().unwrap() = Some(Ahead { undo: 0, clear: false, result });
+        let picture = input::errand();
+        abandon();
+        assert!(picture.run(input::check).is_err());
+        assert!(!input::stopped(), "nobody said Stopp: what waits for its turn gets it");
+        // Nothing was begun: nothing ends.
+        let other = input::errand();
+        abandon();
+        assert!(other.run(input::check).is_ok());
     }
 
     #[test]

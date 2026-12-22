@@ -937,6 +937,7 @@ mod win {
         let mut sent = 0;
         for _ in 0..repeat {
             for combo in combos {
+                crate::control::input::called_off()?;
                 // A window that closed itself (the last tab) is done, not an error.
                 if sent > 0 && check(target).is_err() {
                     return Ok(sent);
@@ -968,6 +969,8 @@ mod win {
                 let text = text.replace("\r\n", "\n");
                 let writes = super::is_editor(&target.label);
                 for (i, c) in text.chars().enumerate() {
+                    // A long text takes a while: "Stopp" ends it at the next letter.
+                    crate::control::input::called_off()?;
                     if i % 16 == 15 && !is_foreground(window) {
                         return Err(format!("Nach {i} Zeichen angehalten: Ein anderes Fenster kam nach vorn"));
                     }
@@ -995,6 +998,7 @@ mod win {
         std::thread::sleep(Duration::from_millis(80));
         let mut left = characters.min(super::MAX_TEXT as u32 + 2);
         while left > 0 {
+            crate::control::input::called_off()?;
             if !is_foreground(window) {
                 return Err("Beim Löschen angehalten: Ein anderes Fenster kam nach vorn".into());
             }
