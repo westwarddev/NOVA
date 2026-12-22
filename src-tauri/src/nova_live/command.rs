@@ -255,6 +255,10 @@ pub fn normalize(text: &str) -> String {
             words.insert(0, "mach");
         }
     }
+    // "Wechsel wieder zu Paint."
+    if words.len() > 3 && matches!(words[0], "wechsel" | "geh") && words[1] == "wieder" {
+        words.remove(1);
+    }
     // "Mach des zu", as one says it in the south.
     if words.len() > 2 && words[1] == "des" && begins_command(words[0]) {
         words[1] = "das";
@@ -344,7 +348,7 @@ const AS_COMMAND: &[(&str, &str, &str)] = &[
     ("zeigen", "zeig mir", ""), ("schließen", "schließ", ""), ("zumachen", "mach", " zu"), ("beenden", "beende", ""), ("klicken", "klick", ""), ("drücken", "drück", ""), ("minimieren", "minimier", ""), ("maximieren", "maximier", ""), ("wechseln", "wechsel", ""),
     ("machen", "mach", ""), ("anmachen", "mach", " an"), ("ausmachen", "mach", " aus"), ("anschalten", "schalt", " an"), ("einschalten", "schalt", " an"), ("ausschalten", "schalt", " aus"), ("stellen", "stell", ""), ("drehen", "dreh", ""), ("spielen", "spiel", ""), ("abspielen", "spiel", " ab"), ("weiterspielen", "spiel", " weiter"),
     ("pausieren", "pausier", ""), ("stoppen", "stopp", ""), ("anhalten", "halt", " an"), ("überspringen", "überspring", ""), ("scrollen", "scroll", ""), ("runterscrollen", "scroll", " runter"), ("hochscrollen", "scroll", " hoch"), ("gehen", "geh", ""), ("zurückgehen", "geh", " zurück"), ("laden", "lad", ""), ("aktualisieren", "aktualisier", ""),
-    ("kopieren", "kopier", ""), ("speichern", "speicher", ""), ("einfügen", "füg", " ein"), ("markieren", "markier", ""), ("auswählen", "wähl", " aus"), ("verschieben", "verschieb", ""), ("schieben", "schieb", ""), ("holen", "hol", ""), ("anzeigen", "zeig", " an"), ("vergrößern", "mach", " größer"), ("verkleinern", "mach", " kleiner"),
+    ("kopieren", "kopier", ""), ("speichern", "speicher", ""), ("einfügen", "füg", " ein"), ("markieren", "markier", ""), ("auswählen", "wähl", " aus"), ("verschieben", "verschieb", ""), ("schieben", "schieb", ""), ("holen", "hol", ""), ("anzeigen", "zeig", " an"), ("ausblenden", "blend", " aus"), ("einblenden", "blend", " ein"), ("vergrößern", "mach", " größer"), ("verkleinern", "mach", " kleiner"),
     ("erhöhen", "erhöh", ""), ("verringern", "verringer", ""), ("reduzieren", "reduzier", ""), ("senken", "senk", ""),
 ];
 
@@ -921,7 +925,7 @@ fn fixed(said: &str) -> Option<Command> {
         "minimieren" | "minimier" | "fenster klein" | "fenster kleiner" | "fenster minimieren" | "fenster weg" | "klein machen" => window(WindowMove::Minimize),
         "maximieren" | "maximier" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
         "fenster wiederherstellen" | "fenster normal" | "normale größe" | "stell das fenster wieder her" | "stell fenster her" => window(WindowMove::Restore),
-        "vollbild aus" | "vollbild beenden" | "vollbild weg" | "vollbildmodus aus" | "vollbild verlassen" | "vollbildmodus verlassen" | "vollbildmodus beenden" | "verlass den vollbildmodus" | "verlass das vollbild" | "raus aus dem vollbild" | "beende vollbild" | "beende vollbildmodus" | "geh aus dem vollbild raus" | "beende den vollbildmodus" | "beende das vollbild" => window(WindowMove::FullScreen),
+        "vollbild aus" | "vollbild beenden" | "vollbild weg" | "vollbildmodus aus" | "vollbild verlassen" | "vollbildmodus verlassen" | "vollbildmodus beenden" | "verlass den vollbildmodus" | "verlass das vollbild" | "raus aus dem vollbild" | "beende vollbild" | "beende vollbildmodus" | "geh aus dem vollbild raus" | "geh aus dem vollbild" | "geh raus aus dem vollbild" | "beende den vollbildmodus" | "beende das vollbild" => window(WindowMove::FullScreen),
         "vollbild" | "vollbildmodus" | "in vollbild" | "ins vollbild" | "in vollbildmodus" | "in den vollbildmodus" | "geh in den vollbildmodus" | "geh ins vollbild" | "video auf vollbild" | "video größer" | "film groß" | "film größer" | "film in vollbild" | "film auf vollbild" | "vollbild an" | "vollbildmodus an" | "ganzer bildschirm" | "video groß" | "video vollbild" | "video in vollbild" | "fullscreen" | "full screen" => window(WindowMove::FullScreen),
         "fenster links" | "fenster nach links" | "fenster auf linke seite" | "fenster linke hälfte" | "fenster linke seite" => window(WindowMove::LeftHalf),
         "fenster rechts" | "fenster nach rechts" | "fenster auf rechte seite" | "fenster rechte hälfte" | "fenster rechte seite" => window(WindowMove::RightHalf),
@@ -950,7 +954,7 @@ fn fixed(said: &str) -> Option<Command> {
         "nochmal" | "nochmals" | "noch" | "noch einmal" | "noch eins" | "wiederholen" | "wiederhol" | "wiederhol das" | "mach es nochmal" | "mach nochmal" | "mach das nochmal" | "das nochmal" | "das gleiche nochmal" => again(None),
         "noch mehr" | "mehr" | "noch weiter" | "noch ein stück" | "noch ein bisschen" | "ein bisschen mehr" | "noch etwas" | "scroll weiter" | "weiter scrollen" => again(Some(Command::Scroll(Scroll::Down))),
         "weiter" => again(Some(Command::Media("next"))),
-        "wie spät ist es" | "wie spät ist es gerade" | "wie spät ist es denn" | "wie spät ist es denn gerade" | "wie spät ist es eigentlich" | "wie spät haben wir" | "wie spät haben wir es" | "wie spät" | "wie spät is es" | "wie viel uhr" | "wie viel uhr is es" | "wie viel uhr ist es" | "wieviel uhr ist es" | "wie viel uhr haben wir" | "wieviel uhr haben wir" | "welche uhrzeit haben wir" | "was ist die uhrzeit" | "zeig mir die uhrzeit" | "sag mir die uhrzeit" | "sag die uhrzeit" | "sag mir wie spät es ist" | "uhrzeit" => Command::Tell(Fact::Time),
+        "wie spät ist es" | "wie spät ist es gerade" | "wie spät ist es denn" | "wie spät ist es denn gerade" | "wie spät ist es eigentlich" | "wie spät haben wir" | "wie spät haben wir es" | "wie spät" | "wie spät is es" | "wie spät haben wirs" | "sag mal wie spät ist es" | "sag wie spät ist es" | "sag mal wie spät es ist" | "wie viel uhr" | "wie viel uhr is es" | "wie viel uhr ist es" | "wieviel uhr ist es" | "wie viel uhr haben wir" | "wieviel uhr haben wir" | "welche uhrzeit haben wir" | "was ist die uhrzeit" | "zeig mir die uhrzeit" | "sag mir die uhrzeit" | "sag die uhrzeit" | "sag mir wie spät es ist" | "uhrzeit" => Command::Tell(Fact::Time),
         "welcher tag ist heute" | "was ist heute für ein tag" | "was für ein tag ist heute" | "welcher wochentag ist heute" | "welches datum haben wir" | "welchen tag haben wir" | "den wievielten haben wir heute" | "den wievielten haben wir" | "was für ein datum haben wir heute" | "was für ein datum ist heute" | "was ist heute für ein datum" | "was ist das heutige datum" | "sag mir das datum" | "welchen tag haben wir heute" | "welches datum ist heute" | "welches datum haben wir heute" | "der wievielte ist heute" | "datum" => Command::Tell(Fact::Date),
         "timer aus" | "timer ab" | "timer stopp" | "timer anhalten" | "timer ausmachen" | "timer weg" | "timer stoppen" | "timer abbrechen" | "timer beenden" | "stopp den timer" | "stopp timer" | "brich den timer ab" | "beende den timer" | "mach den timer aus" => Command::Timer(None),
         _ => return None,
@@ -1235,7 +1239,7 @@ pub fn picked(text: &str) -> Option<(u32, Hand)> {
 
 /// What stands for the window in front rather than for a name.
 fn in_front(name: &str) -> bool {
-    matches!(name, "" | "fenster" | "das fenster" | "das fenster hier" | "das wieder" | "dieses fenster" | "aktuelle fenster" | "das" | "es" | "das hier" | "dies" | "dieses" | "hier" | "app" | "die app" | "programm" | "das programm" | "ding")
+    matches!(name, "" | "fenster" | "das fenster" | "das fenster hier" | "das wieder" | "dieses fenster" | "aktuelle fenster" | "das aktuelle fenster" | "das" | "es" | "das hier" | "dies" | "dieses" | "hier" | "app" | "die app" | "programm" | "das programm" | "ding")
 }
 
 /// Programs as people call them. Only for what is said without a verb of its own ("Word" in
@@ -1313,6 +1317,10 @@ fn window_name(said: &str) -> Option<String> {
     }
     // NOVA's own windows aren't among those it can move, and a page about a nova isn't meant.
     if name == "nova" {
+        return None;
+    }
+    // "Das obere Fenster": which one that is, is seen on the screen only.
+    if named.is_some() && ["ober", "unter", "recht", "link", "hinter", "vorder", "mittler", "groß", "klein"].iter().any(|w| name.strip_prefix(w).is_some_and(|end| matches!(end, "e" | "en" | "es"))) {
         return None;
     }
     // "Geh zu deinem Bruder", "Mach den Kreis größer": nothing that is a window.
@@ -1422,8 +1430,17 @@ fn click(said: &str) -> Option<Command> {
 /// "Such auf YouTube …", "Mach die Musik …", "Öffne die …": a verb and what it is about, but not
 /// yet what to do with it.
 fn lacks_the_rest(said: &str) -> bool {
+    // "Öffne YouTube und such …"
+    if let Some((_, verb)) = said.rsplit_once(" und ").filter(|(_, verb)| !verb.contains(' ')) {
+        return begins_command(verb) && !matches!(verb, "minimier" | "maximier" | "pausier" | "stopp" | "stoppe" | "halt" | "scroll" | "klick" | "kopier" | "speicher" | "aktualisier");
+    }
     let words: Vec<&str> = said.split(' ').collect();
     match words.as_slice() {
+        ["schieb" | "verschieb" | "pack" | "leg" | "zieh" | "dreh" | "setz" | "lad" | "gib"] => true,
+        ["schieb" | "verschieb" | "pack" | "leg" | "zieh" | "dreh" | "setz" | "stell" | "lad" | "hol" | "bring", "die" | "das" | "den"] => true,
+        ["schieb" | "verschieb" | "pack" | "leg" | "zieh", .., "fenster"] | ["lad", "die", "seite"] => true,
+        ["geh", "in"] | ["wechsel", "auf" | "in"] | ["helligkeit" | "lautstärke", "auf"] | ["ich", "will" | "möchte" | "würde", "gern" | "gerne" | "mal"] => true,
+        ["mach", "einen" | "ein" | "eine", "neuen" | "neues" | "neue"] | ["mach" | "stell" | "starte", "einen" | "den", "timer"] | ["mach" | "stell" | "starte", "einen" | "den", "timer", "auf" | "für"] => true,
         ["such", "auf" | "bei" | "in" | "im"] => true,
         ["öffne" | "starte" | "schließ" | "klick" | "drück" | "such" | "zeig" | "spiel" | "mach" | "wechsel" | "minimier" | "maximier", .., "die" | "der"] => true,
         ["mach" | "stell" | "schalt" | "dreh", "die" | "den" | "das", "musik" | "ton" | "sound" | "lautstärke" | "helligkeit" | "bildschirm" | "fenster" | "tab" | "video" | "lied"] => true,
@@ -1503,6 +1520,7 @@ pub fn asks_back(text: &str) -> Option<&'static str> {
         return None;
     }
     Some(match first {
+        "starte" | "start" | "mach" if said.contains(" timer") => "Wie lange soll der Timer laufen?",
         "öffne" | "starte" | "start" => "Was soll ich öffnen?",
         "such" | "suche" => "Wonach soll ich suchen?",
         "schreib" | "schreibe" | "tippe" => "Was soll ich schreiben?",
@@ -1665,6 +1683,9 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         break;
     }
     let after_nach = rest.starts_with("nach ");
+    if matches!(rest.as_str(), "auf" | "bei" | "in" | "im" | "mit") {
+        return None;
+    }
     let mut query = rest.strip_prefix("nach ").map(str::to_string).unwrap_or(rest);
     if query == "nach" {
         query.clear();
@@ -1809,7 +1830,7 @@ fn close(said: &str) -> Option<Command> {
         name
     } else {
         // "Fenster zu", "Discord zu": a word and "zu", so that talk doesn't close anything.
-        said.strip_suffix(" zu").filter(|name| matches!(*name, "fenster" | "das fenster") || (!name.contains(' ') && name.chars().count() >= 4 && !in_front(name)))?
+        said.strip_suffix(" zu").filter(|name| matches!(*name, "fenster" | "das fenster") || (!name.contains(' ') && name.chars().count() >= 4 && !in_front(name) && !begins_command(name)))?
     };
     let name = name.trim();
     // A page is a tab: the browser stays.
@@ -2281,7 +2302,7 @@ mod tests {
 
     #[test]
     fn a_house_in_a_picture_is_no_window() {
-        for said in ["Mach das Haus größer", "Mach den Kreis kleiner", "Mach das Bild größer", "Schieb das Haus nach links", "Schließ das Bild", "Schließ alle Tabs", "Mach alles weg", "Schließ die Datei", "Mach die Klappe zu", "Mach das Video zu", "Vertrag schließen", "Geh zu Mama", "Schließ NOVA", "Wechsel auf Kopfhörer"] {
+        for said in ["Mach das Haus größer", "Mach den Kreis kleiner", "Mach das Bild größer", "Schieb das Haus nach links", "Schließ das Bild", "Schließ alle Tabs", "Mach alles weg", "Schließ die Datei", "Mach die Klappe zu", "Mach das Video zu", "Vertrag schließen", "Geh zu Mama", "Schließ NOVA", "Wechsel auf Kopfhörer", "Schließ das obere Fenster"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(fast("Mach es größer"), fast("Mach das größer"));
@@ -2350,10 +2371,14 @@ mod tests {
         for said in ["Schreib mit", "Gib Berlin ein", "Blend die Nummern ein", "Füg den Text ein"] {
             assert!(!unfinished(said), "{said}");
         }
-        for said in ["Gib ein", "Öffne einen", "Öffne die", "Such auf", "Such auf YouTube", "Google", "Mach die Musik", "Mach das Fenster", "Mach Paint"] {
+        for said in ["Gib ein", "Öffne einen", "Öffne die", "Such auf", "Such auf YouTube", "Google", "Mach die Musik", "Mach das Fenster", "Mach Paint", "Öffne YouTube und such", "Schieb das Fenster", "Mach einen Timer auf", "Wechsel zu"] {
             assert!(unfinished(said), "{said}");
         }
         assert_eq!(all_fast(&joined("Such auf YouTube.", "Nach Lofi.")), [search_for("lofi", Some("youtube"))]);
+        assert_eq!(asks_back("Starte einen Timer"), Some("Wie lange soll der Timer laufen?"));
+        assert_eq!(parse("Such bei"), Parsed::Ai);
+        assert_ne!(parse("Wechsel zu"), Parsed::Fast(Command::Close("wechsel".into())));
+        assert_eq!(all_fast(&joined("Öffne YouTube und such", "nach Katzen")), [search_for("katzen", Some("youtube"))]);
         assert_eq!(all_fast(&joined("Mach die Musik", "lauter")), all_fast("Mach die Musik lauter"));
     }
 
