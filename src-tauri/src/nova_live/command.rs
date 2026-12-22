@@ -180,6 +180,7 @@ pub fn normalize(text: &str) -> String {
             _ => ' ',
         })
         .collect();
+    let kept = so_many_times(&kept);
     let mut words: Vec<&str> = kept.split_whitespace().map(|w| w.trim_end_matches('.')).filter(|w| !w.is_empty() && !HESITATION.contains(w)).collect();
     let explains = words.first().is_some_and(|w| matches!(*w, "jetzt" | "und" | "dann" | "so" | "also"));
     loop {
@@ -257,7 +258,7 @@ pub fn normalize(text: &str) -> String {
         }
     }
     // "Schalt die Musik ab" is off; "Musik ab!" is on.
-    if words.len() > 2 && matches!(words[0], "schalt" | "stell") && words.last() == Some(&"ab") {
+    if words.len() > 2 && matches!(words[0], "schalt" | "stell" | "dreh") && words.last() == Some(&"ab") {
         words.pop();
         words.push("aus");
     }
@@ -266,7 +267,7 @@ pub fn normalize(text: &str) -> String {
         words.remove(1);
     }
     // "Mach des zu", as one says it in the south.
-    if words.len() > 2 && words[1] == "des" && begins_command(words[0]) {
+    if words.len() > 1 && words[1] == "des" && begins_command(words[0]) {
         words[1] = "das";
     }
     // "Neuer Tap", "Tap zu": what the recognizer makes of "Tab".
@@ -275,6 +276,7 @@ pub fn normalize(text: &str) -> String {
             match *word {
                 "tap" | "täb" => *word = "tab",
                 "taps" | "täbs" => *word = "tabs",
+                "mucke" => *word = "musik",
                 _ => {}
             }
         }
@@ -286,6 +288,8 @@ pub fn normalize(text: &str) -> String {
     let mut at = 1;
     while words.len() > 2 && at < words.len() - 1 {
         match words[at] {
+            // "Geh schon mal vor" is said to somebody going out.
+            "schon" if words[at + 1] == "mal" => break,
             soft if SOFT_WORDS.contains(&soft) => {
                 words.remove(at);
             }
@@ -313,13 +317,34 @@ pub fn normalize(text: &str) -> String {
     polite(&words.join(" "))
 }
 
+/// "Drei mal", "3 mal" and "3x" as one word, so that this "mal" isn't taken for the little one.
+/// "5 mal 5" stays a sum, and what is searched for ("Nexus 5X") as it is.
+fn so_many_times(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.iter().any(|w| SEARCH_VERBS.contains(w) || matches!(*w, "suchen" | "googeln" | "spiel")) {
+        return text.to_string();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let sum = words.get(at + 1).is_some_and(|next| count::number(next).is_some());
+        match out.last_mut() {
+            Some(before) if *word == "mal" && !sum && count::number(before).is_some() => before.push_str("mal"),
+            _ => out.push(match word.strip_suffix('x').filter(|n| !sum && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
+                Some(often) => format!("{often}mal"),
+                None => word.to_string(),
+            }),
+        }
+    }
+    out.join(" ")
+}
+
 /// The wake word and small words in front of a command.
 const CALLS: &[&str] = &["hey", "hallo", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "also", "und", "jetzt"];
 const HESITATION: &[&str] = &["äh", "ähm", "öh", "öhm", "ehm", "hm", "hmm", "mhm", "mh"];
 /// Said before a command, but words of their own: only cut off where a command follows.
-const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "zuerst", "erstmal", "digga", "digger", "bro", "alter", "yo", "liebe"];
+const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "los", "na", "schon", "hopp", "zuerst", "erstmal", "digga", "digger", "bro", "alter", "yo", "liebe"];
 const ABOUT_A_WINDOW: &[&str] = &["öffne", "starte", "schließ", "schließe", "minimier", "minimiere", "maximier", "maximiere"];
-const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("uff", "auf"), ("ma", "mal")];
+const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("uff", "auf"), ("ma", "mal"), ("zua", "zu"), ("nunter", "runter"), ("nauf", "hoch"), ("bisserl", "bisschen")];
 
 /// The verbs commands begin with, as `VERBS_AS_ONE` leaves them and as they are said.
 fn begins_command(word: &str) -> bool {
@@ -344,10 +369,10 @@ const ASKED_AS: &[(&str, &str)] = &[
 ];
 
 /// Said between a command's verb and what it is about.
-const SOFT_WORDS: &[&str] = &["mal", "erst", "zuerst", "erstmal", "einmal", "doch", "kurz", "schnell", "einfach", "eben", "gleich", "jetzt", "halt", "endlich", "sofort"];
+const SOFT_WORDS: &[&str] = &["mal", "erst", "zuerst", "erstmal", "einmal", "doch", "kurz", "schnell", "einfach", "eben", "gleich", "jetzt", "halt", "endlich", "sofort", "schon", "mol", "amoi", "moi"];
 
 /// Asked rather than told: "Kannst du YouTube öffnen?", "Ich will nach Minecraft suchen".
-const ASKING: &[&str] = &["kannst du ", "könntest du ", "kannste ", "würdest du ", "magst du ", "ich will ", "ich möchte ", "ich würde ", "du sollst ", "du kannst ", "lass uns "];
+const ASKING: &[&str] = &["könnste ", "kannst du ", "könntest du ", "kannste ", "würdest du ", "magst du ", "ich will ", "ich möchte ", "ich würde ", "du sollst ", "du kannst ", "lass uns ", "kannst "];
 /// The verb at the end of such a question, and the command it makes: before and after the rest.
 const AS_COMMAND: &[(&str, &str, &str)] = &[
     ("öffnen", "öffne", ""), ("starten", "starte", ""), ("aufmachen", "mach", " auf"), ("suchen", "such", ""), ("raussuchen", "such", ""), ("heraussuchen", "such", ""), ("googeln", "google", ""),
@@ -927,7 +952,7 @@ fn fixed(said: &str) -> Option<Command> {
         "leiser" | "mach leiser" | "leiser machen" | "quieter" => Command::Media("volume_down"),
         "stumm" | "auf stumm" | "stumm schalten" | "lautstärke aus" | "ton aus" | "ton weg" | "ton stumm" | "sound aus" | "pc stumm" | "lautlos" | "mute" | "stummschalten" => Command::Media("mute"),
         "ton an" | "ton ein" | "lautstärke an" | "unmute" | "sound an" | "stummschaltung aus" | "stummschaltung aufheben" | "ton wieder an" | "stumm aus" => Command::Media("unmute"),
-        "pause" | "pausier" | "pausieren" | "auf pause" | "pause machen" | "pause drücken" | "drück pause" | "drück auf pause" | "drück die pause taste" | "pausier das" | "pausier es" | "video pause" | "musik pause" | "beende die musik" | "beende das video" | "beende das lied" | "musik beenden" | "video beenden" | "video auf pause" | "musik auf pause" | "film pause" | "stopp den film" | "stopp das lied" | "pausier den film" | "pausier das lied" | "lied aus" | "film anhalten" | "film stoppen" | "musik aus" | "musik stoppen" | "musik pausieren" | "musik anhalten" | "stopp die musik" | "stopp musik" | "stopp das video" | "stopp video" | "halt die musik an" | "halt musik an" | "halt das video an" | "halt video an" | "video aus" | "video stoppen" | "video pausieren" | "video anhalten"
+        "pause" | "pausier" | "pausieren" | "auf pause" | "pause machen" | "pause drücken" | "drück pause" | "drück auf pause" | "drück die pause taste" | "pausier das" | "pausier es" | "video pause" | "musik pause" | "beende die musik" | "beende das video" | "beende das lied" | "musik beenden" | "video beenden" | "video auf pause" | "musik auf pause" | "film pause" | "stopp den film" | "stopp das lied" | "pausier den film" | "pausier das lied" | "lied aus" | "song aus" | "film anhalten" | "film stoppen" | "musik aus" | "musik stoppen" | "musik pausieren" | "musik anhalten" | "stopp die musik" | "stopp musik" | "stopp das video" | "stopp video" | "halt die musik an" | "halt musik an" | "halt das video an" | "halt video an" | "video aus" | "video stoppen" | "video pausieren" | "video anhalten"
         | "pausier die musik" | "pausier musik" | "pausier das video" | "pausier video" | "halt an" | "anhalten" => Command::Media("pause"),
         "weiterspielen" | "spiel weiter" | "spiel das weiter" | "spiel es weiter" | "spiel ab" | "spiel das ab" | "spiel es ab" | "spiel das video" | "spiel den film" | "video ab" | "video an" | "video abspielen" | "video starten" | "film ab" | "film weiter" | "film abspielen" | "starte das video" | "starte den film" | "starte die musik" | "starte musik" | "musik starten" | "musik ab" | "musik abspielen" | "drück play" | "drück auf play" | "drück auf abspielen" | "drück start" | "drück auf wiedergabe" | "musik an" | "musik weiter" | "video weiter" | "lied weiter" | "play" | "abspielen" | "fortsetzen" => Command::Media("play"),
         "nächstes lied" | "nächste lied" | "ein lied weiter" | "nächste song" | "nächste titel" | "nächster track" | "nächsten track" | "nächste track" | "ein video weiter" | "anderer song" | "anderen song" | "andere lied" | "anderes video" | "überspring" | "dieses lied überspringen" | "überspring dieses lied" | "diesen song überspringen" | "überspring den song" | "überspring es" | "song überspringen" | "titel überspringen" | "video überspringen" | "überspring das video" | "skip lied" | "skip song" | "skip das" | "skip das lied" | "skip den song" | "nächsten lied" | "nächster song" | "nächsten song" | "nächster titel" | "nächsten titel" | "nächstes video" | "nächste video" | "nächsten video" | "überspringen" | "überspring das lied" | "überspring lied" | "überspring das" | "lied überspringen" | "anderes lied" | "skip" | "next" => Command::Media("next"),
@@ -986,7 +1011,7 @@ fn only(words: &[&str], fine: &[&str]) -> bool {
 /// "Lautstärke auf 30 Prozent", "mach auf 50 Prozent", "viel lauter", "Musik um 20 leiser",
 /// "volle Lautstärke", and the same for the screen's brightness.
 fn loudness(said: &str) -> Option<Command> {
-    const SOUND: &[&str] = &["lautstärke", "ton", "musik", "sound", "volume", "video", "lied"];
+    const SOUND: &[&str] = &["lautstärke", "ton", "musik", "sound", "volume", "video", "lied", "song"];
     const LIGHT: &[&str] = &["helligkeit", "bildschirmhelligkeit"];
     const SCREEN: &[&str] = &["bildschirm", "monitor", "display"];
     const AROUND: &[&str] = &["mach", "a", "kleines", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
@@ -1128,7 +1153,7 @@ fn duration(words: &[&str]) -> Option<u64> {
             "dreiviertelstunde" => { seconds += 2700; amount = None; continue }
             "halbe" | "halben" => { amount = Some(0.5); continue }
             "anderthalb" | "eineinhalb" => { amount = Some(1.5); continue }
-            "zweieinhalb" => { amount = Some(2.5); continue }
+            half if half.strip_suffix("einhalb").and_then(count::number).is_some() => { amount = half.strip_suffix("einhalb").and_then(count::number).map(|whole| f64::from(whole) + 0.5); continue }
             // Two numbers in a row are no time NOVA understands: better the AI than the wrong one.
             _ if amount.is_some() => return None,
             word => { amount = Some(count::number(word).map(f64::from).or_else(|| word.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0))?); continue }
@@ -1279,7 +1304,7 @@ const NO_NAME: &[&str] = &[
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
 /// Smartphone-Link.
 const THINGS: &[&str] = &[
-    "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe",
+    "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar",
     "licht", "augen", "mund", "klappe", "schublade", "kühlschrank", "dose", "flasche", "heizung", "rolladen", "rollladen", "gardinen", "vorhang", "bett", "schule", "arbeit", "hause", "mama", "papa", "oma", "opa", "essen", "bühne", "keinen",
 ];
 const ORDINALS: &[&str] = &["erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
@@ -1418,7 +1443,7 @@ fn click(said: &str) -> Option<Command> {
     // "Wähl Rot aus", "Klick Speichern an".
     let rest = if said.starts_with("wähl ") { rest.strip_suffix(" aus").unwrap_or(rest) } else { rest.strip_suffix(" an").unwrap_or(rest) };
     // "Drück Entf", "Drück Windows D": keys NOVA has to look at first, and no button's name.
-    if said.starts_with("drück") && rest.split(' ').any(|w| matches!(w, "strg" | "steuerung" | "alt" | "shift" | "umschalt" | "windows" | "windowstaste" | "taste" | "entf" | "mich" | "daumen")) {
+    if said.starts_with("drück") && rest.split(' ').any(|w| matches!(w, "strg" | "steuerung" | "alt" | "shift" | "umschalt" | "windows" | "windowstaste" | "taste" | "entf" | "mich" | "daumen" | "zum")) {
         return None;
     }
     // "Jetzt klickt ihr auf Speichern": somebody in a video tells others.
@@ -2251,7 +2276,7 @@ mod tests {
     #[test]
     fn an_app_opens_however_it_is_asked_for() {
         for said in [
-            "Mach mir mal Paint auf", "Mach Paint mal auf", "Öffne Paint nochmal", "Öffne nochmal Paint", "Öffne einmal Paint", "Öffne auch noch Paint", "Paint auf", "Tu mal Paint aufmachen", "Lass uns Paint öffnen", "Du kannst Paint öffnen", "Kannst du für mich Paint öffnen", "So, dann öffne Paint", "Ja, öffne Paint", "Ähm, öffne äh Paint", "Öffnest du mir mal Paint?", "Öffne Paint, okay?", "Öffne jetzt endlich Paint", "Öffne als nächstes Paint", "Bitte einmal Paint öffnen", "Noah, öffne Paint", "Digga, öffne Paint", "Paint an", "Öffne Word, nein, Paint", "Öffne Word, nein, öffne Paint",
+            "Mach mir mal Paint auf", "Mach Paint mal auf", "Öffne Paint nochmal", "Öffne nochmal Paint", "Öffne einmal Paint", "Öffne auch noch Paint", "Paint auf", "Tu mal Paint aufmachen", "Lass uns Paint öffnen", "Du kannst Paint öffnen", "Kannst du für mich Paint öffnen", "So, dann öffne Paint", "Ja, öffne Paint", "Ähm, öffne äh Paint", "Öffnest du mir mal Paint?", "Öffne Paint, okay?", "Öffne jetzt endlich Paint", "Öffne als nächstes Paint", "Bitte einmal Paint öffnen", "Noah, öffne Paint", "Digga, öffne Paint", "Na los, öffne Paint", "Kannst mal Paint aufmachen", "Paint an", "Öffne Word, nein, Paint", "Öffne Word, nein, öffne Paint",
             "Öffne Paint! Öffne Paint!", "Öffne Paint und warte",
         ] {
             assert_eq!(parse_all(said), vec![Parsed::Fast(Command::Open("paint".into()))], "{said}");
@@ -2303,7 +2328,9 @@ mod tests {
     fn so_many_times_is_so_many_times() {
         assert_eq!(all_fast("Zweimal zurück"), vec![Command::Browser(BrowserMove::Back); 2]);
         assert_eq!(all_fast("Zurück, zurück!"), vec![Command::Browser(BrowserMove::Back); 2]);
-        assert_eq!(all_fast("Drück dreimal Tab").len(), 3);
+        for said in ["Drück dreimal Tab", "Drück drei mal Tab", "Drück 3 mal Tab", "Drück 3x Tab"] {
+            assert_eq!(all_fast(said).len(), 3, "{said}");
+        }
         assert_eq!(all_fast("Zwei Lieder weiter"), vec![Command::Media("next"); 2]);
         assert_eq!(all_fast("Zwei Seiten runter"), vec![Command::Scroll(Scroll::Down); 2]);
         assert_eq!(fast("Einmal zurück"), Command::Browser(BrowserMove::Back));
@@ -2313,6 +2340,7 @@ mod tests {
     #[test]
     fn a_comma_in_a_number_is_no_pause() {
         assert_eq!(fast("Stell einen Timer auf 1,5 Stunden"), Command::Timer(Some(5400)));
+        assert_eq!(fast("Timer dreieinhalb Minuten"), Command::Timer(Some(210)));
         assert_eq!(fast("Timer 2 Minuten 30"), Command::Timer(Some(150)));
         assert_eq!(fast("Mach mal nen Timer auf 10 Min"), Command::Timer(Some(600)));
         // "Eins Komma fünf": not understood is better than five hours.
@@ -2334,6 +2362,8 @@ mod tests {
         assert_eq!(fast("Schließ das Menü"), press("esc", "Esc"));
         assert_eq!(fast("Discord nach links"), Command::Window { name: "discord".into(), how: WindowMove::LeftHalf });
         assert_eq!(fast("Verschiebe das Fenster nach rechts"), Command::Window { name: String::new(), how: WindowMove::RightHalf });
+        assert_eq!(fast("Schließ des"), Command::Close(String::new()));
+        assert_eq!(fast("Mach amoi des Fenster zua"), Command::Close(String::new()));
         assert_eq!(fast("Mach des zu"), Command::Close(String::new()));
     }
 
@@ -2360,7 +2390,7 @@ mod tests {
         for said in ["Spiel das Video ab", "Spiel ab", "Musik anmachen", "Drück auf Play", "Starte das Video"] {
             assert_eq!(fast(said), Command::Media("play"), "{said}");
         }
-        for said in ["Mach das Video auf Pause", "Schalt die Musik ab", "Stell das Video ab", "Stoppe die Musik", "Kannst du die Musik ausmachen?", "Drück Pause", "Beende die Musik"] {
+        for said in ["Mach das Video auf Pause", "Schalt die Musik ab", "Dreh die Musik ab", "Mach die Mucke aus", "Stell das Video ab", "Stoppe die Musik", "Kannst du die Musik ausmachen?", "Drück Pause", "Beende die Musik"] {
             assert_eq!(fast(said), Command::Media("pause"), "{said}");
         }
         for said in ["Spiel das nächste Lied ab", "Mach das nächste Lied an", "Überspringe das Lied", "Skip das Lied"] {
