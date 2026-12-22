@@ -78,6 +78,11 @@ pub struct LiveState {
 const OFF: LiveState = LiveState { on: false, phase: Phase::Off, heard: String::new(), complete: false, did: None, problem: None, dictating: false, level: 0.0, since: None };
 
 static STATE: Mutex<LiveState> = Mutex::new(OFF);
+/// Since when the problem in it stands there.
+static PROBLEM_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+/// Long enough to read it. The windows show it for as long as it stands there, in the place of
+/// the words that are being said.
+const PROBLEM_STAYS: Duration = Duration::from_secs(8);
 /// The stop flag of the session that runs (or is winding down).
 static SESSION: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
@@ -91,9 +96,23 @@ fn level_step(peak: f32) -> f32 {
 }
 
 fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
+    /// The ear and the hands both report: the windows keep whatever came last, so the states go
+    /// out in the order they came about.
+    static IN_ORDER: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = lock(&IN_ORDER);
     let state = {
         let mut state = lock(&STATE);
+        let before = state.problem.clone();
         change(&mut state);
+        if state.problem != before {
+            *lock(&PROBLEM_SINCE) = state.problem.is_some().then(Instant::now);
+        }
+        // Hands that still finish something after the end don't make it look alive.
+        if !state.on {
+            state.phase = Phase::Off;
+            state.dictating = false;
+            state.level = 0.0;
+        }
         state.clone()
     };
     let _ = app.emit(EVENT, state);
@@ -101,6 +120,10 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
 
 /// Done with a phrase: what came of it.
 fn show<R: Runtime>(app: &AppHandle<R>, did: Option<String>, problem: Option<String>) {
+    // The windows show the very same words again only after something was done.
+    if did.is_some() && did == lock(&STATE).did {
+        update(app, |state| state.phase = Phase::Doing);
+    }
     update(app, |state| {
         state.phase = Phase::Listening;
         state.did = did;
@@ -150,6 +173,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<LiveState, String> {
         .spawn(move || run(&app, &stop))
         .map_err(|e| {
             *lock(&SESSION) = None;
+            *lock(&STATE) = OFF;
             format!("NOVA Live startet nicht: {e}")
         })?;
     Ok(state())
@@ -185,28 +209,37 @@ fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
     crate::wake::pause_for_dictation(app, true);
     let outcome = listen(app, stop);
     crate::wake::pause_for_dictation(app, false);
-    {
-        let mut session = lock(&SESSION);
-        if session.as_ref().is_some_and(|ours| Arc::ptr_eq(ours, stop)) {
-            *session = None;
-        }
-    }
+    // Before the next session may begin, or it would be the one that looks ended.
+    stop.store(true, Ordering::SeqCst);
     update(app, |state| {
         let problem = outcome.err().or_else(|| state.problem.take());
         *state = LiveState { problem, did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
+    let mut session = lock(&SESSION);
+    if session.as_ref().is_some_and(|ours| Arc::ptr_eq(ours, stop)) {
+        *session = None;
+    }
 }
 
 /// What the ear passes to the hands.
 enum Heard {
     Partial(String),
-    Final(String),
-    /// NOVA is free again: the next of the wishes that waited.
-    Next,
+    Final(String, When),
 }
 
-/// The way to the hands of the session that runs.
-static HANDS: Mutex<Option<mpsc::Sender<Heard>>> = Mutex::new(None);
+/// When a phrase was said: the hands may still have been busy with another one then.
+#[derive(Debug, Clone, Copy)]
+struct When {
+    began: Option<Instant>,
+    heard: Instant,
+}
+
+impl When {
+    fn just_now() -> Self {
+        Self { began: stt::live::began(), heard: Instant::now() }
+    }
+}
+
 /// The beginning of a sentence that waits for its rest: shown together with what comes.
 static HELD: Mutex<String> = Mutex::new(String::new());
 
@@ -222,11 +255,16 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         return Ok(());
     }
     let (to_hands, inbox) = mpsc::channel::<Heard>();
+    // Nothing is left of the session before, whose hands may still be finishing something.
+    lock(&HELD).clear();
+    lock(&NEXT).clear();
+    *lock(&HANDED) = None;
+    *lock(&AHEAD) = None;
+    stt::live::PATIENT.store(false, Ordering::SeqCst);
     {
         let (app, stop) = (app.clone(), stop.clone());
         std::thread::Builder::new().name("nova-live-hands".into()).spawn(move || hands(&app, &stop, inbox)).map_err(|e| e.to_string())?;
     }
-    *lock(&HANDS) = Some(to_hands.clone());
     #[cfg(debug_assertions)]
     say_from_file(app, stop, to_hands.clone());
     let mut loudest = 0f32;
@@ -251,12 +289,22 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                     update(app, |state| state.level = level);
                 }
             }
-            if last_words.elapsed() >= IDLE_END && !stop.swap(true, Ordering::SeqCst) {
-                update(app, |state| state.did = Some("Nach 10 Minuten Stille beendet".into()));
+            if last_words.elapsed() >= IDLE_END {
+                if working(app) {
+                    // Whoever waits for NOVA to be done has nothing to say meanwhile.
+                    last_words = Instant::now();
+                } else if !stop.swap(true, Ordering::SeqCst) {
+                    update(app, |state| state.did = Some("Nach 10 Minuten Stille beendet".into()));
+                }
             }
         }
-        // NOVA's own voice (a reply read aloud) is not the user's.
-        stt::live::LiveEvent::Partial(_) | stt::live::LiveEvent::Final(_) if crate::wake::nova_speaks(app) => {}
+        // NOVA's own voice (a reply read aloud) is not the user's. But nobody else says a bare
+        // "Stopp" then, and in headphones the microphone doesn't hear NOVA at all.
+        stt::live::LiveEvent::Partial(_) if crate::wake::hears_nova(app, stt::live::began()) => {}
+        stt::live::LiveEvent::Final(text) if crate::wake::hears_nova(app, stt::live::began()) && !command::is_halt(&text) && !command::hushes(&text) && !crate::wake::barge::only_the_user_hears(app) => {
+            quiet_again(app);
+        }
+        stt::live::LiveEvent::Nothing => quiet_again(app),
         stt::live::LiveEvent::Partial(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
@@ -264,6 +312,8 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 state.phase = Phase::Hearing;
                 state.heard = shown;
                 state.complete = false;
+                // The next try has begun.
+                state.problem = None;
             });
             let _ = to_hands.send(Heard::Partial(text));
         }
@@ -274,11 +324,10 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 state.heard = shown;
                 state.complete = true;
             });
-            let _ = to_hands.send(Heard::Final(text));
+            let _ = to_hands.send(Heard::Final(text, When::just_now()));
         }
     });
     // The hands finish what they are doing and stop with the channel.
-    *lock(&HANDS) = None;
     drop(to_hands);
     match outcome {
         Ok(()) => {
@@ -295,6 +344,17 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
     }
 }
 
+/// What was being said came to nothing: the words so far don't stay up as if more came.
+fn quiet_again<R: Runtime>(app: &AppHandle<R>) {
+    if lock(&STATE).phase == Phase::Hearing {
+        update(app, |state| {
+            if state.phase == Phase::Hearing {
+                state.phase = Phase::Listening;
+            }
+        });
+    }
+}
+
 /// Test builds only: what stands in `live-say.txt` counts as said, so whole requests can be tried
 /// without a voice. Read once, then gone.
 #[cfg(debug_assertions)]
@@ -305,7 +365,7 @@ fn say_from_file<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, to_hand
         while !stop.load(Ordering::SeqCst) {
             if let Ok(said) = std::fs::read_to_string(&file) {
                 let _ = std::fs::remove_file(&file);
-                let _ = to_hands.send(Heard::Final(said.trim().to_string()));
+                let _ = to_hands.send(Heard::Final(said.trim().to_string(), When::just_now()));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -336,15 +396,47 @@ struct Hands {
     held: Option<Held>,
     /// What was done last, for "nochmal" and "noch mehr".
     last: Option<deeds::Last>,
+    /// The phrase before this one.
+    before: Option<Before>,
+    /// The AI got a request, and hasn't begun with it yet.
+    handed: bool,
     /// A dictation runs.
     writing: Option<writing::Dictation>,
 }
 
+/// Something that was said and isn't done yet.
 struct Held {
     text: String,
+    why: Waiting,
+    /// It waits until then, longer while somebody is still talking.
     until: Instant,
+    since: Instant,
+    when: When,
+    /// What it begins with is under way already ("Öffne Paint und …").
+    ahead: Option<Ahead>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    /// It is half a sentence.
+    Half,
     /// NOVA asked for the rest already ("Was soll ich öffnen?").
-    asked: bool,
+    Asked,
+    /// It is whole as it is, but there may be more to it ("Mal ein Haus" – "mit einem roten Dach").
+    More,
+}
+
+/// What was opened (none: it didn't work), and which window was in front before that.
+struct Ahead {
+    did: Option<String>,
+    front: Option<isize>,
+}
+
+struct Before {
+    text: String,
+    when: When,
+    done: Instant,
+    did: Option<String>,
 }
 
 /// So long the rest of a sentence may take (after the quiet that ended its beginning), and from
@@ -353,29 +445,73 @@ const BREATH: Duration = Duration::from_millis(1700);
 const STILL_TALKING: Duration = Duration::from_millis(2500);
 /// So long NOVA waits for an answer to its question.
 const ANSWER: Duration = Duration::from_secs(8);
+/// A phrase ends after a third of a second of quiet, so that a command is done at once. In a
+/// longer wish that is only a breath: what is for the AI, which takes seconds anyway, waits this
+/// much longer, and as long as somebody is still talking.
+const MORE: Duration = Duration::from_millis(450);
+/// But not for ever: with a video running somebody is always talking. A phrase is cut at twelve
+/// seconds, so after so long nothing more came of it; and no wish is longer than that.
+const LONGEST_WAIT: Duration = Duration::from_secs(15);
+const LONGEST_WISH: Duration = Duration::from_secs(30);
+/// While something waits for the AI to begin or to be done, that is looked at this often.
+const LOOK_AGAIN: Duration = Duration::from_millis(150);
 
-fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Heard>) {
+/// What the hands turn to next.
+enum Turn {
+    Heard(Heard),
+    /// What is held has waited long enough.
+    HeldIsDue,
+    /// Nothing new: how far is the AI, and is there a wish that waited for it?
+    Look,
+    Over,
+}
+
+/// Waits for the next words, but not longer than what is held may wait. `look`: something waits
+/// for the AI. `talking`: somebody is, so what is held goes on waiting.
+fn next_turn(inbox: &Receiver<Heard>, held: Option<&Held>, look: bool, talking: &dyn Fn() -> bool) -> Turn {
+    loop {
+        let now = Instant::now();
+        if held.is_some_and(|held| now >= held.until && (now >= held.until + LONGEST_WAIT || !talking())) {
+            // The words of a phrase are sent before nobody counts as talking any more.
+            return inbox.try_recv().map_or(Turn::HeldIsDue, Turn::Heard);
+        }
+        let wait = held.map(|held| held.until.saturating_duration_since(now).max(Duration::from_millis(40))).into_iter().chain(look.then_some(LOOK_AGAIN)).min();
+        let Some(wait) = wait else { return inbox.recv().map_or(Turn::Over, Turn::Heard) };
+        match inbox.recv_timeout(wait) {
+            Ok(heard) => return Turn::Heard(heard),
+            Err(RecvTimeoutError::Disconnected) => return Turn::Over,
+            Err(RecvTimeoutError::Timeout) if look => return Turn::Look,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+fn hands<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, inbox: Receiver<Heard>) {
     com();
     let mut memory = Hands::default();
+    let talking = || stt::live::UNDER_WAY.load(Ordering::SeqCst);
     while !stop.load(Ordering::SeqCst) {
-        let first = match memory.held.as_ref().map(|held| held.until.saturating_duration_since(Instant::now())) {
-            None => match inbox.recv() {
-                Ok(heard) => heard,
-                Err(_) => break,
-            },
-            Some(left) => match inbox.recv_timeout(left) {
-                Ok(heard) => heard,
-                Err(RecvTimeoutError::Timeout) => {
-                    broke_off(app, stop, &mut memory);
-                    continue;
+        let look = memory.handed || !lock(&NEXT).is_empty() || lock(&PROBLEM_SINCE).is_some();
+        let first = match next_turn(&inbox, memory.held.as_ref(), look, &talking) {
+            Turn::Heard(heard) => heard,
+            Turn::HeldIsDue => {
+                held_is_due(app, stop, &mut memory);
+                continue;
+            }
+            Turn::Look => {
+                has_begun(app, &mut memory);
+                if lock(&PROBLEM_SINCE).is_some_and(|since| since.elapsed() > PROBLEM_STAYS) {
+                    update(app, |state| state.problem = None);
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
-            },
+                next_wish(app, stop, &mut memory);
+                continue;
+            }
+            Turn::Over => break,
         };
         let mut batch = vec![first];
         batch.extend(inbox.try_iter());
         // Every finished phrase counts; of the words in between only the newest.
-        let last_final = batch.iter().rposition(|h| matches!(h, Heard::Final(_)));
+        let last_final = batch.iter().rposition(|h| matches!(h, Heard::Final(..)));
         let newest_partial = batch.iter().rposition(|h| matches!(h, Heard::Partial(_))).filter(|p| last_final.is_none_or(|f| *p > f));
         for (index, heard) in batch.into_iter().enumerate() {
             if stop.load(Ordering::SeqCst) {
@@ -385,25 +521,32 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Hear
                 Heard::Partial(text) if Some(index) == newest_partial => {
                     let said = match &mut memory.held {
                         Some(held) => {
-                            held.until = held.until.max(Instant::now() + STILL_TALKING);
+                            if held.why != Waiting::More {
+                                held.until = held.until.max(Instant::now() + STILL_TALKING);
+                            }
                             command::joined(&held.text, &text)
                         }
                         None => text,
                     };
-                    if memory.writing.is_none() {
+                    // While NOVA works the page in front may be the one it works in.
+                    if memory.writing.is_none() && !working(app) {
                         type_along(&mut memory, &said);
                     }
                 }
                 Heard::Partial(_) => {}
-                Heard::Final(text) => {
-                    phrase(app, stop, &mut memory, &text);
+                Heard::Final(text, when) => {
+                    phrase(app, stop, &mut memory, &text, when);
                     memory.field = None;
                     memory.typed = None;
                     memory.no_field = false;
                 }
-                Heard::Next => next_wish(app, stop, &mut memory),
             }
         }
+    }
+    // Live may have been started anew while the last command was still running: what is there
+    // now belongs to the new hands.
+    if lock(&SESSION).as_ref().is_some_and(|now| !Arc::ptr_eq(now, stop)) {
+        return;
     }
     lock(&HELD).clear();
     lock(&NEXT).clear();
@@ -414,7 +557,7 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Hear
 }
 
 /// A finished phrase: part of a dictation, the rest of a sentence, half of one, or a wish.
-fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str) {
+fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str, when: When) {
     // A cough, a chair: nothing was said, and a sentence that waits goes on waiting.
     if command::normalize(text).is_empty() {
         update(app, |state| state.phase = Phase::Listening);
@@ -424,52 +567,144 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         return;
     }
     lock(&HELD).clear();
-    // "Was soll ich öffnen?" – "Vergiss es."
-    let never_mind = command::is_halt(text) || matches!(command::normalize(text).as_str(), "nichts" | "egal" | "schon gut" | "doch nicht" | "nein");
-    if memory.held.as_ref().is_some_and(|held| held.asked) && never_mind && !working(app) {
-        memory.held = None;
+    let held = memory.held.take();
+    // "Was soll ich öffnen?" – "Vergiss es." And "Mal ein Haus" – "Stopp", before it began.
+    let not_that = matches!(command::normalize(text).as_str(), "nichts" | "egal" | "schon gut" | "doch nicht" | "nein");
+    if held.as_ref().is_some_and(|held| calls_off(text) || (held.why == Waiting::Asked && not_that)) && !working(app) {
+        lock(&NEXT).clear();
+        if crate::wake::nova_speaks(app) {
+            crate::assistant::be_quiet(app);
+        }
         return show(app, Some("Okay".into()), None);
     }
-    let whole = match memory.held.take() {
-        Some(held) if goes_with(&held, text) => command::joined(&held.text, text),
-        _ => text.trim().to_string(),
+    // "Nein, mal eine Katze" turns the work round, whatever else is waiting.
+    let turns_round = working(app) && matches!(command::meanwhile(text), command::Meanwhile::Instead(_) | command::Meanwhile::End);
+    let (whole, since, ahead) = match held {
+        Some(held) if !turns_round && goes_with(&held, text) => (with_the_rest(&held, text), held.since, held.ahead),
+        held => {
+            // It was whole, and this is something else: both count, one after the other.
+            if let Some(held) = held.filter(|held| held.why == Waiting::More && !calls_off(text)) {
+                finish(app, stop, memory, &held.text, held.when, held.ahead);
+            }
+            (searched_on(memory.before.as_ref(), text, when).unwrap_or_else(|| text.trim().to_string()), Instant::now(), None)
+        }
     };
-    if whole != text.trim() {
+    // The ear had shown it together with what was held.
+    if lock(&STATE).heard != whole {
         update(app, |state| state.heard.clone_from(&whole));
+    }
+    // Stopped at once; but there may be more to the new wish than its first words.
+    let whole = match command::meanwhile(&whole) {
+        command::Meanwhile::Instead(wish) if working(app) && !command::is_halt(&whole) && command::beside_work(&whole).is_none() => {
+            make_room(app, &wish);
+            wish
+        }
+        _ => whole,
+    };
+    if let Some(before) = memory.before.as_ref().filter(|before| out_of_impatience(before, &whole, when)) {
+        return show(app, before.did.clone(), None);
     }
     if command::unfinished(&whole) {
         lock(&HELD).clone_from(&whole);
         update(app, |state| state.complete = false);
-        memory.held = Some(Held { text: whole, until: Instant::now() + BREATH, asked: false });
+        memory.held = Some(Held { text: whole, why: Waiting::Half, until: Instant::now() + BREATH, since, when, ahead });
         return;
     }
-    act(app, stop, memory, &whole);
+    if since.elapsed() < LONGEST_WISH && may_go_on(app, &whole) {
+        lock(&HELD).clone_from(&whole);
+        // What opens needs its time, so that begins now.
+        let ahead = ahead.or_else(|| opens(app, memory, &whole));
+        if !stt::live::UNDER_WAY.load(Ordering::SeqCst) {
+            update(app, |state| state.phase = Phase::Listening);
+        }
+        memory.held = Some(Held { text: whole, why: Waiting::More, until: Instant::now() + MORE, since, when, ahead });
+        return;
+    }
+    finish(app, stop, memory, &whole, when, ahead);
+}
+
+/// All of it was said: does it, and remembers that it did.
+fn finish<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str, when: When, ahead: Option<Ahead>) {
+    act(app, stop, memory, text, ahead);
+    memory.before = Some(Before { text: text.to_string(), when, done: Instant::now(), did: lock(&STATE).did.clone() });
+}
+
+/// "Stopp", "Stopp, das ist falsch", but not "Stopp, mach das Dach blau".
+fn calls_off(text: &str) -> bool {
+    command::is_halt(text) || (command::says_stop(text) && command::meanwhile(text) == command::Meanwhile::Nothing)
 }
 
 fn goes_with(held: &Held, text: &str) -> bool {
-    let too_long = held.asked && text.split_whitespace().count() > 10;
-    !too_long && !command::is_halt(text) && !command::starts_anew(&held.text, text)
+    if calls_off(text) {
+        return false;
+    }
+    match held.why {
+        // Whole as it is: any command after it stands for itself.
+        Waiting::More => !command::stands_alone(text),
+        Waiting::Asked if text.split_whitespace().count() > 10 => false,
+        Waiting::Half | Waiting::Asked => !command::starts_anew(&held.text, text),
+    }
+}
+
+fn with_the_rest(held: &Held, text: &str) -> String {
+    // Said twice in one breath, it is meant once.
+    if command::normalize(&held.text) == command::normalize(text) {
+        return held.text.clone();
+    }
+    // What is written down keeps its full stops and commas.
+    if held.why == Waiting::More && command::is_writing(&held.text) {
+        return format!("{} {}", held.text.trim(), text.trim());
+    }
+    command::joined(&held.text, text)
+}
+
+/// Whether more may come after this, so that it is worth a short wait: a wish for the AI, or
+/// words to write down. Everything else NOVA does the moment it is said.
+fn may_go_on<R: Runtime>(app: &AppHandle<R>, text: &str) -> bool {
+    use crate::agent::local::{self, Intent};
+    let a_number = || clicks::numbers_shown() && command::picked(text).is_some();
+    let at_once = || matches!(local::parse(text), Intent::YouTube(_) | Intent::Spotify(_));
+    // What is said to NOVA's work stops it, turns it round or is nothing: all at once.
+    let to_its_work = || working(app) && command::meanwhile(text) != command::Meanwhile::After;
+    command::may_have_more(text) && !a_number() && !at_once() && !to_its_work()
+}
+
+/// "Such nach roten" – "Schuhen", "Such nach Lofi" – "auf YouTube": at the breath NOVA was
+/// quicker. Once more with all of it.
+fn searched_on(before: Option<&Before>, text: &str, when: When) -> Option<String> {
+    let before = before.filter(|before| matches!(command::parse_all(&before.text).last(), Some(Parsed::Fast(Command::Search { .. }))))?;
+    let in_one_breath = when.began.is_some_and(|at| at < before.when.heard + Duration::from_millis(700));
+    let there = command::elsewhere(text) && when.heard < before.when.heard + Duration::from_secs(8);
+    (there || in_one_breath && command::more_to_look_for(text)).then(|| command::joined(&before.text, text))
+}
+
+/// "Öffne YouTube … öffne YouTube": said again because nothing had happened yet. Once is enough,
+/// but for what one does several times ("Runter, runter").
+fn out_of_impatience(before: &Before, text: &str, when: When) -> bool {
+    when.heard < before.done && command::normalize(&before.text) == command::normalize(text) && command::parse_all(text).iter().all(command::once_is_enough)
 }
 
 /// The rest never came. What was said may do as it is ("Scroll runter und …"); if not, NOVA asks
 /// for the rest instead of puzzling the AI with half a sentence.
-fn broke_off<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands) {
+fn held_is_due<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands) {
     let Some(held) = memory.held.take() else { return };
     lock(&HELD).clear();
-    if held.asked {
-        return update(app, |state| state.phase = Phase::Listening);
+    match held.why {
+        Waiting::Asked => return update(app, |state| state.phase = Phase::Listening),
+        Waiting::More => return finish(app, stop, memory, &held.text, held.when, held.ahead),
+        Waiting::Half => {}
     }
-    let text = command::without_dangling(&held.text);
-    let does = command::parse_all(text).iter().any(|p| matches!(p, Parsed::Fast(_)));
-    match command::asks_back(text).filter(|_| !does && !working(app)) {
+    let text = command::without_dangling(&held.text).to_string();
+    let does = command::parse_all(&text).iter().any(|p| matches!(p, Parsed::Fast(_)));
+    match command::asks_back(&text).filter(|_| !does && !working(app)) {
         Some(question) => {
             show(app, Some(question.into()), None);
             update(app, |state| state.complete = true);
-            memory.held = Some(Held { until: Instant::now() + ANSWER, asked: true, ..held });
+            memory.held = Some(Held { until: Instant::now() + ANSWER, why: Waiting::Asked, ..held });
         }
         None => {
             update(app, |state| state.complete = true);
-            act(app, stop, memory, text);
+            finish(app, stop, memory, &text, held.when, held.ahead);
         }
     }
 }
@@ -511,9 +746,11 @@ enum Done {
     No(String),
 }
 
-/// When the AI last got a request: the page takes a moment before it runs.
-static HANDED: Mutex<Option<Instant>> = Mutex::new(None);
-/// When its last work ended.
+/// The request the AI got last, until its work on it begins: NOVA's page takes a moment.
+static HANDED: Mutex<Option<Handed>> = Mutex::new(None);
+/// One the user stopped before that: it must not begin any more.
+static CALLED_OFF: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// When the AI's last work ended.
 static ENDED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Wishes said while NOVA works: they come after, one by one.
 static NEXT: Mutex<VecDeque<(String, Instant)>> = Mutex::new(VecDeque::new());
@@ -521,42 +758,131 @@ const MOST_WISHES: usize = 8;
 /// A wish that waited longer has been forgotten by whoever said it.
 const WISH_LASTS: Duration = Duration::from_secs(5 * 60);
 
+struct Handed {
+    text: String,
+    since: Instant,
+    /// The page has been there since then to begin with it.
+    at: Instant,
+}
+
+/// The page begins with a request at once, or after the answer before it has let go. After so
+/// long it won't any more.
+const BEGINS_WITHIN: Duration = Duration::from_secs(8);
+/// Right after NOVA's start the page itself still loads, on a slow PC for quite a while.
+const PAGE_LOADS: Duration = Duration::from_secs(30);
+
+impl Handed {
+    fn pending(&mut self, page_ready: bool) -> bool {
+        if !page_ready && self.since.elapsed() < PAGE_LOADS {
+            self.at = Instant::now();
+        }
+        self.at.elapsed() < BEGINS_WITHIN
+    }
+}
+
+/// NOVA works on something, or is about to.
 fn working<R: Runtime>(app: &AppHandle<R>) -> bool {
-    crate::agent::busy(app) || lock(&HANDED).is_some_and(|at| at.elapsed() < Duration::from_millis(2500))
+    // In this order: a request counts as running before it stops counting as handed on.
+    let pending = lock(&HANDED).as_mut().is_some_and(|handed| handed.pending(crate::assistant::page_ready(app)));
+    pending || crate::agent::busy(app)
+}
+
+/// The page passes a request on to the AI in a moment, and then the island shows what the AI
+/// does. Should it get stuck on the way, the user hears of it instead of waiting for nothing.
+fn has_begun<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) {
+    if !memory.handed {
+        return;
+    }
+    let ready = crate::assistant::page_ready(app);
+    let stuck = {
+        let mut handed = lock(&HANDED);
+        if handed.as_mut().is_some_and(|request| request.pending(ready)) {
+            return;
+        }
+        handed.take().is_some()
+    };
+    memory.handed = false;
+    if stuck {
+        show(app, None, Some("Das ist bei mir hängen geblieben. Sag es bitte noch einmal.".into()));
+    } else {
+        update(app, |state| {
+            if state.phase == Phase::Thinking {
+                state.phase = Phase::Listening;
+            }
+        });
+    }
+}
+
+/// What NOVA works on, in the words it was asked with.
+fn works_on<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let handed = lock(&HANDED).as_ref().map(|handed| handed.text.clone());
+    handed.or_else(|| crate::agent::working_on(app))
 }
 
 fn halt<R: Runtime>(app: &AppHandle<R>) {
     lock(&NEXT).clear();
-    *lock(&HANDED) = None;
+    let handed = lock(&HANDED).take();
+    if let Some(handed) = handed {
+        *lock(&CALLED_OFF) = Some((handed.text, Instant::now()));
+    }
     crate::agent::cancel_run(app);
     crate::control::stop(app);
+    crate::assistant::be_quiet(app);
 }
 
-/// A request is over: what was said meanwhile comes now, unless the user took over.
-pub fn work_done() {
+/// Where a request that the AI begins with comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    /// From Live, which has tried what NOVA can do without the AI.
+    Live,
+    /// From Live, but the user has said "Stopp" since.
+    CalledOff,
+    Elsewhere,
+}
+
+/// The AI begins with `request`.
+pub fn taken_up(request: &str) -> From {
+    let request = request.trim();
+    let called_off = lock(&CALLED_OFF).take();
+    if called_off.is_some_and(|(text, at)| text == request && at.elapsed() < PAGE_LOADS) {
+        return From::CalledOff;
+    }
+    let mut handed = lock(&HANDED);
+    if handed.as_ref().is_some_and(|handed| handed.text == request) {
+        *handed = None;
+        return From::Live;
+    }
+    From::Elsewhere
+}
+
+/// NOVA's page did something else with it ("Neuer Chat"): nothing to wait for.
+pub fn not_taken_up() {
     *lock(&HANDED) = None;
+}
+
+/// A request is over: what was said meanwhile comes now (`next_wish`), unless the user took over.
+pub fn work_done() {
     *lock(&ENDED) = Some(Instant::now());
-    if !on() || input::stopped() {
+    if !on() || input::stopped_by_user() {
         lock(&NEXT).clear();
     }
-    if lock(&NEXT).is_empty() {
-        return;
-    }
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(300));
-        if let Some(to_hands) = lock(&HANDS).as_ref() {
-            let _ = to_hands.send(Heard::Next);
-        }
-    });
 }
 
 /// The wishes that waited, until one of them is the AI's.
 fn next_wish<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands) {
+    // NOVA's page closes the last answer first.
+    if lock(&ENDED).is_some_and(|at| at.elapsed() < Duration::from_millis(300)) {
+        return;
+    }
     while !stop.load(Ordering::SeqCst) && !working(app) {
         let next = lock(&NEXT).pop_front();
         let Some((text, said)) = next else { return };
         if said.elapsed() < WISH_LASTS {
-            act(app, stop, memory, &text);
+            update(app, |state| {
+                state.heard.clone_from(&text);
+                state.complete = true;
+            });
+            act(app, stop, memory, &text, None);
         }
     }
 }
@@ -564,7 +890,10 @@ fn next_wish<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Han
 /// Heard while NOVA works on something. What is left to do now, if anything.
 fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<String> {
     use command::Meanwhile;
-    let did = if command::is_halt(text) {
+    let did = if command::declines(text) && crate::agent::answer_pending(app, false) {
+        // To what NOVA just asked. A yes is only ever given by hand.
+        Some("Okay, dann nicht.".to_string())
+    } else if command::is_halt(text) {
         halt(app);
         Some("Angehalten".to_string())
     } else if let Some(command) = command::beside_work(text) {
@@ -576,40 +905,83 @@ fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str)
     } else {
         match command::meanwhile(text) {
             Meanwhile::End => return Some(text.to_string()),
+            Meanwhile::Nothing if command::says_stop(text) => {
+                halt(app);
+                Some("Angehalten".to_string())
+            }
             Meanwhile::Nothing => None,
             Meanwhile::After => {
+                let now = works_on(app);
                 let mut next = lock(&NEXT);
                 next.retain(|(_, said)| said.elapsed() < WISH_LASTS);
-                if next.len() < MOST_WISHES {
-                    next.push_back((text.trim().to_string(), Instant::now()));
-                    Some(format!("Danach: {}", text.trim()))
-                } else {
-                    Some("Ich habe schon acht Wünsche auf der Liste.".into())
-                }
+                Some(queue(&mut next, now.as_deref(), command::afterwards(text)))
             }
             Meanwhile::Instead(wish) => {
-                halt(app);
-                // What runs lets go first, or the AI would say it is still busy.
-                let until = Instant::now() + Duration::from_secs(5);
-                while working(app) && Instant::now() < until {
-                    std::thread::sleep(Duration::from_millis(40));
-                }
+                make_room(app, &wish);
                 return Some(wish);
             }
         }
     };
-    update(app, |state| {
-        state.phase = Phase::Listening;
-        state.problem = None;
-        state.did = did.or(state.did.take());
-    });
+    match did {
+        Some(did) => show(app, Some(did), None),
+        None => update(app, |state| {
+            state.phase = Phase::Listening;
+            state.problem = None;
+        }),
+    }
     None
 }
 
-fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str) {
+/// "Nein, mal eine Katze": what NOVA works on ends at once.
+fn make_room<R: Runtime>(app: &AppHandle<R>, wish: &str) {
+    halt(app);
+    // What runs lets go first, or the AI would say it is still busy.
+    let until = Instant::now() + Duration::from_secs(5);
+    while working(app) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    update(app, |state| wish.clone_into(&mut state.heard));
+}
+
+/// Puts a wish behind the others; `now` is what NOVA works on. What to tell the user.
+fn queue(next: &mut VecDeque<(String, Instant)>, now: Option<&str>, wish: &str) -> String {
+    let said = command::normalize(wish);
+    // "Mal ein Haus … mal ein Haus!", because nothing is to be seen yet: one house. "Noch eins"
+    // is one more.
+    let again = |other: &str| !said.split(' ').any(|w| w.starts_with("noch")) && command::normalize(other) == said;
+    if now.is_some_and(again) {
+        return "Bin schon dabei.".into();
+    }
+    if !next.iter().any(|(waits, _)| again(waits)) {
+        if next.len() >= MOST_WISHES {
+            return "Ich habe schon acht Wünsche auf der Liste.".into();
+        }
+        next.push_back((wish.to_string(), Instant::now()));
+    }
+    format!("Danach: {wish}")
+}
+
+/// "Öffne Paint und mal ein Haus": Paint comes up now, the AI gets the rest.
+fn opens<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<Ahead> {
+    let Some(Command::Open(name)) = command::lead(text).filter(|_| !working(app)) else { return None };
+    update(app, |state| state.phase = Phase::Doing);
+    let front = input::foreground();
+    let did = match open(app, memory, &name) {
+        Ok(Done::Did(did)) => Some(did),
+        _ => None,
+    };
+    update(app, |state| state.did.clone_from(&did));
+    Some(Ahead { did, front })
+}
+
+fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str, ahead: Option<Ahead>) {
     // For whoever looks at the test version's terminal: what Live understood.
     #[cfg(debug_assertions)]
     eprintln!("[NOVA Live] heard{}: {text}", if working(app) { " while working" } else { "" });
+    if command::hushes(text) && crate::wake::nova_speaks(app) {
+        crate::assistant::be_quiet(app);
+        return show(app, Some("Okay".into()), None);
+    }
     let left = if working(app) { heard_at_work(app, memory, text) } else { Some(text.to_string()) };
     let Some(text) = left.as_deref() else { return };
     // "Zwölf", while numbers stand on the screen.
@@ -645,15 +1017,10 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
             Some(Err(problem)) => return over_to_ai(app, memory, text, &[], Some(problem)),
             None => {}
         }
-        // "Öffne Paint und mal ein Haus": Paint comes up now, the AI gets the rest.
         let mut did = Vec::new();
-        if let Some(Command::Open(name)) = command::lead(text) {
-            update(app, |state| state.phase = Phase::Doing);
-            let before = input::foreground();
-            if let Ok(Done::Did(opened)) = open(app, memory, &name) {
-                did.push(opened);
-                wait_for_front(before);
-            }
+        if let Some(Ahead { did: Some(opened), front }) = ahead.or_else(|| opens(app, memory, text)) {
+            did.push(opened);
+            wait_for_front(front);
         }
         return over_to_ai(app, memory, text, &did, None);
     }
@@ -665,6 +1032,10 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     update(app, |state| state.phase = Phase::Doing);
     let mut did = Vec::new();
     for command in commands {
+        // Live was ended meanwhile.
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         let command = match command {
             Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| *c)) {
                 Some(command) => command,
@@ -675,7 +1046,10 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if command == Command::Halt {
             let since = lock(&ENDED).map(|at| at.elapsed());
             lock(&NEXT).clear();
-            if clicks::numbers_shown() {
+            if crate::wake::nova_speaks(app) {
+                crate::assistant::be_quiet(app);
+                did.push("Okay".to_string());
+            } else if clicks::numbers_shown() {
                 clicks::hide_numbers(app);
                 did.push("Nummern weg".to_string());
             } else if let Done::Did(what) = deeds::halt(text, since) {
@@ -801,15 +1175,18 @@ fn play<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<String, Str
 /// Anything else: NOVA's AI, as if it had been typed into the Island.
 fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
     clicks::hide_numbers(app);
-    memory.last = Some(deeds::Last::Asked(text.trim().to_string()));
+    let request = text.trim().to_string();
+    memory.last = Some(deeds::Last::Asked(request.clone()));
     update(app, |state| {
         state.phase = Phase::Thinking;
         state.problem = None;
         state.did = None;
     });
-    *lock(&HANDED) = Some(Instant::now());
-    crate::assistant::hand_on(app, text.trim().to_string());
-    update(app, |state| state.phase = Phase::Listening);
+    *lock(&CALLED_OFF) = None;
+    let now = Instant::now();
+    *lock(&HANDED) = Some(Handed { text: request.clone(), since: now, at: now });
+    memory.handed = true;
+    crate::assistant::hand_on(app, request);
 }
 
 fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
@@ -1032,6 +1409,141 @@ mod tests {
         let target = |label: &str| pc::Target { hwnd: 1, pid: 1, label: label.into() };
         assert!(is_browser(&target("YouTube – Opera (opera)")));
         assert!(!is_browser(&target("Opera-Notizen (notepad)")));
+    }
+
+    fn held(text: &str, why: Waiting, wait_ms: u64) -> Held {
+        let now = Instant::now();
+        Held { text: text.into(), why, until: now + Duration::from_millis(wait_ms), since: now, when: When { began: None, heard: now }, ahead: None }
+    }
+
+    fn said(text: &str) -> Heard {
+        Heard::Final(text.into(), When { began: None, heard: Instant::now() })
+    }
+
+    #[test]
+    fn what_is_held_waits_for_its_time_and_as_long_as_somebody_talks() {
+        let (ear, inbox) = mpsc::channel();
+        let wish = held("Mal ein Haus", Waiting::More, 80);
+        let started = Instant::now();
+        assert!(matches!(next_turn(&inbox, Some(&wish), false, &|| false), Turn::HeldIsDue));
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        // Time is up, but the next words are being said.
+        let started = Instant::now();
+        assert!(matches!(next_turn(&inbox, Some(&wish), false, &|| started.elapsed() < Duration::from_millis(200)), Turn::HeldIsDue));
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        // They arrive just before the talking ends, and count.
+        let talking = || {
+            let _ = ear.send(said("mit einem roten Dach"));
+            false
+        };
+        assert!(matches!(next_turn(&inbox, Some(&wish), false, &talking), Turn::Heard(Heard::Final(text, _)) if text == "mit einem roten Dach"));
+        // A video that never stops talking doesn't hold it up for ever.
+        let Some(long_ago) = Instant::now().checked_sub(LONGEST_WAIT + Duration::from_secs(1)) else { return };
+        assert!(matches!(next_turn(&inbox, Some(&Held { until: long_ago, ..wish }), false, &|| true), Turn::Heard(_) | Turn::HeldIsDue));
+    }
+
+    #[test]
+    fn while_something_waits_for_the_ai_the_hands_look_again() {
+        let (ear, inbox) = mpsc::channel();
+        assert!(matches!(next_turn(&inbox, None, true, &|| false), Turn::Look));
+        assert!(matches!(next_turn(&inbox, Some(&held("Such nach", Waiting::Half, 5_000)), true, &|| false), Turn::Look));
+        ear.send(said("Lauter")).unwrap();
+        assert!(matches!(next_turn(&inbox, None, false, &|| false), Turn::Heard(_)));
+        drop(ear);
+        assert!(matches!(next_turn(&inbox, None, false, &|| false), Turn::Over));
+    }
+
+    #[test]
+    fn a_wish_goes_on_after_a_breath_and_a_command_stands_for_itself() {
+        let house = held("Mal ein Haus.", Waiting::More, 0);
+        assert!(goes_with(&house, "mit einem roten Dach"));
+        assert_eq!(with_the_rest(&house, "mit einem roten Dach"), "Mal ein Haus mit einem roten Dach");
+        assert_eq!(with_the_rest(&house, "mal ein Haus"), "Mal ein Haus.", "said twice, meant once");
+        for other in ["Öffne YouTube", "Lauter", "Stopp", "Stopp, das ist falsch!", "Live beenden"] {
+            assert!(!goes_with(&house, other), "{other}");
+        }
+        // What is written down keeps its full stops.
+        let letter = held("Schreib Hallo Max.", Waiting::More, 0);
+        assert_eq!(with_the_rest(&letter, "Wie geht es dir?"), "Schreib Hallo Max. Wie geht es dir?");
+        // Half a sentence takes nearly anything.
+        let half = held("Such nach", Waiting::Half, 0);
+        assert!(goes_with(&half, "roten Schuhen") && !goes_with(&half, "Stopp") && !goes_with(&half, "Öffne YouTube"));
+        // An answer is short.
+        let asked = held("Öffne", Waiting::Asked, 0);
+        assert!(goes_with(&asked, "Paint") && !goes_with(&asked, "und dann hat er mir gestern noch gesagt dass er morgen gar nicht kommen kann"));
+    }
+
+    #[test]
+    fn a_search_that_was_too_quick_is_done_again_with_all_of_it() {
+        let now = Instant::now();
+        let when = |ms: u64| When { began: Some(now + Duration::from_millis(ms)), heard: now + Duration::from_millis(ms + 900) };
+        let before = |text: &str| Before { text: text.into(), when: when(0), done: now, did: None };
+        let (next_to_it, later) = (when(1_100), when(4_000));
+        assert_eq!(searched_on(Some(&before("Such nach roten")), "Schuhen", next_to_it).as_deref(), Some("Such nach roten Schuhen"));
+        assert_eq!(searched_on(Some(&before("Such nach roten")), "Schuhen", later), None);
+        assert_eq!(searched_on(Some(&before("Such nach Lofi")), "auf YouTube", later).as_deref(), Some("Such nach Lofi auf YouTube"));
+        assert_eq!(searched_on(Some(&before("Such nach Lofi")), "auf YouTube", when(20_000)), None);
+        assert_eq!(searched_on(Some(&before("Such nach Lofi")), "Wie wird das Wetter?", next_to_it), None);
+        assert_eq!(searched_on(Some(&before("Öffne Paint")), "Schuhen", next_to_it), None);
+        assert_eq!(searched_on(None, "auf YouTube", later), None);
+    }
+
+    #[test]
+    fn a_command_said_again_while_it_is_still_being_done_is_done_once() {
+        let heard = Instant::now();
+        let when = |seconds: u64| When { began: None, heard: heard + Duration::from_secs(seconds) };
+        let before = |text: &str| Before { text: text.into(), when: when(0), done: heard + Duration::from_secs(3), did: Some("YouTube geöffnet".into()) };
+        let meanwhile = when(2);
+        assert!(out_of_impatience(&before("Öffne YouTube"), "öffne YouTube!", meanwhile));
+        assert!(!out_of_impatience(&before("Öffne YouTube"), "Öffne YouTube", when(4)), "afterwards it is meant");
+        assert!(!out_of_impatience(&before("Öffne YouTube"), "Öffne Paint", meanwhile));
+        assert!(!out_of_impatience(&before("Runter"), "Runter", meanwhile));
+    }
+
+    #[test]
+    fn a_wish_waits_once_and_not_behind_itself() {
+        let mut next = VecDeque::new();
+        assert_eq!(queue(&mut next, Some("Mal ein Haus."), "mal ein Haus"), "Bin schon dabei.");
+        assert!(next.is_empty());
+        assert_eq!(queue(&mut next, Some("Mal ein Haus"), "Mal einen Baum"), "Danach: Mal einen Baum");
+        assert_eq!(queue(&mut next, Some("Mal ein Haus"), "mal einen Baum!"), "Danach: mal einen Baum!");
+        assert_eq!(next.len(), 1);
+        for _ in 0..2 {
+            queue(&mut next, Some("Noch einen Baum"), "Noch einen Baum");
+        }
+        assert_eq!(next.len(), 3, "one more is one more");
+        for n in next.len()..MOST_WISHES {
+            queue(&mut next, None, &format!("Mal {n} Vögel"));
+        }
+        assert_eq!(queue(&mut next, None, "Mal eine Katze"), "Ich habe schon acht Wünsche auf der Liste.");
+        assert_eq!(next.len(), MOST_WISHES);
+    }
+
+    #[test]
+    fn a_request_counts_until_the_page_had_its_time_to_begin() {
+        let Some(long_ago) = Instant::now().checked_sub(BEGINS_WITHIN + Duration::from_secs(1)) else { return };
+        assert!(Handed { text: String::new(), since: Instant::now(), at: Instant::now() }.pending(true));
+        let mut late = Handed { text: String::new(), since: long_ago, at: long_ago };
+        // The page still loads after NOVA's start: its time begins when it is there.
+        assert!(late.pending(false));
+        assert!(late.pending(true));
+        assert!(!Handed { text: String::new(), since: long_ago, at: long_ago }.pending(true));
+    }
+
+    #[test]
+    fn stopp_before_the_ai_begins_counts_and_the_same_wish_again_is_new() {
+        let hand = |text: &str| *lock(&HANDED) = Some(Handed { text: text.into(), since: Instant::now(), at: Instant::now() });
+        hand("Mal ein Haus");
+        assert_eq!(taken_up("Wie spät ist es?"), From::Elsewhere, "typed meanwhile");
+        assert_eq!(taken_up(" Mal ein Haus "), From::Live);
+        assert_eq!(taken_up("Mal ein Haus"), From::Elsewhere, "typed later: opened without the AI again");
+        // What `halt` leaves behind.
+        *lock(&CALLED_OFF) = Some(("Mal ein Haus".into(), Instant::now()));
+        assert_eq!(taken_up("Mal ein Haus"), From::CalledOff);
+        assert_eq!(taken_up("Mal ein Haus"), From::Elsewhere);
+        hand("Mal ein Haus");
+        not_taken_up();
+        assert!(lock(&HANDED).is_none());
     }
 
     /// Against the browsers open on this PC, changing nothing: does each page offer its

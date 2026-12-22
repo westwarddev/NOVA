@@ -301,6 +301,11 @@ pub fn busy<R: Runtime>(app: &AppHandle<R>) -> bool {
     lock(&state(app).run).is_some()
 }
 
+/// What it was asked, while NOVA is answering.
+pub fn working_on<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    lock(&state(app).run).as_ref().map(|run| run.said.clone())
+}
+
 /// The phone behind the running request, if a phone asked.
 pub fn phone<R: Runtime>(app: &AppHandle<R>) -> Option<Phone> {
     match lock(&state(app).run).as_ref().map(|run| &run.origin) {
@@ -637,6 +642,11 @@ fn effort_change(session: &Session, prefs: &AgentPrefs, provider: Provider, mode
 }
 
 async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, channel: &Channel<AgentEvent>) -> Result<(), String> {
+    use crate::nova_live::From;
+    let from = if phone(app).is_some() { From::Elsewhere } else { crate::nova_live::taken_up(&text) };
+    if from == From::CalledOff {
+        return Err("Stopped".into());
+    }
     let prefs = prefs(app);
     let attachments = std::mem::take(&mut lock(session_of(app)).attachments);
     let has_image = attachments.iter().any(|a| matches!(a.part, Part::Image { .. }));
@@ -653,8 +663,9 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     if let Some(command) = play::quick(&text, crate::replay::discord_name(app).as_deref()) {
         return run_quick(app, command, &text, channel).await;
     }
-    // "Öffne Pinterest": done at once, without the AI's round trip (seconds).
-    if attachments.is_empty() && phone(app).is_none() {
+    // "Öffne Pinterest": done at once, without the AI's round trip (seconds). NOVA Live has tried
+    // that itself: what comes from there needs the AI, also where opening it failed.
+    if attachments.is_empty() && phone(app).is_none() && from != From::Live {
         let (opening, words) = (app.clone(), text.clone());
         if let Some(opened) = tauri::async_runtime::spawn_blocking(move || crate::nova_live::open_only(&opening, &words)).await.map_err(|e| e.to_string())? {
             let reply = match opened {
@@ -1809,6 +1820,7 @@ pub async fn assistant_reset<R: Runtime>(app: AppHandle<R>) -> CommandResult<()>
         return Err("NOVA arbeitet noch. Halte es zuerst an.".into());
     }
     *lock(&state(&app).session) = Session::default();
+    crate::nova_live::not_taken_up();
     Ok(())
 }
 

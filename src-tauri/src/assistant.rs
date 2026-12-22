@@ -44,6 +44,7 @@ const EVENT_PREFS: &str = "assistant://prefs";
 const EVENT_WAKE: &str = "assistant://wake";
 const EVENT_RETIRE: &str = "assistant://retire";
 const EVENT_NOTICE: &str = "assistant://notice";
+const EVENT_QUIET: &str = "assistant://quiet";
 
 // ---------------------------------------------------------------------------
 // Preferences
@@ -512,7 +513,17 @@ pub fn in_game<R: Runtime>(app: &AppHandle<R>) -> bool {
 /// game's focus. The page counts as visible meanwhile, so its timers keep their pace.
 fn wake_without_panel<R: Runtime>(app: &AppHandle<R>, call: WakeCall, loaded: bool) {
     // A voice-only turn begins in the page: it isn't idle until the turn is over.
-    state(app).lock().panel_idle_since = None;
+    let loaded = {
+        let mut inner = state(app).lock();
+        inner.panel_idle_since = None;
+        // Looked at once more together with leaving the call there: a page that got ready in
+        // between would never ask for it.
+        let loaded = loaded || (inner.panel_loaded && !inner.panel_retiring);
+        if !loaded {
+            inner.pending_wake = Some(call.clone());
+        }
+        loaded
+    };
     if loaded {
         if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
             crate::desktop::set_page_visible(&panel, true);
@@ -522,7 +533,6 @@ fn wake_without_panel<R: Runtime>(app: &AppHandle<R>, call: WakeCall, loaded: bo
     }
     let creating = {
         let mut inner = state(app).lock();
-        inner.pending_wake = Some(call);
         std::mem::replace(&mut inner.panel_creating, true)
     };
     if creating || panel_window(app).is_some() {
@@ -595,6 +605,24 @@ pub fn hand_on<R: Runtime>(app: &AppHandle<R>, request: String) {
         inner.panel_open && !inner.collapsing
     };
     wake_with(app, crate::wake::Source::Typed, false, false, Some(request), !open, false);
+}
+
+/// "Stopp" in NOVA Live: NOVA falls silent, and what the page was about to begin with is off.
+pub fn be_quiet<R: Runtime>(app: &AppHandle<R>) {
+    let waiting = {
+        let mut inner = state(app).lock();
+        let ours = inner.pending_wake.as_ref().is_some_and(|call| call.source == crate::wake::Source::Typed && call.headless);
+        if ours { inner.pending_wake.take() } else { None }
+    };
+    if waiting.is_none() {
+        let _ = app.emit_to(PANEL_LABEL, EVENT_QUIET, ());
+    }
+}
+
+/// NOVA's page is there and takes requests.
+pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let inner = state(app).lock();
+    inner.panel_loaded && !inner.panel_retiring
 }
 
 /// "Hey NOVA" or a double clap: opens the panel, or asks an open one to listen.

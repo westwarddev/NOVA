@@ -150,6 +150,7 @@ export function PanelApp() {
         setOpen(false);
         void panelHidden(event.payload.generation);
       }),
+      listen(ASSISTANT_EVENTS.quiet, () => void endTalk()),
       listen<AgentStatus>(ASSISTANT_EVENTS.agent, (event) => setAgent(event.payload)),
       // Closed for a while: this page ends to give its memory back, unless something is under way
       // that would be lost with it. Rust keeps the conversation for the panel that comes next.

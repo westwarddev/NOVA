@@ -243,6 +243,8 @@ export const ASSISTANT_EVENTS = {
   timer: "assistant://timer",
   /** → panel: NOVA speaks up by itself, something it was keeping an eye on happened. */
   notice: "assistant://notice",
+  /** "Stopp" in NOVA Live: NOVA falls silent and lets go of whatever it was about to begin. */
+  quiet: "assistant://quiet",
   /** → panel: the user talks over NOVA's spoken reply; fall silent and listen. */
   barge: "assistant://barge",
   /** → panel (already open): "Hey NOVA" or a double clap. */

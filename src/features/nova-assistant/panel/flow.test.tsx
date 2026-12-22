@@ -253,6 +253,15 @@ describe("cutting in and stopping", () => {
     await atRest();
   });
 
+  it("falls silent and stays so when NOVA Live hears “Stopp”", async () => {
+    await speaking();
+    await now(() => void pc.emit("assistant://quiet"));
+    await pass(300);
+    expect(speech.speaking).toBe(false);
+    expect(pc.mic).toBeNull();
+    await atRest();
+  });
+
   it("called while it speaks, it stops and listens, without greeting again", async () => {
     await speaking();
     await now(() => pc.wake({ source: "phrase" }));
