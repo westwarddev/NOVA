@@ -22,6 +22,8 @@ pub fn apart(a: Rgb, b: Rgb) -> f64 {
 
 /// Still the same colour for a paint bucket (screens blend a little where the canvas is zoomed).
 const SAME: f64 = 14.0;
+/// Less than this nobody sees.
+const HARDLY: f64 = 24.0;
 /// This close it counts as the colour that was wanted.
 const WANTED: f64 = 48.0;
 
@@ -57,8 +59,27 @@ impl Picture {
         self.beyond(other, 20)
     }
 
+    /// Pixels that have `colour` now and didn't have it `before`, outside of a box (left, top, right,
+    /// bottom): paint that ran out. A pen's shadow or a hint that went away doesn't count.
+    pub fn spilled(&self, before: &Picture, colour: Rgb, (left, top, right, bottom): (i32, i32, i32, i32)) -> usize {
+        (0..self.height)
+            .flat_map(|y| (0..self.width).map(move |x| (self.left + x, self.top + y)))
+            .filter(|(x, y)| *x < left || *x > right || *y < top || *y > bottom)
+            .filter(|spot| self.at(*spot).is_some_and(|c| apart(c, colour) < HARDLY) && before.at(*spot).is_some_and(|c| apart(c, colour) >= HARDLY))
+            .count()
+    }
+
     fn beyond(&self, other: &Picture, by: u8) -> usize {
         self.rgba.chunks_exact(4).zip(other.rgba.chunks_exact(4)).filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > by)).count()
+    }
+
+    /// The colour most of it has.
+    fn paper(&self) -> Option<Rgb> {
+        let mut count = std::collections::HashMap::new();
+        for c in self.rgba.chunks_exact(4).step_by(53) {
+            *count.entry([c[0], c[1], c[2]]).or_insert(0u32) += 1;
+        }
+        count.into_iter().max_by_key(|(_, count)| *count).map(|(colour, _)| colour)
     }
 
     /// The one colour of the whole picture, if it has only one. Its rim doesn't count: the canvas'
@@ -70,22 +91,42 @@ impl Picture {
     }
 }
 
-/// The share of `path` where the stroke is: the wanted colour where it is known, else any change.
-/// Beside the exact pixel counts too: a thin line lies between two.
-pub fn arrived(path: &[Spot], colour: Option<Rgb>, before: &Picture, now: &Picture) -> f64 {
+/// So thin (in pixels of the picture) a stroke may be nowhere as dark as its colour: soft pens
+/// share it out between the pixels it lies on, and so does a canvas that is shown bigger or smaller.
+const THIN: f64 = 4.0;
+
+/// The share of `path` where the stroke is, `width` pixels wide: the wanted colour where it is
+/// known, else any change. Beside the exact pixel counts too: a thin line lies between two.
+/// A pen NOVA knows nothing about leaves no trace where it crosses what it drew before.
+pub fn arrived(path: &[Spot], colour: Option<Rgb>, width: f64, before: &Picture, now: &Picture) -> f64 {
     let (mut hit, mut all) = (0, 0);
+    let paper = if colour.is_none() { before.paper() } else { None };
     for spot in along(path, 5.0) {
         let (Some(was), Some(_)) = (before.at(spot), now.at(spot)) else { continue };
-        all += 1;
         let near = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
-        let mut seen = near.iter().filter_map(|(dx, dy)| now.at((spot.0 + dx, spot.1 + dy)));
-        hit += usize::from(match colour {
+        let mut seen = near.iter().map(|(dx, dy)| (spot.0 + dx, spot.1 + dy)).filter_map(|spot| Some((before.at(spot)?, now.at(spot)?)));
+        let there = match colour {
             // Yellow on white: close to yellow, and closer than the white was.
-            Some(wanted) => seen.any(|c| apart(c, wanted) < WANTED.min((apart(was, wanted) * 0.6).max(SAME))),
-            None => seen.any(|c| apart(c, was) > 24.0),
-        });
+            Some(wanted) => seen.any(|(ground, c)| apart(c, wanted) < WANTED.min((apart(was, wanted) * 0.6).max(SAME)) || width < THIN && on_the_way(ground, c, wanted)),
+            None => seen.any(|(ground, c)| apart(c, ground) > 24.0),
+        };
+        hit += usize::from(there);
+        all += usize::from(there || paper.is_none_or(|paper| apart(was, paper) < 24.0));
     }
     if all == 0 { 1.0 } else { f64::from(hit as u32) / f64::from(all as u32) }
+}
+
+/// `now` is the ground with a good part of the colour in it, and nothing else.
+fn on_the_way(ground: Rgb, now: Rgb, colour: Rgb) -> bool {
+    let part = |i: usize| f64::from(colour[i]) - f64::from(ground[i]);
+    let came = |i: usize| f64::from(now[i]) - f64::from(ground[i]);
+    let far = apart(ground, colour);
+    if far < SAME {
+        return false;
+    }
+    let share = (0..3).map(|i| part(i) * came(i)).sum::<f64>() / (far * far);
+    let beside = (0..3).map(|i| (came(i) - share * part(i)).powi(2)).sum::<f64>().sqrt();
+    share > 0.25 && share * far > 8.0 && beside < WANTED * 0.5
 }
 
 /// Points every `step` pixels along a path, its corners included.
@@ -100,6 +141,32 @@ pub fn along(path: &[Spot], step: f64) -> Vec<Spot> {
         }
     }
     out
+}
+
+/// What a pen really draws, read off a stroke: its colour and how thick it is. None where the
+/// stroke has no straight piece to measure, or left no trace.
+pub fn pen(path: &[Spot], before: &Picture, now: &Picture) -> Option<(Rgb, f64)> {
+    let mut found: Vec<(usize, Rgb)> = Vec::new();
+    for pair in corners(path).windows(2) {
+        let (dx, dy) = towards(pair[0], pair[1]);
+        let long = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+        for share in [0.3, 0.5, 0.7].into_iter().filter(|_| long >= 8.0) {
+            let (x, y) = (pair[0].0 + (pair[1].0 - pair[0].0) * share, pair[0].1 + (pair[1].1 - pair[0].1) * share);
+            // Across the stroke, from its middle to both sides, as far as something changed.
+            let new = |step: i32| {
+                let spot = ((x - dy * f64::from(step)).round() as i32, (y + dx * f64::from(step)).round() as i32);
+                Some((before.at(spot)?, now.at(spot)?)).filter(|(was, is)| apart(*was, *is) > 24.0).map(|(_, is)| is)
+            };
+            let Some(middle) = new(0) else { continue };
+            let side = |way: i32| (1..60).take_while(|step| new(step * way).is_some()).count();
+            found.push((side(1) + side(-1) + 1, middle));
+        }
+    }
+    found.sort_unstable();
+    let (width, _) = *found.get(found.len() / 2)?;
+    // The colour most of them have.
+    let ink = found.iter().map(|(_, colour)| *colour).max_by_key(|colour| found.iter().filter(|(_, other)| apart(*other, *colour) < SAME).count())?;
+    Some((ink, width as f64))
 }
 
 /// The inside of a closed outline, with some room around it.
@@ -125,7 +192,8 @@ impl Area {
         let (width, height) = (right - left + 1, bottom - top + 1);
         let mut inside = vec![false; (width * height) as usize];
         for y in 0..height {
-            for (from, to) in crossings(ring, f64::from(top + y) + 0.01).chunks_exact(2).map(|pair| (pair[0], pair[1])) {
+            // Just below and just above: the line itself belongs to it at the top and at the bottom.
+            for (from, to) in [0.01, -0.01].into_iter().flat_map(|beside| rows(ring, f64::from(top + y) + beside)) {
                 for x in (from.ceil() as i32 - left).max(0)..=(to.floor() as i32 - left).min(width - 1) {
                     inside[(y * width + x) as usize] = true;
                 }
@@ -157,6 +225,12 @@ impl Area {
         self.inside.iter().filter(|inside| **inside).count()
     }
 
+    /// How many of its pixels clearly have another colour.
+    #[cfg(test)]
+    pub fn bare(&self, picture: &Picture, colour: Rgb) -> usize {
+        (0..self.inside.len()).filter(|i| self.inside[*i] && picture.at(self.spot(*i)).is_some_and(|c| apart(c, colour) >= WANTED)).count()
+    }
+
     fn spot(&self, i: usize) -> Spot {
         (self.left + (i as i32) % self.width, self.top + (i as i32) / self.width)
     }
@@ -172,23 +246,11 @@ impl Area {
         if all == 0 { 1.0 } else { f64::from(hit) / f64::from(all) }
     }
 
-    /// How much of it changed at all (a pen whose colour NOVA doesn't know).
-    pub fn changed(&self, before: &Picture, now: &Picture) -> f64 {
-        let (mut hit, mut all) = (0u32, 0u32);
-        for i in (0..self.inside.len()).filter(|i| self.inside[*i]) {
-            let (Some(was), Some(is)) = (before.at(self.spot(i)), now.at(self.spot(i))) else { continue };
-            all += 1;
-            hit += u32::from(apart(was, is) > 24.0);
-        }
-        if all == 0 { 1.0 } else { f64::from(hit) / f64::from(all) }
-    }
-
     /// The biggest piece of one colour in there that isn't `colour` yet: where to pour, and
     /// whether the paint would stay inside. None: nothing worth it left.
     pub fn next_pour(&self, picture: &Picture, colour: Rgb, smallest: usize) -> Option<Pour> {
         let mut seen = vec![false; self.inside.len()];
-        let mut best: Option<Vec<usize>> = None;
-        let mut best_safe = true;
+        let mut pieces: Vec<(Vec<usize>, bool)> = Vec::new();
         for start in 0..self.inside.len() {
             if seen[start] || !self.inside[start] {
                 continue;
@@ -197,7 +259,8 @@ impl Area {
                 seen[start] = true;
                 continue;
             };
-            if apart(seed, colour) < SAME {
+            // Nobody sees that it isn't quite the colour yet, and pouring changes nothing.
+            if apart(seed, colour) < HARDLY {
                 seen[start] = true;
                 continue;
             }
@@ -224,34 +287,213 @@ impl Area {
                 }
             }
             piece.retain(|i| self.inside[*i]);
-            if best.as_ref().is_none_or(|known| piece.len() > known.len()) {
-                (best, best_safe) = (Some(piece), safe);
+            if piece.len() >= smallest {
+                pieces.push((piece, safe));
             }
         }
-        let piece = best.filter(|piece| piece.len() >= smallest)?;
-        Some(Pour { at: self.deepest(&piece), size: piece.len(), safe: best_safe })
+        pieces.sort_by_key(|(piece, _)| std::cmp::Reverse(piece.len()));
+        // A row of single pixels is where two colours meet on a canvas that is shown bigger than it
+        // is. The colour on the screen isn't one of the picture there: the bucket would get a
+        // neighbour, the outline for example.
+        pieces.into_iter().find_map(|(piece, safe)| {
+            let (at, deep) = self.deepest(&piece);
+            (deep > 1.5).then_some(Pour { at, size: piece.len(), safe })
+        })
     }
 
-    /// The pixel of a piece that is farthest from its edge.
-    fn deepest(&self, piece: &[usize]) -> Spot {
-        let w = self.width as usize;
-        let mut deep = vec![0u16; self.inside.len()];
+    /// The pixel of a piece that is farthest from its edge, and how far.
+    fn deepest(&self, piece: &[usize]) -> (Spot, f64) {
+        let mut inside = vec![false; self.inside.len()];
         for i in piece {
-            deep[*i] = u16::MAX;
+            inside[*i] = true;
         }
-        let edge = |i: usize| i % w == 0 || i % w == w - 1 || i < w || i + w >= self.inside.len();
-        let mut sorted = piece.to_vec();
-        sorted.sort_unstable();
-        for i in &sorted {
-            deep[*i] = if edge(*i) { 1 } else { deep[*i].min(deep[i - 1].min(deep[i - w]).saturating_add(1)) };
+        let deep = depths(&inside, self.width as usize);
+        let best = piece.iter().copied().max_by(|a, b| deep[*a].total_cmp(&deep[*b])).unwrap_or(0);
+        (self.spot(best), f64::from(deep[best]))
+    }
+}
+
+/// How far every pixel that is `inside` is from the next one that isn't.
+fn depths(inside: &[bool], width: usize) -> Vec<f32> {
+    const ACROSS: f32 = std::f32::consts::SQRT_2;
+    let edge = |i: usize| i % width == 0 || i % width == width - 1 || i < width || i + width >= inside.len();
+    let mut deep: Vec<f32> = inside.iter().map(|inside| if *inside { f32::MAX } else { 0.0 }).collect();
+    for i in 0..deep.len() {
+        if deep[i] > 0.0 {
+            deep[i] = if edge(i) { 1.0 } else { deep[i].min((deep[i - 1].min(deep[i - width])) + 1.0).min(deep[i - width - 1].min(deep[i - width + 1]) + ACROSS) };
         }
-        for i in sorted.iter().rev() {
-            if !edge(*i) {
-                deep[*i] = deep[*i].min(deep[i + 1].min(deep[i + w]).saturating_add(1));
+    }
+    for i in (0..deep.len()).rev() {
+        if deep[i] > 0.0 && !edge(i) {
+            deep[i] = deep[i].min((deep[i + 1].min(deep[i + width])) + 1.0).min(deep[i + width + 1].min(deep[i + width - 1]) + ACROSS);
+        }
+    }
+    deep
+}
+
+/// A closed outline and how deep in it every pixel lies: for a pen that is to stay inside.
+pub struct Inside {
+    area: Area,
+    deep: Vec<f32>,
+    /// The outline without the points that lie on a straight line between two others.
+    corners: Vec<(f64, f64)>,
+    canvas: (i32, i32, i32, i32),
+}
+
+impl Inside {
+    /// `canvas`: left, top, right, bottom of what can be drawn on.
+    pub fn of(ring: &[Spot], canvas: (i32, i32, i32, i32)) -> Inside {
+        let mut area = Area::within(ring, 0);
+        // Where the canvas ends the shape doesn't: nothing can run over there.
+        let on = (0..area.inside.len()).map(|i| area.has(kept(area.spot(i), canvas))).collect();
+        area.inside = on;
+        let deep = depths(&area.inside, area.width as usize);
+        let mut corners = corners(ring);
+        if corners.len() > 1 && corners.first() == corners.last() {
+            corners.pop();
+        }
+        Inside { area, deep, corners, canvas }
+    }
+
+    /// Pixels from the outline, 0 on it and -1 outside.
+    fn at(&self, spot: Spot) -> f64 {
+        let (x, y) = (spot.0 - self.area.left, spot.1 - self.area.top);
+        if x < 0 || y < 0 || x >= self.area.width || y >= self.area.height { -1.0 } else { f64::from(self.deep[(y * self.area.width + x) as usize] - 1.0) }
+    }
+
+    /// Where a spot lies at the left or right, and the upper or lower edge of the canvas.
+    fn edges(&self, (x, y): Spot) -> (Option<i32>, Option<i32>) {
+        let (left, top, right, bottom) = self.canvas;
+        ((x <= left + 1 || x >= right - 2).then_some(x), (y <= top + 1 || y >= bottom - 2).then_some(y))
+    }
+
+    /// From the outline to the point farthest in.
+    pub fn most(&self) -> f64 {
+        f64::from((0..self.deep.len()).filter(|i| kept(self.area.spot(*i), self.canvas) == self.area.spot(*i)).map(|i| self.deep[i]).fold(1.0, f32::max) - 1.0)
+    }
+
+    /// Whether strokes, each as thick as it says, leave nothing out that lies more than `beside`
+    /// pixels beside them. In its corners a round pen leaves something out, the more the thicker
+    /// it is: that a tip gets a little rounder nobody minds, but between two strokes, soft as
+    /// their edges are, nothing may show through.
+    pub fn is_done_by(&self, strokes: &[(Vec<Spot>, f64)], beside: f64) -> bool {
+        (0..self.deep.len())
+            .filter(|i| self.deep[*i] > 0.0)
+            .map(|i| self.area.spot(i))
+            .filter(|spot| kept(*spot, self.canvas) == *spot)
+            .all(|spot| strokes.iter().any(|(path, pen)| path.windows(2).any(|p| aside(spot, p[0], p[1]) <= pen / 2.0 + beside)))
+    }
+
+    /// How much of what lies at least `by` pixels in has that colour.
+    pub fn covered(&self, picture: &Picture, colour: Rgb, by: f64) -> f64 {
+        let seen: Vec<Rgb> = (0..self.deep.len()).filter(|i| f64::from(self.deep[*i]) - 1.0 >= by).filter_map(|i| picture.at(self.area.spot(i))).collect();
+        if seen.is_empty() { 1.0 } else { seen.iter().filter(|c| apart(**c, colour) < WANTED).count() as f64 / seen.len() as f64 }
+    }
+
+    /// The outline `by` pixels further in: along it a pen paints up to the outline and not beyond.
+    /// At the edge of the canvas it stays where it is: a sky reaches it. None: the shape is too
+    /// narrow for that somewhere.
+    pub fn inset(&self, by: f64) -> Option<Vec<Spot>> {
+        let n = self.corners.len();
+        if n < 3 {
+            return None;
+        }
+        let round = |(x, y): (f64, f64)| (x.round() as i32, y.round() as i32);
+        // Rounded to whole pixels, along a curve: a little less than that is as good.
+        let free = |spot: Spot| self.at(spot) >= by * 0.6 - 0.8;
+        let mut path: Vec<Spot> = Vec::new();
+        for i in 0..n {
+            let (a, b, c) = (self.corners[(i + n - 1) % n], self.corners[i], self.corners[(i + 1) % n]);
+            let (u, v) = (towards(a, b), towards(b, c));
+            // Which side is in: outlines that cross themselves turn around.
+            let side = |s: f64| self.at(round(((b.0 + c.0) / 2.0 - v.1 * s * 2.5, (b.1 + c.1) / 2.0 + v.0 * s * 2.5)));
+            let s = if side(1.0) >= side(-1.0) { 1.0 } else { -1.0 };
+            let (nu, nv) = ((-u.1 * s, u.0 * s), (-v.1 * s, v.0 * s));
+            let same = nu.0 * nv.0 + nu.1 * nv.1;
+            let spots = if (u.0 * v.1 - u.1 * v.0) * s >= -0.2 {
+                let far = by / (1.0 + same).max(0.06);
+                vec![(b.0 + (nu.0 + nv.0) * far, b.1 + (nu.1 + nv.1) * far)]
+            } else {
+                // A corner that points inwards: around it.
+                vec![(b.0 + nu.0 * by, b.1 + nu.1 * by), (b.0 + nv.0 * by, b.1 + nv.1 * by)]
+            };
+            let edge = self.edges(round(b));
+            path.extend(spots.into_iter().map(round).map(|(x, y)| (edge.0.unwrap_or(x), edge.1.unwrap_or(y))).filter(|spot| free(*spot)));
+        }
+        path.dedup();
+        path.extend(path.first().copied());
+        (path.len() > 1 && along(&path, 2.0).into_iter().all(free)).then_some(path)
+    }
+
+    /// Whether a path further in still goes into every corner: a long thin tip is cut off there.
+    pub fn has_tips(&self, path: &[Spot], by: f64) -> bool {
+        self.corners.iter().all(|c| path.windows(2).any(|p| aside((c.0 as i32, c.1 as i32), p[0], p[1]) <= by * 3.0 + 2.0))
+    }
+
+    /// The middle of a narrow shape (a ray of the sun, a bar) from end to end, as far as a pen `pen`
+    /// pixels wide has room there. None: it isn't one single strand.
+    pub fn spine(&self, pen: f64) -> Option<Vec<Spot>> {
+        let (w, h) = (self.area.width as usize, self.area.height as usize);
+        let lies = w >= h;
+        let mut path: Vec<Spot> = Vec::new();
+        for a in 0..if lies { w } else { h } {
+            let across: Vec<usize> = (0..if lies { h } else { w }).map(|b| if lies { b * w + a } else { a * w + b }).filter(|i| self.deep[*i] > 0.0).collect();
+            let (Some(first), Some(last)) = (across.first(), across.last()) else { continue };
+            if (last - first) / if lies { w } else { 1 } + 1 != across.len() {
+                return None;
+            }
+            // Of several that are as deep the one in between.
+            let most = across.iter().map(|i| self.deep[*i]).fold(0.0, f32::max);
+            let deepest: Vec<usize> = across.into_iter().filter(|i| self.deep[*i] > most - 0.5).collect();
+            if f64::from(most) - 1.0 >= pen / 2.0 - 1.5 {
+                path.push(self.area.spot(deepest[deepest.len() / 2]));
             }
         }
-        self.spot(sorted.into_iter().max_by_key(|i| deep[*i]).unwrap_or(0))
+        let path: Vec<Spot> = corners(&path).into_iter().map(|(x, y)| (x as i32, y as i32)).collect();
+        (path.len() > 1).then_some(path)
     }
+}
+
+/// How far a point lies beside a line.
+pub fn aside(spot: Spot, a: Spot, b: Spot) -> f64 {
+    let (dx, dy) = (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+    let (px, py) = (f64::from(spot.0 - a.0), f64::from(spot.1 - a.1));
+    let long = dx * dx + dy * dy;
+    let t = if long > 0.0 { ((px * dx + py * dy) / long).clamp(0.0, 1.0) } else { 0.0 };
+    (px - dx * t).hypot(py - dy * t)
+}
+
+/// The nearest spot a stroke can go to: its middle never lies on the canvas' outermost pixel.
+fn kept((x, y): Spot, (left, top, right, bottom): (i32, i32, i32, i32)) -> Spot {
+    (x.min(right - 2).max(left + 1), y.min(bottom - 2).max(top + 1))
+}
+
+/// The way from one point to another, one step long.
+fn towards(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx.hypot(dy).max(f64::MIN_POSITIVE);
+    (dx / length, dy / length)
+}
+
+/// The points of a path that matter: what lies less than a pixel beside the line between two
+/// others is only how it was rounded.
+fn corners(path: &[Spot]) -> Vec<(f64, f64)> {
+    const HAIR: f64 = 0.8;
+    let at = |i: usize| (f64::from(path[i].0), f64::from(path[i].1));
+    let mut keep = vec![false; path.len()];
+    let mut open = Vec::new();
+    if let Some(last) = path.len().checked_sub(1) {
+        (keep[0], keep[last]) = (true, true);
+        open.push((0, last));
+    }
+    while let Some((from, to)) = open.pop() {
+        let off = |i: usize| aside(path[i], path[from], path[to]);
+        if let Some(far) = (from + 1..to).max_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|i| off(*i) > HAIR) {
+            keep[far] = true;
+            open.extend([(from, far), (far, to)]);
+        }
+    }
+    (0..path.len()).filter(|i| keep[*i]).map(at).collect()
 }
 
 /// Where to pour paint.
@@ -263,33 +505,40 @@ pub struct Pour {
     pub safe: bool,
 }
 
-/// Where a line at height `y` goes in and out of a closed outline, from left to right.
-fn crossings(ring: &[Spot], y: f64) -> Vec<f64> {
-    let mut out = Vec::new();
+/// From where to where a line at height `y` runs inside of a closed outline, from left to right.
+/// Where an outline crosses itself (a star in one go) the middle is inside as well.
+fn rows(ring: &[Spot], y: f64) -> Vec<(f64, f64)> {
+    let mut crossings: Vec<(f64, i32)> = Vec::new();
     for i in 0..ring.len() {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
         let (ay, by) = (f64::from(a.1), f64::from(b.1));
         if (ay <= y) != (by <= y) {
-            out.push(f64::from(a.0) + (y - ay) / (by - ay) * f64::from(b.0 - a.0));
+            crossings.push((f64::from(a.0) + (y - ay) / (by - ay) * f64::from(b.0 - a.0), if by > ay { 1 } else { -1 }));
         }
     }
-    out.sort_by(f64::total_cmp);
-    if out.len() % 2 == 1 {
-        out.pop();
+    crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut out, mut around, mut from) = (Vec::new(), 0, 0.0);
+    for (x, turn) in crossings {
+        if around == 0 {
+            from = x;
+        }
+        around += turn;
+        if around == 0 {
+            out.push((from, x));
+        }
     }
     out
 }
 
 /// What shows through after pouring: the soft edges of what lay there before, a hair wide and too
 /// thin for the bucket. A stroke along each, and how thick.
-/// `whole`: nothing goes beyond it. `area` is a little smaller: along the rim there are always some.
+/// `inside`: no stroke goes beyond it. `area` is a little smaller: along the rim there are always some.
 /// Second: what is more than a hair, an old outline for example, as left, top, right, bottom.
 #[allow(clippy::type_complexity)]
-pub fn hairs(whole: &Area, area: &Area, picture: &Picture, colour: Rgb) -> (Vec<(Vec<Spot>, f64)>, Vec<(i32, i32, i32, i32)>) {
+pub fn hairs(inside: &Inside, area: &Area, picture: &Picture, colour: Rgb) -> (Vec<(Vec<Spot>, f64)>, Vec<(i32, i32, i32, i32)>) {
     /// Pieces of a dashed hair this near belong together.
     const CELL: i32 = 7;
     const MOST: usize = 14;
-    let along_path = |path: &[Spot]| along(path, 3.0).into_iter();
     let (columns, rows) = (area.width / CELL + 1, area.height / CELL + 1);
     // For each cell: how many bare pixels, the sums of x and y, and how far they reach.
     let mut cells = vec![(0i64, 0i64, 0i64, [i32::MAX, i32::MIN, i32::MAX, i32::MIN]); (columns * rows) as usize];
@@ -333,36 +582,53 @@ pub fn hairs(whole: &Area, area: &Area, picture: &Picture, colour: Rgb) -> (Vec<
             groups.entry(if lies { *i as i32 % columns } else { *i as i32 / columns }).or_default().push(*i);
         }
         let mut path: Vec<Spot> = Vec::new();
-        let mut thick = 0;
         let mut ends = [i32::MAX, i32::MIN, i32::MAX, i32::MIN];
         for group in groups.values() {
             let (count, x, y) = group.iter().fold((0, 0, 0), |sum, i| (sum.0 + cells[*i].0, sum.1 + cells[*i].1, sum.2 + cells[*i].2));
             path.push(((x / count) as i32, (y / count) as i32));
-            let reach = group.iter().fold([i32::MAX, i32::MIN, i32::MAX, i32::MIN], |r, i| [r[0].min(cells[*i].3[0]), r[1].max(cells[*i].3[1]), r[2].min(cells[*i].3[2]), r[3].max(cells[*i].3[3])]);
-            thick = thick.max(if lies { reach[3] - reach[2] } else { reach[1] - reach[0] });
-            ends = [ends[0].min(reach[0]), ends[1].max(reach[1]), ends[2].min(reach[2]), ends[3].max(reach[3])];
+            ends = group.iter().map(|i| cells[*i].3).fold(ends, |r, c| [r[0].min(c[0]), r[1].max(c[1]), r[2].min(c[2]), r[3].max(c[3])]);
         }
-        let last = path.len() - 1;
         let patch = (ends[0], ends[2], ends[1], ends[3]);
-        let bare: i64 = piece.iter().map(|i| cells[*i].0).sum();
-        // Up to the rim, where it was left out.
-        if lies {
-            (path[0].0, path[last].0) = (ends[0] - INSET, ends[1] + INSET);
-        } else {
-            (path[0].1, path[last].1) = (ends[2] - INSET, ends[3] + INSET);
-        }
         // A few pixels nobody sees.
+        let bare: i64 = piece.iter().map(|i| cells[*i].0).sum();
         if bare < 8 {
             continue;
         }
-        let mut hair = None;
-        // Not a hair but a patch: that is for the pen that fills.
-        if thick <= 16 {
-            if path.len() == 1 {
-                path.push((path[0].0 + 1, path[0].1));
+        if path.len() == 1 {
+            path = if lies { vec![(ends[0], path[0].1), (ends[1], path[0].1)] } else { vec![(path[0].0, ends[2]), (path[0].0, ends[3])] };
+        }
+        // On up to the rim, where it was left out.
+        for (end, next) in [(0, 1), (path.len() - 1, path.len() - 2)] {
+            let (a, b) = (path[next], path[end]);
+            let (dx, dy) = towards((f64::from(a.0), f64::from(a.1)), (f64::from(b.0), f64::from(b.1)));
+            let on = if lies { f64::from(if dx < 0.0 { b.0 - ends[0] } else { ends[1] - b.0 }) / dx.abs().max(0.5) } else { f64::from(if dy < 0.0 { b.1 - ends[2] } else { ends[3] - b.1 }) / dy.abs().max(0.5) };
+            let far = on.max(0.0) + f64::from(INSET);
+            path[end] = (b.0 + (dx * far).round() as i32, b.1 + (dy * far).round() as i32);
+        }
+        // How thick: to the bare pixel that lies farthest beside it.
+        let mut beside = 0.0f64;
+        for cell in &piece {
+            let (left, top) = ((*cell as i32) % columns * CELL, (*cell as i32) / columns * CELL);
+            for (x, y) in (top..(top + CELL).min(area.height)).flat_map(|y| (left..(left + CELL).min(area.width)).map(move |x| (x, y))) {
+                let i = (y * area.width + x) as usize;
+                if area.inside[i] && picture.at(area.spot(i)).is_some_and(|c| apart(c, colour) >= SAME) {
+                    beside = beside.max(path.windows(2).map(|p| aside(area.spot(i), p[0], p[1])).fold(f64::MAX, f64::min));
+                }
             }
-            if along_path(&path).all(|spot| whole.has(spot)) {
-                hair = Some((path, f64::from(thick + 4).max(5.0)));
+        }
+        let thick = (beside * 2.0 + 3.0).max(5.0);
+        // Not a hair but a patch, or it would run over the rim: that is for the pen that fills.
+        let mut hair = None;
+        if thick <= 24.0 {
+            let mut spots = along(&path, 1.0);
+            let fits = |spot: &Spot| inside.at(*spot) >= thick / 2.0 - 1.0;
+            let from = spots.iter().position(fits).unwrap_or(spots.len());
+            let to = spots.iter().rposition(fits).map_or(from, |to| to + 1);
+            // What falls away at the ends lies in the rim, or it wasn't only a hair's end.
+            let lost = spots[..from].iter().chain(&spots[to..]).any(|spot| area.has(*spot));
+            spots = spots[from..to].to_vec();
+            if !lost && !spots.is_empty() && spots.iter().all(fits) {
+                hair = Some((corners(&spots).into_iter().map(|(x, y)| (x as i32, y as i32)).collect(), thick));
             }
         }
         found.push((bare, hair, patch));
@@ -411,7 +677,7 @@ pub fn gaps(area: &Area, picture: &Picture, colour: Rgb, pen: f64) -> Vec<Vec<Sp
         let mut run: Option<(i32, i32)> = None;
         for x in 0..=area.width {
             let spot = (area.left + x, area.top + y);
-            let bare = x < area.width && area.inside[(y * area.width + x) as usize] && picture.at(spot).is_some_and(|c| apart(c, colour) >= WANTED * 0.5);
+            let bare = x < area.width && area.inside[(y * area.width + x) as usize] && picture.at(spot).is_some_and(|c| apart(c, colour) >= HARDLY);
             run = match (run, bare) {
                 (Some((from, _)), true) => Some((from, spot.0)),
                 (None, true) => Some((spot.0, spot.0)),
@@ -438,13 +704,13 @@ pub fn hatch(ring: &[Spot], pen: f64) -> Vec<Vec<Spot>> {
     // Where the round pen fits on a row: the outline a little above and below counts too, or it
     // would run over a sloping side.
     let fits = |row: f64| -> Vec<(f64, f64)> {
-        let mut rows: Vec<(f64, f64)> = crossings(ring, row + 0.01).chunks_exact(2).map(|p| (p[0] + half, p[1] - half)).collect();
+        let mut fit: Vec<(f64, f64)> = rows(ring, row + 0.01).into_iter().map(|(from, to)| (from + half, to - half)).collect();
         for share in [-0.95, -0.6, 0.6, 0.95] {
-            let near = crossings(ring, row + share * half + 0.01);
+            let near = rows(ring, row + share * half + 0.01);
             let reach = half * f64::sqrt(1.0 - share * share);
-            rows = rows.into_iter().flat_map(|(from, to)| near.chunks_exact(2).map(move |p| (from.max(p[0] + reach), to.min(p[1] - reach))).collect::<Vec<_>>()).filter(|(from, to)| to >= from).collect();
+            fit = fit.into_iter().flat_map(|(from, to)| near.iter().map(move |(a, b)| (from.max(a + reach), to.min(b - reach))).collect::<Vec<_>>()).filter(|(from, to)| to >= from).collect();
         }
-        rows
+        fit
     };
     let mut strokes: Vec<Vec<Spot>> = Vec::new();
     // The strokes that ended in the row above: (from, to, which stroke).
@@ -518,13 +784,13 @@ mod tests {
         for spot in along(&ring(), 1.0).into_iter().filter(|p| p.0 < 250) {
             dot(&mut now, spot, 1, RED);
         }
-        let share = arrived(&ring(), Some(RED), &before, &now);
+        let share = arrived(&ring(), Some(RED), 4.0, &before, &now);
         assert!((0.6..0.85).contains(&share), "{share}");
-        assert!(arrived(&ring()[..2], Some(RED), &before, &now) > 0.9);
-        assert!(arrived(&ring(), Some(RED), &before, &before) < 0.01);
+        assert!(arrived(&ring()[..2], Some(RED), 4.0, &before, &now) > 0.9);
+        assert!(arrived(&ring(), Some(RED), 4.0, &before, &before) < 0.01);
         // Light yellow on white isn't there just because white looks a bit like it.
-        assert!(arrived(&ring(), Some([239, 228, 176]), &before, &before) < 0.01);
-        assert!(arrived(&ring()[..2], None, &before, &now) > 0.9);
+        assert!(arrived(&ring(), Some([239, 228, 176]), 4.0, &before, &before) < 0.01);
+        assert!(arrived(&ring()[..2], None, 4.0, &before, &now) > 0.9);
     }
 
     #[test]
@@ -606,5 +872,148 @@ mod tests {
         assert!(!now.small().exactly(&before.small()));
         dot(&mut now, (400, 300), 2, [239, 228, 176]);
         assert!(!now.small().exactly(&before.small()), "a pale one as well");
+    }
+
+    /// A stroke of a soft brush, `pen` pixels wide: its edge is shared out between the pixels.
+    fn soft(picture: &mut Picture, path: &[Spot], pen: f64, colour: Rgb) {
+        for i in 0..(picture.width * picture.height) {
+            let spot = (picture.left + i % picture.width, picture.top + i / picture.width);
+            let far = path.windows(2).map(|p| aside(spot, p[0], p[1])).fold(f64::MAX, f64::min);
+            let share = (pen / 2.0 + 0.5 - far).clamp(0.0, 1.0).min(pen);
+            let was = picture.at(spot).unwrap();
+            dot(picture, spot, 0, [0, 1, 2].map(|i| (f64::from(was[i]) * (1.0 - share) + f64::from(colour[i]) * share).round() as u8));
+        }
+    }
+
+    #[test]
+    fn a_thin_line_counts_though_it_is_only_half_as_dark() {
+        let before = sheet(300, 200);
+        for (path, pen) in [([(150, 100), (290, 133)], 1.0), ([(150, 100), (290, 100)], 0.5), ([(150, 60), (170, 240)], 0.6)] {
+            let mut now = before.clone();
+            soft(&mut now, &path, pen, [0, 0, 0]);
+            assert!(arrived(&path, Some([0, 0, 0]), pen, &before, &now) > 0.95, "{pen} px");
+            // Another colour isn't the one that was meant, and what isn't there isn't there.
+            assert!(arrived(&path, Some(RED), pen, &before, &now) < 0.1);
+            assert!(arrived(&path, Some([0, 0, 0]), pen, &before, &before) < 0.01);
+            // Of a thick stroke more has to be there than a shade.
+            assert!(arrived(&path, Some([0, 0, 0]), 9.0, &before, &now) < 0.9 || pen == 1.0);
+        }
+    }
+
+    #[test]
+    fn a_pen_of_one_colour_leaves_no_trace_on_its_own_ink() {
+        let mut before = sheet(300, 200);
+        soft(&mut before, &[(120, 100), (380, 100)], 40.0, [0, 0, 0]);
+        let path = [(200, 60), (200, 160)];
+        let mut now = before.clone();
+        soft(&mut now, &path, 5.0, [0, 0, 0]);
+        assert!(arrived(&path, None, 5.0, &before, &now) > 0.95);
+        assert!(arrived(&path, None, 5.0, &before, &before) < 0.01);
+    }
+
+    #[test]
+    fn a_stroke_tells_which_pen_drew_it() {
+        let before = sheet(300, 200);
+        for thick in [3.0, 9.0, 24.0] {
+            let mut now = before.clone();
+            soft(&mut now, &ring(), thick, [0, 0, 0]);
+            let (ink, real) = pen(&ring(), &before, &now).unwrap();
+            assert!(ink == [0, 0, 0] && (real - thick).abs() <= 1.5, "{real} for {thick}: {ink:?}");
+        }
+        assert!(pen(&ring(), &before, &before).is_none());
+    }
+
+    #[test]
+    fn a_star_in_one_go_has_a_middle() {
+        let star: Vec<Spot> = (0..=5).map(|i| f64::from(i) * 0.8 * std::f64::consts::PI).map(|a| ((250.0 + 80.0 * a.sin()).round() as i32, (150.0 - 80.0 * a.cos()).round() as i32)).collect();
+        let area = Area::within(&star, 3);
+        assert!(area.has((250, 150)) && area.has((250, 90)) && !area.has((250, 210)));
+        // The line itself belongs to it, at the top as at the bottom.
+        let area = Area::within(&ring(), 0);
+        assert!(area.has((200, 100)) && area.has((200, 180)) && !area.has((200, 99)) && !area.has((200, 181)));
+    }
+
+    #[test]
+    fn nothing_is_poured_on_the_seam_between_two_colours() {
+        let mut picture = sheet(300, 200);
+        for x in 150..=250 {
+            (100..=180).for_each(|y| dot(&mut picture, (x, y), 0, RED));
+            // Where white and red met, the canvas shows a row of something in between.
+            dot(&mut picture, (x, 140), 0, [246, 140, 145]);
+        }
+        let area = Area::within(&ring(), 3);
+        assert_eq!(area.next_pour(&picture, RED, 14), None);
+        (150..=250).for_each(|x| dot(&mut picture, (x, 141), 1, WHITE));
+        assert!(area.next_pour(&picture, RED, 14).is_some_and(|pour| picture.at(pour.at) == Some(WHITE)));
+        // Nobody sees that this isn't quite red: pouring there would change nothing.
+        (150..=250).for_each(|x| dot(&mut picture, (x, 141), 1, [230, 34, 40]));
+        assert_eq!(area.next_pour(&picture, RED, 14), None);
+    }
+
+    #[test]
+    fn a_pen_further_in_stays_inside() {
+        const CANVAS: (i32, i32, i32, i32) = (100, 50, 400, 250);
+        let circle: Vec<Spot> = (0..=48).map(|i| f64::from(i) / 48.0 * std::f64::consts::TAU).map(|a| ((250.0 + 60.0 * a.cos()).round() as i32, (150.0 + 50.0 * a.sin()).round() as i32)).collect();
+        let towers = vec![(150, 60), (200, 60), (200, 160), (250, 160), (250, 60), (300, 60), (300, 200), (150, 200), (150, 60)];
+        for ring in [ring(), circle, towers, vec![(200, 60), (290, 200), (110, 200), (200, 60)]] {
+            let inside = Inside::of(&ring, CANVAS);
+            for by in [1.0, 3.0, 8.0] {
+                let path = inside.inset(by).unwrap_or_else(|| panic!("{by} in {ring:?}"));
+                assert!(path.first() == path.last());
+                for spot in along(&path, 1.0) {
+                    let far = ring.windows(2).map(|p| aside(spot, p[0], p[1])).fold(f64::MAX, f64::min);
+                    assert!(inside.at(spot) >= 0.0 && far > by * 0.7 - 1.0 && far < by * 2.5 + 1.5, "{spot:?}: {far} for {by} in {ring:?}");
+                }
+            }
+            // Far wider than the shape itself: there is no such path.
+            assert!(inside.inset(inside.most() * 2.0 + 2.0).is_none(), "{ring:?}");
+        }
+        // A sky reaches the edge of the canvas: there it stays, only its lower side moves.
+        let sky = Inside::of(&[(101, 51), (398, 51), (398, 150), (101, 150), (101, 51)], CANVAS);
+        assert_eq!(sky.inset(5.0).unwrap(), [(101, 51), (398, 51), (398, 145), (101, 145), (101, 51)]);
+    }
+
+    #[test]
+    fn a_ray_of_the_sun_is_drawn_through_its_middle() {
+        let ray = [(150, 96), (340, 122), (148, 104), (150, 96)];
+        let inside = Inside::of(&ray, (100, 50, 400, 250));
+        let path = inside.spine(5.0).unwrap();
+        assert!(along(&path, 1.0).into_iter().all(|spot| inside.at(spot) >= 0.0), "{path:?}");
+        assert!(path.iter().any(|p| p.0 < 156) && path.iter().any(|p| p.0 > 220), "{path:?}");
+        // A fork isn't one strand.
+        assert!(Inside::of(&[(150, 60), (300, 60), (300, 80), (170, 80), (170, 100), (300, 100), (300, 120), (150, 120), (150, 60)], (100, 50, 400, 250)).spine(5.0).is_none());
+    }
+
+    #[test]
+    fn a_hair_is_painted_over_and_the_rim_left_alone() {
+        let bare = |specks: &[(Spot, Spot)]| {
+            let mut picture = sheet(300, 200);
+            (100..=180).for_each(|y| (150..=250).for_each(|x| dot(&mut picture, (x, y), 0, RED)));
+            specks.iter().for_each(|(a, b)| along(&[*a, *b], 1.0).into_iter().for_each(|spot| dot(&mut picture, spot, 1, WHITE)));
+            picture
+        };
+        let (inside, area) = (Inside::of(&ring(), (100, 50, 400, 250)), Area::within(&ring(), 3 + INSET));
+        for specks in [&[((160, 140), (240, 140))][..], &[((180, 110), (220, 170))], &[((200, 130), (202, 130))]] {
+            let mut picture = bare(specks);
+            let (strokes, patches) = hairs(&inside, &area, &picture, RED);
+            assert!(strokes.len() == 1 && patches.is_empty(), "{specks:?}: {strokes:?} {patches:?}");
+            let around = picture.clone();
+            strokes.iter().for_each(|(path, pen)| soft(&mut picture, path, *pen, RED));
+            assert!(area.covered(&picture, RED) > 0.999, "{specks:?}: {strokes:?}");
+            assert_eq!(picture.spilled(&around, RED, (150, 100, 250, 180)), 0, "{specks:?}: {strokes:?}");
+        }
+    }
+
+    #[test]
+    fn only_paint_that_ran_out_counts_as_spilled() {
+        let before = sheet(300, 200);
+        let mut now = before.clone();
+        (100..=180).for_each(|y| (150..=250).for_each(|x| dot(&mut now, (x, y), 0, RED)));
+        assert_eq!(now.spilled(&before, RED, (150, 100, 250, 180)), 0);
+        // A hint or the pointer's ring appeared beside it: that isn't paint.
+        dot(&mut now, (320, 100), 10, [243, 243, 243]);
+        assert_eq!(now.spilled(&before, RED, (150, 100, 250, 180)), 0);
+        dot(&mut now, (320, 200), 5, RED);
+        assert_eq!(now.spilled(&before, RED, (150, 100, 250, 180)), 121);
     }
 }
