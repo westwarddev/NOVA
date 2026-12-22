@@ -13,6 +13,7 @@ use super::{auto, cleanup, everyday, games, memory, pc, spotify, tidy, youtube};
 use crate::capture::Target;
 use crate::documents::Format;
 use crate::finder::FinderQuery;
+use crate::nova_live::names::{self, Fit};
 use crate::scan::ScanKind;
 use crate::storage::productivity::{self, Note, Project, Task};
 use crate::storage::{now_millis, Database};
@@ -1459,6 +1460,42 @@ fn safe_name(raw: &str) -> Result<String, String> {
     Ok(name.trim_end_matches(['.', ' ']).to_string())
 }
 
+/// What an installed app or game is by a name as people say it.
+pub(crate) enum Found {
+    /// How well the name fits, what starts it, and what that is called.
+    Sure(Fit, Action, String),
+    /// Games it could be: they take too long to start for a guess.
+    Several(Vec<String>),
+    Nothing,
+}
+
+/// The installed app or game that `name` stands for. Epic and Steam games have no Start menu entry.
+pub(crate) fn find_app<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Found, String> {
+    let catalog = app.state::<crate::apps::AppCatalog>();
+    let db = app.state::<crate::storage::Database>();
+    let look = |refresh: bool| -> Result<_, String> {
+        let apps = catalog.with_own(&db, refresh)?;
+        Ok(names::installed(name, apps.iter().map(|a| a.name.as_str())).map(|(fit, at)| (fit, apps[at].clone())))
+    };
+    let mut best = look(false)?;
+    // Installed since NOVA started. Not for every word that is no app: reading the list takes a moment.
+    if best.is_none() && catalog.older_than(std::time::Duration::from_secs(60)) && !names::is_a_thing(name) && crate::nova_live::command::address(name).is_none() && name.split_whitespace().count() <= 4 {
+        best = look(true)?;
+    }
+    // "Portal" is the game rather than some "Kundenportal".
+    if best.as_ref().is_none_or(|(fit, _)| *fit > Fit::Begins) {
+        let library = games::library();
+        let found = games::alike(&library, name);
+        if let Some((fit, first)) = found.first().filter(|(fit, _)| best.as_ref().is_none_or(|(app, _)| fit < app)) {
+            if found.len() > 1 {
+                return Ok(Found::Several(found.iter().map(|(_, game)| game.name.clone()).collect()));
+            }
+            return Ok(Found::Sure(*fit, Action::StartGame((*first).clone()), format!("{} starten", first.name)));
+        }
+    }
+    Ok(best.map_or(Found::Nothing, |(fit, entry)| Found::Sure(fit, Action::OpenApp { id: entry.id, name: entry.name.clone() }, format!("{} öffnen", entry.name))))
+}
+
 /// Checks a tool call's arguments and turns it into an action.
 pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Result<Prepared, String> {
     let safe = |action: Action, title: String| Ok(Prepared { action, risk: Risk::Safe, title, detail: None });
@@ -1499,37 +1536,13 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
         // NOVA Live is in no Start menu, and "I can't open that" was the answer (Luca, 2026-12-21).
         "open_app" if input["name"].as_str().is_some_and(|name| crate::nova_live::command::is_live_start(&format!("öffne {name}"))) => safe(Action::StartLive, "NOVA Live starten".into()),
         "open_app" => {
-            let wanted = str_arg(input, "name")?.to_lowercase();
-            let catalog = app.state::<crate::apps::AppCatalog>();
-            let (apps, _) = catalog.scanned(false)?;
-            let score = |n: &str| {
-                let n = n.to_lowercase();
-                if n == wanted {
-                    0
-                } else if n.starts_with(&wanted) {
-                    1
-                } else if n.split(|c: char| !c.is_alphanumeric()).any(|w| w == wanted) {
-                    2
-                } else if n.contains(&wanted) {
-                    3
-                } else {
-                    9
-                }
-            };
-            let best = apps.iter().filter(|a| score(&a.name) < 9).min_by_key(|a| (score(&a.name), a.name.len()));
-            let Some(app_entry) = best else {
-                let name = input["name"].as_str().unwrap_or_default();
-                // Epic and Steam games have no Start menu entry.
-                return match games::pick_installed(&games::library(), name) {
-                    Ok(game) => {
-                        let title = format!("{} starten", game.name);
-                        safe(Action::StartGame(game), title)
-                    }
-                    Err(_) if crate::nova_live::command::perhaps_live(name) => safe(Action::StartLive, "NOVA Live starten".into()),
-                    Err(_) => Err(format!("Es ist keine App und kein Spiel namens „{name}“ installiert")),
-                };
-            };
-            safe(Action::OpenApp { id: app_entry.id.clone(), name: app_entry.name.clone() }, format!("{} öffnen", app_entry.name))
+            let name = str_arg(input, "name")?;
+            match find_app(app, name)? {
+                Found::Sure(_, action, title) => safe(action, title),
+                Found::Several(names) => Err(format!("Das könnte eins von diesen sein: {}.", names.join(", "))),
+                Found::Nothing if crate::nova_live::command::perhaps_live(name) => safe(Action::StartLive, "NOVA Live starten".into()),
+                Found::Nothing => Err(format!("Es ist keine App und kein Spiel namens „{name}“ installiert")),
+            }
         }
         "open_website" => {
             let url = str_arg(input, "url")?;

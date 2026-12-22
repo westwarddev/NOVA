@@ -212,6 +212,21 @@ fn place_score(name: &str, words: &str, query: &str) -> u32 {
     by_name.max(by_words)
 }
 
+/// The page of Windows' settings for a word ("Bluetooth", "Bildschirm", "Maus"): its link and name.
+pub fn setting(about: &str) -> Option<(&'static str, &'static str)> {
+    let about = about.trim().to_lowercase();
+    if about.chars().count() < 3 {
+        return None;
+    }
+    let windows = || PLACES.iter().filter(|(.., link)| link.starts_with("ms-settings:"));
+    // What a page is about comes first in its words: the mouse can be a Bluetooth device as well.
+    windows()
+        .find(|(_, name, words, _)| name.to_lowercase() == about || words.split(' ').next() == Some(about.as_str()))
+        .or_else(|| windows().find(|(_, _, words, _)| words.split(' ').any(|w| w == about)))
+        .or_else(|| windows().find(|(_, _, words, _)| words.split(' ').any(|w| w.starts_with(&about))))
+        .map(|(_, name, _, link)| (*link, *name))
+}
+
 /// Whose first result is the best match: the better of the top app and the top place (an app
 /// on a tie), else the first file.
 fn best_of(app: u32, place: u32, files: bool) -> Option<&'static str> {
