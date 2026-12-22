@@ -786,7 +786,7 @@ enum Deaf {
 }
 
 /// Below this, a whole turn long, the microphone delivers nothing at all (a quiet room is louder).
-const DEAD_MICROPHONE: f32 = 0.0002;
+pub(crate) const DEAD_MICROPHONE: f32 = 0.0002;
 
 /// One spoken turn. `turn`: the page's number for it, which only goes up and which
 /// `voice_stop` names; `quiet`: the microphone opened by itself.
