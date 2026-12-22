@@ -299,7 +299,8 @@ impl On {
     fn look(&self) -> Result<(Point, String), String> {
         let (kind, name, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(&self.target, &self.name, self.kind.as_deref(), self.nth))?;
         let radius = (width.max(height) / 2 + 10).clamp(16, 140);
-        Ok((Point { x: left + width / 2, y: top + height / 2, radius, what: format!("„{name}“ ({kind}) in {}", self.target.label), on: Some(self.clone()) }, name))
+        let (x, y) = spot_in((left, top, width, height), input::on_a_screen);
+        Ok((Point { x, y, radius, what: format!("„{name}“ ({kind}) in {}", self.target.label), on: Some(self.clone()) }, name))
     }
 
     fn minimized(&self, windows: &[pc::WindowInfo]) -> bool {
@@ -325,6 +326,13 @@ impl On {
     fn hidden(&self) -> String {
         format!("„{}“ in {} ist gerade verdeckt oder nicht auf dem Bildschirm.", self.name, self.target.label)
     }
+}
+
+/// Where to click a control: its middle, or where it still shows when its window hangs over the
+/// edge of the screen.
+fn spot_in((left, top, width, height): (i32, i32, i32, i32), shows: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    let at = |across: i32, down: i32| (left + width * across / 10, top + height * down / 10);
+    [(5, 5), (2, 5), (8, 5), (5, 2), (5, 8)].map(|(across, down)| at(across, down)).into_iter().find(|(x, y)| shows(*x, *y)).unwrap_or(at(5, 5))
 }
 
 /// The spot with its window brought up, where it was named and something else lies there.
@@ -724,8 +732,8 @@ const APPEARS: Duration = Duration::from_millis(2200);
 fn find(on: &On) -> Option<((i32, i32), String)> {
     let controls = crate::shell::with_com(false, || Ok(pc::controls(&on.target, ASKS)?.into_iter().map(|c| (c.kind, c.name, c.rect)).collect::<Vec<_>>())).ok()?;
     let at = pc::closest_control(controls.iter().map(|(kind, name, rect)| (*kind, name.as_str(), *rect)), &on.name)?;
-    let (kind, name, (x, y, w, h)) = &controls[at];
-    Some(((x + w / 2, y + h / 2), format!("{kind} „{name}“")))
+    let (kind, name, rect) = &controls[at];
+    Some((spot_in(*rect, input::on_a_screen), format!("{kind} „{name}“")))
 }
 
 fn read_step(step: &Value, geometry: &crate::capture::Geometry) -> Result<MouseStep, String> {
@@ -1371,6 +1379,15 @@ mod tests {
             assert!(may_click_at(-31_900, -31_900, action, &[]).unwrap_err().contains("auf keinem Bildschirm"));
         }
         assert!(!input::on_a_screen(NOWHERE.0, NOWHERE.1));
+    }
+
+    #[test]
+    fn a_control_half_off_the_screen_is_clicked_where_it_shows() {
+        let screen = |x: i32, y: i32| (0..1920).contains(&x) && (0..1080).contains(&y);
+        assert_eq!(spot_in((100, 100, 81, 31), screen), (140, 115));
+        assert_eq!(spot_in((1880, 100, 100, 30), screen), (1900, 115));
+        assert_eq!(spot_in((-60, 100, 100, 30), screen), (20, 115));
+        assert_eq!(spot_in((-32000, -32000, 100, 30), screen), (-31950, -31985), "nowhere: refused later");
     }
 
     #[test]

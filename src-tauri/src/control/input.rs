@@ -120,8 +120,8 @@ pub fn call_off() {
 pub fn stop(why: &str) {
     if !STOP.swap(true, Ordering::SeqCst) {
         *lock(&WHY) = why.to_string();
-        STOPS.fetch_add(1, Ordering::SeqCst);
     }
+    STOPS.fetch_add(1, Ordering::SeqCst);
     release_all();
 }
 
@@ -573,9 +573,8 @@ fn sent(sent: &mut Vec<((i32, i32), u64)>, to: (i32, i32), now_ms: u64) {
 }
 
 /// How far the user's own move goes that would end at `to`; `at`: where the pointer may have been.
-/// Windows adds it to where the pointer
-/// was when the hand moved, and NOVA may have sent it elsewhere since then: NOVA's own way must
-/// not count as the user's.
+/// Windows adds a move to where the pointer was when the hand moved, and NOVA may have sent it
+/// elsewhere since then: NOVA's own way must not count as the user's.
 fn went(to: (i32, i32), at: [Option<(i32, i32)>; 2], sent: &[((i32, i32), u64)], now_ms: u64) -> f64 {
     let far = |from: (i32, i32)| f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1));
     let late = sent.iter().enumerate().filter(|(i, _)| sent.get(i + 1).is_none_or(|next| now_ms.saturating_sub(next.1) <= LATE_MS)).map(|(_, sent)| sent.0);
@@ -1400,6 +1399,13 @@ pub(crate) mod tests {
         reset();
         assert!(old.run(check).is_err() && old.run(|| pause(Duration::from_secs(5))).is_err(), "the old picture must not go on");
         assert!(errand().run(check).is_ok(), "the new one may");
+        // "Stopp" twice, and typing in between: the second one counts as well.
+        stop("Stopped by test");
+        let typing = errand();
+        assert!(typing.run(called_off).is_ok());
+        stop("Stopped by test");
+        assert!(typing.run(called_off).is_err());
+        reset();
         assert!(check().is_ok() && called_off().is_ok(), "so may what nobody's request is behind");
         // An answer that broke off ends what it began, and the hands stay free.
         let begun = errand();
