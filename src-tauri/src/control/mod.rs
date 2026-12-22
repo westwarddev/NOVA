@@ -226,6 +226,7 @@ pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
     }
     input::release_all();
     input::end_takeover();
+    view::forget();
     pointer::hide();
     *lock(&GAME_SINCE) = None;
     hud::answer_keys(app, false);
