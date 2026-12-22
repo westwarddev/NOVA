@@ -537,7 +537,13 @@ fn each_screen(only: Option<&str>, mut visit: impl FnMut(&mut Screen, *mut std::
                 }
                 let end = description.iter().position(|&c| c == 0).unwrap_or(description.len());
                 let (mut min, mut current, mut max) = (0u32, 0u32, 0u32);
-                let range = (ddc::GetMonitorBrightness(handle, &mut min, &mut current, &mut max) != 0 && max > min).then_some((min, current, max));
+                // Monitors overhear a question now and then, above all the first one.
+                let mut asked = 0;
+                while ddc::GetMonitorBrightness(handle, &mut min, &mut current, &mut max) == 0 && asked < 2 {
+                    asked += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
+                let range = (max > min).then_some((min, current, max));
                 let mut screen = Screen { id, name: String::from_utf16_lossy(&description[..end]).trim().to_string(), primary: primary && index == 0, width, height, level: range.map(|(a, b, c)| to_percent(a, b, c)) };
                 visit(&mut screen, handle, range);
                 screens.push(screen);
@@ -565,6 +571,57 @@ pub async fn dock_extras_screens<R: Runtime>(window: WebviewWindow<R>) -> Comman
     blocking(|| Ok(each_screen(None, |_, _, _| {}))).await
 }
 
+/// A laptop's own screen, through Windows' interface to its backlight.
+#[cfg(windows)]
+mod backlight {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    /// FILE_DEVICE_VIDEO's controls: the levels there are, the one it has, and a new one.
+    const LEVELS: u32 = 0x0023_0494;
+    const NOW: u32 = 0x0023_0498;
+    const SET: u32 = 0x0023_049C;
+    /// On mains; else on battery.
+    const MAINS: u8 = 1;
+    const BOTH: u8 = 3;
+
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn DeviceIoControl(device: *mut c_void, code: u32, input: *const c_void, input_size: u32, output: *mut c_void, output_size: u32, returned: *mut u32, overlapped: *mut c_void) -> i32;
+    }
+
+    fn ask(device: &std::fs::File, code: u32, input: &[u8], output: &mut [u8]) -> Option<usize> {
+        let mut returned = 0u32;
+        // SAFETY: both buffers live through the call and have the sizes given; the device is open.
+        let done = unsafe { DeviceIoControl(device.as_raw_handle(), code, input.as_ptr().cast(), input.len() as u32, output.as_mut_ptr().cast(), output.len() as u32, &mut returned, std::ptr::null_mut()) };
+        (done != 0).then_some((returned as usize).min(output.len()))
+    }
+
+    fn now(device: &std::fs::File) -> Option<u8> {
+        let mut state = [0u8; 3];
+        (ask(device, NOW, &[], &mut state)? == 3).then(|| if state[0] == MAINS { state[1] } else { state[2] })
+    }
+
+    /// The level it has now, after `to` (percent to percent). None: there is no such screen, or it
+    /// didn't take it.
+    pub fn change(to: &dyn Fn(u32) -> u32) -> Option<u32> {
+        let device = std::fs::OpenOptions::new().read(true).write(true).open(r"\\.\LCD").ok()?;
+        let mut levels = [0u8; 256];
+        let count = ask(&device, LEVELS, &[], &mut levels)?;
+        let current = u32::from(now(&device)?);
+        let wanted = super::nearest_level(&levels[..count], current, to(current))?;
+        ask(&device, SET, &[BOTH, wanted, wanted], &mut [])?;
+        (now(&device)? == wanted).then_some(u32::from(wanted))
+    }
+}
+
+/// The level a backlight has that is closest to `percent`, coming from `now`. Some only have a
+/// few: "heller" is at least the next one then, or nothing would change.
+fn nearest_level(levels: &[u8], now: u32, percent: u32) -> Option<u8> {
+    let there = |level: &u8| *level <= 100 && (percent == now || (u32::from(*level) > now) == (percent > now) && u32::from(*level) != now);
+    levels.iter().copied().filter(there).min_by_key(|level| u32::from(*level).abs_diff(percent)).or_else(|| levels.iter().copied().filter(|level| *level <= 100).min_by_key(|level| u32::from(*level).abs_diff(percent)))
+}
+
 /// NOVA Live: every screen that answers, brighter or darker. `to`: the new percentage for the
 /// one it has. Returns what the main one has now.
 pub(crate) fn change_brightness(to: &dyn Fn(u32) -> u32) -> Result<u32, String> {
@@ -581,7 +638,13 @@ pub(crate) fn change_brightness(to: &dyn Fn(u32) -> u32) -> Result<u32, String> 
             now.get_or_insert(level);
         }
     });
-    now.ok_or_else(|| "Dein Bildschirm lässt sich die Helligkeit nur an seinen eigenen Tasten stellen.".into())
+    #[cfg(windows)]
+    let now = {
+        // With a monitor beside it both change.
+        let own = backlight::change(to);
+        now.or(own)
+    };
+    now.ok_or_else(|| "Die Helligkeit gibt dein Bildschirm nicht her: Sie lässt sich nur an ihm selbst oder mit den Tasten dafür stellen.".into())
 }
 
 /// One screen ("all": every one that answers) to `level` percent. Returns the screens it touched.
@@ -1272,6 +1335,15 @@ mod tests {
         assert!(uses[0].in_use);
         assert_eq!(uses[1].name, "Discord");
         assert_eq!(uses[1].last, filetime_ms(start + 60_000_000).unwrap());
+    }
+
+    #[test]
+    fn a_backlight_gets_a_level_it_has() {
+        assert_eq!(nearest_level(&[0, 10, 20, 30, 100], 10, 26), Some(30));
+        assert_eq!(nearest_level(&[0, 25, 50, 75, 100], 50, 60), Some(75), "a bit brighter is at least one step");
+        assert_eq!(nearest_level(&[0, 25, 50, 75, 100], 50, 40), Some(25));
+        assert_eq!(nearest_level(&[0, 25, 50, 75, 100], 100, 100), Some(100), "it is as bright as it gets");
+        assert_eq!(nearest_level(&[], 50, 50), None);
     }
 
     #[test]
