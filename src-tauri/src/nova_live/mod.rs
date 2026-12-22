@@ -696,7 +696,8 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if let Some(before) = opening.take().filter(|_| command::about_the_front(&command)) {
             wait_for_front(before);
         }
-        if matches!(command, Command::Open(_)) {
+        // "Such nach Katzen und scroll runter": the page with what was found, once it is there.
+        if matches!(command, Command::Open(_) | Command::Search { .. }) {
             opening = Some(input::foreground());
         }
         match run_command(app, memory, command.clone()) {

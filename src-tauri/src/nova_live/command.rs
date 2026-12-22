@@ -181,6 +181,7 @@ pub fn normalize(text: &str) -> String {
         })
         .collect();
     let mut words: Vec<&str> = kept.split_whitespace().map(|w| w.trim_end_matches('.')).filter(|w| !w.is_empty() && !HESITATION.contains(w)).collect();
+    let explains = words.first().is_some_and(|w| matches!(*w, "jetzt" | "und" | "dann" | "so" | "also"));
     loop {
         let before = words.len();
         while words.first().is_some_and(|w| CALLS.contains(w)) {
@@ -215,8 +216,8 @@ pub fn normalize(text: &str) -> String {
     if words.len() > 1 && matches!(words[0], "öffner" | "öffnet" | "offne" | "öffen" | "eröffne") {
         words[0] = "öffne";
     }
-    // "Machst du mal lauter?", "Öffnest du mir Paint?"
-    if words.len() > 2 && words[1] == "du" {
+    // "Machst du mal lauter?", "Öffnest du mir Paint?" But "Jetzt öffnest du Paint" explains it to somebody.
+    if words.len() > 2 && words[1] == "du" && !explains {
         if let Some((_, verb)) = ASKED_AS.iter().find(|(asked, _)| *asked == words[0]) {
             words[0] = verb;
             words.remove(1);
@@ -254,6 +255,11 @@ pub fn normalize(text: &str) -> String {
             words.push(what);
             words.insert(0, "mach");
         }
+    }
+    // "Schalt die Musik ab" is off; "Musik ab!" is on.
+    if words.len() > 2 && matches!(words[0], "schalt" | "stell") && words.last() == Some(&"ab") {
+        words.pop();
+        words.push("aus");
     }
     // "Wechsel wieder zu Paint."
     if words.len() > 3 && matches!(words[0], "wechsel" | "geh") && words[1] == "wieder" {
@@ -311,7 +317,7 @@ pub fn normalize(text: &str) -> String {
 const CALLS: &[&str] = &["hey", "hallo", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "also", "und", "jetzt"];
 const HESITATION: &[&str] = &["äh", "ähm", "öh", "öhm", "ehm", "hm", "hmm", "mhm", "mh"];
 /// Said before a command, but words of their own: only cut off where a command follows.
-const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "digga", "digger", "bro", "alter", "yo", "liebe"];
+const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "zuerst", "erstmal", "digga", "digger", "bro", "alter", "yo", "liebe"];
 const ABOUT_A_WINDOW: &[&str] = &["öffne", "starte", "schließ", "schließe", "minimier", "minimiere", "maximier", "maximiere"];
 const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("uff", "auf"), ("ma", "mal")];
 
@@ -338,7 +344,7 @@ const ASKED_AS: &[(&str, &str)] = &[
 ];
 
 /// Said between a command's verb and what it is about.
-const SOFT_WORDS: &[&str] = &["mal", "einmal", "doch", "kurz", "schnell", "einfach", "eben", "gleich", "jetzt", "halt", "endlich", "sofort"];
+const SOFT_WORDS: &[&str] = &["mal", "erst", "zuerst", "erstmal", "einmal", "doch", "kurz", "schnell", "einfach", "eben", "gleich", "jetzt", "halt", "endlich", "sofort"];
 
 /// Asked rather than told: "Kannst du YouTube öffnen?", "Ich will nach Minecraft suchen".
 const ASKING: &[&str] = &["kannst du ", "könntest du ", "kannste ", "würdest du ", "magst du ", "ich will ", "ich möchte ", "ich würde ", "du sollst ", "du kannst ", "lass uns "];
@@ -482,7 +488,7 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
 /// "Öffne Paint auf dem anderen Bildschirm", "Starte Discord links": what to open, and where.
 fn open_where(said: &str) -> Option<(String, WindowMove)> {
     const WHERE: &[(&str, WindowMove)] = &[
-        (" auf dem anderen bildschirm", WindowMove::OtherScreen), (" auf dem anderen monitor", WindowMove::OtherScreen), (" auf dem zweiten bildschirm", WindowMove::OtherScreen), (" auf dem zweiten monitor", WindowMove::OtherScreen), (" links", WindowMove::LeftHalf), (" rechts", WindowMove::RightHalf), (" im vollbild", WindowMove::FullScreen),
+        (" auf dem anderen bildschirm", WindowMove::OtherScreen), (" auf dem anderen monitor", WindowMove::OtherScreen), (" auf dem zweiten bildschirm", WindowMove::OtherScreen), (" auf dem zweiten monitor", WindowMove::OtherScreen), (" links", WindowMove::LeftHalf), (" rechts", WindowMove::RightHalf), (" im vollbild", WindowMove::FullScreen), (" in vollbild", WindowMove::FullScreen), (" in groß", WindowMove::Maximize), (" groß", WindowMove::Maximize),
     ];
     if !["öffne ", "starte "].iter().any(|verb| said.starts_with(verb)) {
         return None;
@@ -559,6 +565,10 @@ fn sentences(text: &str) -> Vec<&str> {
 /// "Zweimal zurück", "Drück dreimal Tab", "Zwei Seiten runter": the same so many times.
 fn times(said: &str) -> Option<Vec<Parsed>> {
     let words: Vec<&str> = said.split(' ').collect();
+    // "Öffne zwei neue Tabs."
+    if let ["öffne", often, "tabs"] | ["öffne", often, "neue", "tabs"] = words.as_slice() {
+        return count::number(often).filter(|often| (2..=10).contains(often)).map(|often| vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)); often as usize]);
+    }
     let how_often = |word: &str| word.strip_suffix("mal").and_then(count::number);
     let (at, taken, often) = words.iter().enumerate().find_map(|(at, word)| {
         // "Einmal zurück" is once; "nochmal" and "manchmal" are no number.
@@ -980,7 +990,11 @@ fn loudness(said: &str) -> Option<Command> {
     const LIGHT: &[&str] = &["helligkeit", "bildschirmhelligkeit"];
     const SCREEN: &[&str] = &["bildschirm", "monitor", "display"];
     const AROUND: &[&str] = &["mach", "a", "kleines", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
-    let words: Vec<&str> = said.split(' ').collect();
+    let mut words: Vec<&str> = said.split(' ').collect();
+    // "Mach das hier leiser", "Mach den PC lauter", "Mach alles leiser."
+    if matches!(words[0], "mach" | "stell") && words.iter().any(|w| matches!(*w, "lauter" | "leiser")) {
+        words.retain(|w| !matches!(*w, "hier" | "alles" | "pc" | "computer" | "laptop" | "rechner"));
+    }
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     let sound = has(SOUND) || has(&["lauter", "leiser", "laut", "leise"]);
     // "Bildschirm auf 50 Prozent" is about its light, not about the sound.
@@ -1265,7 +1279,7 @@ const NO_NAME: &[&str] = &[
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
 /// Smartphone-Link.
 const THINGS: &[&str] = &[
-    "datei", "dokument", "programm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe",
+    "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe",
     "licht", "augen", "mund", "klappe", "schublade", "kühlschrank", "dose", "flasche", "heizung", "rolladen", "rollladen", "gardinen", "vorhang", "bett", "schule", "arbeit", "hause", "mama", "papa", "oma", "opa", "essen", "bühne", "keinen",
 ];
 const ORDINALS: &[&str] = &["erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
@@ -1273,6 +1287,10 @@ const ORDINALS: &[&str] = &["erste", "ersten", "erstes", "zweite", "zweiten", "z
 /// Whether that can be the name of an app or a window, and nothing else was said.
 fn is_name(name: &str) -> bool {
     let first = name.split(' ').next().unwrap_or_default();
+    // "Öffne zweimal Paint."
+    if name.split(' ').any(|w| w.strip_suffix("mal").is_some_and(|often| count::number(often).is_some())) {
+        return false;
+    }
     // "Datei-Explorer", "Video Player": those are.
     let thing = THINGS.contains(&first) && !(name.contains(' ') && is_program(name));
     PROGRAMS.contains(&name) || (name.chars().count() > 1 && !thing && !ORDINALS.contains(&first) && !name.split(' ').any(|w| NO_NAME.contains(&w)) && !["mein", "dein", "sein", "unser", "euer", "eure"].iter().any(|w| first.starts_with(w)))
@@ -1829,8 +1847,8 @@ fn close(said: &str) -> Option<Command> {
     } else if let Some(name) = [" schließen", " zumachen", " beenden"].iter().find_map(|verb| said.strip_suffix(verb)) {
         name
     } else {
-        // "Fenster zu", "Discord zu": a word and "zu", so that talk doesn't close anything.
-        said.strip_suffix(" zu").filter(|name| matches!(*name, "fenster" | "das fenster") || (!name.contains(' ') && name.chars().count() >= 4 && !in_front(name) && !begins_command(name)))?
+        // "Fenster zu", "Discord zu". "Laden zu" is talk, and would close the window of a download.
+        said.strip_suffix(" zu").filter(|name| matches!(*name, "fenster" | "das fenster") || (is_program(name) && !in_front(name)))?
     };
     let name = name.trim();
     // A page is a tab: the browser stays.
@@ -2224,7 +2242,7 @@ mod tests {
         // `open_app` takes a part of a name too: the Bildschirmlupe came up for "das Bild".
         for said in [
             "Öffne das Bild", "Öffne den Link", "Öffne den Chat", "Öffne das erste Video", "Öffne den ersten Link", "Öffne es", "Öffne das hier", "Öffne das Menü", "Öffne ein Programm", "Öffne die Tür", "Mach die Tür auf", "Mach die Augen auf", "Starte durch", "Starte das Auto", "Geh auf Anmelden", "Geh auf das erste Video", "Geh auf Nummer sicher", "Zeig mir Katzen",
-            "Zeig mir, wie das geht", "Starte die Aufnahme", "Starte Discord neu", "PC neu starten", "Öffne Paint nicht", "Öffne nicht Paint", "Öffne YouTube in Chrome", "Mach das Licht an", "Öffnen Sie die App", "Öffne Paint, nein, doch nicht",
+            "Zeig mir, wie das geht", "Starte die Aufnahme", "Starte Discord neu", "PC neu starten", "Öffne Paint nicht", "Öffne nicht Paint", "Öffne zweimal Paint", "Öffne YouTube in Chrome", "Mach das Licht an", "Öffnen Sie die App", "Öffne Paint, nein, doch nicht",
         ] {
             assert_eq!(parse_all(said), vec![Parsed::Ai], "{said}");
         }
@@ -2262,6 +2280,9 @@ mod tests {
         assert_eq!(all_fast("Geh in den Store und such nach Spotify"), [search_for("spotify", Some("store"))]);
         assert_eq!(all_fast("Öffne YouTube. Mach Vollbild."), [open("youtube"), front(WindowMove::FullScreen)]);
         assert_eq!(all_fast("Öffne Paint auf dem anderen Bildschirm"), [open("paint"), front(WindowMove::OtherScreen)]);
+        assert_eq!(all_fast("Öffne Paint groß"), [open("paint"), front(WindowMove::Maximize)]);
+        assert_eq!(all_fast("Öffne erst Paint und dann Word"), [open("paint"), open("word")]);
+        assert_eq!(all_fast("Öffne drei neue Tabs"), vec![Command::Browser(BrowserMove::NewTab); 3]);
         assert_eq!(all_fast("Schließ Paint und Word"), [Command::Close("paint".into()), Command::Close("word".into())]);
         // The window meant is the one that opens, not the one in front until then.
         assert!(about_the_front(&front(WindowMove::Maximize)) && about_the_front(&search_for("katzen", None)));
@@ -2296,13 +2317,16 @@ mod tests {
         assert_eq!(fast("Mach mal nen Timer auf 10 Min"), Command::Timer(Some(600)));
         // "Eins Komma fünf": not understood is better than five hours.
         assert_eq!(parse("Timer auf 1 5 Stunden"), Parsed::Ai);
+        for said in ["Mach das hier leiser", "Mach alles leiser", "Mach den PC leiser"] {
+            assert_eq!(fast(said), Command::Volume(Level::By(-10)), "{said}");
+        }
         assert_eq!(fast("Lautstärke auf 50%"), Command::Volume(Level::To(50)));
         assert_eq!(fast("Bildschirm auf 50 Prozent"), Command::Brightness(Level::To(50)));
     }
 
     #[test]
     fn a_house_in_a_picture_is_no_window() {
-        for said in ["Mach das Haus größer", "Mach den Kreis kleiner", "Mach das Bild größer", "Schieb das Haus nach links", "Schließ das Bild", "Schließ alle Tabs", "Mach alles weg", "Schließ die Datei", "Mach die Klappe zu", "Mach das Video zu", "Vertrag schließen", "Geh zu Mama", "Schließ NOVA", "Wechsel auf Kopfhörer", "Schließ das obere Fenster"] {
+        for said in ["Mach das Haus größer", "Mach den Kreis kleiner", "Mach das Bild größer", "Schieb das Haus nach links", "Schließ das Bild", "Schließ alle Tabs", "Mach alles weg", "Schließ die Datei", "Mach die Klappe zu", "Mach das Video zu", "Vertrag schließen", "Geh zu Mama", "Schließ NOVA", "Wechsel auf Kopfhörer", "Schließ das obere Fenster", "Laden zu", "Deckel zu", "Jetzt machst du das Fenster zu"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(fast("Mach es größer"), fast("Mach das größer"));
@@ -2336,7 +2360,7 @@ mod tests {
         for said in ["Spiel das Video ab", "Spiel ab", "Musik anmachen", "Drück auf Play", "Starte das Video"] {
             assert_eq!(fast(said), Command::Media("play"), "{said}");
         }
-        for said in ["Mach das Video auf Pause", "Stoppe die Musik", "Kannst du die Musik ausmachen?", "Drück Pause", "Beende die Musik"] {
+        for said in ["Mach das Video auf Pause", "Schalt die Musik ab", "Stell das Video ab", "Stoppe die Musik", "Kannst du die Musik ausmachen?", "Drück Pause", "Beende die Musik"] {
             assert_eq!(fast(said), Command::Media("pause"), "{said}");
         }
         for said in ["Spiel das nächste Lied ab", "Mach das nächste Lied an", "Überspringe das Lied", "Skip das Lied"] {

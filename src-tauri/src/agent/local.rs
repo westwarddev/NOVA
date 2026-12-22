@@ -220,7 +220,7 @@ fn to_play(query: &str) -> Option<Intent> {
     }
     // What stands on the screen, was on just now, or is the user's own: a search finds something else.
     let refers = match words.as_slice() {
-        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts" | "und" | "des", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["vorbei" | "aus" | "fertig"] | ["zu", "ende"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
+        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts" | "und" | "des", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["vorbei" | "aus" | "fertig" | "leiser" | "lauter"] | ["zu", "ende"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
         ["das" | "den" | "die", which, ..] => matches!(*which, "video" | "spiel" | "film" | "nächste" | "vorherige" | "andere" | "gleiche") || ORDINALS.iter().any(|(ordinal, _)| ordinal == which),
         ["mein" | "meine" | "meinen", what, ..] => ["playlist", "musik", "lieder", "lieblings"].iter().any(|own| what.starts_with(own)),
         _ => false,
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(parse("Spiel das Lied Bohemian Rhapsody"), Intent::Spotify("Bohemian Rhapsody".into()));
         assert_eq!(parse("Spiel Musik"), Intent::Media("play"));
         // No titles to look for.
-        for said in ["Spiel das erste Video", "Spiel dieses Video ab", "Spiel das letzte Lied nochmal", "Spiel was anderes", "Spiel mit mir", "Spiel Drake und mach lauter", "Spiel meine Playlist", "Spiel vorbei"] {
+        for said in ["Spiel das erste Video", "Spiel dieses Video ab", "Spiel das letzte Lied nochmal", "Spiel was anderes", "Spiel mit mir", "Spiel Drake und mach lauter", "Spiel meine Playlist", "Spiel vorbei", "Spiel leiser"] {
             assert!(!matches!(parse(said), Intent::Spotify(_) | Intent::YouTube(_)), "{said}");
         }
         // Not taken for music or the web.
