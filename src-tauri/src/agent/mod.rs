@@ -217,6 +217,8 @@ struct Session {
     /// Strangers' words (a page, a file, a chat) were read in this conversation, and stay in
     /// there as well (guard.rs).
     strangers_seen: bool,
+    /// What the user said since the AI's last answer that NOVA did without it (`open_only`).
+    direct: Vec<String>,
 }
 
 struct Run {
@@ -653,6 +655,13 @@ impl TurnStart {
 const STOPPED_HERE: &str = "[The user stopped this before it was finished. It is over: don't go on with it, unless they ask for it again.]";
 const BROKE_OFF_HERE: &str = "[This ended here because of a technical problem, and the user was told so. Don't go on with it by yourself, only if they ask.]";
 
+/// "Öffne Pinterest", done without the AI, then "Mach es wieder zu": without this it asked what.
+/// Only the user's own words; what came of them may name a stranger's page or video.
+fn done_directly(direct: &[String]) -> Option<String> {
+    let last: Vec<String> = direct[direct.len().saturating_sub(4)..].iter().map(|said| format!("„{}“", said.trim())).collect();
+    (!last.is_empty()).then(|| format!("\n\n[Shortly before this the user said {}, and NOVA did it without you. Only so you know what they may mean; don't do it again.]", last.join(", then ")))
+}
+
 fn is_note(part: &Part) -> bool {
     matches!(part, Part::Text(text) if text == STOPPED_HERE || text == BROKE_OFF_HERE)
 }
@@ -704,6 +713,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             let reply = match opened {
                 Ok(did) => {
                     log_action(app, "open", &did, Risk::Safe, "done", "");
+                    lock(session_of(app)).direct.push(text.clone());
                     format!("{did}.")
                 }
                 Err(problem) => problem,
@@ -757,10 +767,11 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         if let Some((_, picture)) = &screen {
             parts.push(picture.clone());
         }
+        let direct = done_directly(&std::mem::take(&mut session.direct)).unwrap_or_default();
         let done = done.map(|note| format!("\n\n[{note}]")).unwrap_or_default();
         // Live's note and what stands on the screen are parts of their own: they go again once
         // newer ones came (`forget_old_pictures`), the user's words stay.
-        let words = format!("{}[{stamp}] {text}{done}", memory::recall_block(&recalled));
+        let words = format!("{}[{stamp}] {text}{done}{direct}", memory::recall_block(&recalled));
         if live {
             parts.push(Part::Text(words));
             parts.extend(screen.as_ref().map(|(shown, _)| Part::Text(format!("[{shown}]"))));
@@ -2478,6 +2489,15 @@ mod tests {
         leave_note(&mut session, true);
         assert_eq!(session.messages.len(), 2);
         assert_eq!(session.messages[1].parts.len(), 1);
+    }
+
+    #[test]
+    fn the_ai_knows_what_was_done_without_it() {
+        assert_eq!(done_directly(&[]), None);
+        assert!(done_directly(&["Öffne Pinterest ".into()]).unwrap().contains("said „Öffne Pinterest“, and NOVA did it"));
+        let many: Vec<String> = (1..=6).map(|i| format!("Öffne {i}")).collect();
+        let last = done_directly(&many).unwrap();
+        assert!(last.contains("„Öffne 3“, then „Öffne 4“") && !last.contains("Öffne 2"), "only the last few: {last}");
     }
 
     #[test]
