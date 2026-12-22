@@ -1,6 +1,6 @@
 [package]
 name = "nova"
-version = "2.0.0"
+version = "2.0.1"
 description = "NOVA — Your Personal Command Center"
 authors = ["Luca Warmers"]
 edition = "2021"

@@ -1,7 +1,7 @@
 {
   "name": "nova",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "NOVA — Your Personal Command Center",
   "type": "module",
   "scripts": {

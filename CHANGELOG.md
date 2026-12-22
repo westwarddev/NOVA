@@ -1,6 +1,6 @@
 # Changelog
 
-## Noch nicht veröffentlicht
+## 2.0.1 — 2026-12-22
 
 **NOVA Live versteht mehr, macht mehr sofort und gibt nicht so schnell auf.**
 
