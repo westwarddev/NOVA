@@ -114,6 +114,8 @@ pub fn read_shape(value: &Value) -> Result<Shape, String> {
     let points = |key: &str| numbers(key).map(|flat| flat.chunks_exact(2).map(|p| (p[0], p[1])).collect::<Vec<_>>());
     let four = |key: &str| numbers(key).filter(|n| n.len() >= 4).map(|n| (n[0], n[1], n[2], n[3]));
     let mut closed = true;
+    // Of letters, as they are written in the end.
+    let mut high = 0.0;
     let paths = if let Some((x, y, w, h)) = four("rect") {
         let (x, w) = if w < 0.0 { (x + w, -w) } else { (x, w) };
         let (y, h) = if h < 0.0 { (y + h, -h) } else { (y, h) };
@@ -140,7 +142,8 @@ pub fn read_shape(value: &Value) -> Result<Shape, String> {
     } else if let Some(text) = value["text"].as_str() {
         let at = numbers("at").filter(|n| n.len() >= 2).map_or((SHEET.0 / 2.0, SHEET.1 / 2.0), |n| (n[0], n[1]));
         closed = false;
-        let strokes = letters::write(text, at, value["size"].as_f64().unwrap_or(60.0).clamp(10.0, 500.0), SHEET.0 * 0.96);
+        let (strokes, size) = letters::write(text, at, value["size"].as_f64().unwrap_or(60.0).clamp(10.0, 500.0), SHEET);
+        high = size;
         if strokes.is_empty() {
             return Err(format!("Von „{text}“ kann NOVA nichts schreiben"));
         }
@@ -167,8 +170,9 @@ pub fn read_shape(value: &Value) -> Result<Shape, String> {
         // A filled shape needs no outline; anything else is black where nothing is said.
         None => fill.is_none().then_some(COLOURS[0].1),
     };
-    let usual = if writing { (value["size"].as_f64().unwrap_or(60.0) / 11.0).clamp(3.0, 14.0) } else { 4.0 };
-    Ok(Shape { paths, closed, line, fill, width: value["width"].as_f64().unwrap_or(usual).clamp(1.0, 80.0) })
+    // Letters that were made smaller to fit need a thinner pen, or they are only blots.
+    let (usual, most) = if writing { ((high / 11.0).clamp(1.5, 14.0), (high / 5.0).max(1.5)) } else { (4.0, 80.0) };
+    Ok(Shape { paths, closed, line, fill, width: value["width"].as_f64().unwrap_or(usual).clamp(1.0, most) })
 }
 
 fn together(a: (f64, f64), b: (f64, f64)) -> bool {
