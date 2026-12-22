@@ -184,6 +184,7 @@ pub fn end_for_a_turn<R: Runtime>(app: &AppHandle<R>) {
 
 fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
     com();
+    crate::voice::end_for_live(app, stop);
     crate::wake::pause_for_dictation(app, true);
     let outcome = listen(app, stop);
     crate::wake::pause_for_dictation(app, false);
@@ -253,12 +254,18 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                     update(app, |state| state.level = level);
                 }
             }
+            // Watching NOVA work is no silence.
+            if last_words.elapsed() >= IDLE_END && working(app) {
+                last_words = Instant::now();
+            }
             if last_words.elapsed() >= IDLE_END && !stop.swap(true, Ordering::SeqCst) {
                 update(app, |state| state.did = Some("Zehn Minuten war es still, darum habe ich NOVA Live beendet.".into()));
             }
         }
-        // NOVA's own voice (a reply read aloud) is not the user's.
-        stt::live::LiveEvent::Partial(_) | stt::live::LiveEvent::Final(_) if crate::wake::nova_speaks(app) => {}
+        // NOVA's own voice (a reply read aloud) is not the user's. "Stopp" and "Live beenden"
+        // count all the same: they are what someone says who has heard enough.
+        stt::live::LiveEvent::Partial(_) if crate::wake::nova_speaks(app) => {}
+        stt::live::LiveEvent::Final(ref text) if crate::wake::nova_speaks(app) && !command::enough(text) => {}
         stt::live::LiveEvent::Partial(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
@@ -272,10 +279,28 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         stt::live::LiveEvent::Final(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
+            // Before Live is over for the page: outside Live it would listen itself after that.
+            if command::enough(&text) {
+                crate::wake::barge::hush(app);
+            }
+            let writes = lock(&STATE).dictating;
+            // The end of Live doesn't wait behind what the hands do right now: opening an app takes seconds.
+            let over = !writes && command::enough(&text) && !command::is_halt(&text);
             update(app, |state| {
                 state.heard = shown;
                 state.complete = true;
+                if over {
+                    state.did = Some("Live beendet".into());
+                    state.on = false;
+                    state.phase = Phase::Off;
+                }
             });
+            if over {
+                stop.store(true, Ordering::SeqCst);
+                return;
+            }
+            // "Hey Nuba, öffne Paint": called by name all the same. Not in the middle of a sentence.
+            let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
             let _ = to_hands.send(Heard::Final(text));
         }
     });

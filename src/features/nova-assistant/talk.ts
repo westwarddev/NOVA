@@ -175,7 +175,9 @@ export async function keepListening(options: TalkOptions): Promise<void> {
 
 /** The user talks over a spoken reply: NOVA falls silent at once and listens to that instead. */
 export async function cutIn(options: TalkOptions): Promise<void> {
-  if (useVoice.getState().mode !== "speaking" || useLive.getState().view.on) return;
+  if (useVoice.getState().mode !== "speaking") return;
+  // "Stopp" in NOVA Live, which has the microphone and goes on listening.
+  if (useLive.getState().view.on) return quietDown();
   const mine = begin();
   useVoice.setState({ waking: true });
   await quietDown();
