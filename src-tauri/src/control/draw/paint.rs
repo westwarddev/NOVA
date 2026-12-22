@@ -8,14 +8,16 @@ use tauri::{AppHandle, Runtime};
 use super::pixels::{apart, Picture, Rgb, Spot};
 use super::Hands;
 use crate::agent::pc::{self, Control, Target};
-use crate::control::input;
+use crate::control::input::{self, Pace};
 
 type Rect = (i32, i32, i32, i32);
 
-/// Pixels a millisecond: straight on it is one jump after the other, between which Paint draws
-/// the line itself (straighter than many small steps would be); slowly when that was too fast.
-const QUICK: f64 = 14.0;
-const CALM: f64 = 0.9;
+/// Straight on it is one jump after the other, between which Paint draws the line itself
+/// (straighter than many small steps would be); slowly when that was too fast.
+const QUICK: Pace = Pace { speed: 14.0, turn: Duration::from_millis(18) };
+const CALM: Pace = Pace { speed: 0.9, turn: Duration::from_millis(48) };
+/// In an app NOVA doesn't know: a web page takes in less at once.
+const EVEN: Pace = Pace { speed: 2.4, turn: Duration::from_millis(18) };
 /// Until the app has drawn what it was told.
 const DRAWN: Duration = Duration::from_millis(34);
 /// How long an app may take to say what is in its window.
@@ -104,6 +106,7 @@ pub struct Paint {
     colour: Option<usize>,
     tool: Option<Tool>,
     width: Option<i32>,
+    pace: Pace,
 }
 
 impl Paint {
@@ -135,7 +138,7 @@ impl Paint {
             return Err("Die Zeichenfläche in Paint ist nicht zu sehen.".into());
         }
         let colours = palette(&controls, &found.colours);
-        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None };
+        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, pace: QUICK };
         paint.ready();
         Ok(paint)
     }
@@ -224,7 +227,11 @@ impl Hands for Paint {
         self.pick(colour)?;
         self.thick(width);
         self.mine(*from)?;
-        input::trace(path, if calm { CALM } else { QUICK })
+        if calm {
+            // Not quite as fast any more from now on: a stroke that gets lost takes longer than ten.
+            self.pace = Pace { speed: (self.pace.speed * 0.6).max(CALM.speed), turn: (self.pace.turn * 3 / 2).min(CALM.turn) };
+        }
+        input::trace(path, if calm { CALM } else { self.pace })
     }
 
     fn pours(&self) -> bool {
@@ -304,7 +311,7 @@ impl Hands for Pen {
     fn stroke(&mut self, path: &[Spot], _: Rgb, _: f64, calm: bool) -> Result<(), String> {
         let Some(from) = path.first() else { return Ok(()) };
         on_top(&self.target, *from)?;
-        input::trace(path, if calm { CALM } else { 2.4 })
+        input::trace(path, if calm { CALM } else { EVEN })
     }
 
     fn pours(&self) -> bool {
@@ -347,15 +354,23 @@ fn grab((left, top, right, bottom): (i32, i32, i32, i32)) -> Result<Picture, Str
     Ok(Picture { left, top, width, height, rgba: crate::capture::grab(left, top, width, height)? })
 }
 
-/// Another window may have come up over the canvas: it comes to the front again, or NOVA stops.
+/// Another window may have come up over the canvas: it comes to the front again. A notification
+/// stays on top of everything and goes by itself; what stays longer ends it.
 fn on_top(target: &Target, (x, y): Spot) -> Result<(), String> {
+    const NOTIFIED: Duration = Duration::from_secs(6);
     let there = || input::window_at(x, y).is_some_and(|(window, _)| window == target.hwnd);
     if there() {
         return Ok(());
     }
+    let until = Instant::now() + NOTIFIED;
     pc::window_action(target, pc::WindowVerb::Focus)?;
-    input::pause(Duration::from_millis(120))?;
-    if there() { Ok(()) } else { Err(format!("Über der Zeichenfläche von {} liegt ein anderes Fenster.", target.label)) }
+    while Instant::now() < until {
+        input::pause(Duration::from_millis(120))?;
+        if there() {
+            return Ok(());
+        }
+    }
+    Err(format!("Über der Zeichenfläche von {} liegt ein anderes Fenster.", target.label))
 }
 
 /// Paint's controls and what they are. A window that just opened isn't ready at once.
