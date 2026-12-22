@@ -107,6 +107,8 @@ pub struct Paint {
     tool: Option<Tool>,
     width: Option<i32>,
     pace: Pace,
+    /// Colours that come out otherwise than the palette shows them, and how.
+    taught: Vec<(Rgb, Rgb)>,
 }
 
 impl Paint {
@@ -138,7 +140,7 @@ impl Paint {
             return Err("Die Zeichenfläche in Paint ist nicht zu sehen.".into());
         }
         let colours = palette(&controls, &found.colours);
-        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, pace: QUICK };
+        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, pace: QUICK, taught: Vec::new() };
         paint.ready();
         Ok(paint)
     }
@@ -216,7 +218,13 @@ impl Paint {
 
 impl Hands for Paint {
     fn mix(&self, colour: Rgb) -> Option<Rgb> {
-        self.nearest(colour).map(|(look, _)| look)
+        self.nearest(colour).map(|(look, _)| self.taught.iter().rev().find(|(of, _)| *of == look).map_or(look, |(_, comes)| *comes))
+    }
+
+    fn comes_out(&mut self, colour: Rgb, like: Rgb) {
+        if let Some((look, _)) = self.nearest(colour) {
+            self.taught.push((look, like));
+        }
     }
 
     fn stroke(&mut self, path: &[Spot], colour: Rgb, width: f64, calm: bool) -> Result<(), String> {
@@ -256,6 +264,10 @@ impl Hands for Paint {
         Ok(())
     }
 
+    fn redo(&mut self) -> Result<(), String> {
+        press(&self.target, "ctrl+y")
+    }
+
     fn again(&mut self) -> Result<(), String> {
         pc::window_action(&self.target, pc::WindowVerb::Focus)?;
         (self.tool, self.colour, self.width) = (None, None, None);
@@ -273,6 +285,11 @@ impl Hands for Paint {
         #[cfg(test)]
         let _clock = Clock(&super::tests::EYES, Instant::now());
         input::pause(DRAWN)?;
+        grab(self.canvas)
+    }
+
+    fn glance(&mut self) -> Result<Picture, String> {
+        std::thread::sleep(DRAWN * 3);
         grab(self.canvas)
     }
 
@@ -326,6 +343,10 @@ impl Hands for Pen {
         (0..steps).try_for_each(|_| press(&self.target, "ctrl+z"))
     }
 
+    fn redo(&mut self) -> Result<(), String> {
+        press(&self.target, "ctrl+y")
+    }
+
     fn again(&mut self) -> Result<(), String> {
         pc::window_action(&self.target, pc::WindowVerb::Focus)
     }
@@ -333,6 +354,11 @@ impl Hands for Pen {
     fn look(&mut self) -> Result<Picture, String> {
         // A web page draws a little later than Paint.
         input::pause(DRAWN * 2)?;
+        grab(self.area)
+    }
+
+    fn glance(&mut self) -> Result<Picture, String> {
+        std::thread::sleep(DRAWN * 3);
         grab(self.area)
     }
 

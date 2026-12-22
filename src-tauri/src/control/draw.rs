@@ -13,6 +13,7 @@
 mod letters;
 mod paint;
 mod pixels;
+mod watch;
 
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
@@ -261,14 +262,20 @@ trait Hands {
     fn pour(&mut self, at: Spot, colour: Rgb) -> Result<(), String>;
     /// Takes back the last strokes.
     fn undo(&mut self, steps: u32) -> Result<(), String>;
+    /// Brings the last thing back that `undo` took: it wasn't NOVA's, or belonged to another shape.
+    fn redo(&mut self) -> Result<(), String>;
     /// Looks up pens and colours anew: something didn't work as expected.
     fn again(&mut self) -> Result<(), String>;
+    /// This colour comes out like that, whatever the palette shows: strokes in it look so from now on.
+    fn comes_out(&mut self, _colour: Rgb, _like: Rgb) {}
     /// Takes the pointer off the canvas: apps show what the pen would draw under it.
     fn aside(&mut self) -> Result<(), String> {
         Ok(())
     }
     /// The canvas now, once the app has drawn.
     fn look(&mut self) -> Result<Picture, String>;
+    /// The canvas now, also after NOVA was stopped.
+    fn glance(&mut self) -> Result<Picture, String>;
     /// An empty sheet. How many steps that takes to undo.
     fn clear(&mut self) -> Result<u32, String>;
     /// Its window, and what can be drawn on: left, top, right, bottom, in screen pixels.
@@ -277,6 +284,9 @@ trait Hands {
 
 /// How much of a stroke has to be there.
 const ENOUGH: f64 = 0.9;
+/// So many pixels may be missing in one piece: more than that is a corner cut off, because the app
+/// was busy and drew a straight line from one side of it to the other.
+const HOLE: f64 = 20.0;
 /// So little of it is nothing at all: the wrong tool is in hand, or something lies over the canvas.
 const NOTHING: f64 = 0.2;
 
@@ -322,37 +332,86 @@ fn begun_inside(ring: Vec<Spot>, (left, top, right, bottom): (i32, i32, i32, i32
     std::iter::once(start).chain(ring[1..].iter().copied()).chain([start]).collect()
 }
 
+/// How the error begins when strokes get lost: the hands are fine, and another shape may work.
+const LOST: &str = "Auf der Zeichenfläche kommt kein Strich an";
+
 /// One stroke, looked at afterwards: what didn't arrive is taken back and drawn again.
 fn draw_line(hands: &mut dyn Hands, path: &[Spot], colour: Rgb, width: f64, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
-    let look = hands.mix(colour);
     let mut tries = 0;
+    // Steps of earlier tries that no undo took back.
+    let mut left = 0;
     loop {
         tries += 1;
         hands.stroke(path, colour, width, tries > 1)?;
-        let mut now = hands.look()?;
-        let mut share = arrived(path, look, seen, &now);
-        if share < ENOUGH {
-            // Maybe the app is only slow to show it.
-            input::pause(Duration::from_millis(90))?;
-            now = hands.look()?;
-            share = arrived(path, look, seen, &now);
-        }
-        // White on white is a step to undo as well, though nobody sees it.
-        let changed = share >= ENOUGH || now.differing(seen) > 0;
-        if share >= ENOUGH || tries == 3 {
+        let look = hands.mix(colour);
+        let share = |path: &[Spot], now: &Picture| arrived(path, look, seen, now);
+        // (Where any change counts, a line along another of the same ink changes nothing.)
+        let there = |now: &Picture| share(path, now) >= ENOUGH && (look.is_none() || watch::hole(path, |spot| share(&[spot], now) > 0.0) <= HOLE);
+        let mut now = watch::watch(hands, seen, watch::STROKE, &there)?;
+        let flooded = watch::flooded(path, look, width, seen, &now);
+        if there(&now) && !flooded {
             *seen = now;
-            if share < NOTHING {
-                return Err(format!("Auf der Zeichenfläche kommt kein Strich an ({:.0} % nach {tries} Versuchen). Vielleicht liegt etwas darüber, oder dort ist gerade ein anderes Werkzeug aktiv.", share * 100.0));
+            return Ok((left + 1, None));
+        }
+        // What the pen would draw shows under the pointer: that is no stroke.
+        hands.aside()?;
+        now = hands.look()?;
+        if there(&now) && !flooded {
+            *seen = now;
+            return Ok((left + 1, None));
+        }
+        let changed = now.differing(seen) > 0;
+        if tries == 3 {
+            let share = share(path, &now);
+            let other = look.and_then(|_| watch::other_colour(path, seen, &now)).filter(|_| !flooded && share < ENOUGH);
+            let before = std::mem::replace(seen, now);
+            if let Some(other) = other {
+                // It is there, only not in the colour that the palette shows: no reason to give up,
+                // nor to try each of the next strokes three times. (A thin line only looks paler.)
+                if width >= 5.0 {
+                    hands.comes_out(colour, other);
+                }
+                return Ok((left + 1, Some("a stroke came out in another colour than the one chosen".into())));
             }
-            return Ok((u32::from(changed), (share < ENOUGH).then(|| format!("only {:.0} % of a stroke is there", share * 100.0))));
+            if share < NOTHING || flooded {
+                if flooded {
+                    // Better no line than a sheet full of its colour.
+                    let whole = seen.clone();
+                    *seen = undone(hands, &before, whole, &mut left)?;
+                }
+                return Err(format!("{LOST} ({:.0} % nach {tries} Versuchen). Vielleicht liegt etwas darüber, oder dort ist gerade ein anderes Werkzeug aktiv.", share * 100.0));
+            }
+            return Ok((left + u32::from(changed), Some(format!("only {:.0} % of a stroke is there", share * 100.0))));
         }
         // Undo only what is there to undo: the step before belongs to another shape.
         if changed {
-            hands.undo(1)?;
+            undone(hands, seen, now, &mut left)?;
         }
         hands.again()?;
-        *seen = hands.look()?;
+        now = hands.look()?;
+        if !changed && there(&now) {
+            // It only took its time.
+            *seen = now;
+            return Ok((left + 1, None));
+        }
+        *seen = now;
     }
+}
+
+/// Takes back a stroke that went wrong. If it wasn't one after all, the step before it goes, and
+/// has to come back. `left` counts the steps that stay.
+fn undone(hands: &mut dyn Hands, before: &Picture, now: Picture, left: &mut u32) -> Result<Picture, String> {
+    hands.undo(1)?;
+    let back = watch::watch(hands, &now, watch::CHANGE, &|picture| picture.same_as(before) && picture.differing(&now) > 0)?;
+    if back.differing(&now) == 0 {
+        *left += 1;
+        return Ok(back);
+    }
+    if back.differing(before) <= now.differing(before) {
+        return Ok(back);
+    }
+    hands.redo()?;
+    watch::watch(hands, &back, watch::CHANGE, &|picture| picture.same_as(&now))
 }
 
 /// Fills a closed outline: its rim with the pen, the inside from the bucket, or with the pen where
@@ -475,7 +534,6 @@ fn hatch_in(hands: &mut dyn Hands, ring: &[Spot], area: &Area, fill: Rgb, seen: 
 /// What NOVA drew last, to take it back.
 struct Drawn {
     window: isize,
-    canvas: (i32, i32, i32, i32),
     /// For each shape: the canvas before it, and how many steps it took.
     shapes: Vec<(Picture, u32)>,
     after: Picture,
@@ -760,46 +818,26 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let sheet = Sheet::on(canvas);
         let mut seen = hands.look()?;
         let mut said = Vec::new();
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window && drawn.canvas == canvas);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window);
         if job.undo > 0 {
             said.push(take_back(&mut *hands, &mut last, job.undo, &mut seen)?);
         }
-        let mut drawn = last.unwrap_or_else(|| Drawn { window, canvas, shapes: Vec::new(), after: seen.small() });
-        if job.clear && seen.blank().is_none() {
+        // The window has another size now, and the canvas looks otherwise: nothing to compare with.
+        let mut drawn = last.filter(|drawn| (drawn.after.width, drawn.after.height) == (seen.small().width, seen.small().height)).unwrap_or_else(|| Drawn { window, shapes: Vec::new(), after: seen.small() });
+        if job.clear {
             let before = seen.small();
-            let steps = hands.clear()?;
-            hands.aside()?;
-            seen = hands.look()?;
-            // Paint takes a moment to let go of the selection's frame.
-            for _ in 0..8 {
-                if seen.blank().is_some() {
-                    break;
-                }
-                input::pause(Duration::from_millis(80))?;
-                seen = hands.look()?;
-            }
-            said.push(if seen.blank().is_some() { "The sheet was cleared.".into() } else { "The sheet couldn't be cleared.".to_string() });
-            drawn.shapes.push((before, steps));
-        }
-        let (mut done, mut problems) = (0usize, Vec::new());
-        let mut stopped = None;
-        for shape in shapes {
-            let before = seen.small();
-            match put(&mut *hands, &sheet, &shape, &mut seen) {
-                Ok((steps, problem)) => {
-                    done += 1;
-                    drawn.shapes.push((before, steps));
-                    problems.extend(problem.map(|what| format!("shape {done}: {what}")));
-                }
-                Err(why) => {
-                    stopped = Some(why);
-                    break;
-                }
+            let steps = emptied(&mut *hands, &mut seen)?;
+            if steps > 0 {
+                said.push(if seen.blank().is_some() { "The sheet was cleared.".into() } else { "The sheet couldn't be cleared.".to_string() });
+                drawn.shapes.push((before, steps));
             }
         }
+        let (done, problems, stopped) = one_by_one(&mut *hands, &sheet, shapes, &mut seen, &mut drawn);
         if stopped.is_none() {
             hands.aside()?;
-            seen = hands.look()?;
+            seen = watch::still(&mut *hands)?;
+        } else if let Ok(now) = hands.glance() {
+            seen = now;
         }
         drawn.after = seen.small();
         if drawn.shapes.len() > MOST_SHAPES {
@@ -823,14 +861,147 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
     })
 }
 
+/// Draws the shapes as they come. How many, what isn't right about them, and why it ended early.
+fn one_by_one(hands: &mut dyn Hands, sheet: &Sheet, shapes: &mut dyn Iterator<Item = Shape>, seen: &mut Picture, drawn: &mut Drawn) -> (usize, Vec<String>, Option<String>) {
+    let (mut done, mut problems) = (0usize, Vec::new());
+    let mut lost = false;
+    for shape in shapes {
+        let before = seen.small();
+        let mut counted = Counted { hands: &mut *hands, steps: 0 };
+        match put(&mut counted, sheet, &shape, seen) {
+            Ok((_, problem)) => {
+                done += 1;
+                lost = false;
+                // Everything NOVA did, also what this PC hadn't shown yet when it was looked at: one
+                // step too many is noticed while taking back, many that are missing stay there.
+                drawn.shapes.push((before, counted.steps));
+                problems.extend(problem.map(|what| format!("shape {done}: {what}")));
+            }
+            // One shape that didn't work out is no reason to leave a cat without a tail. If the
+            // next one doesn't either, or not even the first one did, nothing will.
+            Err(why) if why.starts_with(LOST) && done > 0 && !lost => {
+                done += 1;
+                lost = true;
+                drawn.shapes.push((before, counted.steps));
+                problems.push(format!("shape {done}: it isn't there"));
+            }
+            Err(why) => {
+                // What is there of it can be taken back as well.
+                if counted.steps > 0 {
+                    drawn.shapes.push((before, counted.steps));
+                }
+                return (done, problems, Some(why));
+            }
+        }
+    }
+    (done, problems, None)
+}
+
+/// Counts the steps of a shape that breaks off in the middle.
+struct Counted<'a> {
+    hands: &'a mut dyn Hands,
+    steps: u32,
+}
+
+impl Hands for Counted<'_> {
+    fn mix(&self, colour: Rgb) -> Option<Rgb> {
+        self.hands.mix(colour)
+    }
+
+    fn stroke(&mut self, path: &[Spot], colour: Rgb, width: f64, calm: bool) -> Result<(), String> {
+        // Also one that was stopped halfway.
+        self.steps += 1;
+        self.hands.stroke(path, colour, width, calm)
+    }
+
+    fn pours(&self) -> bool {
+        self.hands.pours()
+    }
+
+    fn pour(&mut self, at: Spot, colour: Rgb) -> Result<(), String> {
+        self.steps += 1;
+        self.hands.pour(at, colour)
+    }
+
+    fn undo(&mut self, steps: u32) -> Result<(), String> {
+        self.steps = self.steps.saturating_sub(steps);
+        self.hands.undo(steps)
+    }
+
+    fn redo(&mut self) -> Result<(), String> {
+        self.hands.redo()
+    }
+
+    fn again(&mut self) -> Result<(), String> {
+        self.hands.again()
+    }
+
+    fn comes_out(&mut self, colour: Rgb, like: Rgb) {
+        self.hands.comes_out(colour, like);
+    }
+
+    fn aside(&mut self) -> Result<(), String> {
+        self.hands.aside()
+    }
+
+    fn look(&mut self) -> Result<Picture, String> {
+        self.hands.look()
+    }
+
+    fn glance(&mut self) -> Result<Picture, String> {
+        self.hands.glance()
+    }
+
+    fn clear(&mut self) -> Result<u32, String> {
+        self.hands.clear()
+    }
+
+    fn canvas(&self) -> (isize, (i32, i32, i32, i32)) {
+        self.hands.canvas()
+    }
+}
+
+/// Makes the sheet white, whatever is on it. How many steps that took; 0: it was white already.
+fn emptied(hands: &mut dyn Hands, seen: &mut Picture) -> Result<u32, String> {
+    const WHITE: Rgb = [255; 3];
+    let white = |picture: &Picture| picture.blank().is_some_and(|colour| apart(colour, WHITE) < 12.0);
+    let mut steps = 0;
+    // An app that isn't quite in front yet misses the keys: once more then.
+    for _ in 0..2 {
+        if white(seen) {
+            return Ok(steps);
+        }
+        if seen.blank().is_none() || steps == 0 {
+            steps += hands.clear()?;
+            hands.aside()?;
+            // Paint takes a moment to let go of the selection's frame.
+            *seen = watch::watch(hands, seen, watch::CHANGE, &|picture| picture.blank().is_some())?;
+        }
+    }
+    // It is empty, but in the second colour that is chosen in Paint.
+    if seen.blank().is_some() && !white(seen) && hands.pours() {
+        let (_, (left, top, right, bottom)) = hands.canvas();
+        hands.pour(((left + right) / 2, (top + bottom) / 2), WHITE)?;
+        steps += 1;
+        hands.aside()?;
+        *seen = watch::watch(hands, seen, watch::CHANGE, &white)?;
+    }
+    Ok(steps)
+}
+
 /// Takes back the last `count` shapes, but nothing the user did since.
 fn take_back(hands: &mut dyn Hands, last: &mut Option<Drawn>, count: usize, seen: &mut Picture) -> Result<String, String> {
     let Some(drawn) = last.as_mut().filter(|drawn| !drawn.shapes.is_empty()) else {
         return Ok("There is nothing of NOVA's to take back here.".into());
     };
     hands.aside()?;
-    *seen = hands.look()?;
-    if !seen.small().same_as(&drawn.after) {
+    *seen = watch::watch(hands, seen, watch::CHANGE, &|picture| picture.small().same_as(&drawn.after))?;
+    let now = seen.small();
+    if (now.width, now.height) != (drawn.after.width, drawn.after.height) {
+        *last = None;
+        return Ok("Nothing was taken back: the canvas has another size on the screen now, so NOVA can't tell what is its own.".into());
+    }
+    if !now.same_as(&drawn.after) {
         *last = None;
         return Ok("Nothing was taken back: the canvas was changed since, and undo would take back the user's own work.".into());
     }
@@ -838,16 +1009,36 @@ fn take_back(hands: &mut dyn Hands, last: &mut Option<Drawn>, count: usize, seen
     let gone = drawn.shapes.split_off(from);
     let steps: u32 = gone.iter().map(|(_, steps)| steps).sum();
     let goal = &gone[0].0;
-    // The last ones singly: a step that nobody sees may not have been one, and apps count
-    // otherwise now and then.
-    let quick = steps.saturating_sub(3);
-    hands.undo(quick)?;
-    *seen = hands.look()?;
-    let mut undone = quick;
-    while !seen.small().same_as(goal) && undone < steps + 5 {
-        hands.undo(1)?;
-        *seen = hands.look()?;
-        undone += 1;
+    let mut undone = 0;
+    // How long this PC takes to show that something was taken back. Where a step changed nothing
+    // that can be seen (white on white) nothing comes, and that needn't cost a second each time.
+    let mut shows: Option<Duration> = None;
+    // Before all steps are done "nearly the same" may still have an eye too many.
+    while !seen.small().exactly(goal) && !(undone >= steps && seen.small().same_as(goal)) && undone < steps + 5 {
+        // The last ones singly: a stroke that got lost was counted but isn't there to undo, and
+        // apps count otherwise now and then.
+        let many = shows.map_or(1, |_| steps.saturating_sub(3 + steps / 4 + undone).max(1));
+        let patience = shows.map_or(watch::CHANGE, |shows| watch::Patience { silent: shows, still: shows, ..watch::CHANGE });
+        let before = seen.clone();
+        hands.undo(many)?;
+        let since = std::time::Instant::now();
+        *seen = watch::watch(hands, &before, patience, &|picture| many == 1 && picture.differing(&before) > 0)?;
+        undone += many;
+        if many > 1 {
+            continue;
+        }
+        if seen.differing(&before) > 0 {
+            shows = shows.max(Some((since.elapsed() * 2 + Duration::from_millis(80)).min(watch::CHANGE.silent * 2)));
+        }
+        let further = seen.small().differing(goal) > before.small().differing(goal);
+        if further && (undone > steps || before.small().same_as(goal)) {
+            // That was a shape before these, or the user's own work.
+            let gone = seen.clone();
+            hands.redo()?;
+            *seen = watch::watch(hands, &gone, watch::CHANGE, &|picture| picture.small().same_as(&before.small()))?;
+            undone -= 1;
+            break;
+        }
     }
     drawn.after = seen.small();
     let back = seen.small().same_as(goal);
@@ -879,12 +1070,29 @@ mod tests {
         pours: usize,
         bucket: bool,
         blind: bool,
+        /// Taken back, and can be brought back.
+        after: Vec<Picture>,
+        /// What is drawn shows only so many looks later.
+        late: usize,
+        shown: std::collections::VecDeque<Picture>,
+        /// The pen shows a dot where the pointer is.
+        dot: bool,
+        pointer: Option<Spot>,
+        /// The bucket is still in hand for these strokes.
+        poured: Vec<usize>,
+        /// This colour comes out as that one, and NOVA learns it.
+        off: Option<(Rgb, Rgb)>,
+        taught: Vec<(Rgb, Rgb)>,
+        /// This stroke goes straight from a little before its third point to a little after it.
+        cut: Option<usize>,
+        /// The mouse is the user's from this stroke on.
+        stopped: Option<usize>,
     }
 
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, stopped: None }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -908,17 +1116,36 @@ mod tests {
 
     impl Hands for Fake {
         fn mix(&self, colour: Rgb) -> Option<Rgb> {
-            (!self.blind).then(|| COLOURS.iter().map(|(_, c)| *c).min_by(|a, b| apart(*a, colour).total_cmp(&apart(*b, colour))).unwrap())
+            let known = |colour: Rgb| self.taught.iter().find(|(of, _)| *of == colour).map_or(colour, |(_, comes)| *comes);
+            (!self.blind).then(|| known(COLOURS.iter().map(|(_, c)| *c).min_by(|a, b| apart(*a, colour).total_cmp(&apart(*b, colour))).unwrap()))
+        }
+
+        fn comes_out(&mut self, colour: Rgb, like: Rgb) {
+            self.taught.push((colour, like));
         }
 
         fn stroke(&mut self, path: &[Spot], colour: Rgb, width: f64, _: bool) -> Result<(), String> {
             let number = self.strokes;
             self.strokes += 1;
+            if self.stopped.is_some_and(|from| number >= from) {
+                return Err("Du hast die Maus übernommen.".into());
+            }
+            self.pointer = path.last().copied();
+            let mut path = path.to_vec();
+            if self.cut == Some(number) {
+                let short = |from: Spot, to: Spot| (to.0 + (from.0 - to.0) / 12, to.1 + (from.1 - to.1) / 12);
+                path.splice(2..3, [short(path[1], path[2]), short(path[3], path[2])]);
+            }
+            let path = &path[..];
             if self.lost.contains(&number) {
                 return Ok(());
             }
+            if self.poured.contains(&number) {
+                return self.pour(path[0], colour);
+            }
             self.before.push(self.now.clone());
             let colour = if self.blind { [0, 0, 0] } else { self.mix(colour).unwrap() };
+            let colour = self.off.filter(|(of, _)| *of == colour).map_or(colour, |(_, comes)| comes);
             let (r, spots) = ((width / 2.0).max(0.6), pixels::along(path, 1.0));
             let hole = if self.holed.contains(&number) { spots.len() / 3..spots.len() * 2 / 3 } else { 0..0 };
             for (_, (x, y)) in spots.iter().copied().enumerate().filter(|(i, _)| !hole.contains(i)) {
@@ -958,9 +1185,21 @@ mod tests {
         fn undo(&mut self, steps: u32) -> Result<(), String> {
             for _ in 0..steps {
                 if let Some(before) = self.before.pop() {
-                    self.now = before;
+                    self.after.push(std::mem::replace(&mut self.now, before));
                 }
             }
+            Ok(())
+        }
+
+        fn redo(&mut self) -> Result<(), String> {
+            if let Some(after) = self.after.pop() {
+                self.before.push(std::mem::replace(&mut self.now, after));
+            }
+            Ok(())
+        }
+
+        fn aside(&mut self) -> Result<(), String> {
+            self.pointer = None;
             Ok(())
         }
 
@@ -969,6 +1208,20 @@ mod tests {
         }
 
         fn look(&mut self) -> Result<Picture, String> {
+            self.shown.push_back(self.now.clone());
+            while self.shown.len() > self.late + 1 {
+                self.shown.pop_front();
+            }
+            let mut picture = self.shown[0].clone();
+            if let Some((x, y)) = self.pointer.filter(|_| self.dot) {
+                std::mem::swap(&mut self.now, &mut picture);
+                (-4..=4).for_each(|dy| (-4..=4).for_each(|dx| self.set(x - AT.0 + dx, y - AT.1 + dy, [120, 120, 120])));
+                std::mem::swap(&mut self.now, &mut picture);
+            }
+            Ok(picture)
+        }
+
+        fn glance(&mut self) -> Result<Picture, String> {
             Ok(self.now.clone())
         }
 
@@ -1047,6 +1300,167 @@ mod tests {
     }
 
     #[test]
+    fn a_corner_that_was_cut_off_is_drawn_again() {
+        let roof = [(200, 500), (600, 150), (1000, 500), (200, 500)];
+        let mut fake = Fake::new(1152, 648);
+        let mut seen = fake.look().unwrap();
+        fake.cut = Some(0);
+        let (steps, problem) = draw_line(&mut fake, &roof, [0, 0, 0], 5.0, &mut seen).unwrap();
+        assert_eq!((steps, problem, fake.strokes, fake.before.len()), (1, None, 2, 1));
+        assert_eq!(fake.now.at((1000, 500)), Some([0, 0, 0]));
+    }
+
+    /// Everything put into one drawing, as `run` does it.
+    fn all(fake: &mut Fake, shapes: Value) -> (Drawn, Picture, (usize, Vec<String>, Option<String>)) {
+        let sheet = Sheet::on(fake.canvas().1);
+        let mut seen = fake.look().unwrap();
+        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small() };
+        let said = one_by_one(fake, &sheet, &mut shapes.as_array().unwrap().iter().map(|shape| read_shape(shape).unwrap()), &mut seen, &mut drawn);
+        fake.aside().unwrap();
+        seen = if said.2.is_none() { watch::still(fake).unwrap() } else { fake.glance().unwrap() };
+        drawn.after = seen.small();
+        (drawn, seen, said)
+    }
+
+    #[test]
+    fn a_stroke_that_shows_late_is_not_drawn_twice() {
+        let shapes = json!([{ "line": [[100, 100], [600, 300]], "width": 6 }, { "ellipse": [500, 300, 100, 80], "width": 6 }]);
+        let mut fake = Fake::new(500, 300);
+        fake.late = 4;
+        let drawn = fake.draw(shapes);
+        assert_eq!((fake.strokes, fake.before.len()), (2, 2), "{drawn:?}");
+        assert!(drawn.iter().all(|(steps, problem)| *steps == 1 && problem.is_none()), "{drawn:?}");
+    }
+
+    #[test]
+    fn the_pens_dot_is_no_stroke_and_nothing_else_is_taken_back_for_it() {
+        let mut fake = Fake::new(1000, 600);
+        fake.dot = true;
+        fake.lost = vec![1];
+        let drawn = fake.draw(json!([{ "line": [[100, 100], [600, 100]], "color": "red", "width": 6 }, { "line": [[100, 300], [600, 300]], "color": "blue", "width": 6 }]));
+        assert_eq!((fake.colour(300.0, 100.0), fake.colour(300.0, 300.0)), (named("red"), named("blue")), "{drawn:?}");
+        assert_eq!((drawn.iter().map(|(steps, _)| *steps).sum::<u32>(), fake.before.len()), (2, 2));
+    }
+
+    #[test]
+    fn an_outline_drawn_with_the_bucket_is_taken_back() {
+        let mut fake = Fake::new(1000, 600);
+        fake.poured = vec![0];
+        let drawn = fake.draw(json!([{ "rect": [200, 200, 300, 200], "color": "black", "width": 6 }]));
+        assert_eq!((fake.colour(300.0, 300.0), fake.colour(50.0, 50.0), fake.colour(200.0, 300.0)), ([255; 3], [255; 3], named("black")), "{drawn:?}");
+        assert!(drawn[0].1.is_none() && drawn[0].0 == 1);
+        // If nothing helps there is no line, but no sheet full of its colour either.
+        fake.poured = (2..5).collect();
+        let mut seen = fake.look().unwrap();
+        let sheet = Sheet::on(fake.canvas().1);
+        assert!(put(&mut fake, &sheet, &read_shape(&json!({ "line": [[600, 100], [900, 100]], "color": "blue", "width": 6 })).unwrap(), &mut seen).unwrap_err().starts_with(LOST));
+        assert_eq!((fake.colour(50.0, 50.0), fake.before.len()), ([255; 3], 1));
+        // A thick line that covers a lot is none.
+        assert!(fake.draw(json!([{ "line": [[100, 500], [900, 500]], "color": "red", "width": 40 }]))[0].1.is_none());
+        assert_eq!(fake.strokes, 6);
+    }
+
+    #[test]
+    fn a_colour_that_comes_out_otherwise_does_not_end_the_drawing() {
+        let mut fake = Fake::new(1000, 600);
+        fake.off = Some((named("green"), [90, 120, 90]));
+        let line = |y: i32| json!({ "line": [[100, y], [600, y]], "color": "green", "width": 6 });
+        let (_, _, (done, problems, stopped)) = all(&mut fake, json!([line(100), line(200), line(300)]));
+        assert_eq!((done, stopped, problems.len()), (3, None, 1), "{problems:?}");
+        assert!(problems[0].contains("another colour"));
+        // The first one three times, the others once.
+        assert_eq!((fake.strokes, fake.before.len(), fake.colour(300.0, 300.0)), (5, 3, [90, 120, 90]));
+    }
+
+    #[test]
+    fn one_lost_shape_does_not_end_the_drawing_but_two_do() {
+        let line = |y: i32| json!({ "line": [[100, y], [600, y]], "width": 6 });
+        let mut fake = Fake::new(1000, 600);
+        fake.lost = vec![1, 2, 3];
+        let (drawn, _, (done, problems, stopped)) = all(&mut fake, json!([line(100), line(200), line(300)]));
+        assert_eq!((done, stopped, drawn.shapes.len()), (3, None, 3));
+        assert!(problems.len() == 1 && problems[0].starts_with("shape 2"), "{problems:?}");
+        assert_eq!(fake.colour(300.0, 300.0), named("black"));
+        let mut fake = Fake::new(1000, 600);
+        fake.lost = (1..50).collect();
+        let (_, _, (done, _, stopped)) = all(&mut fake, json!([line(100), line(200), line(300), line(400)]));
+        assert!(done == 2 && stopped.is_some_and(|why| why.starts_with(LOST)) && fake.strokes == 7);
+        // Not even the first one: nothing will work here.
+        let mut fake = Fake::new(1000, 600);
+        fake.lost = (0..50).collect();
+        assert_eq!(all(&mut fake, json!([line(100), line(200)])).2.0, 0);
+        assert_eq!(fake.strokes, 3);
+    }
+
+    #[test]
+    fn what_was_drawn_until_the_user_took_the_mouse_goes_back() {
+        let mut fake = Fake::new(1000, 600);
+        fake.stopped = Some(2);
+        let shapes = json!([{ "line": [[100, 100], [600, 100]], "width": 6 }, { "rect": [300, 200, 300, 200], "fill": "red", "color": "black", "width": 6 }, { "line": [[1, 2], [3, 4]] }]);
+        let (drawn, mut seen, (done, _, stopped)) = all(&mut fake, shapes);
+        assert!(done >= 1 && stopped.is_some_and(|why| why.contains("Maus")) && fake.before.len() > 1);
+        let last = drawn.shapes.len() - 1;
+        assert!(last >= 1, "the unfinished one counts");
+        fake.stopped = None;
+        let said = take_back(&mut fake, &mut Some(drawn), last, &mut seen).unwrap();
+        assert!(said.contains("as it was"), "{said}");
+        assert_eq!((fake.before.len(), fake.colour(300.0, 100.0), fake.colour(400.0, 300.0)), (1, named("black"), [255; 3]));
+    }
+
+    #[test]
+    fn a_small_eye_goes_back_as_well_and_nothing_more() {
+        let mut fake = Fake::new(1152, 648);
+        let shapes = json!([{ "ellipse": [500, 300, 200, 150], "width": 6 }, { "line": [[430, 250], [431, 250]], "width": 7 }, { "line": [[570, 250], [571, 250]], "width": 7 }]);
+        let (drawn, mut seen, _) = all(&mut fake, shapes);
+        let mut last = Some(drawn);
+        let said = take_back(&mut fake, &mut last, 1, &mut seen).unwrap();
+        assert!(said.contains("as it was"), "{said}");
+        assert_eq!((fake.colour(570.0, 250.0), fake.colour(430.0, 250.0)), ([255; 3], named("black")));
+        // Counted wrong: one step too many. The shape before stays.
+        let drawn = last.as_mut().unwrap();
+        drawn.shapes.last_mut().unwrap().1 += 1;
+        fake.late = 3;
+        take_back(&mut fake, &mut last, 1, &mut seen).unwrap();
+        fake.late = 0;
+        assert_eq!((fake.colour(430.0, 250.0), fake.colour(300.0, 300.0)), ([255; 3], named("black")));
+    }
+
+    #[test]
+    fn paint_that_shows_late_is_counted_as_well() {
+        let mut fake = Fake::new(576, 324);
+        fake.late = 6;
+        let (drawn, mut seen, _) = all(&mut fake, json!([{ "rect": [0, 420, 1000, 180], "fill": "green" }, { "rect": [330, 260, 340, 230], "fill": "light_yellow", "color": "black" }]));
+        assert_eq!(drawn.shapes.iter().map(|(_, steps)| *steps as usize).sum::<usize>(), fake.before.len());
+        let said = take_back(&mut fake, &mut Some(drawn), 2, &mut seen).unwrap();
+        assert!(said.contains("as it was"), "{said}");
+        assert_eq!((fake.before.len(), seen.blank()), (0, Some([255; 3])));
+    }
+
+    #[test]
+    fn undo_that_leads_away_is_brought_back() {
+        // The sheet doesn't look as it did before NOVA's line even when that is gone, and before it
+        // lies the user's own.
+        let mut fake = Fake::new(1000, 600);
+        fake.stroke(&[(200, 200), (700, 200)], named("purple"), 9.0, false).unwrap();
+        let (mut drawn, mut seen, _) = all(&mut fake, json!([{ "line": [[100, 400], [600, 400]], "width": 6 }]));
+        drawn.shapes[0].0.rgba[..80].fill(0);
+        let said = take_back(&mut fake, &mut Some(drawn), 1, &mut seen).unwrap();
+        assert!(said.contains("didn't bring"), "{said}");
+        assert_eq!((fake.now.at((300, 200)), fake.colour(300.0, 400.0)), (Some(named("purple")), [255; 3]));
+    }
+
+    #[test]
+    fn a_sheet_is_empty_when_it_is_white() {
+        let mut fake = Fake::new(1000, 600);
+        let mut seen = fake.look().unwrap();
+        assert_eq!(emptied(&mut fake, &mut seen), Ok(0));
+        // All blue is not empty.
+        fake.now.rgba.chunks_exact_mut(4).for_each(|c| c[..3].copy_from_slice(&[0, 162, 232]));
+        seen = fake.look().unwrap();
+        assert_eq!((emptied(&mut fake, &mut seen), seen.blank()), (Ok(1), Some([255; 3])));
+    }
+
+    #[test]
     fn without_a_bucket_the_pen_fills() {
         let mut fake = Fake::new(1000, 600);
         fake.bucket = false;
@@ -1064,7 +1478,7 @@ mod tests {
         let mut fake = Fake::new(1000, 600);
         let sheet = Sheet::on(fake.canvas().1);
         let mut seen = fake.look().unwrap();
-        let mut drawn = Drawn { window: 1, canvas: fake.canvas().1, shapes: Vec::new(), after: seen.small() };
+        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small() };
         for shape in house().as_array().unwrap() {
             let before = seen.small();
             let (steps, _) = put(&mut fake, &sheet, &read_shape(shape).unwrap(), &mut seen).unwrap();
@@ -1130,7 +1544,7 @@ mod tests {
                 let shot = crate::capture::capture_as(x, y, width, height, SHEET.0 as u32, SHEET.1 as u32, "test")?;
                 std::fs::write(format!("{out}-{name}.{}", shot.mime.rsplit('/').next().unwrap_or("png")), base64::engine::general_purpose::STANDARD.decode(shot.data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
             };
-            let mut drawn = Drawn { window, canvas, shapes: Vec::new(), after: seen.small() };
+            let mut drawn = Drawn { window, shapes: Vec::new(), after: seen.small() };
             for (i, shape) in shapes.iter().enumerate() {
                 let (since, before) = (std::time::Instant::now(), seen.small());
                 let (hand, eyes) = (HAND.swap(0, std::sync::atomic::Ordering::Relaxed), EYES.swap(0, std::sync::atomic::Ordering::Relaxed));
