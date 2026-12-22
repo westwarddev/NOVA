@@ -927,6 +927,10 @@ mod win {
     /// how many key presses were sent.
     pub fn send_input(target: &Target, combos: &[Combo], repeat: u32, text: Option<&str>) -> Result<u32, String> {
         let window = check(target)?;
+        // Windows drops NOVA's keys there without a word, and nobody would know why nothing came.
+        if crate::control::input::above_nova(target.pid) {
+            return Err(format!("{} läuft mit Administratorrechten. Dort lässt Windows NOVA nicht tippen, das musst du selbst machen.", target.label));
+        }
         bring_to_front(window)?;
         // The app needs a moment before it takes keys.
         std::thread::sleep(Duration::from_millis(120));
