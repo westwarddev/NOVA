@@ -20,6 +20,7 @@ vi.mock("./voice", async (importOriginal) => {
   };
 });
 
+const { useLive } = await import("@/features/nova-live/live");
 const { bargeHint } = await import("./BargeInSetting");
 const { useConversation } = await import("./conversation");
 const { ASSISTANT_EVENTS } = await import("./types");
@@ -49,6 +50,18 @@ describe("talking over NOVA", () => {
     expect(voice.stopSpeaking).toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledOnce();
     expect(voice.listen).toHaveBeenCalledOnce();
+  });
+
+  it("only falls silent in NOVA Live, which has the microphone already", async () => {
+    useLive.setState({ view: { ...useLive.getState().view, on: true } });
+    renderHook(() => useVoiceTurns({ agent: null, wake: null }));
+    await settle();
+    voice.useVoice.setState({ mode: "speaking" });
+    act(() => handlers.get(ASSISTANT_EVENTS.barge)?.({ payload: null }));
+    await settle();
+    expect(voice.stopSpeaking).toHaveBeenCalled();
+    expect(voice.listen).not.toHaveBeenCalled();
+    useLive.setState({ view: { ...useLive.getState().view, on: false } });
   });
 
   it("does nothing when NOVA isn't speaking (it may already be listening)", async () => {
