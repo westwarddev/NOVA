@@ -28,10 +28,10 @@ pub fn number(word: &str) -> Option<u32> {
     Some(of(TENS, ten)? + of(ONES, one).filter(|n| (1..=9).contains(n))?)
 }
 
-/// "Die Dritte", "dritter Tab", "3.": which one in a row.
+/// "Die Dritte", "dritter Tab", "die Fünfzehnte", "die Einundzwanzigste": which one in a row.
 pub fn place(word: &str) -> Option<u32> {
     let stem = ["er", "en", "es", "e"].iter().find_map(|end| word.strip_suffix(end))?;
-    of(PLACES, stem)
+    of(PLACES, stem).or_else(|| stem.strip_suffix("st").and_then(number).filter(|n| *n >= 20)).or_else(|| stem.strip_suffix('t').and_then(number).filter(|n| (13..20).contains(n)))
 }
 
 #[cfg(test)]
@@ -50,6 +50,13 @@ mod tests {
         assert_eq!(place("zweiter"), Some(2));
         assert_eq!(place("erstes"), Some(1));
         assert_eq!(place("achten"), Some(8));
+        assert_eq!(place("fünfzehnte"), Some(15));
+        assert_eq!(place("einundzwanzigste"), Some(21));
+        assert_eq!(place("dreißigster"), Some(30));
+        assert_eq!(place("hundertste"), Some(100));
+        for said in ["weiter", "seite", "bitte", "leiste", "kiste", "beste", "nächste", "fünfzigen"] {
+            assert_eq!(place(said), None, "{said}");
+        }
         assert_eq!(place("letzter"), None);
         assert_eq!(place("drei"), None);
     }
