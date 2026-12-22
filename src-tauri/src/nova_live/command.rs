@@ -1188,7 +1188,7 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
 
 const OPEN_VERBS: &[&str] = &["öffne mir", "öffne", "öffnen", "oeffne", "offne", "starte mir", "starte", "start", "geh auf", "gehe auf", "geh zu", "gehe zu", "geh in", "gehe in", "geh ins", "gehe ins", "zeig mir", "zeige mir", "ruf", "rufe", "lass uns", "lass", "open", "go to", "mach mir", "mach"];
 /// Said before the name and no part of it.
-const BEFORE_A_NAME: &[&str] = &["mir", "uns", "nochmal", "noch mal", "noch einmal", "wieder", "erstmal", "erst mal", "dann", "auch", "auch noch", "mal", "doch", "einfach", "schnell", "kurz", "bitte"];
+const BEFORE_A_NAME: &[&str] = &["mir", "uns", "nochmal", "noch mal", "noch einmal", "wieder", "erstmal", "erst mal", "dann", "auch", "auch noch", "noch", "mal", "doch", "lieber", "stattdessen", "gerade", "jetzt", "für mich", "einfach", "schnell", "kurz", "bitte"];
 /// The page or the app of that name; "den Ordner …" is looked at by whoever opens it.
 const WHAT_IS_NAMED: &[&str] = &[
     "seite von", "webseite von", "website von", "homepage von", "internetseite von", "startseite von", "app von", "seite", "webseite", "website", "homepage", "internetseite", "app", "programm", "spiel", "anwendung", "software",
@@ -1213,7 +1213,7 @@ fn name_said(said: &str) -> Option<String> {
     }
     let after_kind = WHAT_IS_NAMED.iter().find_map(|w| name.strip_prefix(w)?.strip_prefix(' ')).map(|rest| ARTICLES.iter().find_map(|a| rest.strip_prefix(a)?.strip_prefix(' ')).unwrap_or(rest));
     let mut name = after_kind.unwrap_or(name);
-    for end in [" nochmal", " noch mal", " noch einmal", " wieder", " für mich"].iter().chain(IN_A_NEW_TAB) {
+    for end in [" nochmal", " noch mal", " noch einmal", " wieder", " für mich", " auch", " gerade", " stattdessen"].iter().chain(IN_A_NEW_TAB) {
         name = name.strip_suffix(end).unwrap_or(name);
     }
     // "Meine Downloads", "meinen Browser", "mein YouTube": NOVA knows which. "Mein Projekt" the AI finds.
@@ -1431,7 +1431,7 @@ mod tests {
     #[test]
     fn the_name_is_found_in_what_is_said_around_it() {
         for (said, name) in [
-            ("Öffne die YouTube-Seite", "youtube"), ("Öffne die Webseite von YouTube", "youtube"), ("Geh auf die Seite von Amazon", "amazon"), ("Öffne nochmal YouTube", "youtube"), ("Öffne wieder Discord", "discord"), ("Öffne erstmal Paint", "paint"), ("Mach mir YouTube auf", "youtube"), ("Ruf YouTube auf", "youtube"), ("Lass uns YouTube öffnen", "youtube"),
+            ("Öffne die YouTube-Seite", "youtube"), ("Öffne die Webseite von YouTube", "youtube"), ("Geh auf die Seite von Amazon", "amazon"), ("Öffne nochmal YouTube", "youtube"), ("Öffne wieder Discord", "discord"), ("Öffne erstmal Paint", "paint"), ("Öffne auch noch Paint", "paint"), ("Öffne lieber YouTube", "youtube"), ("Öffne für mich Paint", "paint"), ("Öffne Discord gerade", "discord"), ("Öffne YouTube nochmal", "youtube"), ("Mach mir YouTube auf", "youtube"), ("Ruf YouTube auf", "youtube"), ("Lass uns YouTube öffnen", "youtube"),
             ("Mach mal YouTube an", "youtube"), ("Öffne YouTube in einem neuen Tab", "youtube"), ("Öffne die Spotify App", "spotify"), ("Starte das Spiel Fortnite", "fortnite"), ("Öffne meine Downloads", "downloads"), ("Öffne den Ordner Downloads", "ordner downloads"), ("Zeig mir meine Bilder", "bilder"), ("Zeig mir den Papierkorb", "papierkorb"), ("Starte Red Dead Redemption 2", "red dead redemption 2"),
             ("Öffne die Einstellungen für die Maus", "einstellungen für die maus"), ("Geh auf den Desktop", "desktop"), ("Öffne X", "x"), ("Öffne die Webseite heise.de", "heise.de"),
         ] {
