@@ -186,15 +186,15 @@ pub fn downscale(rgba: &[u8], width: u32, height: u32, max_edge: u32) -> (Vec<u8
 
 #[cfg(windows)]
 mod win {
-    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HALFTONE, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, ROP_CODE, SRCCOPY,
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HALFTONE, HDC, SRCCOPY,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
         SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
@@ -233,7 +233,7 @@ mod win {
     fn class_of(raw: isize) -> String {
         let mut class = [0u16; 64];
         // SAFETY: the buffer outlives the call; a handle that has gone away just fails.
-        let len = unsafe { GetClassNameW(hwnd(raw), &mut class) };
+        let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd(raw), &mut class) };
         String::from_utf16_lossy(&class[..len.max(0) as usize])
     }
 
@@ -251,11 +251,9 @@ mod win {
     /// back to) or its middle is off the screen. The desktop is one window over all displays:
     /// there the mouse says which one.
     pub fn display_point(raw: isize) -> Option<(i32, i32)> {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
         if is_desktop(raw) {
-            let mut point = POINT::default();
-            // SAFETY: valid out pointer.
-            unsafe { GetCursorPos(&mut point).ok()? };
-            return Some((point.x, point.y));
+            return crate::control::input::cursor();
         }
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         // SAFETY: plain queries; the struct says its size.
@@ -266,6 +264,13 @@ mod win {
         }
         let area = info.rcMonitor;
         Some(((area.left + area.right) / 2, (area.top + area.bottom) / 2))
+    }
+
+    /// Whether one of NOVA's own windows shows in pictures of the screen.
+    pub fn in_pictures(raw: isize) -> bool {
+        let mut affinity = WDA_NONE.0;
+        // SAFETY: valid out pointer.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity(hwnd(raw), &mut affinity).is_err() || affinity == WDA_NONE.0 }
     }
 
     /// Left, top, width and height of a window that is on view.
@@ -285,13 +290,6 @@ mod win {
             // SAFETY: changes only how NOVA's own windows appear in captures.
             let _ = unsafe { SetWindowDisplayAffinity(hwnd(raw), if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
         }
-    }
-
-    /// Whether one of NOVA's own windows shows in pictures of the screen.
-    pub fn in_pictures(raw: isize) -> bool {
-        let mut affinity = WDA_NONE.0;
-        // SAFETY: valid out pointer.
-        unsafe { GetWindowDisplayAffinity(hwnd(raw), &mut affinity).is_err() || affinity == WDA_NONE.0 }
     }
 
     /// Waits until Windows has drawn the desktop anew (twice: the frame being drawn now may not know yet).
@@ -368,7 +366,7 @@ mod win {
         scaled(x, y, width, height, dw, dh, SRCCOPY)
     }
 
-    fn scaled(x: i32, y: i32, width: i32, height: i32, dw: i32, dh: i32, how: ROP_CODE) -> Result<Vec<u8>, String> {
+    fn scaled(x: i32, y: i32, width: i32, height: i32, dw: i32, dh: i32, how: windows::Win32::Graphics::Gdi::ROP_CODE) -> Result<Vec<u8>, String> {
         if (dw, dh) == (width, height) {
             return capture_rect(x, y, width, height);
         }
@@ -708,7 +706,7 @@ impl Drop for LeftOut {
 }
 
 /// NOVA's own face, which lies over everything: its island and its panel. The AI has to see what
-/// is under them, and nothing may move over a canvas that is being compared.
+/// is under them.
 pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
     // Before Windows 10 2004 a window left out isn't gone but black, all of it: better the small
     // island as it is than a black box many times its size.
