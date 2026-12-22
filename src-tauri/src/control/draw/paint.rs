@@ -383,8 +383,42 @@ fn palette(controls: &[Control], colours: &[usize]) -> Vec<(Rgb, usize)> {
     if right <= left || bottom <= top {
         return Vec::new();
     }
-    let Ok(picture) = grab((left, top, right, bottom)) else { return Vec::new() };
-    colours.iter().zip(&rects).filter_map(|(at, (x, y, w, h))| Some((picture.at((x + w / 2, y + h / 2))?, *at))).collect()
+    let mut looks = Vec::new();
+    for again in 0..5 {
+        // A window that just came up or grew is still fading in.
+        if again > 0 {
+            std::thread::sleep(Duration::from_millis(110));
+        }
+        let Ok(picture) = grab((left, top, right, bottom)) else { continue };
+        looks = rects.iter().map(|(x, y, w, h)| picture.at((x + w / 2, y + h / 2))).collect();
+        if standard(&looks) {
+            break;
+        }
+    }
+    plausible(looks).into_iter().zip(colours).filter_map(|(look, at)| Some((look?, *at))).collect()
+}
+
+/// Where a swatch shows one of Paint's own colours, in the order Paint has them.
+fn is_standard(at: usize, look: &Option<Rgb>) -> bool {
+    look.zip(super::COLOURS.get(at)).is_some_and(|(look, (_, colour))| apart(look, *colour) < 30.0)
+}
+
+/// Whether these are Paint's own colours, most of them in plain view.
+fn standard(looks: &[Option<Rgb>]) -> bool {
+    looks.iter().enumerate().filter(|(at, look)| is_standard(*at, look)).count() * 2 >= super::COLOURS.len()
+}
+
+/// What was read off the screen, made good where something lay over it (a tooltip, another
+/// program's notification): one colour read wrong, and its strokes never seem to arrive.
+fn plausible(looks: Vec<Option<Rgb>>) -> Vec<Option<Rgb>> {
+    let known = super::COLOURS.len();
+    let kinds: std::collections::HashSet<Rgb> = looks.iter().take(known).flatten().copied().collect();
+    // Hardly any two alike, and not Paint's own: a palette NOVA doesn't know, it is as it looks.
+    if looks.len() < known || (!standard(&looks) && kinds.len() * 2 > known) {
+        return looks;
+    }
+    // The places after them are for the user's own colours; empty they look like a gray.
+    looks.iter().enumerate().take(known).map(|(at, look)| if is_standard(at, look) { *look } else { Some(super::COLOURS[at].1) }).collect()
 }
 
 /// Opens Paint and waits for its window.
@@ -464,5 +498,28 @@ slider|Zoom|ZoomSliderControl|1498,972,130,32";
         let sliders = [(164, 394, 32, 239), (164, 693, 32, 240)];
         assert_eq!(free(found.canvas, found.view, &sliders), (332, 331, 1484, 968));
         assert_eq!(free((150, 331, 1500, 637), found.view, &sliders).0, 210);
+    }
+
+    #[test]
+    fn a_covered_colour_is_still_the_right_one() {
+        let paints = || super::super::COLOURS.iter().map(|(_, colour)| Some(*colour)).collect::<Vec<_>>();
+        let mut looks = paints();
+        // As the screen shows them, a little off.
+        looks[3] = Some([240, 30, 40]);
+        // NOVA's own island hung over these, and there are empty places for the user's colours.
+        for at in 5..10 {
+            looks[at] = Some([195, 243, 250]);
+        }
+        looks.extend([Some([32, 32, 32]); 10]);
+        let read = plausible(looks);
+        assert_eq!(read.len(), 20);
+        assert_eq!((read[3], read[6], read[9]), (Some([240, 30, 40]), Some([34, 177, 76]), Some([163, 73, 164])));
+        // Something lies over all of it.
+        assert_eq!(plausible(vec![Some([20, 20, 20]); 30]), paints());
+        assert_eq!(plausible(vec![None; 20]), paints());
+        // Other colours than NOVA knows are as they look, and so are a few.
+        let other: Vec<Option<Rgb>> = (0..28).map(|i| Some([i * 9, 255 - i * 9, 120])).collect();
+        assert_eq!(plausible(other.clone()), other);
+        assert_eq!(plausible(other[..3].to_vec()), other[..3]);
     }
 }

@@ -161,7 +161,8 @@ pub fn downscale(rgba: &[u8], width: u32, height: u32, max_edge: u32) -> (Vec<u8
 
 #[cfg(windows)]
 mod win {
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
@@ -169,8 +170,8 @@ mod win {
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        EnumWindows, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        SetWindowDisplayAffinity, GWL_EXSTYLE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_TOPMOST,
     };
 
     pub fn hwnd(raw: isize) -> HWND {
@@ -239,6 +240,26 @@ mod win {
             // SAFETY: changes only how NOVA's own windows appear in captures.
             let _ = unsafe { SetWindowDisplayAffinity(hwnd(raw), if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
         }
+    }
+
+    /// NOVA's own windows that float over other programs and that pictures of the screen show.
+    pub fn own_floating_windows() -> Vec<isize> {
+        unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
+            // SAFETY: `list` is the Vec below, alive for the whole EnumWindows call; the rest are plain queries.
+            unsafe {
+                let (mut pid, mut hidden) = (0u32, 0u32);
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                let floats = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+                if pid == std::process::id() && floats && IsWindowVisible(window).as_bool() && GetWindowDisplayAffinity(window, &mut hidden).is_ok() && hidden == WDA_NONE.0 {
+                    (*(list.0 as *mut Vec<isize>)).push(window.0 as isize);
+                }
+            }
+            BOOL(1)
+        }
+        let mut found: Vec<isize> = Vec::new();
+        // SAFETY: the callback only pushes into `found`, which outlives the call.
+        let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut found as isize)) };
+        found
     }
 
     /// Waits until Windows has drawn the desktop anew (twice: the frame being drawn now may not know yet).
@@ -721,6 +742,39 @@ pub fn pixels_for_person<R: Runtime>(_app: &AppHandle<R>, _target: &Target, _hid
     Err("Screenshots brauchen Windows.".into())
 }
 
+/// For as long as this lives, NOVA's own windows are in none of its pictures.
+pub struct Unseen(Vec<isize>);
+
+/// Whether this Windows can leave a window out of pictures. Before version 2004 of Windows 10 it
+/// makes it a black field instead, as big as the whole window: worse than the window itself.
+fn can_leave_out(build: &str) -> bool {
+    build.trim().parse::<u32>().is_ok_and(|build| build >= 19041)
+}
+
+/// Keeps NOVA's own windows out of pictures until the result is dropped: its island hangs over
+/// whatever is at the top of the screen, Paint's colours for example.
+pub fn without_nova() -> Unseen {
+    #[cfg(windows)]
+    {
+        let own = if sysinfo::System::kernel_version().is_ok_and(|build| can_leave_out(&build)) { win::own_floating_windows() } else { Vec::new() };
+        if !own.is_empty() {
+            win::exclude_from_capture(&own, true);
+            win::next_frame();
+        }
+        Unseen(own)
+    }
+    #[cfg(not(windows))]
+    Unseen(Vec::new())
+}
+
+impl Drop for Unseen {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        win::exclude_from_capture(&self.0, false);
+        self.0.clear();
+    }
+}
+
 /// Full-resolution pixels (RGBA) of a small screen area, for the zoomed check of a marker.
 #[cfg(windows)]
 pub fn grab(x: i32, y: i32, width: i32, height: i32) -> CommandResult<Vec<u8>> {
@@ -758,6 +812,44 @@ mod tests {
         let (same, w, h) = downscale(&rgba, 4, 2, 10);
         assert_eq!((w, h), (4, 2));
         assert_eq!(same, rgba);
+    }
+
+    #[test]
+    fn windows_are_only_left_out_where_windows_can() {
+        assert!(can_leave_out("19041") && can_leave_out("26200\r"));
+        // There it would be a black field over the program below.
+        assert!(!can_leave_out("18363") && !can_leave_out(""));
+    }
+
+    /// The island is out of NOVA's pictures while it draws, and back in them afterwards.
+    #[test]
+    #[cfg(windows)]
+    fn novas_windows_come_back_into_pictures() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GetWindowDisplayAffinity, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
+        // SAFETY: a window of this thread, gone at the end of the test.
+        unsafe {
+            let Ok(window) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("Static"), w!(""), WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, None, None, None, None) else { return };
+            let raw = window.0 as isize;
+            let hidden = || {
+                let mut how = 0u32;
+                GetWindowDisplayAffinity(window, &mut how).map(|_| how)
+            };
+            // Without a desktop there is no telling.
+            if hidden().is_ok() && win::own_floating_windows().contains(&raw) {
+                win::exclude_from_capture(&[raw], true);
+                let takes = hidden() == Ok(17);
+                win::exclude_from_capture(&[raw], false);
+                if takes {
+                    let unseen = Unseen(vec![raw]);
+                    win::exclude_from_capture(&unseen.0, true);
+                    assert!(!win::own_floating_windows().contains(&raw), "asked twice, it is left alone");
+                    drop(unseen);
+                    assert_eq!(hidden(), Ok(0));
+                }
+            }
+            let _ = DestroyWindow(window);
+        }
     }
 
     #[test]

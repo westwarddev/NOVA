@@ -747,6 +747,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
     super::take_over(app);
     #[cfg(debug_assertions)]
     let since = std::time::Instant::now();
+    // The island says what NOVA draws, right over Paint's colours: they were read off the island
+    // then, grass came out gray, and strokes that were there counted as lost.
+    let _unseen = crate::capture::without_nova();
     crate::shell::with_com(false, || {
         let mut hands: Box<dyn Hands> = match &job.place {
             Place::Paint(Some(target)) => Box::new(paint::Paint::open(target.clone())?),
