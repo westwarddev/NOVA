@@ -843,6 +843,41 @@ describe("with NOVA Live on", () => {
     await atRest();
   });
 
+  it("loses no request that comes in just as the one before is put away", async () => {
+    // The engine's page alone, as in its window: there it draws when it gets to it.
+    cleanup();
+    render(<PanelApp />);
+    await pass(100);
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie hoch ist der Eiffelturm?"));
+    await now(() => pc.reply("330 Meter."));
+    // Five seconds of quiet are nearly over; the next request arrives in the same moment as their end.
+    await pass(4_970);
+    expect(pc.called("assistant_headless_done")).toEqual([]);
+    await act(async () => {
+      pc.handOn("Und der Kölner Dom?");
+      vi.advanceTimersByTime(40);
+    });
+    await pass(200);
+    expect(pc.run?.text).toBe("Und der Kölner Dom?");
+    await now(() => pc.reply("157 Meter."));
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
+  it("isn't put to sleep by a timer that runs out while NOVA works", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Such mir einen Flug nach Rom"));
+    await now(() => void pc.emit("assistant://timer", { label: "Pizza" }));
+    await pass(3_000);
+    expect(pc.called("assistant_headless_done")).toEqual([]);
+    await now(() => pc.reply("Um 9 Uhr geht einer."));
+    await pass(6_500);
+    expect(pc.called("assistant_headless_done")).toHaveLength(1);
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
   it("never opens a microphone of its own beside Live's, however Live was started", async () => {
     // The engine's page alone, as in its window: what the island's page knows doesn't help it.
     cleanup();

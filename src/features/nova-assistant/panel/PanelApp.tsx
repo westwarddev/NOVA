@@ -57,14 +57,16 @@ export function PanelApp() {
   const [wake, setWake] = useState<{ id: number; call: WakeCall } | null>(null);
   // Woken in a game: a voice turn without the panel.
   const [headless, setHeadless] = useState<{ id: number; call: WakeCall } | null>(null);
-  const headlessDone = useCallback(() => {
+  const wakes = useRef(0);
+  const headlessDone = useCallback((id: number) => {
+    // Called again in this very moment (NOVA Live handed on the next request): that goes on.
+    if (id !== wakes.current) return;
     setHeadless(null);
     // Said out loud already; it isn't news any more when the game is over.
     clearVoiceError();
     useVoice.setState({ line: null });
     void callNative("assistant_headless_done").catch(() => {});
   }, []);
-  const wakes = useRef(0);
   const agentRef = useRef(agent);
   agentRef.current = agent;
   const openRef = useRef(open);
@@ -222,8 +224,9 @@ export function PanelApp() {
           const said = german ? `Dein Timer ist um${payload.label ? `: ${payload.label}` : "."}` : `Your timer is up${payload.label ? `: ${payload.label}` : "."}`;
           await announce(said, { agent }, "timer");
         }
-        // Rust kept the page awake for this; with the panel closed it can rest again.
-        if (!openRef.current) void callNative("assistant_headless_done").catch(() => {});
+        // Rust kept the page awake for this; with the panel closed it can rest again, unless NOVA
+        // is at work in it unseen: asleep, it would tell the island only once a second.
+        if (!openRef.current && !headlessRef.current) void callNative("assistant_headless_done").catch(() => {});
       })();
     });
     return () => void stop.then((unlisten) => unlisten());
@@ -236,7 +239,7 @@ export function PanelApp() {
         await playChime();
         const fresh = agentRef.current ?? (await agentStatus().catch(() => null));
         if (fresh) await announce(payload.text, { agent: fresh }, "notice");
-        if (!openRef.current) void callNative("assistant_headless_done").catch(() => {});
+        if (!openRef.current && !headlessRef.current) void callNative("assistant_headless_done").catch(() => {});
       })();
     });
     return () => void stop.then((unlisten) => unlisten());
