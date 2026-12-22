@@ -90,15 +90,25 @@ fn clicked_in() -> Option<pc::Target> {
     let (pid, class) = win::about(hwnd)?;
     let title = crate::capture::title_of(hwnd).unwrap_or_default();
     let ours = pid == std::process::id();
-    if (ours && matches!(title.as_str(), crate::island::TITLE | crate::dock::TITLE | "NOVA AI")) || matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+    if (ours && matches!(title.as_str(), crate::island::TITLE | crate::dock::TITLE | "NOVA AI")) || is_taskbar(hwnd) {
         let below = pc::windows().iter().find(|w| !w.minimized).map(labelled)?;
         return pc::window_action(&below, pc::WindowVerb::Focus).is_ok().then_some(below);
     }
     if ours {
         return None;
     }
-    let label = if matches!(class.as_str(), "Progman" | "WorkerW") { pc::DESKTOP.to_string() } else { format!("{title} ({})", pc::app_of_window(hwnd)) };
+    let app = pc::app_of_window(hwnd);
+    // Windows' own questions for a password, for more rights and about unknown programs are the
+    // user's alone.
+    if app.is_empty() || matches!(app.as_str(), "credentialuibroker" | "consent" | "smartscreen" | "lockapp" | "logonui") {
+        return None;
+    }
+    let label = if matches!(class.as_str(), "Progman" | "WorkerW") { pc::DESKTOP.to_string() } else { format!("{title} ({app})") };
     Some(pc::Target { hwnd, pid, label })
+}
+
+fn is_taskbar(window: isize) -> bool {
+    win::about(window).is_some_and(|(_, class)| matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"))
 }
 
 /// "Klick auf Speichern". Not there by that name: the AI looks at the screen. There several times:
@@ -159,7 +169,7 @@ fn click_on(window: &pc::Target, control: &pc::Control, seen: Rect, hand: Hand) 
         }
     }
     let (x, y) = middle(seen);
-    if !within_reach(control, (x, y)) {
+    if !within_reach(control, (x, y), &others(window.hwnd)) {
         return Err(format!("„{}“ liegt gerade unter einem anderen Fenster.", short(&control.name)));
     }
     // The middle of a card is now and then its button "Kaufen".
@@ -181,9 +191,19 @@ fn aims((x, y, width, height): Rect) -> Vec<(i32, i32)> {
     aims
 }
 
-/// No other program's window lies at that point.
-fn within_reach(control: &pc::Control, (x, y): (i32, i32)) -> bool {
+/// The other windows a person sees, of this program too: a second Explorer above the desktop.
+/// (Windows' newer menus are windows of their own, called "PopupHost".)
+fn others(window: isize) -> Vec<isize> {
+    let menu = |w: &pc::WindowInfo| w.title == "PopupHost" || win::about(w.hwnd).is_some_and(|(_, class)| class.contains("Popup"));
+    pc::windows().iter().filter(|w| w.hwnd != window && !menu(w)).map(|w| w.hwnd).collect()
+}
+
+/// None of the `others` lies at that point.
+fn within_reach(control: &pc::Control, (x, y): (i32, i32), others: &[isize]) -> bool {
     let Some((hwnd, pid)) = input::window_at(x, y) else { return true };
+    if others.contains(&hwnd) {
+        return hwnd == control.window;
+    }
     hwnd == control.window || win::about(control.window).is_some_and(|(own, _)| own == pid) || (pid == std::process::id() && crate::capture::title_of(hwnd).as_deref() == Some(crate::island::TITLE))
 }
 
@@ -274,7 +294,19 @@ impl View {
         }
     }
 
-    fn of(controls: Vec<pc::Control>, window: isize) -> View {
+    fn of(mut controls: Vec<pc::Control>, window: isize) -> View {
+        // All of the program's windows above it come along: to Explorer belong the taskbar and its
+        // other folders, to a browser its small video window. Only menus and dialogs are meant.
+        let others = others(window);
+        let mut known: Vec<(isize, bool)> = Vec::new();
+        controls.retain(|control| match known.iter().find(|(of, _)| *of == control.window) {
+            Some((_, its_own)) => *its_own,
+            None => {
+                let its_own = control.window == window || !(others.contains(&control.window) || is_taskbar(control.window));
+                known.push((control.window, its_own));
+                its_own
+            }
+        });
         let seen = seen(&controls.iter().map(|c| (c.kind, c.rect, c.window)).collect::<Vec<_>>(), overlay::rect_of);
         View { controls, seen, window, frame: overlay::rect_of(window) }
     }
@@ -309,11 +341,12 @@ impl View {
         let only = wanted.map(|name| self.named(name));
         let mut read: Vec<isize> = self.controls.iter().map(|c| c.window).collect();
         read.dedup();
+        let others = others(self.window);
         let free = |at: usize, x: i32, y: i32| match input::window_at(x, y) {
             Some((hwnd, _)) if hwnd == self.controls[at].window => true,
             // Under an open menu (which has its own numbers), or under another program's window.
             Some((hwnd, _)) if read.contains(&hwnd) => false,
-            Some(_) => within_reach(&self.controls[at], (x, y)),
+            Some(_) => within_reach(&self.controls[at], (x, y), &others),
             None => true,
         };
         let numbered = |look: &dyn Fn(usize, Rect) -> Rect| {
@@ -401,7 +434,7 @@ fn fits(name: &[String], wanted: &[String], clickable: bool) -> Option<u8> {
 fn in_title_bar(control: &Named, frame: Option<Rect>) -> bool {
     let Some(frame) = frame else { return false };
     let from_right = frame.0 + frame.2 - (control.rect.0 + control.rect.2);
-    !control.on_page && !control.on_top && control.kind == "button" && control.rect.1 - frame.1 < 24 && from_right < control.rect.2 * 3 && control.rect.2 < 160
+    !control.on_top && control.kind == "button" && control.rect.1 - frame.1 < 24 && from_right < control.rect.2 * 3 && control.rect.2 < 160
 }
 
 /// The control a name means. What can be clicked goes first, an open menu before the window under
@@ -544,14 +577,16 @@ fn screen_of(window: Rect, screens: &[Rect]) -> Rect {
 
 pub fn show_numbers<R: Runtime>(app: &AppHandle<R>) -> Result<Done, String> {
     hide_numbers(app);
-    let Some(front) = clicked_in() else { return Ok(Done::No("Vorne ist kein Fenster.".into())) };
+    let Some(front) = clicked_in() else { return Ok(Done::No("Vorne ist kein Fenster, in dem ich klicken kann.".into())) };
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
     if above_the_numbers(&front) {
         return Ok(Done::No("Im Startmenü sieht man meine Nummern nicht. Sag „Klick auf“ und den Namen.".into()));
     }
-    match put_numbers(app, front, None, Hand::Left, Instant::now(), None) {
+    // On the desktop one click only marks a symbol.
+    let hand = if front.label == pc::DESKTOP { Hand::Double } else { Hand::Left };
+    match put_numbers(app, front, None, hand, Instant::now(), None) {
         Ok(0) => Ok(Done::No("Dieses Programm verrät mir nicht, wo seine Knöpfe sind. Sag mir, was ich anklicken soll.".into())),
         Ok(1) => Ok(Done::Did("1 Nummer".into())),
         Ok(count) => Ok(Done::Did(format!("{count} Nummern"))),
@@ -1001,6 +1036,8 @@ mod tests {
         let own = on(false, "button", "Schließen", (900, 900, 120, 40));
         assert_eq!(meant(&[title, own], "schließen", FRAME), [1]);
         assert_eq!(meant(&[title], "schließen", FRAME), [0]);
+        // Discord and the like draw their title bar on the page.
+        assert_eq!(meant(&[Named { on_page: true, ..title }, Named { rect: (1200, 200, 60, 60), ..page }], "schließen", FRAME), [1]);
     }
 
     #[test]
