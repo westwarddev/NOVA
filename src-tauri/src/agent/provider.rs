@@ -301,7 +301,13 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
                     .iter()
                     .filter_map(|p| match p {
                         Part::ToolResult { id, content, is_error, image, .. } => {
-                            let mut blocks = vec![json!({ "type": "text", "text": content })];
+                            // "content cannot contain image blocks if `is_error` is true": one click
+                            // that missed (NOVA Live sends the screen along with it) got a 400 for
+                            // an answer, and so did every request after it. With a picture the
+                            // words say that it failed.
+                            let failed = *is_error && image.is_some();
+                            let is_error = *is_error && !failed;
+                            let mut blocks = vec![json!({ "type": "text", "text": if failed { format!("Error: {content}") } else { content.clone() } })];
                             if let Some((media_type, data)) = image {
                                 blocks.push(json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } }));
                             }
@@ -1010,6 +1016,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_failed_step_with_a_picture_is_not_marked_as_an_error() {
+        let failed = |image| Message::user(vec![Part::ToolResult { id: "c1".into(), name: "mouse".into(), content: "Da ist kein Knopf".into(), is_error: true, image }]);
+        let result = |message: Message| anthropic_messages(&[message])[0]["content"][0].clone();
+        // Anthropic takes no picture in a result with `is_error`, and refuses the whole conversation.
+        let shown = result(failed(Some(("image/jpeg".into(), "AAAA".into()))));
+        assert_eq!(shown["is_error"], false);
+        assert_eq!(shown["content"][0]["text"], "Error: Da ist kein Knopf");
+        assert_eq!(shown["content"][1]["type"], "image");
+        let told = result(failed(None));
+        assert_eq!(told["is_error"], true);
+        assert_eq!(told["content"][0]["text"], "Da ist kein Knopf");
     }
 
     #[test]
