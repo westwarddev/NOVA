@@ -161,15 +161,14 @@ pub fn show_mark<R: Runtime>(app: &AppHandle<R>, mark: Mark, keep: bool) {
     follow(app);
 }
 
-/// A number on each of these spots of a window, counted from one, on the display that is around
-/// `on`. They replace the other marks.
-pub fn show_numbers<R: Runtime>(app: &AppHandle<R>, spots: &[(i32, i32)], anchor: (isize, (i32, i32, i32, i32)), on: (i32, i32)) {
+/// These numbers at these spots of a window, on the display that is around `on`. They replace the
+/// other marks.
+pub fn show_numbers<R: Runtime>(app: &AppHandle<R>, spots: &[(u32, (i32, i32))], anchor: (isize, (i32, i32, i32, i32)), on: (i32, i32)) {
     let display = display_at(app, on.0, on.1);
     with(|g| {
         g.marks = spots
             .iter()
-            .enumerate()
-            .map(|(i, (x, y))| Mark { x: *x, y: *y, radius: 0, label: Some((i + 1).to_string()), step: None, kind: MarkKind::Number, anchor: Some(anchor) })
+            .map(|(number, (x, y))| Mark { x: *x, y: *y, radius: 0, label: Some(number.to_string()), step: None, kind: MarkKind::Number, anchor: Some(anchor) })
             .collect();
         g.display = display;
         g.hidden = false;

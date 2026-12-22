@@ -35,6 +35,7 @@ struct Spot {
     all_names: String,
     /// Where its number goes.
     badge: (i32, i32),
+    number: u32,
 }
 
 struct Shown {
@@ -555,12 +556,31 @@ fn spots<'a>(controls: impl Iterator<Item = (&'static str, &'a str, Rect)>, scre
     let plain = |name: &str| name.split_whitespace().collect::<Vec<_>>().join(" ");
     lines
         .into_iter()
-        .map(|(_, thing)| {
+        .zip(1..)
+        .map(|((_, thing), number)| {
             let (x, y) = middle(thing.rect);
             let name = thing.names.iter().map(|name| plain(name)).find(|name| !name.is_empty()).unwrap_or_default();
-            Spot { at: thing.at, x, y, name, all_names: plain(&thing.names.join(" ")), badge: (thing.rect.0, thing.rect.1) }
+            Spot { at: thing.at, x, y, name, all_names: plain(&thing.names.join(" ")), badge: (thing.rect.0, thing.rect.1), number }
         })
         .collect()
+}
+
+/// New numbers on a window that has some (it has moved `by` since): what is still there keeps its
+/// own. A new message in a chat moves half the window, and whoever just read "37" beside it says so
+/// a second later.
+fn keep_numbers(before: &[Spot], now: &mut [Spot], by: (i32, i32)) {
+    let near = |old: &Spot, new: &Spot| (old.badge.0 + by.0 - new.badge.0).abs() <= 6 && (old.badge.1 + by.1 - new.badge.1).abs() <= 6;
+    let once = |all: &[Spot], name: &str| !name.is_empty() && all.iter().filter(|spot| spot.name == name).count() == 1;
+    let mut kept: Vec<Option<u32>> = Vec::with_capacity(now.len());
+    for new in now.iter() {
+        // (Two nameless things can begin at one corner.)
+        let old = before.iter().find(|old| old.name == new.name && !kept.contains(&Some(old.number)) && (near(old, new) || (once(before, &new.name) && once(now, &new.name))));
+        kept.push(old.map(|old| old.number));
+    }
+    let mut free = (1..).filter(|number| !kept.contains(&Some(*number)));
+    for (spot, number) in now.iter_mut().zip(&kept) {
+        spot.number = number.or_else(|| free.next()).unwrap_or_default();
+    }
 }
 
 /// One number for a row and not one more for each of its columns (Explorer's date, type and size;
@@ -627,17 +647,18 @@ fn around<R: Runtime>(app: &AppHandle<R>, window: &pc::Target) -> Result<(Rect, 
 }
 
 /// Puts these numbers up; `instead` of the ones with that id, or not at all if they are gone.
-fn stand<R: Runtime>(app: &AppHandle<R>, new: Shown, screen: Rect, instead: Option<u64>) {
+fn stand<R: Runtime>(app: &AppHandle<R>, mut new: Shown, screen: Rect, instead: Option<u64>) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
-    let badges: Vec<(i32, i32)> = new.spots.iter().map(|spot| spot.badge).collect();
     let samples = samples(&new.view, &new.spots);
     let anchor = (new.window.hwnd, new.rect);
     // What is known and what is on the screen change together, so neither is left without the other.
     let mut shown = super::lock(&SHOWN);
-    if instead.is_some_and(|before| shown.as_ref().is_none_or(|now| now.id != before)) {
-        return;
+    if let Some(before) = instead {
+        let Some(old) = shown.as_ref().filter(|now| now.id == before) else { return };
+        keep_numbers(&old.spots, &mut new.spots, (new.rect.0 - old.rect.0, new.rect.1 - old.rect.1));
     }
+    let badges: Vec<(u32, (i32, i32))> = new.spots.iter().map(|spot| (spot.number, spot.badge)).collect();
     *shown = Some(Shown { id, ..new });
     overlay::show_numbers(app, &badges, anchor, middle(screen));
     drop(shown);
@@ -773,18 +794,12 @@ fn wish(spots: &[Spot], at: usize, hand: Hand) -> String {
 pub fn number<R: Runtime>(app: &AppHandle<R>, number: u32, hand: Hand) -> Result<Picked, String> {
     let shown = {
         let mut held = super::lock(&SHOWN);
-        match held.as_ref().map(|shown| shown.spots.len()) {
-            None => return Ok(Picked::Done(Done::Ai)),
-            Some(count) if number == 0 || number as usize > count => {
-                return Ok(Picked::Done(Done::No(format!("Die Nummer {number} gibt es nicht, nur 1 bis {count}."))));
-            }
-            Some(_) => {}
-        }
+        let Some(at) = held.as_ref().map(|shown| shown.spots.iter().position(|spot| spot.number == number)) else { return Ok(Picked::Done(Done::Ai)) };
+        let Some(at) = at else { return Ok(Picked::Done(Done::No(format!("Die Nummer {number} gibt es hier nicht.")))) };
         overlay::hide_numbers(app);
-        held.take()
+        held.take().map(|shown| (shown, at))
     };
-    let Some(shown) = shown else { return Ok(Picked::Done(Done::Ai)) };
-    let at = number as usize - 1;
+    let Some((shown, at)) = shown else { return Ok(Picked::Done(Done::Ai)) };
     let spot = &shown.spots[at];
     let hand = if hand == Hand::Left { shown.hand } else { hand };
     let Some(frame) = overlay::rect_of(shown.window.hwnd) else { return Ok(Picked::Done(Done::No("Das Fenster ist nicht mehr da.".into()))) };
@@ -1080,7 +1095,7 @@ mod tests {
 
     #[test]
     fn the_ai_hears_which_of_several_and_how() {
-        let spot = |name: &str| Spot { at: 0, x: 0, y: 0, name: name.into(), all_names: name.into(), badge: (0, 0) };
+        let spot = |name: &str| Spot { at: 0, x: 0, y: 0, name: name.into(), all_names: name.into(), badge: (0, 0), number: 0 };
         let spots = [spot("Teilen"), spot("Mehr"), spot("Teilen"), spot("Senden")];
         assert_eq!(wish(&spots, 3, Hand::Left), "Klick auf „Senden“");
         assert_eq!(wish(&spots, 2, Hand::Right), "Rechtsklick auf „Teilen“, von 2 mit diesem Namen das 2. (von oben nach unten gezählt)");
@@ -1129,6 +1144,22 @@ mod tests {
         assert!(!is_there(&browser, frame, true, &mut before));
         browser.push(button("Start", (10, 300, 60, 20), true));
         assert!(is_there(&browser, frame, true, &mut before));
+    }
+
+    #[test]
+    fn what_stays_keeps_its_number() {
+        let read = |things: &[(&'static str, i32)]| spots(things.iter().map(|(name, y)| ("button", *name, (10, *y, 80, 20))), SCREEN);
+        let before = read(&[("Freunde", 100), ("Hallo", 200), ("Bis gleich", 300), ("", 400), ("Teilen", 500), ("Teilen", 600)]);
+        assert_eq!(before.iter().map(|spot| spot.number).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+        // A new message at the bottom: the others moved up, the first of them out of view.
+        let mut now = read(&[("Freunde", 100), ("Bis gleich", 200), ("Neu", 300), ("", 400), ("Teilen", 500), ("Teilen", 550)]);
+        keep_numbers(&before, &mut now, (0, 0));
+        assert_eq!(now.iter().map(|spot| (spot.name.as_str(), spot.number)).collect::<Vec<_>>(), [("Freunde", 1), ("Bis gleich", 3), ("Neu", 2), ("", 4), ("Teilen", 5), ("Teilen", 6)]);
+        // Two without a name at one corner still have two numbers.
+        let corner = || spots([("item", "", (10, 10, 300, 200)), ("button", "", (12, 12, 40, 20))].into_iter(), SCREEN);
+        let mut now = corner();
+        keep_numbers(&corner(), &mut now, (0, 0));
+        assert_ne!(now[0].number, now[1].number);
     }
 
     #[test]
