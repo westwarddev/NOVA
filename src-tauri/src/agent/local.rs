@@ -136,19 +136,8 @@ pub fn parse(text: &str) -> Intent {
     let original = cleaned.get(lower.len() - polite.len()..).unwrap_or(&cleaned);
     for verb in ["spiele ", "spiel ", "play "] {
         if polite.starts_with(verb) {
-            if let Some(mut query) = find_after(original, verb) {
-                for tail in [" auf youtube ab", " auf youtube", " on youtube"] {
-                    if query.to_lowercase().ends_with(tail) {
-                        query.truncate(query.len() - tail.len());
-                        return Intent::YouTube(query);
-                    }
-                }
-                for tail in [" ab", " auf spotify", " on spotify"] {
-                    if query.to_lowercase().ends_with(tail) {
-                        query.truncate(query.len() - tail.len());
-                    }
-                }
-                return Intent::Spotify(query);
+            if let Some(found) = find_after(original, verb).and_then(|query| to_play(&query)) {
+                return found;
             }
         }
     }
@@ -197,6 +186,46 @@ pub fn parse(text: &str) -> Intent {
         }
     }
     Intent::Unknown
+}
+
+/// What to play, and where. None: nothing to look for by name ("das erste Video", "was anderes").
+fn to_play(query: &str) -> Option<Intent> {
+    // Lower case for the letters all these words are made of, so every place stays where it is.
+    let ends = |text: &str, tails: &[&str]| tails.iter().find(|tail| text.to_ascii_lowercase().ends_with(**tail)).map(|tail| text[..text.len() - tail.len()].trim().to_string());
+    let begins = |text: &str, heads: &[&str]| heads.iter().find(|head| text.to_ascii_lowercase().starts_with(**head)).map(|head| text[head.len()..].trim().to_string());
+    let mut query = ends(query, &[" ab"]).unwrap_or_else(|| query.to_string());
+    let mut youtube = false;
+    // "Lofi auf YouTube", "auf YouTube Lofi".
+    if let Some(rest) = ends(&query, &[" auf youtube", " bei youtube", " on youtube"]).or_else(|| begins(&query, &["auf youtube ", "bei youtube "])) {
+        (query, youtube) = (rest, true);
+    } else if let Some(rest) = ends(&query, &[" auf spotify", " bei spotify", " in spotify", " on spotify"]).or_else(|| begins(&query, &["auf spotify ", "bei spotify ", "in spotify "])) {
+        query = rest;
+    }
+    // "Was von Drake" is Drake.
+    if let Some(rest) = begins(&query, &["was von ", "etwas von ", "irgendwas von ", "ein lied von ", "einen song von ", "musik von ", "lieder von ", "songs von ", "das lied ", "den song ", "den titel "]) {
+        query = rest;
+    }
+    let lower = query.to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    // "Spiel Drake und mach lauter": more than a title.
+    if words.windows(2).any(|pair| pair[0].trim_end_matches(',') == "aber" || (pair[0] == "und" && matches!(pair[1], "mach" | "stell" | "öffne" | "such" | "dann" | "geh" | "zeig" | "klick" | "schließ" | "scroll" | "minimier" | "dreh"))) {
+        return None;
+    }
+    // A film or a clip isn't on Spotify.
+    if let Some(rest) = begins(&query, &["ein video von ", "videos von ", "ein video über ", "videos über ", "ein youtube video von "]) {
+        return Some(Intent::YouTube(rest));
+    }
+    if words.is_empty() || matches!(lower.as_str(), "musik" | "irgendwas" | "irgendeine musik" | "ein lied" | "einen song" | "lieder" | "was" | "etwas" | "ab" | "es" | "das") {
+        return Some(Intent::Media("play")).filter(|_| !youtube);
+    }
+    // What stands on the screen, was on just now, or is the user's own: a search finds something else.
+    let refers = match words.as_slice() {
+        ["dieses" | "diesen" | "diese" | "mit" | "beenden" | "weiter" | "nochmal" | "wieder" | "nicht" | "nichts", ..] | ["was" | "etwas", "anderes" | "neues" | "ruhiges" | "schnelles" | "lustiges", ..] | [.., "nochmal" | "nochmals" | "vorne" | "vorn" | "mit"] | ["eine", "runde", ..] | ["ein", "youtube", "video"] => true,
+        ["das" | "den" | "die", which, ..] => matches!(*which, "video" | "spiel" | "film" | "nächste" | "vorherige" | "andere" | "gleiche") || ORDINALS.iter().any(|(ordinal, _)| ordinal == which),
+        ["mein" | "meine" | "meinen", what, ..] => ["playlist", "musik", "lieder", "lieblings"].iter().any(|own| what.starts_with(own)),
+        _ => false,
+    };
+    (!refers).then(|| if youtube { Intent::YouTube(query) } else { Intent::Spotify(query) })
 }
 
 /// Text after `verb` (case-insensitive), without filler like "my" or "bitte".
@@ -301,6 +330,17 @@ mod tests {
         assert_eq!(parse("google Wetter Köln"), Intent::WebSearch("Wetter Köln".into()));
         assert_eq!(parse("Neue Aufgabe: Müll rausbringen"), Intent::AddTask("Müll rausbringen".into()));
         assert_eq!(parse("add task call Sam"), Intent::AddTask("call Sam".into()));
+        for said in ["Spiel auf YouTube Lofi", "Spiel Lofi bei YouTube", "Spiel Lofi auf YouTube ab"] {
+            assert_eq!(parse(said), Intent::YouTube("Lofi".into()), "{said}");
+        }
+        assert_eq!(parse("Spiel ein Video von MrBeast"), Intent::YouTube("MrBeast".into()));
+        assert_eq!(parse("Spiel mir was von Drake"), Intent::Spotify("Drake".into()));
+        assert_eq!(parse("Spiel das Lied Bohemian Rhapsody"), Intent::Spotify("Bohemian Rhapsody".into()));
+        assert_eq!(parse("Spiel Musik"), Intent::Media("play"));
+        // No titles to look for.
+        for said in ["Spiel das erste Video", "Spiel dieses Video ab", "Spiel das letzte Lied nochmal", "Spiel was anderes", "Spiel mit mir", "Spiel Drake und mach lauter", "Spiel meine Playlist"] {
+            assert!(!matches!(parse(said), Intent::Spotify(_) | Intent::YouTube(_)), "{said}");
+        }
         // Not taken for music or the web.
         assert_eq!(parse("Wo ist das Spiel Hogwarts"), Intent::Search("das Spiel Hogwarts".into()));
         assert_eq!(parse("Öffne Google Chrome"), Intent::Open("Google Chrome".into()));
