@@ -64,13 +64,17 @@ export function cleanLive(raw: unknown): LiveState {
   };
 }
 
+/** What came of the last phrase: why it didn't work, or what NOVA did. */
+const outcome = (view: LiveView) => view.problem ?? view.did;
+
 /**
- * NOVA did something new: another `did`, or the same again after a new command ran ("Runter",
- * "Runter"). Rust repeats `did` in every state until the next one, so only this tells them apart.
+ * Something new came of a phrase: another `did` (or `problem`), or the same again after a new
+ * command ran ("Runter", "Runter"). Rust repeats it in every state until the next phrase, so
+ * only this tells them apart.
  */
 export function freshDid(before: LiveView, after: LiveView): boolean {
-  if (!after.on || !after.did) return false;
-  if (after.did !== before.did) return true;
+  if (!after.on || !outcome(after)) return false;
+  if (outcome(after) !== outcome(before)) return true;
   return (before.phase === "doing" || before.phase === "thinking") && after.phase !== before.phase;
 }
 
@@ -82,8 +86,10 @@ interface LiveStore {
   /** NOVA Live as Rust last said, without the level: a new level alone re-renders nothing. */
   view: LiveView;
   level: number;
-  /** When `did` last came new (ms): the island shows it for a moment from then. */
+  /** When `did` or `problem` last came new (ms): the island shows it for a moment from then. */
   didAt: number | null;
+  /** When Live last handed a phrase to NOVA AI (ms): Rust listens on at once, the AI takes a moment to begin. */
+  handedAt: number | null;
   apply: (next: LiveState, at?: number) => void;
 }
 
@@ -94,12 +100,14 @@ export const useLive = create<LiveStore>()((set) => ({
   view: OFF_VIEW,
   level: 0,
   didAt: null,
+  handedAt: null,
   apply: (next, at = Date.now()) => {
     taken++;
     set((now) => {
       const { level, ...view } = next;
       if (sameView(now.view, view)) return { level };
-      return { view, level, didAt: !view.on ? null : freshDid(now.view, view) ? at : now.didAt };
+      const handed = view.phase === "thinking" && now.view.phase !== "thinking";
+      return { view, level, didAt: !view.on ? null : freshDid(now.view, view) ? at : now.didAt, handedAt: !view.on ? null : handed ? at : now.handedAt };
     });
   },
 }));

@@ -14,21 +14,27 @@ import type { IslandLive } from "./data";
 import { useIslandActions } from "./modules";
 import { heardTail, isWorking, lineCount, type NovaView, novaView, shownText, type TextStyle } from "./nova";
 import { NovaOpen } from "./NovaViews";
-import { LIVE_CARD_GAP, LIVE_LABEL_WIDTH, type LiveLabelKind } from "./priority";
+import { LIVE_CARD_GAP, LIVE_LABEL_WIDTH, liveLabelHeight, type LiveLabelKind } from "./priority";
 import type { IslandAnchor } from "./types";
 
 /** How long "Pinterest geöffnet" stays (ms). */
 export const DID_SHOWN_MS = 2600;
 /** A whole sentence takes longer to read (ms). */
 export const SENTENCE_SHOWN_MS = 5200;
+/** Why something didn't work: longer still, it may take two lines (ms). */
+export const PROBLEM_SHOWN_MS = 8000;
 /** How long the last words stay once nothing more comes of them (ms). */
 export const WORDS_SHOWN_MS = 2200;
+/** NOVA AI has begun with what Live handed on by then; it lets go of its last task first (ms). */
+export const HANDED_MS = 6500;
 /** How long Live says "Ich höre zu" when it begins (ms): the bubble's label shows once where the stop is. */
 export const READY_SHOWN_MS = 4000;
 /** The label's type (island.css, .live-words), to know whether an answer fits into its one line. */
 const LABEL_STYLE: TextStyle = { size: 13.5, lineHeight: 18, weight: 600 };
 /** The label without its text: the padding and the stop. */
 const LABEL_EDGE = 54;
+/** A problem or an answer of Live's own takes this many lines at most. */
+const MOST_LINES = 3;
 /** One petal further (ms), while NOVA works. */
 const TURN_MS = 2800;
 
@@ -37,6 +43,10 @@ export interface LiveLabel {
   text: string;
   /** The words are complete; false while they are still being spoken. */
   final: boolean;
+  /** NOVA is at a task, whatever the label says right now: its button stops that, not Live. */
+  busy: boolean;
+  /** How many lines the text takes; only a sentence gets more than one. */
+  lines: number;
 }
 
 /** Whether `at` lies less than `ms` back; turns false by itself. */
@@ -64,6 +74,43 @@ function shortReply(nova: IslandAssistant): string | null {
   return !text.includes("\n") && lineCount(text, LIVE_LABEL_WIDTH.say - LABEL_EDGE, LABEL_STYLE) <= 1 ? text : null;
 }
 
+/** When what NOVA shows last changed, and when it last took something on (ms). */
+interface NovaMoment {
+  key: string;
+  phase: "rest" | "work" | "over";
+  at: number;
+  begunAt: number;
+}
+
+/** Follows what NOVA shows, to tell whether that or something Live did itself is the newer. */
+export function useNovaMoment(nova: IslandAssistant): NovaMoment {
+  const [seen, setSeen] = useState<NovaMoment>({ key: "", phase: "rest", at: 0, begunAt: 0 });
+  const begun = isWorking(nova) ? "work" : nova.state === "completed" || nova.state === "error" ? "over" : null;
+  // Coming to rest after a task, or stopped in it, is nothing new: "Lauter" said meanwhile stays the newer.
+  const phase = begun ?? seen.phase;
+  const key = JSON.stringify([phase, nova.heard, nova.reply, nova.line, nova.problem, nova.result?.kind, nova.confirm?.id, Boolean(nova.loading)]);
+  if (key === seen.key) return seen;
+  const now = Date.now();
+  const next: NovaMoment = { key, phase, at: now, begunAt: begun ? now : seen.begunAt };
+  setSeen(next);
+  return next;
+}
+
+/**
+ * Whether what NOVA said is over because Live did something after it ("Lauter", a new request on
+ * its way to the AI): the old answer doesn't come back over what was just done. A task that runs
+ * and a question stay, and so does an answer that is being read with the pointer on it.
+ */
+export function usePassed(live: IslandLive | null, nova: IslandAssistant, moment: NovaMoment, hovered: boolean): boolean {
+  const deed = Math.max(live?.didAt ?? 0, live?.handedAt ?? 0);
+  const [last, setLast] = useState({ key: "", deed: 0, kept: false });
+  if (deed <= moment.at || isWorking(nova) || nova.confirm !== null || nova.loading) return false;
+  if (last.key === moment.key && last.deed === deed) return !last.kept;
+  const kept = hovered && (last.key !== moment.key || last.kept);
+  setLast({ key: moment.key, deed, kept });
+  return !kept;
+}
+
 /** NOVA's view that stands on a card under the bubble; null while a line says it all. */
 export function liveCard(live: IslandLive, nova: IslandAssistant, typing: boolean): NovaView | null {
   const view = novaView(nova, typing);
@@ -76,23 +123,38 @@ export function liveCard(live: IslandLive, nova: IslandAssistant, typing: boolea
   return shortReply(nova) === null ? "reply" : null;
 }
 
-/** What stands under the bubble right now; null in the quiet, when it is the bubble alone. `nova`: only while it has something to show. */
-export function useLiveLabel(live: IslandLive | null, hovered: boolean, nova: IslandAssistant | null = null): LiveLabel | null {
+/** How many lines a sentence takes in the label. */
+const linesOf = (kind: LiveLabelKind, text: string) => Math.min(MOST_LINES, Math.max(1, lineCount(text, LIVE_LABEL_WIDTH[kind] - LABEL_EDGE, LABEL_STYLE)));
+
+/**
+ * What stands under the bubble right now; null in the quiet, when it is the bubble alone. `nova`:
+ * only while it has something to show. `begunAt`: when NOVA last took something on (`useNovaMoment`).
+ */
+export function useLiveLabel(live: IslandLive | null, hovered: boolean, nova: IslandAssistant | null = null, begunAt = 0): LiveLabel | null {
   const heard = live ? heardTail(live.heard, 90) : "";
   const [words, setWords] = useState({ heard, at: Date.now() });
   if (words.heard !== heard) setWords({ heard, at: Date.now() });
   const fresh = useRecent(heard ? words.at : null, WORDS_SHOWN_MS);
   // "Was soll ich öffnen?", "Es ist 14:05 Uhr.": NOVA says something, it is no tick on a list.
   const sentence = /[.?!]$/.test(live?.did ?? "");
-  const did = useRecent(live?.did ? live.didAt : null, sentence ? SENTENCE_SHOWN_MS : DID_SHOWN_MS);
+  const told = useRecent(live?.problem || live?.did ? live.didAt : null, live?.problem ? PROBLEM_SHOWN_MS : sentence ? SENTENCE_SHOWN_MS : DID_SHOWN_MS);
+  const handed = useRecent(live?.handedAt ?? null, HANDED_MS) && begunAt < (live?.handedAt ?? 0);
   const ready = useRecent(live?.since ?? null, READY_SHOWN_MS);
   if (!live) return null;
-  const say = (kind: LiveLabelKind, text: string, final = true): LiveLabel => ({ kind, text, final });
-  if (live.problem) return say("warn", live.problem);
+  const works = nova !== null && isWorking(nova);
+  const busy = live.phase === "thinking" || works;
+  const say = (kind: LiveLabelKind, text: string, final = true): LiveLabel => ({ kind, text, final, busy, lines: kind === "warn" || kind === "say" ? linesOf(kind, text) : 1 });
   if (live.phase === "starting") return say("ready", "Startet …");
+  // The user speaks: their words come first, also before what didn't work a moment ago.
   if (heard && (live.phase === "hearing" || live.phase === "doing")) return say("words", heard, live.final);
-  if (live.phase === "thinking" || (nova && isWorking(nova))) return say("work", nova?.task ?? "Denkt nach");
-  if (did && live.did) return say(sentence ? "say" : "did", live.did);
+  // Said while NOVA works on something else ("Lauter", "Danach: …"): seen for its moment, then the task again.
+  if (told && live.phase !== "thinking") {
+    if (live.problem) return say("warn", live.problem);
+    if (live.did) return say(sentence ? "say" : "did", live.did);
+  }
+  if (busy) return say("work", nova?.task ?? "Denkt nach");
+  // On its way to NOVA AI, which hasn't begun yet.
+  if (handed && !nova) return { ...say("work", "Denkt nach"), busy: true };
   if (nova) {
     const reply = shortReply(nova);
     return reply ? say("say", reply) : say("did", "Erledigt");
@@ -129,7 +191,7 @@ export function LiveBubble({ live, label, card, nova, onTyping, from, to, anchor
     `path("${pane(anchor === "left" ? 0 : anchor === "right" ? BUBBLE - size.width : (BUBBLE - size.width) / 2, top, size.width, size.height, edge ? 0 : 22, 22)}")`;
   const [began] = useState(() => ({ "--live-from": island(from), "--live-drop": `path("${drop(top)}")` }));
   const shape = useMemo(flower, []);
-  const working = live.phase === "thinking" || label?.kind === "work";
+  const working = live.phase === "thinking" || label?.busy === true;
   const petals = useRef<SVGSVGElement>(null);
   const turning = useRef<Animation>(undefined);
   // While NOVA works the petals turn, twelve small steps a second: enough to see, and next to
@@ -147,7 +209,7 @@ export function LiveBubble({ live, label, card, nova, onTyping, from, to, anchor
   }, [over]);
 
   return (
-    <div className="live" data-phase={live.phase} data-working={working || undefined} data-problem={live.problem !== null || undefined} data-side={anchor} style={{ paddingTop: edge ? BUBBLE_GAP : 0, "--live-foot": `${BUBBLE + (edge ? BUBBLE_GAP : 0) - 4}px` } as CSSProperties}>
+    <div className="live" data-phase={live.phase} data-working={working || undefined} data-problem={label?.kind === "warn" || undefined} data-side={anchor} style={{ paddingTop: edge ? BUBBLE_GAP : 0, "--live-foot": `${BUBBLE + (edge ? BUBBLE_GAP : 0) - 4}px` } as CSSProperties}>
       <span className="live-bubble" style={{ ...began, "--live-to": island(to), width: BUBBLE, height: BUBBLE, ...(live.level === undefined ? {} : { "--live": levelStep(live.level).toFixed(3) }) } as CSSProperties} aria-hidden>
         <i className="live-glow" />
         <svg ref={petals} className="live-petals" viewBox={`0 0 ${BUBBLE} ${BUBBLE}`}>
@@ -184,7 +246,7 @@ export function LiveBubble({ live, label, card, nova, onTyping, from, to, anchor
           </div>
         </>
       ) : (
-        <Label label={label} onStop={() => (label?.kind === "work" ? actions.command({ kind: "stop" }) : actions.liveStop?.())} />
+        <Label label={label} onStop={() => (label?.busy ? actions.command({ kind: "stop" }) : actions.liveStop?.())} />
       )}
     </div>
   );
@@ -193,7 +255,7 @@ export function LiveBubble({ live, label, card, nova, onTyping, from, to, anchor
 /** The pill under the bubble. It stays there unseen in the quiet, so the keyboard still finds the stop. */
 function Label({ label, onStop }: { label: LiveLabel | null; onStop: () => void }) {
   // What it said last, for the moment it takes to go.
-  const [last, setLast] = useState<LiveLabel>(label ?? { kind: "ready", text: "Ich höre zu", final: true });
+  const [last, setLast] = useState<LiveLabel>(label ?? { kind: "ready", text: "Ich höre zu", final: true, busy: false, lines: 1 });
   if (label && (label.kind !== last.kind || label.text !== last.text || label.final !== last.final)) setLast(label);
   const shown = label ?? last;
   const words = useRef<HTMLSpanElement>(null);
@@ -204,12 +266,12 @@ function Label({ label, onStop }: { label: LiveLabel | null; onStop: () => void 
     const box = words.current;
     if (!box) return;
     const text = (box.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0;
-    const needed = Math.ceil(text) + (shown.kind === "did" ? 68 : 54);
-    setWidth(text ? Math.min(LIVE_LABEL_WIDTH[shown.kind], needed) : undefined);
+    const needed = Math.ceil(text) + (shown.kind === "did" ? 68 : LABEL_EDGE);
+    setWidth(shown.lines > 1 ? LIVE_LABEL_WIDTH[shown.kind] : text ? Math.min(LIVE_LABEL_WIDTH[shown.kind], needed) : undefined);
     box.toggleAttribute("data-cut", shown.kind === "words" && needed > LIVE_LABEL_WIDTH.words);
-  }, [shown.kind, shown.text]);
+  }, [shown.kind, shown.text, shown.lines]);
   return (
-    <div className="live-label" data-kind={shown.kind} data-shown={label !== null || undefined} style={{ width }}>
+    <div className="live-label" data-kind={shown.kind} data-shown={label !== null || undefined} data-lines={shown.lines > 1 || undefined} style={{ width, height: shown.lines > 1 ? liveLabelHeight(shown.lines) : undefined }}>
       {shown.kind === "did" && <Check className="live-done" size={14} strokeWidth={2.8} aria-hidden />}
       <span ref={words} className="live-words" data-final={shown.final} role={label && shown.kind !== "words" ? "status" : undefined}>
         <span className="live-text" key={shown.kind === "work" ? shown.text : shown.kind}>
@@ -217,7 +279,7 @@ function Label({ label, onStop }: { label: LiveLabel | null; onStop: () => void 
         </span>
       </span>
       {/* While NOVA is at something, it stops that; Live goes on. */}
-      <Stop className="live-stop" name={shown.kind === "work" ? "Aufgabe stoppen" : undefined} onStop={onStop} />
+      <Stop className="live-stop" name={label?.busy ? "Aufgabe stoppen" : undefined} onStop={onStop} />
     </div>
   );
 }

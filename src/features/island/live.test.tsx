@@ -9,7 +9,7 @@ import { IDLE_ASSISTANT, type IslandAssistant } from "./assistant";
 import { EMPTY_DATA, type IslandActions, type IslandData, type IslandLive, layoutOf } from "./data";
 import { IslandView } from "./IslandView";
 import { BUBBLE, drop, flower, pane } from "./bubble";
-import { DID_SHOWN_MS, SENTENCE_SHOWN_MS, WORDS_SHOWN_MS } from "./LiveBubble";
+import { DID_SHOWN_MS, HANDED_MS, PROBLEM_SHOWN_MS, SENTENCE_SHOWN_MS, WORDS_SHOWN_MS } from "./LiveBubble";
 import { arrange, LIVE_LABEL_WIDTH, liveSize, MAX_ISLAND, MAX_PILL, pillSize } from "./priority";
 import { sceneById } from "./scenes";
 import { DEFAULT_ISLAND_PREFS, DEFAULT_ORDER, type IslandPrefs } from "./types";
@@ -161,7 +161,7 @@ describe("NOVA Live's bubble", () => {
     const { rerender } = render(<Island data={{ live: live({ phase: "thinking", heard: "Wie wird das Wetter" }) }} />);
     expect(words().textContent).toBe("Denkt nach");
     expect(document.querySelector<HTMLElement>(".live")!.dataset.working).toBe("true");
-    rerender(<Island data={{ live: live({ heard: "Lauter", problem: "Das Mikrofon ist nicht mehr da." }) }} />);
+    rerender(<Island data={{ live: live({ heard: "Lauter", problem: "Das Mikrofon ist nicht mehr da.", didAt: Date.now() }) }} />);
     expect(words().textContent).toBe("Das Mikrofon ist nicht mehr da.");
     expect(label().dataset.kind).toBe("warn");
     expect(screen.queryByText("Lauter")).toBeNull();
@@ -251,5 +251,117 @@ describe("NOVA Live's bubble", () => {
     rerender(<Island on={on} data={{ live: live(), nova: nova({ state: "error", problem: "Kein Internet." }), novaFocus: true }} />);
     expect(card()!.dataset.view).toBe("problem");
     expect(bubble()).toBeTruthy();
+  });
+
+  it("shows the next words over what didn't work before, and lets a problem go by itself", () => {
+    const problem = "Der Cursor steht in keinem Textfeld.";
+    const { rerender } = render(<Island data={{ live: live({ problem, didAt: Date.now() }) }} />);
+    expect(words().textContent).toBe(problem);
+    expect(document.querySelector<HTMLElement>(".live")!.dataset.problem).toBe("true");
+    rerender(<Island data={{ live: live({ phase: "hearing", heard: "Öffne Pain", final: false, problem, didAt: Date.now() }) }} />);
+    expect(words().textContent).toBe("Öffne Pain");
+    expect(label().dataset.kind).toBe("words");
+    rerender(<Island data={{ live: live({ heard: "Öffne Pain", problem, didAt: Date.now() }) }} />);
+    act(() => vi.advanceTimersByTime(PROBLEM_SHOWN_MS + 50));
+    expect(label().dataset.shown).toBeUndefined();
+    expect(document.querySelector<HTMLElement>(".live")!.dataset.problem).toBeUndefined();
+  });
+
+  it("shows a long problem whole, in as many lines as it takes", () => {
+    const short = liveSize("warn", DEFAULT_ISLAND_PREFS.edge).height;
+    const { rerender } = render(<Island data={{ live: live({ problem: "Vorne ist kein Fenster.", didAt: Date.now() }) }} />);
+    expect(pill().style.height).toBe(`${short}px`);
+    rerender(<Island data={{ live: live({ problem: "In diesem Spiel drücke ich nichts: Sein Schutz gegen Schummeln könnte dein Konto sperren.", didAt: Date.now() }) }} />);
+    expect(label().dataset.lines).toBe("true");
+    expect(Number.parseFloat(label().style.height)).toBeGreaterThan(34);
+    expect(Number.parseFloat(pill().style.height) - short).toBe(Number.parseFloat(label().style.height) - 34);
+  });
+
+  it("says what was done meanwhile while NOVA works on, and its button goes on stopping the task", () => {
+    const on = actions();
+    const at = { nova: nova({ state: "executing", task: "In Paint zeichnen" }), novaFocus: true };
+    const { rerender } = render(<Island on={on} data={{ live: live(), ...at }} />);
+    act(() => vi.advanceTimersByTime(1000));
+    rerender(<Island on={on} data={{ live: live({ heard: "Mach danach Musik an", did: "Danach: Mach danach Musik an", didAt: Date.now() }), ...at }} />);
+    expect(words().textContent).toBe("Danach: Mach danach Musik an");
+    expect(document.querySelector<HTMLElement>(".live")!.dataset.working).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Aufgabe stoppen" }));
+    expect(on.command).toHaveBeenCalledWith({ kind: "stop" });
+    expect(on.liveStop).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(DID_SHOWN_MS + 50));
+    expect(words().textContent).toBe("In Paint zeichnen");
+  });
+
+  it("thinks from the moment a request is on its way until NOVA AI has it", () => {
+    const handedAt = Date.now() + 1000;
+    const show = (patch: Partial<IslandAssistant>, focus: boolean) => <Island data={{ live: live({ heard: "Zeichne ein Haus", handedAt }), nova: nova(patch), novaFocus: focus }} />;
+    const { rerender } = render(<Island data={{ live: live() }} />);
+    act(() => vi.advanceTimersByTime(1000));
+    rerender(show({ state: "idle" }, false));
+    act(() => vi.advanceTimersByTime(WORDS_SHOWN_MS + 500));
+    expect(words().textContent).toBe("Denkt nach");
+    expect(label().dataset.shown).toBe("true");
+    rerender(show({ state: "thinking", heard: "Zeichne ein Haus" }, true));
+    rerender(show({ state: "completed", heard: "Zeichne ein Haus", reply: "Fertig." }, true));
+    expect(words().textContent).toBe("Fertig.");
+    // It is done: nothing goes on thinking once the answer has gone.
+    rerender(show({ state: "idle", heard: "Zeichne ein Haus", reply: "Fertig." }, false));
+    expect(label().dataset.shown).toBeUndefined();
+  });
+
+  it("doesn't think for ever about a request nobody took", () => {
+    render(<Island data={{ live: live({ handedAt: Date.now() }) }} />);
+    expect(words().textContent).toBe("Denkt nach");
+    act(() => vi.advanceTimersByTime(HANDED_MS + 50));
+    expect(label().dataset.shown).toBeUndefined();
+  });
+
+  it("lets an old answer go once something else was done, and shows a new one", () => {
+    const long = "Morgen wird es wechselhaft, am Vormittag regnet es immer wieder, ab dem Nachmittag kommt die Sonne durch und es werden bis zu neun Grad.";
+    const answer = { nova: nova({ state: "completed", reply: long }), novaFocus: true };
+    const { rerender } = render(<Island data={{ live: live(), ...answer }} />);
+    expect(card()!.dataset.view).toBe("reply");
+    act(() => vi.advanceTimersByTime(1000));
+    const louder = live({ heard: "Lauter", did: "Lautstärke 40 %", didAt: Date.now() });
+    rerender(<Island data={{ live: louder, ...answer }} />);
+    expect(card()).toBeNull();
+    expect(words().textContent).toBe("Lautstärke 40 %");
+    // Neither once that has been read, nor when NOVA comes to rest, nor under the pointer.
+    act(() => vi.advanceTimersByTime(DID_SHOWN_MS + 50));
+    rerender(<Island data={{ live: louder, nova: nova({ state: "idle", reply: long }), novaFocus: true }} hovered />);
+    expect(card()).toBeNull();
+    rerender(<Island data={{ live: louder, nova: nova({ state: "completed", heard: "Und übermorgen", reply: `Übermorgen auch. ${long}` }), novaFocus: true }} />);
+    expect(card()!.textContent).toContain("Übermorgen auch.");
+  });
+
+  it("leaves an answer that is being read with the pointer on it", () => {
+    const long = "Morgen wird es wechselhaft, am Vormittag regnet es immer wieder, ab dem Nachmittag kommt die Sonne durch und es werden bis zu neun Grad.";
+    const answer = { nova: nova({ state: "completed", reply: long }), novaFocus: true };
+    const { rerender } = render(<Island data={{ live: live(), ...answer }} hovered />);
+    act(() => vi.advanceTimersByTime(1000));
+    const paused = live({ heard: "Pause", did: "Pause", didAt: Date.now() });
+    rerender(<Island data={{ live: paused, ...answer }} hovered />);
+    expect(card()!.dataset.view).toBe("reply");
+    // The pointer moves away: it still goes in its own time.
+    rerender(<Island data={{ live: paused, ...answer }} />);
+    expect(card()!.dataset.view).toBe("reply");
+  });
+
+  it("doesn't come back to the first words of a task that was stopped", () => {
+    const { rerender } = render(<Island data={{ live: live(), nova: nova({ state: "executing", task: "In Paint zeichnen", reply: "Ich fange an." }), novaFocus: true }} />);
+    act(() => vi.advanceTimersByTime(1000));
+    const halted = live({ heard: "Stopp", did: "Angehalten", didAt: Date.now() });
+    rerender(<Island data={{ live: halted, nova: nova({ state: "executing", task: "In Paint zeichnen", reply: "Ich fange an." }), novaFocus: true }} />);
+    act(() => vi.advanceTimersByTime(100));
+    rerender(<Island data={{ live: halted, nova: nova({ state: "idle", reply: "Ich fange an." }), novaFocus: true }} />);
+    expect(words().textContent).toBe("Angehalten");
+    act(() => vi.advanceTimersByTime(DID_SHOWN_MS + 50));
+    expect(label().dataset.shown).toBeUndefined();
+  });
+
+  it("says on a question that the answer has to be clicked", () => {
+    const question = { confirm: { id: "c", title: "Mail an Lena senden", detail: null, risk: "confirm" as const } };
+    render(<Island data={{ live: live(), nova: nova(question), novaFocus: true }} />);
+    expect(card()!.textContent).toContain("klick auf deine Antwort");
   });
 });
