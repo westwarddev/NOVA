@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Runtime};
 
-use super::command::{self, BrowserMove, Command, Fact, Level, Scroll, WindowMove};
+use super::command::{self, BrowserMove, Command, Fact, Hand, Level, Scroll, WindowMove};
 use super::{capitalized, front_browser, front_main_window, front_window, grave, is_browser, labelled, lock, names, window_to_use, Done};
 use crate::agent::{everyday, local, pc};
 use crate::control::{self, input, overlay};
@@ -528,7 +528,13 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
-    if !goes_there(keys, pc::runs_what_is_typed(&front), pc::is_dialog(front.hwnd)) || (keys != "esc" && grave(&front)) {
+    if !goes_there(keys, pc::runs_what_is_typed(&front), pc::is_dialog(front.hwnd)) || sends_or_deletes(&front.label, keys) || (keys != "esc" && grave(&front)) {
+        return Ok(Done::Ai);
+    }
+    // After "Drück Tab" the keyboard is on a button, and Enter or the space bar is the click on it.
+    // On a file in Explorer it is the double click.
+    let starts = |name: &str| keys == "enter" && pc::opens_files(&front.label) && super::clicks::starts_a_program(&front.label, name, Hand::Double);
+    if matches!(keys, "enter" | "space") && pc::focused(Duration::from_millis(300)).is_some_and(|on| on.pressed && super::clicks::for_the_ai(&front, &on.name, Hand::Left) || starts(&on.name)) {
         return Ok(Done::Ai);
     }
     // "Tippe …", "Drück Enter": in Explorer's address bar that is a command in two sentences.
@@ -554,6 +560,16 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
 /// (Strg+S) is lost. Enter is said to it on purpose, once `grave` has looked at what it asks.
 fn goes_there(keys: &str, runs: bool, dialog: bool) -> bool {
     TERMINAL_KEYS.contains(&keys) || (!runs && (!dialog || matches!(keys, "enter" | "tab" | "shift+tab")))
+}
+
+/// Keys that send what is written there or delete: as little for Live alone as the words for it, and
+/// "Strg T" is soon heard as "Strg D". (Enter is how the user sends something with their own word.)
+fn sends_or_deletes(label: &str, keys: &str) -> bool {
+    match keys {
+        "ctrl+enter" | "alt+s" => pc::talks_to_others(label),
+        "ctrl+d" => pc::is_explorer(label) || ["(outlook)", "(olk)", "(hxoutlook)"].iter().any(|app| label.ends_with(app)),
+        _ => false,
+    }
 }
 
 /// The title says that this was never saved ("Unbenannt - Paint", "Dokument1 - Word").
@@ -862,6 +878,17 @@ mod tests {
         assert_eq!(one_before(&[overlay, front, small]), Some(2), "it comes back up");
         assert_eq!(one_before(&[overlay, front]), None);
         assert_eq!(one_before(&[usual, usual]), Some(0), "with the desktop in front the topmost");
+    }
+
+    #[test]
+    fn keys_that_send_or_delete_are_for_the_ai() {
+        assert!(sends_or_deletes("Neue Nachricht - Gmail - Opera (opera)", "ctrl+enter"));
+        assert!(sends_or_deletes("Angebot - Nachricht (HTML) (outlook)", "alt+s"));
+        assert!(sends_or_deletes("Dokumente (explorer)", "ctrl+d"), "into the recycle bin");
+        assert!(sends_or_deletes("Posteingang (olk)", "ctrl+d"));
+        for (label, keys) in [("Dokument1 - Word (winword)", "ctrl+enter"), ("YouTube - Opera (opera)", "ctrl+d"), ("Dokumente (explorer)", "ctrl+t"), ("Discord (discord)", "enter"), ("Discord (discord)", "ctrl+s")] {
+            assert!(!sends_or_deletes(label, keys), "{label} {keys}");
+        }
     }
 
     #[test]

@@ -445,7 +445,7 @@ fn in_window(label: String, hwnd: isize, action: MouseAction) -> Result<String, 
     if !pc::accepts_input(&label) {
         return Err(format!("In {label} klickt NOVA nicht: Das verändert Windows selbst."));
     }
-    if pc::is_terminal(&label) && matches!(action, MouseAction::RightClick | MouseAction::MiddleClick) {
+    if (pc::is_terminal(&label) || pc::is_console(hwnd)) && matches!(action, MouseAction::RightClick | MouseAction::MiddleClick) {
         return Err(format!("In {label} macht NOVA keinen Rechts- oder Mittelklick: Im Terminal fügt das die Zwischenablage ein und führt sie aus. Befehle tippt NOVA dort mit send_input."));
     }
     if pc::is_guarded_game(&label) {

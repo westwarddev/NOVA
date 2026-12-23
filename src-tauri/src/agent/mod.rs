@@ -842,14 +842,16 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             parts.push(picture.clone());
         }
         let direct = done_directly(&std::mem::take(&mut session.direct)).unwrap_or_default();
-        let done = done.map(|(note, _)| format!("\n\n[{note}]")).unwrap_or_default();
         // Live's note and what stands on the screen are parts of their own: they go again once
         // newer ones came (`forget_old_pictures`), the user's words stay.
-        let words = format!("{}[{stamp}] {text}{done}{direct}", memory::recall_block(&recalled));
-        if live {
+        let words = format!("{}[{stamp}] {text}{direct}", memory::recall_block(&recalled));
+        // What Live did or tried names buttons and windows: nor are those the user's words.
+        let done = done.map(|(note, _)| Part::Text(format!("[{TRIED}: {note}]")));
+        if live || done.is_some() {
             parts.push(Part::Text(words));
+            parts.extend(done);
             parts.extend(screen.as_ref().map(|(shown, _)| Part::Text(format!("[{shown}]"))));
-            parts.push(Part::Text(note.trim_start().into()));
+            parts.extend((!note.is_empty()).then(|| Part::Text(note.trim_start().into())));
         } else {
             parts.push(Part::Text(format!("{words}{note}")));
         }
@@ -1159,6 +1161,8 @@ fn forget_live_pictures(messages: &mut [Message]) {
 
 /// How the words begin that come with a picture of the screen (`live_picture`).
 const SHOWN: &str = "Screenshot of the display now attached";
+/// How the note begins that says what NOVA Live did or tried before the AI was asked.
+const TRIED: &str = "From NOVA Live, about this request";
 
 /// Drops the pictures of all but the newest `keep` tool results (their text stays); with `all`
 /// also those that came with a message, where the buttons were on them, and Live's note on all

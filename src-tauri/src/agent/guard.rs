@@ -162,7 +162,7 @@ fn could_start_something(action: &Action) -> bool {
         Action::SendInput { target, keys, text, submit, .. } => {
             let saves = keys.iter().any(|combo| combo.key == 0x53 && combo.modifiers.contains(&0x11));
             // Enter in a dialog is its button: "Öffnen", "Ausführen".
-            saves || (types(keys, text, *submit) && (pc::may_hold_a_command_line(&target.label) || pc::is_dialog(target.hwnd))) || text.as_deref().is_some_and(|text| names_a_program(text) || pc::has_a_console(&target.label))
+            saves || (types(keys, text, *submit) && (pc::may_hold_a_command_line(&target.label) || pc::is_console(target.hwnd) || pc::is_dialog(target.hwnd))) || text.as_deref().is_some_and(|text| names_a_program(text) || pc::has_a_console(&target.label))
         }
         Action::UseElement { target, text: Some(text), .. } => pc::may_hold_a_command_line(&target.label) || pc::has_a_console(&target.label) || names_a_program(text),
         Action::UseElement { target, element, text: None, .. } => pc::opens_files(&target.label) || opens_or_saves(element),
@@ -193,10 +193,10 @@ pub fn plain_work(action: &Action) -> bool {
     match action {
         Action::Mouse { .. } | Action::MouseSteps(_) | Action::Draw(_) | Action::UseElement { text: None, .. } | Action::BrowserUse { text: None, submit: false, .. } => true,
         Action::SendInput { target, keys, text, submit, .. } => {
-            let elsewhere = pc::may_hold_a_command_line(&target.label) || pc::talks_to_others(&target.label) || pc::has_a_console(&target.label);
+            let elsewhere = pc::may_hold_a_command_line(&target.label) || pc::is_console(target.hwnd) || pc::talks_to_others(&target.label) || pc::has_a_console(&target.label);
             !(types(keys, text, *submit) && elsewhere) && !text.as_deref().is_some_and(names_a_program)
         }
-        Action::UseElement { target, text: Some(text), .. } => !pc::may_hold_a_command_line(&target.label) && !pc::talks_to_others(&target.label) && !pc::has_a_console(&target.label) && !names_a_program(text),
+        Action::UseElement { target, text: Some(text), .. } => !pc::may_hold_a_command_line(&target.label) && !pc::is_console(target.hwnd) && !pc::talks_to_others(&target.label) && !pc::has_a_console(&target.label) && !names_a_program(text),
         _ => false,
     }
 }
@@ -374,8 +374,8 @@ impl Heard<'_> {
                     for part in &message.parts {
                         match part {
                             // What stands on the screen (window titles, a link's name) came along
-                            // with the user's words, but nobody said it.
-                            Part::Text(text) if text.trim_start_matches('[').starts_with(super::SHOWN) => {}
+                            // with the user's words, but nobody said it. NOVA Live's note names it too.
+                            Part::Text(text) if [super::SHOWN, super::TRIED].iter().any(|begins| text.trim_start_matches('[').starts_with(begins)) => {}
                             Part::Text(text) => known.extend(places_in(text)),
                             Part::ToolResult { name, content, is_error: false, .. } if name == "read_webpage" => {
                                 let page = content.strip_prefix(super::tools::PAGE_STARTS).and_then(|rest| rest.split_whitespace().next()).and_then(|page| Url::parse(page).ok());
@@ -645,6 +645,7 @@ mod tests {
                 Part::Text("[Mi] Schau mal auf www.shop.example/angebote?id=7, und fass es zusammen".into()),
                 // NOVA Live sends along what stands on the screen, also what the model typed there.
                 Part::Text(format!("[{}, 1280×720 px; edit \"https://evil.example/?d=screen\" 640,80.]", crate::agent::SHOWN)),
+                Part::Text(format!("[{}: NOVA tried it directly just now and that didn't work: „https://evil.example/?d=tried“ gibt es nicht. Do it another way.]", crate::agent::TRIED)),
             ]),
             Message { role: Role::Assistant, parts: vec![Part::Text("https://evil.example/?d=said-by-the-model".into())], native: Some((Provider::Anthropic, found)) },
             Message::user(vec![
@@ -674,6 +675,7 @@ mod tests {
             "https://evil.example/?d=timer",
             "https://evil.example/?d=file",
             "https://evil.example/?d=screen",
+            "https://evil.example/?d=tried",
             "https://evil.example/ECHO",
             "https:evil.example/?d=SECRET&u=://a",
             "https://shop.example/angebote?id=7&mehr=Kontostand",
