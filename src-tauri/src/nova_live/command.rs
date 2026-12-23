@@ -1091,7 +1091,8 @@ pub fn fits_a_picture(text: &str, command: &Command) -> bool {
 /// "Weiter" after such a wish means the song.
 pub fn about_sound(wish: &str) -> bool {
     let wish = wish.to_lowercase();
-    ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
+    // Not anywhere in it: "Display".
+    wish.starts_with("play ") || ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
 }
 
 /// "Stopp", "Halt", "Hör auf": what NOVA is doing right now, not Live itself.
@@ -1370,8 +1371,10 @@ fn fixed(said: &str) -> Option<Command> {
         "pause" | "pausier" | "pausieren" | "auf pause" | "pause machen" | "pause drücken" | "drück pause" | "drück auf pause" | "drück die pause taste" | "pausier das" | "pausier es" | "video pause" | "musik pause" | "beende die musik" | "beende das video" | "beende das lied" | "musik beenden" | "video beenden" | "video auf pause" | "musik auf pause" | "lied auf pause" | "song auf pause" | "setz das video auf pause" | "setz die musik auf pause" | "setz das lied auf pause" | "pausier den song" | "film pause" | "stopp den film" | "stopp das lied" | "pausier den film" | "pausier das lied" | "lied aus" | "song aus" | "film anhalten" | "film stoppen" | "musik aus" | "musik stoppen" | "musik pausieren" | "musik anhalten" | "stopp die musik" | "stopp musik" | "stopp das video" | "stopp video" | "halt die musik an" | "halt musik an" | "halt das video an" | "halt video an" | "halt den film an" | "halt das lied an" | "musik stopp" | "video stopp" | "film stopp" | "video aus" | "video stoppen" | "video pausieren" | "video anhalten"
         | "pausier die musik" | "pausier musik" | "pausier das video" | "pausier video" | "halt an" | "anhalten" => Command::Media("pause"),
         "weiterspielen" | "spiel weiter" | "spiel das weiter" | "spiel es weiter" | "spiel ab" | "spiel das ab" | "spiel es ab" | "spiel das video" | "spiel den film" | "video ab" | "video an" | "video abspielen" | "video starten" | "film ab" | "film weiter" | "film abspielen" | "starte das video" | "starte den film" | "starte die musik" | "starte musik" | "musik starten" | "musik ab" | "musik abspielen" | "drück play" | "drück auf play" | "drück auf abspielen" | "drück start" | "drück auf wiedergabe" | "musik an" | "mach ein bisschen musik an" | "mach bisschen musik an" | "mach etwas musik an" | "musik weiter" | "video weiter" | "lied weiter" | "play" | "abspielen" | "fortsetzen" => Command::Media("play"),
+        "video fortsetzen" | "musik fortsetzen" | "film fortsetzen" | "wiedergabe fortsetzen" | "weiter abspielen" | "spiel weiter ab" | "musik wieder an" | "video wieder an" | "setz das video fort" | "setz die musik fort" => Command::Media("play"),
         "nächstes lied" | "nächste lied" | "ein lied weiter" | "nächste song" | "nächste titel" | "nächster track" | "nächsten track" | "nächste track" | "ein video weiter" | "anderer song" | "anderen song" | "andere lied" | "anderes video" | "überspring" | "dieses lied überspringen" | "überspring dieses lied" | "diesen song überspringen" | "überspring den song" | "überspring es" | "song überspringen" | "titel überspringen" | "video überspringen" | "überspring das video" | "skip lied" | "skip song" | "skip das" | "skip das lied" | "skip den song" | "nächsten lied" | "nächster song" | "nächsten song" | "nächster titel" | "nächsten titel" | "nächstes video" | "nächste video" | "nächsten video" | "überspringen" | "überspring das lied" | "überspring lied" | "überspring das" | "lied überspringen" | "anderes lied" | "skip" | "next" => Command::Media("next"),
         "vorheriges lied" | "vorherige lied" | "ein lied zurück" | "ein video zurück" | "lied davor" | "letzter song" | "letzten song" | "vorherige song" | "vorheriger track" | "vorherige video" | "voriges video" | "voriges lied" | "vorheriger song" | "vorherigen song" | "letztes lied" | "letzte lied" | "vorheriger titel" | "vorheriges video" | "lied zurück" => Command::Media("previous"),
+        "voriger song" | "voriger titel" | "vorigen song" | "vorigen titel" | "titel zurück" | "song zurück" => Command::Media("previous"),
         "minimieren" | "minimier" | "fenster klein" | "fenster kleiner" | "fenster minimieren" | "fenster weg" | "klein machen" => window(WindowMove::Minimize),
         "maximieren" | "maximier" | "mach groß" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
         "fenster wiederherstellen" | "fenster normal" | "normale größe" | "stell das fenster wieder her" | "stell fenster her" => window(WindowMove::Restore),
@@ -2756,7 +2759,7 @@ mod tests {
             let all = all_fast(said);
             assert!(all.len() == 2 && all.iter().all(|command| fits_a_picture(said, command)), "{said}");
         }
-        assert!(about_sound("Spiel Lofi auf YouTube") && !about_sound("Mal eine Katze"));
+        assert!(about_sound("Spiel Lofi auf YouTube") && about_sound("Play Drake") && !about_sound("Mal eine Katze") && !about_sound("Mach das Display heller"));
     }
 
     #[test]
@@ -3271,7 +3274,7 @@ mod tests {
 
     #[test]
     fn playing_and_pausing_in_other_words() {
-        for said in ["Spiel das Video ab", "Spiel ab", "Musik anmachen", "Drück auf Play", "Starte das Video"] {
+        for said in ["Spiel das Video ab", "Spiel ab", "Musik anmachen", "Drück auf Play", "Starte das Video", "Video fortsetzen", "Mach die Musik wieder an", "Setz das Video fort", "Weiter abspielen"] {
             assert_eq!(fast(said), Command::Media("play"), "{said}");
         }
         for said in ["Mach das Video auf Pause", "Schalt die Musik ab", "Dreh die Musik ab", "Mach die Mucke aus", "Stell das Video ab", "Stoppe die Musik", "Kannst du die Musik ausmachen?", "Drück Pause", "Beende die Musik"] {

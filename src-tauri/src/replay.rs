@@ -69,6 +69,7 @@ struct Recorder {
     child: Child,
     stop: Arc<AtomicBool>,
     dir: PathBuf,
+    since: Instant,
 }
 
 impl Drop for Recorder {
@@ -84,9 +85,11 @@ impl Drop for Recorder {
 struct Inner {
     prefs: ReplayPrefs,
     recorder: Option<Recorder>,
-    /// Which of `ENCODERS` works here, once tried; `Some(None)`: none.
-    encoder: Option<Option<usize>>,
+    /// Which of `ENCODERS` works here, once one did.
+    encoder: Option<usize>,
+    /// Tries in a row that came to nothing, and when the next one may be.
     failures: u32,
+    next_try: Option<Instant>,
     error: Option<String>,
     /// Bytes downloaded so far while ffmpeg downloads.
     downloading: Option<u64>,
@@ -229,67 +232,104 @@ fn feed_audio(mut sink: ChildStdin, stop: Arc<AtomicBool>) {
         true
     };
     #[cfg(windows)]
-    {
+    while !stop.load(Ordering::Relaxed) {
+        use windows::Win32::Media::Audio::AUDCLNT_BUFFERFLAGS_SILENT;
         // SAFETY: WASAPI loopback on objects this thread owns; each buffer is released after it is copied.
-        let loopback = unsafe { loopback() };
-        if let Ok((client, reader)) = loopback {
-            unsafe {
-                use windows::Win32::Media::Audio::AUDCLNT_BUFFERFLAGS_SILENT;
-                let _ = client.Start();
-                let mut chunk = Vec::new();
-                'outer: while !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(10));
-                    while reader.GetNextPacketSize().unwrap_or(0) > 0 {
-                        let mut data = std::ptr::null_mut();
-                        let (mut frames, mut flags) = (0u32, 0u32);
-                        if reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).is_err() {
-                            break 'outer;
-                        }
-                        chunk.clear();
-                        if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                            chunk.resize(frames as usize * 8, 0);
-                        } else {
-                            chunk.extend_from_slice(std::slice::from_raw_parts(data, frames as usize * 8));
-                        }
-                        let _ = reader.ReleaseBuffer(frames);
-                        // Ahead of the clock (a hiccup on NOVA's side): drop rather than drift.
-                        let due = began.elapsed().as_millis() as u64 * RATE / 1000;
-                        if written < due + RATE / 10 && !write(&mut sink, &chunk, &mut written) {
-                            break 'outer;
-                        }
-                    }
+        unsafe {
+            let Ok((client, reader, speakers)) = loopback() else {
+                // No sound device right now: silence, so the video still records.
+                let asked = Instant::now();
+                while !stop.load(Ordering::Relaxed) && asked.elapsed() < SPEAKERS_EVERY {
                     if !catch_up(&mut sink, &mut written) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                continue;
+            };
+            let _ = client.Start();
+            let mut chunk = Vec::new();
+            let mut looked = Instant::now();
+            // Until they are unplugged, or others are used: a headset put on in the middle of the
+            // game. The old ones would be silent from then on.
+            'speakers: while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(10));
+                if looked.elapsed() >= SPEAKERS_EVERY {
+                    looked = Instant::now();
+                    if default_speakers().is_ok_and(|(_, now)| now != speakers) {
                         break;
                     }
                 }
-                let _ = client.Stop();
+                loop {
+                    match reader.GetNextPacketSize() {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(_) => break 'speakers,
+                    }
+                    let mut data = std::ptr::null_mut();
+                    let (mut frames, mut flags) = (0u32, 0u32);
+                    if reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).is_err() {
+                        break 'speakers;
+                    }
+                    chunk.clear();
+                    if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                        chunk.resize(frames as usize * 8, 0);
+                    } else {
+                        chunk.extend_from_slice(std::slice::from_raw_parts(data, frames as usize * 8));
+                    }
+                    let _ = reader.ReleaseBuffer(frames);
+                    // Ahead of the clock (a hiccup on NOVA's side): drop rather than drift.
+                    let due = began.elapsed().as_millis() as u64 * RATE / 1000;
+                    if written < due + RATE / 10 && !write(&mut sink, &chunk, &mut written) {
+                        return;
+                    }
+                }
+                if !catch_up(&mut sink, &mut written) {
+                    return;
+                }
             }
-            return;
+            let _ = client.Stop();
         }
     }
-    // No sound device: silence, so the video still records.
+    #[cfg(not(windows))]
     while !stop.load(Ordering::Relaxed) && catch_up(&mut sink, &mut written) {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// The default speakers, captured as they play, converted by Windows to 48 kHz float stereo.
+/// How often to look whether the sound comes out somewhere else by now.
 #[cfg(windows)]
-unsafe fn loopback() -> windows::core::Result<(windows::Win32::Media::Audio::IAudioClient, windows::Win32::Media::Audio::IAudioCaptureClient)> {
-    use windows::Win32::Media::Audio::{
-        eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-        AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
-    };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
-    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+const SPEAKERS_EVERY: Duration = Duration::from_secs(2);
+
+/// The speakers Windows plays on, and their id.
+#[cfg(windows)]
+unsafe fn default_speakers() -> windows::core::Result<(windows::Win32::Media::Audio::IMMDevice, String)> {
+    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
     let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
     let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+    let raw = device.GetId()?;
+    let id = raw.to_string().unwrap_or_default();
+    CoTaskMemFree(Some(raw.0 as *const _));
+    Ok((device, id))
+}
+
+/// The default speakers, captured as they play, converted by Windows to 48 kHz float stereo; and their id.
+#[cfg(windows)]
+unsafe fn loopback() -> windows::core::Result<(windows::Win32::Media::Audio::IAudioClient, windows::Win32::Media::Audio::IAudioCaptureClient, String)> {
+    use windows::Win32::Media::Audio::{
+        IAudioCaptureClient, IAudioClient, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+        AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
+    };
+    use windows::Win32::System::Com::{CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let (device, id) = default_speakers()?;
     let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
     let format = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
     let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &format, None)?;
     let reader: IAudioCaptureClient = client.GetService()?;
-    Ok((client, reader))
+    Ok((client, reader, id))
 }
 
 fn record(ffmpeg: &Path, dir: &Path, display: (u32, u32), encoder: &Encoder) -> Result<Recorder, String> {
@@ -309,7 +349,33 @@ fn record(ffmpeg: &Path, dir: &Path, display: (u32, u32), encoder: &Encoder) -> 
     let sink = child.stdin.take().ok_or("ffmpeg nimmt nichts an")?;
     let audio_stop = stop.clone();
     std::thread::spawn(move || feed_audio(sink, audio_stop));
-    Ok(Recorder { child, stop, dir: dir.to_path_buf() })
+    Ok(Recorder { child, stop, dir: dir.to_path_buf(), since: Instant::now() })
+}
+
+/// The failures in a row after one more, and how long to wait before the next try; None: it won't
+/// work in this game. `lived`: how long the recording went. Windows takes the picture away for
+/// every question for administrator rights, every lock and every new resolution, and gives it back
+/// once that is over: this doesn't count against a recording that worked before.
+fn after_a_stop(failures: u32, lived: Duration) -> (u32, Option<Duration>) {
+    let failures = if lived > Duration::from_secs(60) { 1 } else { failures + 1 };
+    (failures, match failures {
+        1 => Some(Duration::from_secs(5)),
+        2 => Some(Duration::from_secs(20)),
+        3 => Some(Duration::from_secs(60)),
+        _ => None,
+    })
+}
+
+impl Inner {
+    fn failed(&mut self, error: String, lived: Duration) {
+        crate::faultlog::note("Clips", || format!("Aufnahme nach {} s zu Ende: {error}", lived.as_secs()));
+        let (failures, wait) = after_a_stop(self.failures, lived);
+        self.failures = failures;
+        self.next_try = wait.map(|wait| Instant::now() + wait);
+        self.error = Some(error);
+        // The game may be on a screen of another graphics card now.
+        self.encoder = None;
+    }
 }
 
 /// Called once a second by `agent::play`: records while a game is in front
@@ -323,7 +389,7 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>, active: bool) {
             let stopped = inner.recorder.take().is_some();
             // A new game gets new tries.
             if !active {
-                inner.failures = 0;
+                (inner.failures, inner.next_try) = (0, None);
             }
             drop(inner);
             if stopped {
@@ -336,28 +402,25 @@ pub fn follow<R: Runtime>(app: &AppHandle<R>, active: bool) {
                 return;
             }
             let log = std::fs::read_to_string(recorder.dir.join("ffmpeg.log")).unwrap_or_default();
-            inner.error = Some(log.lines().last().map_or("Die Aufnahme ist stehen geblieben.".to_string(), |line| format!("Die Aufnahme ist stehen geblieben: {}", line.trim())));
+            let lived = recorder.since.elapsed();
             inner.recorder = None;
-            inner.failures += 1;
+            inner.failed(log.lines().last().map_or("Die Aufnahme ist stehen geblieben.".to_string(), |line| format!("Die Aufnahme ist stehen geblieben: {}", line.trim())), lived);
         }
-        if inner.failures >= 3 || inner.encoder == Some(None) {
+        if inner.failures > 0 && inner.next_try.is_none_or(|at| Instant::now() < at) {
             return;
         }
         (inner.encoder, display_in_front())
     };
     let Some(tool) = tool else { return };
-    let encoder = encoder.unwrap_or_else(|| pick_encoder(&tool, display));
+    let encoder = encoder.or_else(|| pick_encoder(&tool, display));
     let Ok(dir) = app.path().app_cache_dir().map(|dir| dir.join("replay")) else { return };
     let started = encoder.map(|index| record(&tool, &dir, display, &ENCODERS[index]));
     {
         let mut inner = state.lock();
-        inner.encoder = Some(encoder);
+        inner.encoder = encoder;
         match started {
-            None => inner.error = Some("Auf diesem PC läuft kein Videoencoder, darum kann NOVA keine Clips aufnehmen.".into()),
-            Some(Err(error)) => {
-                inner.failures += 1;
-                inner.error = Some(error);
-            }
+            None => inner.failed("Auf diesem PC läuft kein Videoencoder, darum kann NOVA keine Clips aufnehmen.".into(), Duration::ZERO),
+            Some(Err(error)) => inner.failed(error, Duration::ZERO),
             Some(Ok(recorder)) => {
                 inner.error = None;
                 inner.recorder = Some(recorder);
@@ -531,7 +594,7 @@ pub async fn send_to_discord<R: Runtime>(app: &AppHandle<R>, message: &str) -> R
     let size = std::fs::metadata(&clip).map_err(|e| e.to_string())?.len();
     let file = if size > DISCORD_LIMIT {
         let tool = ffmpeg(app).ok_or("ffmpeg fehlt")?;
-        let codec = app.state::<ReplayState>().lock().encoder.flatten().map_or("h264_mf", |i| ENCODERS[i].codec);
+        let codec = app.state::<ReplayState>().lock().encoder.map_or("h264_mf", |i| ENCODERS[i].codec);
         let (clip, codec) = (clip.clone(), codec.to_string());
         tauri::async_runtime::spawn_blocking(move || shrink(&tool, &clip, seconds, &codec)).await.map_err(|e| e.to_string())??
     } else {
@@ -593,7 +656,7 @@ fn status<R: Runtime>(app: &AppHandle<R>) -> ReplayStatus {
         downloading: inner.downloading,
         download_size: DOWNLOAD_SIZE,
         recording: inner.recorder.is_some(),
-        encoder: inner.encoder.flatten().map(|i| ENCODERS[i].label),
+        encoder: inner.encoder.map(|i| ENCODERS[i].label),
         error: inner.error.clone(),
         folder: clips_folder().to_string_lossy().into_owned(),
         discord_name: inner.prefs.discord_name.clone(),
@@ -626,7 +689,7 @@ pub async fn replay_configure<R: Runtime>(app: AppHandle<R>, update: ReplayUpdat
         let state = app.state::<ReplayState>();
         let mut inner = state.lock();
         inner.prefs = prefs;
-        inner.failures = 0;
+        (inner.failures, inner.next_try) = (0, None);
         if !inner.prefs.enabled {
             inner.recorder = None;
         }
@@ -713,6 +776,17 @@ mod tests {
         assert!(!valid_webhook("https://discord.com.evil.example/api/webhooks/1/x"));
         assert!(!valid_webhook("https://discord.com/api/webhooks/"));
         assert!(!valid_webhook("https://example.com/api/webhooks/1/x"));
+    }
+
+    #[test]
+    fn a_question_for_administrator_rights_does_not_end_the_clips() {
+        let secs = Duration::from_secs;
+        // The game asks for a new resolution now and then, for hours.
+        assert_eq!(after_a_stop(3, secs(1200)), (1, Some(secs(5))));
+        // Windows' question stands there for a while: it goes on after that.
+        assert_eq!(after_a_stop(1, secs(0)), (2, Some(secs(20))));
+        assert_eq!(after_a_stop(2, secs(0)), (3, Some(secs(60))));
+        assert_eq!(after_a_stop(3, secs(1)), (4, None), "it never works");
     }
 
     #[test]
