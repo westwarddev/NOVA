@@ -482,6 +482,22 @@ struct Drawn {
 }
 
 static LAST: Mutex<Option<Drawn>> = Mutex::new(None);
+/// Where on the screen its canvas was: left, top, right, bottom.
+static WHERE: Mutex<(i32, i32, i32, i32)> = Mutex::new((0, 0, 0, 0));
+
+/// NOVA drew something in the window that is in front now.
+pub fn drew_in_front() -> bool {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| !drawn.shapes.is_empty() && input::foreground() == Some(drawn.window))
+}
+
+/// And it still looks as NOVA left it: the last step in there is NOVA's, not the user's.
+pub fn as_nova_left_it() -> bool {
+    let (left, top, right, bottom) = *WHERE.lock().unwrap_or_else(|e| e.into_inner());
+    let (width, height) = (right - left, bottom - top);
+    let Some(rgba) = drew_in_front().then(|| crate::capture::grab(left, top, width, height).ok()).flatten() else { return false };
+    let now = Picture { left, top, width, height, rgba }.small();
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| now.same_as(&drawn.after))
+}
 
 /// What the `draw` tool asks for.
 #[derive(Debug, Clone, PartialEq)]
@@ -811,6 +827,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
             Place::Area(target, area) => Box::new(paint::Pen::new(target.clone(), *area)?),
         };
         let (window, canvas) = hands.canvas();
+        *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = canvas;
         let sheet = Sheet::on(canvas);
         let mut seen = hands.look()?;
         let mut said = Vec::new();
