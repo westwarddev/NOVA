@@ -296,27 +296,35 @@ pub fn stroke(points: &[(i32, i32)]) -> Result<(), String> {
     })
 }
 
-/// Draws along `points` with the button held, `speed` pixels a millisecond, for a drawing that is
-/// looked at afterwards (`draw`). Corners are reached exactly; a curve gets as many points as it
-/// needs to stay round. A single point: one click.
-pub fn trace(points: &[(i32, i32)], speed: f64) -> Result<(), String> {
+/// How fast a pen goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    /// Pixels a millisecond, where it is straight.
+    pub speed: f64,
+    /// How long it stays where it turns, starts and ends. Many apps take one move per picture (60 a
+    /// second) and draw a straight line between two: a turn that falls between two pictures would
+    /// be cut off. A PC that is busy draws fewer.
+    pub turn: Duration,
+}
+
+/// Draws along `points` with the button held, for a drawing that is looked at afterwards (`draw`).
+/// Corners are reached exactly; a curve gets as many points as it needs to stay round. A single
+/// point: one click.
+pub fn trace(points: &[(i32, i32)], pace: Pace) -> Result<(), String> {
     const BEAT: Duration = Duration::from_millis(5);
-    /// Many apps take one move per picture (60 a second) and draw a straight line between two: a
-    /// turn that falls between two pictures would be cut off.
-    const PICTURE: Duration = Duration::from_millis(18);
     let Some(&from) = points.first() else { return Ok(()) };
     let far = cursor().map_or(0.0, |at| f64::from(at.0 - from.0).hypot(f64::from(at.1 - from.1)));
     move_to(from.0, from.1, Duration::from_millis((far / 9.0).clamp(12.0, 60.0) as u64))?;
-    pause(Duration::from_millis(8))?;
+    pause(pace.turn / 2)?;
     reach(from)?;
     press_at(Button::Left, true, Some(from))?;
     let travel = || -> Result<(), String> {
-        pause(Duration::from_millis(10))?;
-        for ((x, y), turns) in beats(points, speed.max(0.1) * BEAT.as_millis() as f64) {
+        pause(pace.turn / 2)?;
+        for ((x, y), turns) in beats(points, pace.speed.max(0.1) * BEAT.as_millis() as f64) {
             win::move_absolute(x, y)?;
-            pause(if turns { PICTURE } else { BEAT })?;
+            pause(if turns { pace.turn } else { BEAT })?;
         }
-        pause(Duration::from_millis(8))
+        pause(pace.turn / 2)
     };
     let result = travel();
     // Always let go, also when stopped halfway: then wherever it is.
