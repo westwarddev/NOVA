@@ -1679,14 +1679,18 @@ mod win {
 
     /// One control a person sees in a window: what it is, where it is, and how to work it
     /// without the mouse. (`elements` asks each one by itself; these come all at once.)
+    #[derive(Clone)]
     pub struct Control {
         /// As in `kind_name`; empty for frames, pictures and the like.
         pub kind: &'static str,
         pub name: String,
         /// The program's own name for it, the same in every language.
         pub id: String,
-        /// Left, top, width, height in screen pixels.
+        /// Left, top, width, height in screen pixels. All of it: a browser also counts what is
+        /// scrolled out of its page.
         pub rect: (i32, i32, i32, i32),
+        /// The window it was found in: the program's, or that of an open menu.
+        pub window: isize,
         element: IUIAutomationElement,
     }
 
@@ -1744,8 +1748,62 @@ mod win {
             given(pattern.SetValue(&BSTR::from(text))).map_err(|e| format!("„{name}“ ließ sich nicht ausfüllen: {e}"))
         }
     }
+    // SAFETY: UI Automation's elements are bound to no thread. NOVA makes and uses them on threads of
+    // the multithreaded apartment only (NOVA Live's hands and what watches its numbers).
+    unsafe impl Send for Control {}
 
     impl Control {
+        /// Its name and where it is by now, and whether that is out of view. None: it is gone.
+        pub fn now(&self) -> Option<(String, (i32, i32, i32, i32), bool)> {
+            // SAFETY: COM calls on an interface owned here.
+            unsafe {
+                let rect = self.element.CurrentBoundingRectangle().ok()?;
+                let name = self.element.CurrentName().map(|n| n.to_string().chars().take(160).collect()).unwrap_or_default();
+                let away = self.element.CurrentIsOffscreen().is_ok_and(|off| off.as_bool());
+                (rect.right > rect.left && rect.bottom > rect.top).then_some((name, (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top), away))
+            }
+        }
+
+        /// Has the program scroll it into view, if it can.
+        pub fn come_into_view(&self) -> bool {
+            // SAFETY: COM calls on interfaces owned here.
+            unsafe { self.element.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId).is_ok_and(|pattern| pattern.ScrollIntoView().is_ok()) }
+        }
+
+        /// Whether a click at that point of the screen hits it: not something on top of it, and no
+        /// other button inside it.
+        pub fn is_at(&self, x: i32, y: i32) -> bool {
+            let Ok(automation) = patient(Duration::from_millis(400)) else { return false };
+            // SAFETY: COM calls on interfaces owned here.
+            unsafe {
+                let Ok(up) = automation.RawViewWalker() else { return false };
+                // Browsers answer from memory first and look up what really lies there meanwhile.
+                let browser = self.element.CurrentFrameworkId().is_ok_and(|by| by.to_string() == "Chrome");
+                if browser {
+                    let _ = automation.ElementFromPoint(POINT { x, y });
+                }
+                for _ in 0..if browser { 4 } else { 1 } {
+                    if browser {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    let mut there = automation.ElementFromPoint(POINT { x, y }).ok();
+                    for _ in 0..10 {
+                        let Some(element) = there else { break };
+                        if automation.CompareElements(&element, &self.element).is_ok_and(|same| same.as_bool()) {
+                            return true;
+                        }
+                        let kind = element.CurrentControlType().ok().and_then(|id| kind_name(id.0)).unwrap_or_default();
+                        // The cells of a row belong to it.
+                        if super::can_be_clicked(kind) && !matches!(kind, "cell" | "input") {
+                            break;
+                        }
+                        there = up.GetParentElement(&element).ok();
+                    }
+                }
+            }
+            false
+        }
+
         /// Presses it, whatever kind it is.
         pub fn press(&self) -> Result<(), String> {
             let fail = |e: windows::core::Error| format!("„{}“ ließ sich nicht drücken: {e}", self.name);
@@ -1873,6 +1931,7 @@ mod win {
                         name: element.CachedName().map(|n| n.to_string().chars().take(160).collect()).unwrap_or_default(),
                         id: element.CachedAutomationId().map(|n| n.to_string()).unwrap_or_default(),
                         rect: (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top),
+                        window: root.0 as isize,
                         element,
                     });
                 }
@@ -1904,7 +1963,7 @@ mod win {
                 if super::can_be_clicked(kind) {
                     let rect = element.CurrentBoundingRectangle().ok()?;
                     let name = element.CurrentName().map(|n| n.to_string().chars().take(160).collect()).unwrap_or_default();
-                    return Some(Control { kind, name, id: String::new(), rect: (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top), element });
+                    return Some(Control { kind, name, id: String::new(), rect: (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top), window: 0, element });
                 }
                 element = up.GetParentElement(&element).ok()?;
             }
@@ -2482,13 +2541,18 @@ mod win {
     pub fn focused(_: std::time::Duration) -> Option<Focused> { None }
     pub fn erase(_: &Target, _: u32) -> Result<(), String> { Err(NO.into()) }
     pub fn half_of_screen(_: &Target, _: bool) -> Option<(i32, i32, i32, i32)> { None }
+    #[derive(Clone)]
     pub struct Control {
         pub kind: &'static str,
         pub name: String,
         pub id: String,
         pub rect: (i32, i32, i32, i32),
+        pub window: isize,
     }
     impl Control {
+        pub fn now(&self) -> Option<(String, (i32, i32, i32, i32), bool)> { None }
+        pub fn come_into_view(&self) -> bool { false }
+        pub fn is_at(&self, _: i32, _: i32) -> bool { false }
         pub fn press(&self) -> Result<(), String> { Err(NO.into()) }
         pub fn switch_on(&self) -> Result<(), String> { Err(NO.into()) }
         pub fn set(&self, _: f64) -> Result<(), String> { Err(NO.into()) }
