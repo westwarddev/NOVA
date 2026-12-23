@@ -215,10 +215,21 @@ pub fn quick(text: &str, discord_name: Option<&str>) -> Option<Quick> {
         rest => rest,
     };
     let first = *words.first()?;
-    if ["clip", "clipp", "clippe", "clippen"].contains(&first) && words.len() <= 12 {
-        let number = words.windows(2).find_map(|w| w[0].parse::<u64>().ok().filter(|_| ["sekunden", "seconds", "sek", "secs"].contains(&w[1])));
-        let minute = words.contains(&"minute");
-        let seconds = number.or(minute.then_some(60)).unwrap_or(crate::replay::DEFAULT_CLIP);
+    // "Clip das und schick es an die Jungs", "Clip löschen": more than a clip, so it is the AI's.
+    const MORE: &[&str] = &["schick", "schicke", "schicken", "send", "sende", "senden", "teil", "teile", "teilen", "poste", "posten", "share", "lösch", "lösche", "löschen", "delete", "öffne", "öffnen", "open", "zeig", "zeige", "zeigen", "show", "nicht", "nich", "kein", "keinen", "not"];
+    let naming = ["nenn", "nenne", "name", "call"];
+    let before_name = words.iter().take_while(|word| !naming.contains(word));
+    if ["clip", "clipp", "clippe", "clippen"].contains(&first) && words.len() <= 12 && !before_name.clone().any(|word| MORE.contains(word)) {
+        let number = |word: &str| word.parse::<u64>().ok().or_else(|| crate::nova_live::count::number(word).map(u64::from));
+        let amount = |units: &[&str]| words.windows(2).find_map(|w| units.contains(&w[1]).then(|| if w[1].starts_with("min") && w[0] == "halbe" { Some(0) } else { number(w[0]) })?);
+        let seconds = match (amount(&["sekunden", "seconds", "sek", "secs"]), amount(&["minute", "minuten", "minutes"])) {
+            (Some(seconds), _) => seconds,
+            (None, Some(0)) => 30,
+            (None, Some(minutes)) => minutes * 60,
+            (None, None) if words.contains(&"minute") => 60,
+            _ => crate::replay::DEFAULT_CLIP,
+        }
+        .min(crate::replay::LONGEST_CLIP);
         let name = ["nenn es ", "nenne es ", "nenn ihn ", "name it ", "call it "].iter().find_map(|marker| {
             let at = lower.find(marker)? + marker.len();
             let name = text.get(at..)?.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
@@ -226,9 +237,18 @@ pub fn quick(text: &str, discord_name: Option<&str>) -> Option<Quick> {
         });
         return Some(Quick::Clip { seconds, name });
     }
-    let sends = ["schick", "schicke", "sende", "send", "teil", "teile", "poste", "post"].contains(&first) && words.len() <= 10;
-    let target = discord_name.map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty());
-    (sends && (lower.contains("discord") || target.is_some_and(|name| lower.contains(&name)))).then_some(Quick::Send)
+    // SECURITY: this sends the last clip without asking, so it has to be about that and nothing
+    // else. "Schick einen Screenshot an die Jungs" and "Sende Max auf Discord, dass ich später
+    // komme" sent the clip.
+    let (verb, rest) = words.split_first()?;
+    let sends = ["schick", "schicke", "sende", "send", "teil", "teile", "poste", "post"].contains(verb);
+    let target: Vec<String> = discord_name.unwrap_or_default().to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let at = (!target.is_empty()).then(|| rest.windows(target.len()).position(|part| part == target)).flatten();
+    let others = rest.iter().enumerate().filter(|(place, _)| !at.is_some_and(|at| (at..at + target.len()).contains(place))).map(|(_, word)| *word).collect::<Vec<_>>();
+    const CLIP: &[&str] = &["das", "es", "ihn", "clip", "video", "aufnahme", "it", "that", "this"];
+    const SMALL: &[&str] = &["den", "die", "der", "dem", "letzten", "letzte", "mal", "bitte", "jetzt", "gleich", "doch", "auf", "an", "in", "im", "bei", "nach", "zu", "unseren", "meinen", "server", "channel", "kanal", "discord", "the", "last", "to", "on", "please", "my"];
+    let about_the_clip = others.iter().any(|word| CLIP.contains(word)) && others.iter().all(|word| CLIP.contains(word) || SMALL.contains(word));
+    (sends && about_the_clip && (at.is_some() || others.contains(&"discord"))).then_some(Quick::Send)
 }
 
 pub fn current_game<R: Runtime>(app: &AppHandle<R>) -> Option<Game> {
@@ -318,6 +338,18 @@ mod tests {
         assert_eq!(quick("Schick den Clip auf Discord", None), Some(Quick::Send));
         // Not the channel: the AI decides.
         assert_eq!(quick("Schick das an Mama", Some("die Jungs")), None);
+        // Something else than the clip, which went out without a question.
+        for other in ["Schick einen Screenshot an die Jungs", "Sende eine Nachricht auf Discord", "Schick Max auf Discord, dass ich später komme", "Schick das Bild auf Discord", "Schick das nicht an die Jungs", "Schick den Jungs auf Discord eine Nachricht"] {
+            assert_eq!(quick(other, Some("die Jungs")), None, "{other}");
+        }
+        assert_eq!(quick("Schick das mal bitte in den Clips-Kanal", Some("Clips-Kanal")), Some(Quick::Send));
+        assert_eq!(quick("Clip die letzten zwanzig Sekunden", None), clip(20, None));
+        assert_eq!(quick("Clip die letzten zwei Minuten", None), clip(60, None));
+        assert_eq!(quick("Clip die letzte halbe Minute", None), clip(30, None));
+        assert_eq!(quick("Clip das, nenn es Nicht zeigen", None), clip(30, Some("Nicht zeigen")));
+        for more in ["Clip das und schick es an die Jungs", "Clip löschen", "Clip das nicht"] {
+            assert_eq!(quick(more, Some("die Jungs")), None, "{more}");
+        }
         assert_eq!(quick("Wie lange zock ich schon?", None), None);
         assert_eq!(quick("Was ist ein Clip?", None), None);
     }

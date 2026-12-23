@@ -1370,6 +1370,12 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
             None => return error(json!({ "INVALID_JSON": raw }).to_string()),
         },
     };
+    if tools::window_still_coming(&input) {
+        while tools::window_still_coming(&input) && !cancelled(app) {
+            tokio::time::sleep(tools::WINDOW_LOOK).await;
+        }
+        tokio::time::sleep(tools::WINDOW_LOOK).await;
+    }
     let mut prepared = match tools::prepare(app, &call.name, &input) {
         Ok(p) => p,
         Err(e) => {
@@ -1392,7 +1398,8 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         opened.is_up().await;
         // Right after a click the menu isn't there yet.
         if opened.changed == Changed::Screen {
-            let _ = tauri::async_runtime::spawn_blocking(crate::control::view::settle).await;
+            let handle = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || crate::control::view::settle(&handle)).await;
         }
     }
     // Working through a site takes many steps; the user is asked once per message.
