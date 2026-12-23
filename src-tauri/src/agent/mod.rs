@@ -995,12 +995,21 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         // Run the requested tools; every call gets a result, also when skipped.
         opened.changed = Changed::Nothing;
         let mut results = Vec::new();
+        let mut stumbled = false;
         for call in &turn.calls {
             if cancelled(app) {
                 results.push(Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content: "Cancelled by the user.".into(), is_error: true, image: None });
                 continue;
             }
-            results.push(handle_call(app, call, channel, &mut opened).await);
+            if stumbled && BY_HAND.contains(&call.name.as_str()) {
+                results.push(Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content: NOT_AFTER_THAT.into(), is_error: true, image: None });
+                // The AI has to see where it stands now.
+                opened.changed = Changed::Screen;
+                continue;
+            }
+            let result = handle_call(app, call, channel, &mut opened).await;
+            stumbled |= went_wrong(&result);
+            results.push(result);
             // NOVA Live began to draw while this call was being written, and it was turned down.
             if call.name == "draw" {
                 let left = tauri::async_runtime::spawn_blocking(crate::control::draw::leave_off).await.ok().flatten();
@@ -1046,6 +1055,18 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         }
     }
     Err("Das waren zu viele Schritte auf einmal. Teil es in kleinere Aufgaben.".into())
+}
+
+/// What clicks and types where the calls before it in the same answer have led.
+const BY_HAND: &[&str] = &["mouse", "send_input", "use_element", "browser_use"];
+const NOT_AFTER_THAT: &str = "Not run: a step before it in the same answer failed, so this could have landed in the wrong place. Put that right first, then do this.";
+
+/// Whether this step on the screen failed or was only half done. "Click on Max, write 'Ich komme später',
+/// Enter" is three calls in one answer: where Max wasn't found, the others wrote to whoever was open.
+fn went_wrong(result: &Part) -> bool {
+    let Part::ToolResult { name, content, is_error, .. } = result else { return false };
+    let on_screen = BY_HAND.contains(&name.as_str()) || matches!(name.as_str(), "open_app" | "open_website" | "open_file" | "window_action" | "draw");
+    on_screen && ((*is_error && content != ALREADY_OPEN) || (name == "mouse" && content.contains(crate::control::BROKE_OFF)))
 }
 
 /// What is said with a picture on which nothing changed after `acted`.
@@ -1406,11 +1427,13 @@ fn changes(action: &Action) -> Changed {
     }
 }
 
+const ALREADY_OPEN: &str = "This is already open from your earlier call. Don't open it again.";
+
 impl Opened {
     /// Why this call shouldn't open anything, if so.
     fn refuses(&mut self, call: String) -> Option<&'static str> {
         if self.calls.contains(&call) {
-            return Some("This is already open from your earlier call. Don't open it again.");
+            return Some(ALREADY_OPEN);
         }
         if self.calls.len() >= MOST_OPENED {
             return Some("Enough was opened for one message. Don't open more; tell the user what else there is.");
@@ -2525,6 +2548,16 @@ mod tests {
         assert!(!too_long("Overloaded"));
         assert!(too_long("The input token count (1100000) exceeds the maximum number of tokens allowed (1048576)."));
         assert!(too_long("input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000"));
+    }
+
+    #[test]
+    fn nothing_is_typed_after_a_click_that_failed() {
+        let result = |name: &str, content: &str, is_error: bool| Part::ToolResult { id: "1".into(), name: name.into(), content: content.into(), is_error, image: None };
+        assert!(went_wrong(&result("use_element", "„Max“ gibt es in WhatsApp nicht.", true)) && went_wrong(&result("open_app", "nicht installiert", true)));
+        assert!(went_wrong(&result("mouse", &format!("Did 1 of 2 steps{}„Max“ gibt es gerade nicht.", crate::control::BROKE_OFF), false)), "half of it is no success");
+        assert!(!went_wrong(&result("mouse", "All 2 steps done.", false)) && !went_wrong(&result("weather", "Kein Netz", true)), "the weather leads nowhere");
+        assert!(!went_wrong(&result("open_app", ALREADY_OPEN, true)), "it is there");
+        assert!(BY_HAND.iter().all(|name| tools::definitions().iter().any(|tool| tool.name == *name)));
     }
 
     #[test]

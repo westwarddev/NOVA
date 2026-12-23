@@ -827,6 +827,9 @@ fn read_step(step: &Value, geometry: &crate::capture::Geometry) -> Result<MouseS
     Ok(MouseStep { action, points, amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: String::new(), on: None })
 }
 
+/// In what is said of steps that weren't all done.
+pub const BROKE_OFF: &str = ", then stopped: ";
+
 /// Works through the steps of one `mouse` call. A step that no longer may click where it would
 /// land (a window came up meanwhile) ends it there.
 pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Result<Done, String> {
@@ -868,7 +871,7 @@ pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Resul
     }
     match result {
         Err(problem) if done == 0 || input::check().is_err() => Err(problem),
-        Err(problem) => Ok(Done { text: format!("Did {done} of {} steps, then stopped: {problem}{}", steps.len(), hit_words(&hits)), image: None }),
+        Err(problem) => Ok(Done { text: format!("Did {done} of {} steps{BROKE_OFF}{problem}{}", steps.len(), hit_words(&hits)), image: None }),
         Ok(()) => Ok(Done { text: format!("All {done} steps done.{}", hit_words(&hits)), image: None }),
     }
 }
