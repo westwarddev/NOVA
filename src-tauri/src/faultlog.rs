@@ -24,7 +24,11 @@ const MOST: u64 = 1_500_000;
 /// One line never gets longer.
 const LINE: usize = 1200;
 /// What a tool is given under these names is for a field or a letter, not for the log.
-const PRIVATE: &[&str] = &["text", "content", "body", "message", "value", "script", "command", "password", "subject", "to", "note", "caption", "fact", "memory"];
+const PRIVATE: &[&str] = &["text", "content", "body", "message", "value", "script", "command", "password", "subject", "to", "cc", "bcc", "account", "note", "notes", "title", "caption", "fact", "memory", "say", "prompt"];
+/// Under these it is what something is called. A button's name is short and needed to find a fault;
+/// a longer one is a headline, a mail's line or the title of a letter.
+const NAMES: &[&str] = &["element", "to_element", "window", "target", "name", "new_name", "label", "step", "query", "task"];
+const LONGEST_NAME: usize = 40;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static PLACE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
@@ -68,7 +72,8 @@ pub fn input(value: &Value) -> String {
             Value::Object(map) => map
                 .iter()
                 .map(|(key, inner)| {
-                    let hidden = PRIVATE.contains(&key.as_str()) && !inner.is_null();
+                    let long = NAMES.contains(&key.as_str()) && inner.as_str().is_some_and(|name| name.chars().count() > LONGEST_NAME);
+                    let hidden = long || (PRIVATE.contains(&key.as_str()) && !inner.is_null());
                     let shown = match inner {
                         Value::String(text) if hidden => Value::String(format!("({} Zeichen)", text.chars().count())),
                         _ if hidden => Value::String("(nicht gezeigt)".into()),
@@ -78,15 +83,81 @@ pub fn input(value: &Value) -> String {
                 })
                 .collect(),
             Value::Array(list) => list.iter().map(clean).collect(),
+            // Now and then a whole list comes as text, with everything in it.
+            Value::String(text) if text.trim_start().starts_with(['[', '{']) => serde_json::from_str(text).map_or_else(|_| Value::String(format!("({} Zeichen)", text.chars().count())), |inner| clean(&inner)),
+            Value::String(text) => Value::String(without_addresses(text)),
             other => other.clone(),
         }
     }
     clean(value).to_string()
 }
 
+/// What NOVA says about something on the screen, without what that is called: a button's name can be
+/// a line of a mail, and a window's title the name of a letter. What stands in „“ is only counted,
+/// and so is all that stands in front of a window's program, as in "Kontoauszug - Edge (msedge)".
+pub fn nameless(text: &str) -> String {
+    let mut counted = String::new();
+    let (mut depth, mut inside) = (0, 0);
+    let mut letters = text.chars().peekable();
+    while let Some(c) = letters.next() {
+        // A name can have quotes in it: „Er sagte “Hallo” zu ihr“.
+        let opens = c == '„' || (c == '“' && letters.peek().is_some_and(|next| next.is_alphanumeric()));
+        let closes = !opens && depth > 0 && matches!(c, '“' | '”');
+        depth = if opens { depth + 1 } else if closes { depth - 1 } else { depth };
+        match depth {
+            0 if closes => counted.push_str(&format!("{} Zeichen{c}", std::mem::take(&mut inside))),
+            0 => counted.push(c),
+            1 if opens => counted.push(c),
+            _ => inside += 1,
+        }
+    }
+    if depth > 0 {
+        counted.push_str(&format!("{inside} Zeichen"));
+    }
+    let mut shown = String::new();
+    let mut rest = counted.as_str();
+    while let Some((from, to)) = program_in(rest) {
+        let title = rest[..from].rfind('“').map_or(0, |at| at + '“'.len_utf8());
+        shown.push_str(&rest[..title]);
+        let title = &rest[title..from];
+        if !title.trim().is_empty() {
+            shown.push_str(&format!("{}({} Zeichen)", if title.starts_with(' ') { " " } else { "" }, title.trim().chars().count()));
+        }
+        shown.push_str(&rest[from..to]);
+        rest = &rest[to..];
+    }
+    shown.push_str(rest);
+    without_addresses(&shown)
+}
+
+/// Where the next program stands as a window's label has it, " (msedge)".
+fn program_in(text: &str) -> Option<(usize, usize)> {
+    text.match_indices(" (").find_map(|(from, _)| {
+        let name = &text[from + 2..];
+        let name = &name[..name.find(')')?];
+        let fits = !name.is_empty() && name.chars().all(|c| c.is_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | '+' | ' ')) && name.contains(char::is_alphabetic);
+        fits.then_some((from, from + 2 + name.len() + 1))
+    })
+}
+
+/// Behind the "?" of an address stands what was searched for or is to be sent, and a mail address is
+/// somebody's.
+fn without_addresses(text: &str) -> String {
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let end = &word[word.trim_end().len()..];
+            match word {
+                word if word.contains("://") => word.find(['?', '#']).map_or(word.to_string(), |at| format!("{}…{end}", &word[..at])),
+                word if word.contains('@') => format!("(Adresse){end}"),
+                word => word.to_string(),
+            }
+        })
+        .collect()
+}
+
 /// Tools whose answers are about NOVA's own steps on the screen. Everything else may bring back a
 /// mail, a page or a file.
-const OWN_STEPS: &[&str] = &["draw", "mouse", "use_element", "send_input", "window_action", "open_app", "open_website", "search_web_in_browser", "youtube", "spotify_play", "spotify_control", "media_control", "start_game", "show_on_screen"];
+const OWN_STEPS: &[&str] = &["draw", "mouse", "use_element", "send_input", "window_action", "open_app", "open_website", "search_web_in_browser", "spotify_play", "spotify_control", "media_control", "start_game", "show_on_screen"];
 /// Even what goes wrong with them may repeat what is in them.
 const NOT_EVEN_ERRORS: &[&str] = &["powershell", "write_mail", "discord_send", "clipboard", "memory", "create_document"];
 
@@ -95,7 +166,7 @@ pub fn answer(name: &str, content: &str, is_error: bool) -> String {
     if OWN_STEPS.contains(&name) || (is_error && !NOT_EVEN_ERRORS.contains(&name)) {
         // What couldn't be read as JSON goes back to the AI whole, with all it wanted to type.
         if !content.starts_with("{\"INVALID_JSON\"") {
-            return content.chars().take(600).collect();
+            return nameless(content).chars().take(600).collect();
         }
     }
     format!("({} Zeichen)", content.chars().count())
@@ -129,6 +200,23 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, db: &Database) {
         ON.store(true, Ordering::Relaxed);
         begun(app);
     }
+}
+
+/// A fault in NOVA's own code ends her on the spot: the log says where it was, and no key or mouse
+/// button stays pressed that she held. What the fault says isn't kept, it may quote what was being
+/// written.
+pub fn watch_for_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |fault| {
+        crate::control::input::release_in_a_crash();
+        note("NOVA", || crashed(fault.location()));
+        usual(fault);
+    }));
+}
+
+fn crashed(place: Option<&std::panic::Location<'_>>) -> String {
+    let thread = std::thread::current();
+    format!("ABSTURZ in {}, Thread {}", place.map_or_else(|| "?".into(), |at| format!("{}:{}", at.file(), at.line())), thread.name().unwrap_or("ohne Namen"))
 }
 
 fn begun<R: Runtime>(app: &AppHandle<R>) {
@@ -172,6 +260,8 @@ mod tests {
         let shown = input(&json!({ "action": "type", "text": "mein Passwort", "steps": [{ "value": "geheim" }, { "name": "OK" }], "to": ["a@b.de"], "message": null }));
         assert!(!shown.contains("Passwort") && !shown.contains("geheim") && !shown.contains("a@b"), "{shown}");
         assert!(shown.contains("(13 Zeichen)") && shown.contains("(6 Zeichen)") && shown.contains("\"OK\""), "{shown}");
+        let shown = input(&json!({ "steps": "[{\"name\": \"OK\"}, {\"text\": \"geheim\"}]", "shapes": "[{\"text\": \"geheim" }));
+        assert!(shown.contains("OK") && !shown.contains("geheim"), "{shown}");
     }
 
     #[test]
@@ -182,6 +272,27 @@ mod tests {
         assert_eq!(answer("write_mail", "an oma@example.com", true), "(18 Zeichen)");
         let raw = json!({ "INVALID_JSON": "{\"text\": \"geheim\"" }).to_string();
         assert!(!answer("send_input", &raw, true).contains("geheim"));
+    }
+
+    #[test]
+    fn what_things_on_the_screen_are_called_is_only_counted() {
+        for (said, kept) in [
+            ("„Ihr Befund ist da“ angeklickt", "„17 Zeichen“ angeklickt"),
+            ("„Er sagte „Hallo“ zu ihr“ (button) in Post - Edge (msedge)", "„23 Zeichen“ (button) (14 Zeichen) (msedge)"),
+            ("Kündigung.docx - Word (winword) minimiert", "(21 Zeichen) (winword) minimiert"),
+            ("In Kontoauszug - Edge (msedge) klickt NOVA nicht", "(21 Zeichen) (msedge) klickt NOVA nicht"),
+            ("„abgeschnitten", "„13 Zeichen"),
+            ("Opened https://wa.me/49123?text=Hallo%20Oma in the browser", "Opened https://wa.me/49123… in the browser"),
+            ("550 <oma@example.com> unknown", "550 (Adresse) unknown"),
+            ("Lauter: 40 %", "Lauter: 40 %"),
+            ("Diese Stelle ist gerade auf keinem Bildschirm (weggescrollt, oder das Fenster ist minimiert).", "Diese Stelle ist gerade auf keinem Bildschirm (weggescrollt, oder das Fenster ist minimiert)."),
+        ] {
+            assert_eq!(nameless(said), kept, "{said}");
+        }
+        assert_eq!(answer("youtube", "Title: Mein Tag. Description: …", false), "(31 Zeichen)", "what a page says about a video");
+        let shown = input(&json!({ "element": "Weiter", "window": "Kündigung meines Vertrags bei der Bank - Word (winword)", "title": "Liebe Oma", "url": "https://a.example/b?q=geheim", "x": 12, "path": "10,20 30,40" }));
+        assert!(shown.contains("Weiter") && shown.contains("https://a.example/b…") && shown.contains("10,20 30,40") && shown.contains("12"), "{shown}");
+        assert!(!shown.contains("Bank") && !shown.contains("Oma") && !shown.contains("geheim"), "{shown}");
     }
 
     #[test]
@@ -203,6 +314,13 @@ mod tests {
         assert!(text.len() < MOST as usize && text.starts_with("alt\n") && text.trim_end().ends_with("neu"));
         *PLACE.lock().unwrap() = None;
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_crash_says_where_it_was() {
+        let said = std::thread::Builder::new().name("nova-live-hands".into()).spawn(|| crashed(Some(std::panic::Location::caller()))).unwrap().join().unwrap();
+        assert!(said.contains(".rs:") && said.contains("nova-live-hands"), "{said}");
+        assert!(crashed(None).starts_with("ABSTURZ in ?"));
     }
 
     #[test]

@@ -125,6 +125,17 @@ fn game_in_front() -> Option<(String, u32)> {
     (!NOT_GAMES.contains(&window.process.as_str()) && !window.title.trim().is_empty()).then(|| (window.title.trim().to_string(), window.app_pid))
 }
 
+/// Whether a fullscreen game is in front, over which nothing may come up. A video in full screen
+/// is none: there "Untertitel an" and "Spiel was anderes" were refused as in the middle of a game.
+pub fn in_a_game<R: Runtime>(app: &AppHandle<R>) -> bool {
+    crate::assistant::in_game(app) && can_be_a_game(super::pc::windows().iter().find(|w| w.foreground).map(|w| w.process.as_str()))
+}
+
+/// By the program in front. One that can't be told may well be: some games hide themselves.
+fn can_be_a_game(process: Option<&str>) -> bool {
+    process.is_none_or(|process| !NOT_GAMES.contains(&process))
+}
+
 /// Starts the background thread: once a second, but only works while a game is in front.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
@@ -324,6 +335,12 @@ mod tests {
         let ended = Game { ended: Some(1000 + 3600), ..game };
         assert!(game_time(Some(&ended), 1000 + 3900).contains("ran for 1 h and ended 5 min ago"));
         assert!(game_time(None, 0).starts_with("No game"));
+    }
+
+    #[test]
+    fn a_video_in_full_screen_is_no_game() {
+        assert!(!can_be_a_game(Some("chrome")) && !can_be_a_game(Some("vlc")));
+        assert!(can_be_a_game(Some("fortniteclient-win64-shipping")) && can_be_a_game(Some("")) && can_be_a_game(None));
     }
 
     #[test]

@@ -151,6 +151,20 @@ export function reduceReply(item: AssistantItem, event: AgentEvent): AssistantIt
   }
 }
 
+const isPicture = (segment: Segment) => segment.type === "tool" && segment.tool.card?.kind === "screenshot";
+
+/**
+ * What was said before keeps its words, not its pictures: only the newest reply is ever shown. In
+ * NOVA Live the AI looks at the screen again and again, and hours of that stayed in memory.
+ */
+function withoutPictures(items: Item[]): Item[] {
+  return items.map((item) =>
+    item.kind === "assistant" && item.segments.some(isPicture)
+      ? { ...item, segments: item.segments.map((s) => (s.type === "tool" && isPicture(s) ? { type: "tool", tool: { ...s.tool, card: null } } : s)) }
+      : item,
+  );
+}
+
 /** The reply's text, for reading aloud. */
 export function replyText(item: AssistantItem): string {
   return item.segments
@@ -171,7 +185,7 @@ export const useConversation = create<ConversationState>()((set, get) => ({
     const voice = options.voice ?? false;
     const reply: AssistantItem = { kind: "assistant", id: id(), segments: [], streaming: true, usage: [], error: null };
     set((s) => ({
-      items: [...s.items, { kind: "user", id: id(), text: text.trim(), attachments: [] }, reply],
+      items: [...withoutPictures(s.items), { kind: "user", id: id(), text: text.trim(), attachments: [] }, reply],
       busy: true,
       state: "thinking",
       detail: null,

@@ -191,6 +191,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         pointer::hide();
         crate::agent::cancel_run(&handle);
         overlay::clear(&handle);
+        crate::nova_live::taken_back(&handle);
     });
     // Minecraft profiles stay set up by themselves: soon after start, then twice a minute.
     let app = app.clone();
@@ -211,8 +212,6 @@ pub fn turn_started() {
 
 /// The request is over: control goes back to the user.
 pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
-    // A drawing begun while the AI was still writing, and never asked for in the end.
-    draw::abandon();
     // Baritone never goes on alone after NOVA's request ended, and Minecraft pauses on focus loss again.
     let job = std::mem::take(&mut *lock(&BRIDGE_JOB));
     let touched = std::mem::take(&mut *lock(&BRIDGE_TOUCHED));
@@ -347,9 +346,8 @@ fn uncovered(point: &Point) -> Result<Point, String> {
 /// From x/y in the last screenshot, or an element of a window (exact, via UI Automation).
 pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String> {
     if let Some(element) = input["element"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
-        let window = input["window"].as_str().ok_or("Zu element gehört auch window (aus list_windows)")?;
         let windows = pc::windows();
-        let on = On { target: pc::pick_window(&windows, window)?, name: element.to_string(), kind: input["kind"].as_str().map(str::to_string), nth: input["index"].as_u64().unwrap_or(0) as usize };
+        let on = On { target: meant_window(input, &windows)?, name: element.to_string(), kind: input["kind"].as_str().map(str::to_string), nth: input["index"].as_u64().unwrap_or(0) as usize };
         // Minimized it has no place. It gets one once NOVA may bring the window up.
         if on.minimized(&windows) {
             return Ok(Point { x: NOWHERE.0, y: NOWHERE.1, radius: 26, what: format!("„{element}“ in {}", on.target.label), on: Some(on) });
@@ -443,7 +441,7 @@ fn in_window(label: String, hwnd: isize, action: MouseAction) -> Result<String, 
     if !pc::accepts_input(&label) {
         return Err(format!("In {label} klickt NOVA nicht: Das verändert Windows selbst."));
     }
-    if pc::is_terminal(&label) && matches!(action, MouseAction::RightClick | MouseAction::MiddleClick) {
+    if (pc::is_terminal(&label) || pc::is_console(hwnd)) && matches!(action, MouseAction::RightClick | MouseAction::MiddleClick) {
         return Err(format!("In {label} macht NOVA keinen Rechts- oder Mittelklick: Im Terminal fügt das die Zwischenablage ein und führt sie aus. Befehle tippt NOVA dort mit send_input."));
     }
     if pc::is_guarded_game(&label) {
@@ -642,7 +640,7 @@ pub fn click_named<R: Runtime>(app: &AppHandle<R>, target: &pc::Target, name: &s
     Ok(format!("„{found}“ angeklickt"))
 }
 
-/// Until when a click of NOVA Live's own is on its way.
+/// Until when a click of NOVA Live's own is still on its way, once it was made.
 static CLICKS: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// NOVA has the mouse: what NOVA shows on the screen lets it through.
@@ -656,8 +654,6 @@ pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> 
     // "Klick" is for what the pointer is on, the dock too. All else is a control of some window.
     let dock = dock_aside(action, input::cursor().filter(|at| *at == (x, y)));
     let window = may_click_at(x, y, action, &pc::windows())?;
-    // The browser's tabs lie behind the island, which takes the mouse once the pointer is over it.
-    *lock(&CLICKS) = Some(Instant::now() + Duration::from_secs(3));
     let clicked = input::by_itself(|| {
         if let Some(dock) = &dock {
             dock.wait();
@@ -751,6 +747,15 @@ fn missing(on: Option<&On>) -> String {
     on.map_or_else(String::new, |on| format!("„{}“ gibt es in {} gerade nicht. Nimm x und y aus dem letzten Bild.", on.name, on.target.label))
 }
 
+/// The window an `element` is in: `window`, or the one in front. The controls listed with a picture
+/// are that one's, and the AI often leaves it out.
+fn meant_window(input: &Value, windows: &[pc::WindowInfo]) -> Result<pc::Target, String> {
+    match input["window"].as_str().map(str::trim).filter(|w| !w.is_empty()) {
+        Some(window) => pc::pick_window(windows, window),
+        None => windows.iter().find(|w| w.foreground).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) }).ok_or_else(|| "Vorne ist kein Fenster. Nenn es mit window (aus list_windows).".into()),
+    }
+}
+
 /// A step that names what it clicks (`element`), in the window in front or in `window`.
 fn named_step(step: &Value, windows: &[pc::WindowInfo]) -> Option<Result<MouseStep, String>> {
     let name = step["element"].as_str().map(str::trim).filter(|name| !name.is_empty())?;
@@ -759,11 +764,7 @@ fn named_step(step: &Value, windows: &[pc::WindowInfo]) -> Option<Result<MouseSt
         if action == MouseAction::Drag {
             return Err("drag braucht x und y (und to_x, to_y oder path)".into());
         }
-        let target = match step["window"].as_str().map(str::trim).filter(|w| !w.is_empty()) {
-            Some(window) => pc::pick_window(windows, window)?,
-            None => windows.iter().find(|w| w.foreground).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) }).ok_or("Vorne ist kein Fenster.")?,
-        };
-        let on = On { name: name.to_string(), target, kind: None, nth: 0 };
+        let on = On { name: name.to_string(), target: meant_window(step, windows)?, kind: None, nth: 0 };
         let spot = if on.minimized(windows) { Some(NOWHERE) } else { find(&on).map(|(spot, _)| spot) };
         Ok(MouseStep { action, points: spot.into_iter().collect(), amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: on.target.label.clone(), on: Some(on) })
     };
@@ -774,11 +775,13 @@ fn named_step(step: &Value, windows: &[pc::WindowInfo]) -> Option<Result<MouseSt
 const ASKS: Duration = Duration::from_millis(1500);
 const APPEARS: Duration = Duration::from_millis(2200);
 
-/// Where a named control is now, and what it is.
+/// Where a named control is now, and what it is. One that does more than its name says isn't it
+/// (`pc::by_its_whole_name`).
 fn find(on: &On) -> Option<((i32, i32), String)> {
     let controls = crate::shell::with_com(false, || Ok(pc::controls(&on.target, ASKS)?.into_iter().map(|c| (c.kind, c.name, c.rect)).collect::<Vec<_>>())).ok()?;
     let at = pc::closest_control(controls.iter().map(|(kind, name, rect)| (*kind, name.as_str(), *rect)), &on.name)?;
     let (kind, name, rect) = &controls[at];
+    pc::by_its_whole_name(&on.name, kind, name).ok()?;
     Some((spot_in(*rect, input::on_a_screen), format!("{kind} „{name}“")))
 }
 
@@ -819,6 +822,9 @@ fn read_step(step: &Value, geometry: &crate::capture::Geometry) -> Result<MouseS
     }
     Ok(MouseStep { action, points, amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: String::new(), on: None })
 }
+
+/// In what is said of steps that weren't all done.
+pub const BROKE_OFF: &str = ", then stopped: ";
 
 /// Works through the steps of one `mouse` call. A step that no longer may click where it would
 /// land (a window came up meanwhile) ends it there.
@@ -861,7 +867,7 @@ pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Resul
     }
     match result {
         Err(problem) if done == 0 || input::check().is_err() => Err(problem),
-        Err(problem) => Ok(Done { text: format!("Did {done} of {} steps, then stopped: {problem}{}", steps.len(), hit_words(&hits)), image: None }),
+        Err(problem) => Ok(Done { text: format!("Did {done} of {} steps{BROKE_OFF}{problem}{}", steps.len(), hit_words(&hits)), image: None }),
         Ok(()) => Ok(Done { text: format!("All {done} steps done.{}", hit_words(&hits)), image: None }),
     }
 }
@@ -871,11 +877,11 @@ fn hit_words(hits: &[String]) -> String {
     if hits.is_empty() { String::new() } else { format!(" The clicks hit: {}.", hits.join("; ")) }
 }
 
-/// Where a step really goes, and in NOVA Live what is there: a control by its name wherever it
-/// is by now, and a click that only just misses one lands on it.
+/// Where a step really goes, and what is there (without a name only in NOVA Live): a control by its
+/// name wherever it is by now, and a click that only just misses one lands on it.
 fn landing(step: &MouseStep, moved: bool, live: bool) -> Result<((i32, i32), Option<String>), String> {
     if let Some(on) = &step.on {
-        let mut planned = step.points.first().copied().filter(|_| !moved);
+        let mut planned = step.points.first().copied().filter(|_| !moved).map(|spot| (spot, None));
         let mut up = false;
         if on.minimized(&pc::windows()) {
             on.bring_up()?;
@@ -884,9 +890,9 @@ fn landing(step: &MouseStep, moved: bool, live: bool) -> Result<((i32, i32), Opt
         let until = Instant::now() + APPEARS;
         loop {
             input::check()?;
-            if let Some(spot) = planned.take().or_else(|| find(on).map(|(spot, _)| spot)) {
+            if let Some((spot, hit)) = planned.take().or_else(|| find(on).map(|(spot, hit)| (spot, Some(hit)))) {
                 if !on.covered(spot, &pc::windows()) {
-                    return Ok((spot, None));
+                    return Ok((spot, hit));
                 }
                 if up {
                     return Err(on.hidden());
@@ -1410,6 +1416,17 @@ mod tests {
     }
 
     #[test]
+    fn a_control_without_a_window_is_in_the_one_in_front() {
+        let mut windows = [window(10, "Unbenannt - Paint", "mspaint"), window(20, "YouTube - Opera", "opera")];
+        let meant = |input: Value, windows: &[pc::WindowInfo]| meant_window(&input, windows).map(|target| (target.hwnd, target.label));
+        assert!(meant(serde_json::json!({ "element": "Pinsel" }), &windows).unwrap_err().contains("list_windows"));
+        windows[1].foreground = true;
+        assert_eq!(meant(serde_json::json!({ "element": "Suchen" }), &windows), Ok((20, "YouTube - Opera (opera)".into())));
+        assert_eq!(meant(serde_json::json!({ "element": "Suchen", "window": " " }), &windows).unwrap().0, 20);
+        assert_eq!(meant(serde_json::json!({ "element": "Pinsel", "window": "Paint" }), &windows).unwrap().0, 10);
+    }
+
+    #[test]
     fn a_named_control_is_only_clicked_in_its_own_window() {
         let windows = [window(10, "Unbenannt - Paint", "mspaint"), window(20, "YouTube - Opera", "opera")];
         let on = On { target: pc::pick_window(&windows, "paint").unwrap(), name: "Pinsel".into(), kind: None, nth: 0 };
@@ -1490,6 +1507,7 @@ mod tests {
         assert!(in_window(label("regedit"), 0, MouseAction::Click).is_err());
         assert!(in_window(label("mmc"), 0, MouseAction::Click).is_err());
         assert!(in_window(label("mspaint"), 0, MouseAction::Click).is_ok());
+        assert!(in_window(label("putty"), 0, MouseAction::RightClick).is_err() && in_window(label("putty"), 0, MouseAction::Click).is_ok(), "it pastes and runs with the right button");
     }
 
     #[test]

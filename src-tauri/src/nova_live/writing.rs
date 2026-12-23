@@ -47,7 +47,7 @@ enum Cursor {
 
 /// That, and what the app calls the field.
 fn cursor(window: &pc::Target) -> (Cursor, String) {
-    if pc::runs_what_is_typed(window) || is_command_line(&window.label, "") {
+    if pc::runs_what_is_typed(window) {
         return (Cursor::CommandLine, String::new());
     }
     // Apps made of web pages only tell once someone has asked.
@@ -64,11 +64,10 @@ fn cursor(window: &pc::Target) -> (Cursor, String) {
     (Cursor::Nowhere, String::new())
 }
 
-/// Terminals that go by another name, and the one an editor has at the bottom ("Terminal 1, bash").
-/// A file called "terminal.rs" isn't one.
+/// The terminal an editor has at the bottom ("Terminal 1, bash"). A file called "terminal.rs" isn't
+/// one.
 fn is_command_line(label: &str, field: &str) -> bool {
-    const TERMINALS: &[&str] = &["putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm"];
-    TERMINALS.iter().any(|name| label.ends_with(&format!("({name})"))) || (pc::may_hold_a_command_line(label) && field.split([' ', ',']).next().is_some_and(|word| word.eq_ignore_ascii_case("terminal")))
+    pc::may_hold_a_command_line(label) && field.split([' ', ',']).next().is_some_and(|word| word.eq_ignore_ascii_case("terminal"))
 }
 
 /// Where Enter could start something: Explorer's address bar and the Start menu, or a program with
@@ -131,8 +130,9 @@ static WROTE: Mutex<Option<(Piece, Instant)>> = Mutex::new(None);
 
 /// "Drück Enter" as a sentence of its own, right after NOVA wrote where Enter could start that.
 pub fn enter_runs_it(window: &pc::Target) -> bool {
-    let wrote = lock(&WROTE).as_ref().is_some_and(|(piece, at)| piece.window == window.hwnd && at.elapsed() < Duration::from_secs(60));
-    wrote && pc::may_hold_a_command_line(&window.label) && enter_may_start(cursor(window).0, &window.label)
+    let wrote = lock(&WROTE).as_ref().filter(|(piece, at)| piece.window == window.hwnd && at.elapsed() < Duration::from_secs(60)).map(|(piece, _)| names_a_program(&piece.text));
+    // "Tippe start.bat", "Drück Enter" in "Speichern unter": that makes a program of the file.
+    wrote == Some(true) || wrote.is_some() && pc::may_hold_a_command_line(&window.label) && enter_may_start(cursor(window).0, &window.label)
 }
 
 fn write_behind(window: &pc::Target, field: &str, text: &str, enter: bool) -> Result<(), String> {
@@ -295,6 +295,10 @@ fn note(memory: &mut Hands, parts: Vec<Dictated>) -> Result<Option<String>, Stri
         if no_enter && matches!(part, Dictated::NewLine | Dictated::NewParagraph | Dictated::Enter) {
             return Err(NO_ENTER.into());
         }
+        // The same as in `once`: a file called "start.bat", and a dialog that asks whether to delete.
+        if part == Dictated::Enter && (dictation.names_a_program(window.hwnd) || super::grave(&window)) {
+            return Err(NO_ENTER.into());
+        }
         // Between two parts of one phrase nobody but NOVA writes, and the app may not have told of
         // it yet.
         let seen = || if at == 0 { pc::before_cursor(BEFORE, PATIENCE) } else { None };
@@ -304,6 +308,12 @@ fn note(memory: &mut Hands, parts: Vec<Dictated>) -> Result<Option<String>, Stri
 }
 
 impl Dictation {
+    /// Whether the line written last in that window is the name of a program.
+    fn names_a_program(&self, window: isize) -> bool {
+        let line: String = self.pieces.iter().filter(|piece| piece.window == window).map(|piece| piece.text.as_str()).collect();
+        line.rsplit('\n').next().is_some_and(names_a_program)
+    }
+
     /// The last piece in that window.
     fn last(&self, window: isize) -> Option<usize> {
         self.pieces.iter().rposition(|piece| piece.window == window)
@@ -455,6 +465,16 @@ mod tests {
     }
 
     #[test]
+    fn a_dictated_name_of_a_program_is_known_in_pieces_too() {
+        let piece = |window: isize, text: &str| Piece { window, field: String::new(), text: text.into(), unseen: false };
+        assert!(Dictation { pieces: vec![piece(1, "start"), piece(1, ".bat")] }.names_a_program(1));
+        assert!(!Dictation { pieces: vec![piece(1, "start.bat"), piece(1, " ist der Name")] }.names_a_program(1));
+        assert!(!Dictation { pieces: vec![piece(2, "start.bat"), piece(1, "Hallo Max")] }.names_a_program(1), "that was in another window");
+        assert!(!Dictation { pieces: vec![piece(1, "start.bat"), piece(1, "\n"), piece(1, "Hallo")] }.names_a_program(1), "in a line before");
+        assert!(!Dictation::default().names_a_program(1));
+    }
+
+    #[test]
     fn a_command_line_is_known_wherever_it_is() {
         assert!(is_command_line("main.rs – Visual Studio Code (code)", "Terminal 1, bash"));
         assert!(!is_command_line("main.rs – Visual Studio Code (code)", "main.rs, Editor Group 1"));
@@ -463,7 +483,6 @@ mod tests {
         assert!(!enter_may_start(Cursor::Field, "main.rs – Visual Studio Code (code)"));
         assert!(!enter_may_start(Cursor::Unknown, "Brief (winword)"));
         assert!(enter_may_start(Cursor::Field, "Downloads (explorer)"), "the address bar runs what stands in it");
-        assert!(is_command_line("server (putty)", ""));
         assert!(!is_command_line("Terminalplan – Editor (notepad)", "Texteditor"));
         assert!(!is_command_line("Chat (discord)", "Nachricht an #terminal"));
     }

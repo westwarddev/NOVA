@@ -177,9 +177,11 @@ pub enum Parsed {
 /// Words that never take the fast path: they send, delete, buy or command.
 const CAREFUL: &[&str] = &[
     "schick", "send", "senden", "sende", "verschick", "post", "teil", "lösch", "loesch", "entfern", "delete", "remove", "kauf", "bestell", "bezahl", "zahl", "überweis", "buy", "order",
-    "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "deinstall", "formatier", "herunterfahren", "neustart", "restart", "abmelden",
+    "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "setup", "deinstall", "formatier", "herunterfahren", "neustart", "restart", "abmelden",
     // The same on other buttons: "Absenden", "Einreichen", "Zur Kasse".
     "absend", "abschick", "versend", "weiterleit", "einreich", "submit", "veröffentlich", "publish", "buchen", "kasse", "checkout", "kostenpflichtig", "kündig", "spende", "leeren", "uninstall",
+    // What costs money by other names: a bid counts at once, and so does a rented film.
+    "vorbestell", "gebot", "bieten", "mitbieten", "leihen", "mieten", "purchase", "preorder", "subscribe", "abonnieren", "donate",
 ];
 /// Those of them that count in a search too: "Such nach Autoteilen" buys and shares nothing.
 const COMMAND_LINES: &[&str] = &["terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung"];
@@ -210,7 +212,8 @@ pub fn normalize(text: &str) -> String {
             words.remove(0);
         }
         // "Schließ NOVA" is about NOVA's own window; "Stopp, NOVA" only calls her.
-        while matches!(words.last(), Some(&("bitte" | "nova" | "mal" | "danke" | "dankeschön" | "jetzt"))) && !(words.len() == 2 && words[1] == "nova" && ABOUT_A_WINDOW.contains(&words[0])) {
+        // "Klick auf Nicht jetzt" is a button.
+        while matches!(words.last(), Some(&("bitte" | "nova" | "mal" | "danke" | "dankeschön" | "jetzt"))) && !words.ends_with(&["auf", "nicht", "jetzt"]) && !(words.len() == 2 && words[1] == "nova" && ABOUT_A_WINDOW.contains(&words[0])) {
             words.pop();
         }
         if words.len() > 3 && words.ends_with(&["bitte", "schnell"]) {
@@ -465,7 +468,7 @@ fn begins_command(word: &str) -> bool {
 
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
-    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
+    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("click", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
     ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("zoome", "zoom"), ("zoomt", "zoom"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
@@ -563,6 +566,10 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if let Some(all) = one_verb(&said) {
         return all;
     }
+    // "Drück Windows und D" is one press.
+    if let Some(press) = said.strip_prefix("drück ").and_then(|_| keys(&said)) {
+        return vec![Parsed::Fast(press)];
+    }
     // "Öffne Paint, nein, Word": only the second is still wanted.
     if let Some((first, rest)) = taken_back(text) {
         let rest_said = normalize(rest);
@@ -612,10 +619,15 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if parts.iter().any(|part| matches!(part, Command::Search { .. })) && parts.contains(&Command::Media("play")) {
         return vec![Parsed::Ai];
     }
+    // "Such ein Video über Vulkane und mach es groß": the video is to be big, not the list of them.
+    let bigger = |part: &Command| matches!(part, Command::Window { name, how: WindowMove::Maximize | WindowMove::FullScreen } if name.is_empty());
+    if parts.iter().any(|part| matches!(part, Command::Search { site: Some(site), .. } if site.name == "YouTube")) && parts.iter().any(bigger) && !said.contains("fenster") {
+        return vec![Parsed::Ai];
+    }
     // "Öffne Pinterest und such nach …": straight to Pinterest's search.
     let mut merged: Vec<Command> = Vec::new();
     for part in parts {
-        if let (Some(Command::Open(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
+        if let (Some(Command::Open(name) | Command::SwitchTo(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
             // Spotify as well: its search opens it.
             if let Some(site) = site(name).or_else(|| (name == "spotify").then(|| place_to_search(name))?).filter(|s| s.search.is_some()) {
                 let query = query.clone();
@@ -693,6 +705,7 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
             // "Öffne Paint und Word", "Schließ Discord und Spotify."
             Parsed::Ai if is_program(part) && !careful(part) => match known.last()? {
                 Command::Open(_) => known.push(Command::Open(part.clone())),
+                Command::SwitchTo(_) => known.push(Command::SwitchTo(part.clone())),
                 Command::Close(name) if !name.is_empty() => known.push(Command::Close(part.clone())),
                 // "Minimier Discord und Spotify."
                 Command::Window { name, how: how @ (WindowMove::Minimize | WindowMove::Maximize) } if !name.is_empty() => {
@@ -701,9 +714,10 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
                 }
                 _ => return None,
             },
+            // "Klick auf Weiter und Fertig", "… und Abbrechen": there these are buttons. And "Klick auf
+            // Zustimmen und weiter" is one, and not the next song.
+            _ if matches!(known.last(), Some(Command::Click { name, .. }) if !name.is_empty()) && matches!(part.as_str(), "fertig" | "abbrechen" | "okay" | "weiter" | "zurück" | "beenden" | "schließen" | "speichern" | "zahlen") => return None,
             // "Stopp, öffne Paint" stops first; "Öffne Paint und warte" stops nothing.
-            // "Klick auf Weiter und Fertig", "… und Abbrechen": there these are buttons.
-            Parsed::Fast(Command::Halt) | Parsed::Nothing if matches!(known.last(), Some(Command::Click { name, .. }) if !name.is_empty()) && matches!(part.as_str(), "fertig" | "abbrechen" | "okay") => return None,
             Parsed::Fast(Command::Halt) if !known.is_empty() => {}
             Parsed::Nothing => {}
             Parsed::Fast(command) => known.push(command),
@@ -870,7 +884,8 @@ fn understood(text: &str) -> Parsed {
     // short ones, and searches only where they say so: "Ich muss den Schlüssel suchen" is talk.
     const TALK: &[&str] = &["ich", "du", "er", "wir", "ihr", "man", "muss", "musst", "müssen", "kann", "können", "soll", "sollen", "sollte", "will", "wollen", "würde", "darf", "zu", "nicht", "kein", "keine", "keinen", "gerade", "beim"];
     let words = if words.len() <= 8 && AS_COMMAND.iter().any(|(asked, ..)| words.last() == Some(asked)) && !words.iter().enumerate().any(|(i, w)| TALK.contains(w) && !(i == 0 && *w == "zu")) { words } else { Vec::new() };
-    if let Some(told) = verb_first(&words) {
+    // "Klick auf Alles auswählen": there the verb is part of the button's name.
+    if let Some(told) = verb_first(&words).filter(|_| !matches!(words[0], "klick" | "doppelklick" | "rechtsklick")) {
         let here = match *words.last().unwrap_or(&"") {
             "suchen" => matches!(words[0], "nach" | "auf" | "bei" | "im" | "in") || search(&told).is_some_and(|(site, _)| site.is_some()),
             "klicken" | "drücken" => words[0] == "auf" || words.len() == 2,
@@ -1022,10 +1037,7 @@ fn not_now(said: &str) -> bool {
 /// "Öffne Paint und mal ein Haus": what opens is done at once, the AI gets the rest. The
 /// opening, if the phrase begins with one and goes on.
 pub fn lead(text: &str) -> Option<Command> {
-    const BREAKS: &[&str] = &[" und dann ", " und ", " dann ", ", ", ". ", "! ", "? "];
-    // Lower case for these letters only, so every place stays where it is.
-    let lower = text.to_ascii_lowercase();
-    let at = BREAKS.iter().filter_map(|b| lower.find(b)).min()?;
+    let at = the_first_break(text)?;
     // The rest has to say something ("Öffne Paint, bitte" is the opening alone).
     if normalize(text.get(at + 1..)?).chars().count() < 3 {
         return None;
@@ -1041,6 +1053,21 @@ pub fn lead(text: &str) -> Option<Command> {
     }
 }
 
+/// Where the first part of what was said ends.
+fn the_first_break(text: &str) -> Option<usize> {
+    const BREAKS: &[&str] = &[" und dann ", " und ", " dann ", ", ", ". ", "! ", "? "];
+    // Lower case for these letters only, so every place stays where it is.
+    let lower = text.to_ascii_lowercase();
+    BREAKS.iter().filter_map(|b| lower.find(b)).min()
+}
+
+/// "Öffne Paint und mal ein Haus": the canvas that comes up is empty, and the AI's `draw` waits for
+/// it by itself. So nobody has to, and there is nothing to look at.
+pub fn draws_on_a_new_sheet(text: &str) -> bool {
+    let in_paint = matches!(lead(text), Some(Command::Open(name)) if matches!(name.as_str(), "paint" | "ms paint" | "mspaint" | "microsoft paint"));
+    in_paint && the_first_break(text).is_some_and(|at| paints(&text[at + 1..]) || ["malen", "zeichnen"].iter().any(|verb| normalize(text).ends_with(verb)))
+}
+
 /// "Stopp" also stands for what plays; "Warte" and "Fertig" only for NOVA.
 pub fn stops_sound(text: &str) -> bool {
     normalize(text).split(' ').any(|w| matches!(w, "stopp" | "stop" | "halt" | "aus" | "anhalten"))
@@ -1051,11 +1078,24 @@ pub fn stops_sound(text: &str) -> bool {
 pub fn about_the_screen(text: &str) -> bool {
     const SAYS_SO: &[&str] = &[
         "klick", "drück", "drueck", "zeichn", "male", "tipp", "wähl", "markier", "zieh", "verschieb", "füll", "bildschirm", "button", "knopf", "schaltfläche", "siehst", "schau", "guck", "hier", "oben", "unten", "links", "rechts",
+        "fett", "kursiv", "unterstr", "schriftart", "schriftgr", "überschrift", "absatz", "untertitel", "überspring",
     ];
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // "Mal ein Haus" is the verb, "Mach mal lauter" isn't.
-    words.iter().any(|w| SAYS_SO.iter().any(|s| w.starts_with(s))) || words.windows(2).any(|pair| pair[0] == "mal" && (ARTICLES.contains(&pair[1]) || matches!(pair[1], "mir" | "noch" | "darin" | "da")))
+    words.iter().any(|w| SAYS_SO.iter().any(|s| w.starts_with(s))) || words.windows(2).any(|pair| pair[0] == "mal" && (ARTICLES.contains(&pair[1]) || matches!(pair[1], "mir" | "noch" | "darin" | "da"))) || points_at_it(&words)
+}
+
+/// "Was steht da?", "Welcher Film ist das?", "Lies das vor", "Fass die Seite zusammen", "Antworte ihm",
+/// "Schick das ab": what is meant is what the user has in front of them. Only right behind the verb,
+/// and nothing that may be meant without a look ("Lösch die Datei Rechnung.pdf"): once a stranger's
+/// page was in the picture, guard.rs asks about more.
+fn points_at_it(words: &[&str]) -> bool {
+    const DOES: &[&str] = &["lies", "lese", "übersetz", "fass", "erklär", "lösch", "entfern", "schick", "send", "speicher", "druck", "antwort", "beantwort", "kopier"];
+    const BETWEEN: &[&str] = &["mir", "uns", "mal", "bitte", "doch", "jetzt", "den", "die", "der", "diesen", "diese"];
+    const IT: &[&str] = &["das", "dies", "dieses", "es", "ihm", "ihr", "ihnen", "alles", "seite", "webseite", "text", "artikel", "chat"];
+    let asks = matches!(words, [.., "steht" | "stehen", "da" | "dort" | "drauf" | "drin"] | [_, .., "ist" | "sind", "das"]);
+    asks || words.iter().enumerate().any(|(at, word)| DOES.iter().any(|does| word.starts_with(does)) && words[at + 1..].iter().find(|next| !BETWEEN.contains(next)).is_some_and(|next| IT.contains(next)))
 }
 
 /// "Mal" as the verb ("Mal ein Haus", "Mal weiter"), not the little word ("Mal lauter").
@@ -1091,7 +1131,8 @@ pub fn fits_a_picture(text: &str, command: &Command) -> bool {
 /// "Weiter" after such a wish means the song.
 pub fn about_sound(wish: &str) -> bool {
     let wish = wish.to_lowercase();
-    ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
+    // Not anywhere in it: "Display".
+    wish.starts_with("play ") || ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
 }
 
 /// "Stopp", "Halt", "Hör auf": what NOVA is doing right now, not Live itself.
@@ -1370,8 +1411,10 @@ fn fixed(said: &str) -> Option<Command> {
         "pause" | "pausier" | "pausieren" | "auf pause" | "pause machen" | "pause drücken" | "drück pause" | "drück auf pause" | "drück die pause taste" | "pausier das" | "pausier es" | "video pause" | "musik pause" | "beende die musik" | "beende das video" | "beende das lied" | "musik beenden" | "video beenden" | "video auf pause" | "musik auf pause" | "lied auf pause" | "song auf pause" | "setz das video auf pause" | "setz die musik auf pause" | "setz das lied auf pause" | "pausier den song" | "film pause" | "stopp den film" | "stopp das lied" | "pausier den film" | "pausier das lied" | "lied aus" | "song aus" | "film anhalten" | "film stoppen" | "musik aus" | "musik stoppen" | "musik pausieren" | "musik anhalten" | "stopp die musik" | "stopp musik" | "stopp das video" | "stopp video" | "halt die musik an" | "halt musik an" | "halt das video an" | "halt video an" | "halt den film an" | "halt das lied an" | "musik stopp" | "video stopp" | "film stopp" | "video aus" | "video stoppen" | "video pausieren" | "video anhalten"
         | "pausier die musik" | "pausier musik" | "pausier das video" | "pausier video" | "halt an" | "anhalten" => Command::Media("pause"),
         "weiterspielen" | "spiel weiter" | "spiel das weiter" | "spiel es weiter" | "spiel ab" | "spiel das ab" | "spiel es ab" | "spiel das video" | "spiel den film" | "video ab" | "video an" | "video abspielen" | "video starten" | "film ab" | "film weiter" | "film abspielen" | "starte das video" | "starte den film" | "starte die musik" | "starte musik" | "musik starten" | "musik ab" | "musik abspielen" | "drück play" | "drück auf play" | "drück auf abspielen" | "drück start" | "drück auf wiedergabe" | "musik an" | "mach ein bisschen musik an" | "mach bisschen musik an" | "mach etwas musik an" | "musik weiter" | "video weiter" | "lied weiter" | "play" | "abspielen" | "fortsetzen" => Command::Media("play"),
+        "video fortsetzen" | "musik fortsetzen" | "film fortsetzen" | "wiedergabe fortsetzen" | "weiter abspielen" | "spiel weiter ab" | "musik wieder an" | "video wieder an" | "setz das video fort" | "setz die musik fort" => Command::Media("play"),
         "nächstes lied" | "nächste lied" | "ein lied weiter" | "nächste song" | "nächste titel" | "nächster track" | "nächsten track" | "nächste track" | "ein video weiter" | "anderer song" | "anderen song" | "andere lied" | "anderes video" | "überspring" | "dieses lied überspringen" | "überspring dieses lied" | "diesen song überspringen" | "überspring den song" | "überspring es" | "song überspringen" | "titel überspringen" | "video überspringen" | "überspring das video" | "skip lied" | "skip song" | "skip das" | "skip das lied" | "skip den song" | "nächsten lied" | "nächster song" | "nächsten song" | "nächster titel" | "nächsten titel" | "nächstes video" | "nächste video" | "nächsten video" | "überspringen" | "überspring das lied" | "überspring lied" | "überspring das" | "lied überspringen" | "anderes lied" | "skip" | "next" => Command::Media("next"),
         "vorheriges lied" | "vorherige lied" | "ein lied zurück" | "ein video zurück" | "lied davor" | "letzter song" | "letzten song" | "vorherige song" | "vorheriger track" | "vorherige video" | "voriges video" | "voriges lied" | "vorheriger song" | "vorherigen song" | "letztes lied" | "letzte lied" | "vorheriger titel" | "vorheriges video" | "lied zurück" => Command::Media("previous"),
+        "voriger song" | "voriger titel" | "vorigen song" | "vorigen titel" | "titel zurück" | "song zurück" => Command::Media("previous"),
         "minimieren" | "minimier" | "fenster klein" | "fenster kleiner" | "fenster minimieren" | "fenster weg" | "klein machen" => window(WindowMove::Minimize),
         "maximieren" | "maximier" | "mach groß" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
         "fenster wiederherstellen" | "fenster normal" | "normale größe" | "stell das fenster wieder her" | "stell fenster her" => window(WindowMove::Restore),
@@ -1604,11 +1647,19 @@ fn keys(said: &str) -> Option<Command> {
         return keys(&format!("drück pfeil {arrow}"));
     }
     let words: Vec<&str> = said.split(' ').collect();
+    // Windows' own key belongs to no window, so the AI's keys refuse it. What it does has names.
+    if let Some(rest) = said.strip_prefix("drück ") {
+        match rest.split(' ').filter(|w| !matches!(*w, "die" | "auf" | "mal" | "und" | "plus" | "taste")).collect::<Vec<_>>().as_slice() {
+            ["windows" | "windowstaste"] => return Some(Command::Open("startmenü".into())),
+            ["windows" | "windowstaste", "d"] => return Some(Command::Window { name: String::new(), how: WindowMove::Desktop }),
+            _ => {}
+        }
+    }
     // "Enter-Taste", "Pfeiltaste runter": named so, it can only be the key.
     let asked = matches!(words[0], "drück" | "press") || (words.len() == 2 && words[1] == "taste") || (matches!(words[0], "pfeiltaste" | "entertaste") && words.len() <= 3);
     // "Strg Plus" is the key; "Strg plus S" is only how it is said.
     let last = words.len() - 1;
-    let rest: Vec<&str> = words.iter().enumerate().skip(usize::from(matches!(words[0], "drück" | "press"))).filter(|(i, w)| **w != "plus" || (*i == last && last > 0)).map(|(_, w)| w).filter(|w| !matches!(**w, "die" | "taste" | "auf" | "mal" | "und" | "den" | "ein" | "einmal" | "tasten" | "drücken" | "nach")).copied().collect();
+    let rest: Vec<&str> = words.iter().enumerate().skip(usize::from(matches!(words[0], "drück" | "press"))).filter(|(i, w)| **w != "plus" || (*i == last && last > 0)).map(|(i, w)| if *w == "auf" && i > 0 && words[i - 1] == "bild" { &"hoch" } else { w }).filter(|w| !matches!(**w, "die" | "taste" | "auf" | "mal" | "und" | "den" | "ein" | "einmal" | "tasten" | "drücken" | "nach")).copied().collect();
     if rest.is_empty() || rest.len() > 5 {
         return None;
     }
@@ -1721,7 +1772,7 @@ const PROGRAMS: &[&str] = &[
 /// What the last word of a program's name often is: "Epic Games Launcher", "Wallpaper Engine".
 const PROGRAM_KINDS: &[&str] = &["launcher", "browser", "player", "mediaplayer", "explorer", "dateiexplorer", "editor", "manager", "rechner", "taschenrechner", "kalender", "app", "studio", "engine", "client", "store", "tool"];
 
-fn is_program(name: &str) -> bool {
+pub fn is_program(name: &str) -> bool {
     name.split(' ').count() <= 4 && (PROGRAMS.contains(&name) || site(name).is_some() || (name.split(' ').next_back().is_some_and(|last| PROGRAM_KINDS.contains(&last)) && !name.split(' ').next().is_some_and(begins_command)))
 }
 
@@ -1855,7 +1906,9 @@ fn switch(said: &str) -> Option<String> {
         }))
         // "Vielleicht hol Discord nach vorne" names no window so.
         .or_else(|| said.strip_suffix(" nach vorne").or_else(|| said.strip_suffix(" nach vorn")).filter(|name| name.split(' ').count() <= 2 || is_program(bare_name(name).0)))
-        .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))?;
+        .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))
+        // "Zeig mir Word" with Word open means that one, not another empty one.
+        .or_else(|| said.strip_prefix("zeig mir ").filter(|name| is_program(name)))?;
     let name = name.strip_prefix("mir ").unwrap_or(name);
     // "Geh zu Discord zurück."
     let name = name.strip_suffix(" zurück").unwrap_or(name);
@@ -1874,6 +1927,36 @@ const ONLY_SEEN: &[&str] = &[
     "geht", "klappt", "geklappt", "funktioniert", "sagt", "ganze", "passiert", "nichts", "dreimal", "einfach", "überall", "wieder", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
 ];
 const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "tab", "feld", "textfeld", "menü", "menüpunkt", "symbol", "icon", "eintrag", "option", "punkt", "ordner", "datei", "wort", "farbe"];
+
+/// What a thing is, and never part of what is written on it: "den Knopf Weiter". The others can be:
+/// "Link kopieren", "Neuer Ordner".
+const ONLY_KINDS: &[&str] = &["button", "knopf", "schaltfläche", "reiter", "menüpunkt", "symbol", "icon", "eintrag", "wort", "farbe"];
+
+/// "Ordner Bilder", "YouTube Tab", "Chat mit Mama", "Kanal Allgemein": the name without what it is,
+/// where nothing is called all that.
+pub fn without_kind(name: &str) -> Option<&str> {
+    let first = name.split_once(' ').filter(|(kind, _)| PARTS.contains(kind) || matches!(*kind, "chat" | "kanal" | "server" | "gruppe")).map(|(_, rest)| rest);
+    let first = first.map(|rest| rest.strip_prefix("mit ").or_else(|| rest.strip_prefix("von ")).unwrap_or(rest));
+    first.or_else(|| name.rsplit_once(' ').filter(|(_, kind)| PARTS.contains(kind)).map(|(rest, _)| rest))
+}
+
+/// Whether that word of `ONLY_SEEN` may as well be written on a button.
+fn on_a_button(words: &[&str], at: usize) -> bool {
+    let next = words.get(at + 1).copied();
+    match words[at] {
+        // "Zustimmen und weiter", "Netzwerk und Internet". But "Weiter und schreib Hallo".
+        "und" => at > 0 && matches!(words.len() - at, 2 | 3) && next.is_some_and(|word| !begins_command(word) && !matches!(word, "und" | "dann" | "danach" | "auf" | "fertig" | "abbrechen" | "okay" | "ok" | "schreib" | "tippe" | "tipp" | "gib" | "sag" | "lies" | "warte" | "nimm" | "tu" | "lass" | "ich")),
+        // "Den Chat mit Mama".
+        "mit" | "von" if words[..at] == ["chat"] => next.is_some(),
+        // "Öffnen mit". But "das Video mit der Katze", and "Weiter mit Google" logs in.
+        "mit" => at > 0 && words[at - 1] == "öffnen",
+        // "Über uns", "Von vorne".
+        "über" | "von" => at == 0 && next.is_some(),
+        // "Bild einfügen", "Video hochladen". Otherwise it is the one that is on the screen.
+        "bild" | "video" => at == 0 && words.len() == 2 && next.is_some_and(|word| word.len() > 4 && word.ends_with("en")),
+        _ => false,
+    }
+}
 
 /// "Klick auf Anmelden", "Doppelklick auf Bilder", "Drück auf den Knopf Weiter", "Klick".
 fn click(said: &str) -> Option<Command> {
@@ -1896,7 +1979,7 @@ fn click(said: &str) -> Option<Command> {
     };
     // "Wähl Rot aus", "Klick Speichern an".
     let rest = if said.starts_with("wähl ") { rest.strip_suffix(" aus").unwrap_or(rest) } else { rest.strip_suffix(" an").unwrap_or(rest) };
-    // "Drück Entf", "Drück Windows D": keys NOVA has to look at first, and no button's name.
+    // "Drück Entf", "Drück Windows R": keys NOVA has to look at first, and no button's name.
     if said.starts_with("drück") && rest.split(' ').any(|w| matches!(w, "strg" | "steuerung" | "alt" | "shift" | "umschalt" | "windows" | "windowstaste" | "taste" | "entf" | "mich" | "daumen" | "zum")) {
         return None;
     }
@@ -1905,14 +1988,17 @@ fn click(said: &str) -> Option<Command> {
         return None;
     }
     // The menu is called "Datei" and the command in it "Speichern unter".
-    if matches!(rest, "datei" | "menü" | "speichern unter" | "optionen") {
-        return Some(Command::Click { name: rest.to_string(), how });
+    if matches!(rest, "datei" | "menü" | "das menü" | "speichern unter" | "optionen") {
+        return Some(Command::Click { name: rest.trim_start_matches("das ").to_string(), how });
     }
     let mut words: Vec<&str> = rest.split(' ').collect();
-    while words.len() > 1 && (ARTICLES.contains(&words[0]) || PARTS.contains(&words[0]) || matches!(words[0], "auf" | "namens" | "mit" | "nummer")) {
+    // "Den Link Impressum" is a link. "Link kopieren" can be all of the name.
+    let mut told = false;
+    while words.len() > 1 && (ARTICLES.contains(&words[0]) || ONLY_KINDS.contains(&words[0]) || (told && PARTS.contains(&words[0])) || matches!(words[0], "auf" | "namens" | "mit" | "nummer")) {
+        told |= ARTICLES.contains(&words[0]);
         words.remove(0);
     }
-    if words.len() > 1 && words.last().is_some_and(|w| PARTS.contains(w)) {
+    if words.len() > 1 && words.last().is_some_and(|w| ONLY_KINDS.contains(w) || (told && PARTS.contains(w))) {
         words.pop();
     }
     // "Klick auf die Drei": what is written there is the digit.
@@ -1920,7 +2006,7 @@ fn click(said: &str) -> Option<Command> {
         [one] if count::number(one).is_some() && !matches!(*one, "ein" | "eine" | "einen") => count::number(one)?.to_string(),
         words => words.join(" "),
     };
-    let clear = !matches!(name.as_str(), "" | "auf" | "an" | "in" | "weg") && words.len() <= 5 && !words.iter().any(|w| ONLY_SEEN.contains(w)) && !(words.len() == 1 && PARTS.contains(&words[0]));
+    let clear = !matches!(name.as_str(), "" | "auf" | "an" | "in" | "weg") && words.len() <= 5 && !words.iter().enumerate().any(|(at, w)| ONLY_SEEN.contains(w) && !on_a_button(&words, at)) && !(words.len() == 1 && PARTS.contains(&words[0]) && !words[0].ends_with("feld"));
     clear.then_some(Command::Click { name, how })
 }
 
@@ -1986,19 +2072,23 @@ pub fn unfinished(text: &str) -> bool {
     if lacks_the_rest(&said) {
         return true;
     }
-    // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all.
+    // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all. And "Schreib
+    // danke" says what to write.
     if BARE.contains(&said.as_str()) || HALF.contains(&said.as_str()) {
-        return fixed(&said).is_none();
+        return fixed(&said).is_none() && dictate::typed(text).is_none();
     }
     // A question ends in "von"? ("Was hältst du davon" doesn't.) Short ones only: a sentence
     // from a video that breaks off is nothing to wait for.
-    GO_ON.contains(&last) && fixed(&said).is_none() && said.split(' ').count() <= 14
+    // "Klick auf Öffnen mit" is Explorer's.
+    GO_ON.contains(&last) && !said.ends_with(" öffnen mit") && fixed(&said).is_none() && said.split(' ').count() <= 14
 }
 
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
 pub fn careful(name: &str) -> bool {
     let name = normalize(name);
-    name.contains("neu starten") || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
+    // "DiscordSetup.exe" is one word.
+    let anywhere = ["neu starten", "in den papierkorb", "to trash", "to recycle bin", "setup", "install"].iter().any(|words| name.contains(words));
+    anywhere || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
 }
 
 /// After the beginning of a sentence ("Such nach …") something whole of its own: "Öffne YouTube"
@@ -2316,13 +2406,18 @@ fn without_small_words(query: &str) -> String {
     query.to_string()
 }
 
-/// "Gib bei Google Katzen ein", "Gib Katzen in die Suche ein": the site if one is named, and the words.
+/// "Gib bei Google Katzen ein", "Schreib Katzen in die Suche": the site if one is named, and the words.
 fn entered(said: &str) -> Option<(Option<Site>, String)> {
-    let rest = ["gib ", "tippe ", "tipp "].iter().find_map(|verb| said.strip_prefix(verb))?.strip_suffix(" ein")?;
+    let words = ["gib ", "tippe ", "tipp ", "schreib ", "schreibe "].iter().find_map(|verb| said.strip_prefix(verb))?;
+    let rest = words.strip_suffix(" ein").unwrap_or(words);
     for place in ["in die suche ", "in die suchleiste ", "ins suchfeld ", "in das suchfeld ", "in der suche ", "in der suchleiste "] {
         if let Some(query) = rest.strip_prefix(place).or_else(|| rest.strip_suffix(place.trim_end()).filter(|query| query.ends_with(' '))) {
             return Some((None, query.trim().to_string())).filter(|(_, query)| !query.is_empty());
         }
+    }
+    // "Schreib auf Google …" can be a message or a review.
+    if rest == words || said.starts_with("schreib") {
+        return None;
     }
     let (found, query) = ["bei ", "auf ", "in "].iter().find_map(|prep| {
         rest.strip_prefix(prep).and_then(leading_site).or_else(|| rest.rsplit_once(&format!(" {prep}")).and_then(|(query, name)| Some((site(name)?, query))))
@@ -2724,11 +2819,25 @@ mod tests {
     }
 
     #[test]
+    fn a_drawing_in_a_paint_that_just_opened_needs_no_look() {
+        for said in ["Öffne Paint und mal ein Haus", "Öffne Paint. Mal ein Haus mit einem Baum daneben.", "Kannst du Paint öffnen und dort ein Haus zeichnen?", "Mach bitte Paint auf und zeichne was", "Öffne Paint und dann mal mir eine Katze"] {
+            assert!(draws_on_a_new_sheet(said), "{said}");
+        }
+        for said in ["Mal ein Haus", "Mal eine Sonne daneben", "Öffne Paint", "Öffne Paint und klick auf den Pinsel", "Öffne Paint und mach es mal größer", "Öffne Paint und such mal ein Bild", "Öffne Word und schreib einen Brief", "Öffne Discord und schreib Max, er soll mal anrufen"] {
+            assert!(!draws_on_a_new_sheet(said), "{said}");
+        }
+    }
+
+    #[test]
     fn knows_when_the_ai_needs_to_see_the_screen() {
         for said in ["Mal ein Haus", "Zeichne eine Sonne daneben", "Klick auf Anmelden", "Drück mal auf den Knopf", "Öffne Paint und mal mir ein Haus", "Was siehst du?"] {
             assert!(about_the_screen(said), "{said}");
         }
-        for said in ["Wie wird das Wetter morgen?", "Mach mal lauter", "Stell einen Timer auf fünf Minuten", "Erinner mich mal an Mathe"] {
+        // It would ask for the picture first, a round of two seconds.
+        for said in ["Was steht da?", "Welcher Film ist das?", "Wer ist das?", "Lies mir das mal vor", "Lies den Text vor", "Fass die Seite zusammen", "Übersetz das ins Englische", "Antworte ihm, dass ich später komme", "Schick das ab", "Lösch das", "Speicher das als Rechnung", "Druck das aus", "Mach den Text fett", "Überspring die Werbung"] {
+            assert!(about_the_screen(said), "{said}");
+        }
+        for said in ["Wie wird das Wetter morgen?", "Mach mal lauter", "Stell einen Timer auf fünf Minuten", "Erinner mich mal an Mathe", "Schreib Max auf WhatsApp, dass ich später komme", "Schreib Lena, dass sie kommen soll", "Lies mir die Mail von Max vor", "Übersetz Guten Morgen ins Spanische", "Schick Max das Bild", "Bestell mir eine Pizza", "Wie steht es bei Bayern?", "Ist das wahr", "Lösch die Datei Rechnung.pdf", "Antworte Lena, dass sie kommen soll"] {
             assert!(!about_the_screen(said), "{said}");
         }
     }
@@ -2756,7 +2865,7 @@ mod tests {
             let all = all_fast(said);
             assert!(all.len() == 2 && all.iter().all(|command| fits_a_picture(said, command)), "{said}");
         }
-        assert!(about_sound("Spiel Lofi auf YouTube") && !about_sound("Mal eine Katze"));
+        assert!(about_sound("Spiel Lofi auf YouTube") && about_sound("Play Drake") && !about_sound("Mal eine Katze") && !about_sound("Mach das Display heller"));
     }
 
     #[test]
@@ -2948,6 +3057,12 @@ mod tests {
         assert_eq!(fast("Minimiere Discord"), Command::Window { name: "discord".into(), how: WindowMove::Minimize });
         assert_eq!(fast("Wechsel zu Discord"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Hol Spotify nach vorne"), Command::SwitchTo("spotify".into()));
+        // Word that is open, not another one with nothing in it. A site isn't a window.
+        assert_eq!(fast("Zeig mir Word"), Command::SwitchTo("word".into()));
+        assert_eq!(fast("Zeig mir YouTube"), Command::Open("youtube".into()));
+        assert_eq!(parse("Zeig mir die Fotos"), Parsed::Ai);
+        assert_eq!(parse_all("Wechsel zu Discord und such nach Max"), [Parsed::Ai], "in Discord, not at Google");
+        assert_eq!(all_fast("Zeig mir Discord und Spotify"), [Command::SwitchTo("discord".into()), Command::SwitchTo("spotify".into())]);
         // "Das" is the window in front, never one with "das" in its title.
         for said in ["Mach das zu", "Schließ das", "Mach zu", "Fenster zu", "Mach das Fenster zu"] {
             assert_eq!(fast(said), Command::Close(String::new()), "{said}");
@@ -3104,7 +3219,7 @@ mod tests {
     fn a_search_that_goes_on_with_something_else_is_for_the_ai() {
         // Another site than eBay, and no word to look for there.
         assert!(!matches!(search("such auf ebay kleinanzeigen nach einem fahrrad"), Some((_, Some(query))) if query.contains("kleinanzeigen")));
-        for said in ["Such nach Katzen und klick auf das erste Ergebnis", "Such nach Katzen und spiel das erste Video ab", "Such auf YouTube nach Lofi und spiel es ab", "Such mir einen Flug nach Rom und buch ihn", "Such Kopfhörer auf Amazon und sortier nach Preis", "Such nach Salz und dann nach Pfeffer"] {
+        for said in ["Such nach Katzen und klick auf das erste Ergebnis", "Such nach Katzen und spiel das erste Video ab", "Such auf YouTube nach Lofi und spiel es ab", "Such ein Video über Vulkane und mach es groß", "Such mir einen Flug nach Rom und buch ihn", "Such Kopfhörer auf Amazon und sortier nach Preis", "Such nach Salz und dann nach Pfeffer"] {
             assert_eq!(parse_all(said), vec![Parsed::Ai], "{said}");
         }
     }
@@ -3259,6 +3374,57 @@ mod tests {
     }
 
     #[test]
+    fn small_words_and_things_are_written_on_buttons_too() {
+        for (said, name) in [
+            // This one clicked "Zustimmen" and went on to the next song.
+            ("Klick auf Zustimmen und weiter", "zustimmen und weiter"), ("Klick auf Speichern und beenden", "speichern und beenden"), ("Klick auf Alle akzeptieren und schließen", "alle akzeptieren und schließen"),
+            ("Klick auf Netzwerk und Internet", "netzwerk und internet"), ("Klick auf Datenschutz & Sicherheit", "datenschutz und sicherheit"), ("Klick auf Über uns", "über uns"),
+            ("Klick auf Bild einfügen", "bild einfügen"), ("Klick auf Öffnen mit", "öffnen mit"), ("Klick auf Nicht jetzt", "nicht jetzt"), ("Klick auf Alles auswählen", "alles auswählen"),
+            // What a thing is can be a part of its name, unless it is said so.
+            ("Klick auf Link kopieren", "link kopieren"), ("Klick auf Neuer Ordner", "neuer ordner"), ("Klick auf den Link Impressum", "impressum"), ("Klick auf den YouTube Tab", "youtube"), ("Klick auf das Lautsprecher Symbol", "lautsprecher"),
+            ("Klick ins Textfeld", "textfeld"), ("Klick in das Feld", "feld"), ("Click auf Weiter", "weiter"),
+            ("Klick auf den Chat mit Mama", "chat mit mama"), ("Klick auf den Kanal Allgemein", "kanal allgemein"), ("Klick auf das Menü", "menü"),
+        ] {
+            assert_eq!(all_fast(said), [Command::Click { name: name.into(), how: Hand::Left }], "{said}");
+            assert!(!unfinished(said), "{said}");
+        }
+        assert_eq!((without_kind("ordner bilder"), without_kind("youtube tab"), without_kind("speichern"), without_kind("tab")), (Some("bilder"), Some("youtube"), None, None));
+        // Two wishes, and what only the eye finds.
+        assert_eq!(all_fast("Klick auf Weiter und scroll runter").len(), 2);
+        for said in ["Klick auf Weiter und schreib Hallo", "Klick auf das Bild", "Klick auf das Video", "Klick auf das Bild mit dem Hund", "Klick auf die Nachricht von Max", "Klick auf Datei und dann auf Drucken", "Klick auf Zustimmen und zahlen", "Klick auf Weiter mit Google", "Klick auf Weiter mit PayPal"] {
+            assert_eq!(parse_all(said), [Parsed::Ai], "{said}");
+        }
+    }
+
+    #[test]
+    fn a_word_written_into_the_search_is_looked_for() {
+        for said in ["Gib Katzen in die Suche ein", "Schreib Katzen in die Suche", "Schreib in das Suchfeld Katzen", "Tippe Katzen ins Suchfeld"] {
+            assert_eq!(fast(said), Command::Search { query: "katzen".into(), site: None }, "{said}");
+        }
+        for said in ["Schreib auf Google eine Bewertung", "Schreib Max auf Discord Hallo", "Schreib in die Suche PowerShell"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_thank_you_is_something_to_write() {
+        for said in ["Schreib danke", "Schreib Danke!", "Tippe danke"] {
+            assert!(matches!(fast(said), Command::Type(_)) && !unfinished(said), "{said}");
+        }
+        for said in ["Schreib", "Schreib bitte", "Schreib mal"] {
+            assert!(unfinished(said), "{said}");
+        }
+        assert_eq!(fast("Drück Bild auf"), fast("Drück Bild hoch"));
+        for said in ["Drück die Windows-Taste", "Drück auf die Windowstaste", "Drück Windows"] {
+            assert_eq!(all_fast(said), [Command::Open("startmenü".into())], "{said}");
+        }
+        for said in ["Drück Windows D", "Drück Windows und D", "Drück Windows plus D"] {
+            assert_eq!(all_fast(said), all_fast("Zeig den Desktop"), "{said}");
+        }
+        assert_eq!(all_fast("Drück Strg C und dann Strg V").len(), 2);
+    }
+
+    #[test]
     fn what_comes_in_front_of_a_command_changes_nothing() {
         for said in ["Ja, mach lauter", "Nein, mach lauter", "So, jetzt mach mal lauter", "Mach mal lauter", "Mach lauter, ich verstehe nichts", "Ich verstehe nichts, mach lauter", "Mach lauter, okay?"] {
             assert_eq!(all_fast(said), all_fast("Mach lauter"), "{said}");
@@ -3271,7 +3437,7 @@ mod tests {
 
     #[test]
     fn playing_and_pausing_in_other_words() {
-        for said in ["Spiel das Video ab", "Spiel ab", "Musik anmachen", "Drück auf Play", "Starte das Video"] {
+        for said in ["Spiel das Video ab", "Spiel ab", "Musik anmachen", "Drück auf Play", "Starte das Video", "Video fortsetzen", "Mach die Musik wieder an", "Setz das Video fort", "Weiter abspielen"] {
             assert_eq!(fast(said), Command::Media("play"), "{said}");
         }
         for said in ["Mach das Video auf Pause", "Schalt die Musik ab", "Dreh die Musik ab", "Mach die Mucke aus", "Stell das Video ab", "Stoppe die Musik", "Kannst du die Musik ausmachen?", "Drück Pause", "Beende die Musik"] {
@@ -3469,10 +3635,14 @@ mod tests {
 
     #[test]
     fn a_button_that_sends_or_deletes_is_never_clicked_just_so() {
-        for name in ["Nachricht senden", "Endgültig löschen", "Jetzt kaufen", "Installieren", "PowerShell öffnen"] {
+        for name in ["Nachricht senden", "Endgültig löschen", "Jetzt kaufen", "Installieren", "PowerShell öffnen", "Vorbestellen", "Purchase for myself", "Gebot bestätigen", "Film leihen", "In den Papierkorb verschieben", "Jetzt neu starten", "Setup", "DiscordSetup.exe", "Reinstall"] {
             assert!(careful(name), "{name}");
         }
-        for name in ["Speichern", "Weiter", "Einstellungen", "Datei", ""] {
+        for said in ["Doppelklick auf Setup", "Öffne Setup", "Starte das Setup", "Klick auf Discord Setup", "Doppelklick auf Setup.exe"] {
+            assert_eq!(parse_all(said), [Parsed::Ai], "{said}");
+        }
+        assert!(matches!(parse("Such nach einem Gaming Setup"), Parsed::Fast(Command::Search { .. })), "nothing is installed there");
+        for name in ["Speichern", "Weiter", "Einstellungen", "Datei", "", "Papierkorb", "Angebote", "Vermieten und verpachten"] {
             assert!(!careful(name), "{name}");
         }
     }

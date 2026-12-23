@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Runtime};
 
-use super::command::{self, BrowserMove, Command, Fact, Level, Scroll, WindowMove};
+use super::command::{self, BrowserMove, Command, Fact, Hand, Level, Scroll, WindowMove};
 use super::{capitalized, front_browser, front_main_window, front_window, grave, is_browser, labelled, lock, names, window_to_use, Done};
 use crate::agent::{everyday, local, pc};
 use crate::control::{self, input, overlay};
@@ -142,7 +142,7 @@ fn step_keys(label: &str, step: BrowserMove) -> &'static str {
 enum Whose {
     Its,
     Browsers,
-    /// It has tabs, but keys of its own for them.
+    /// It has keys of its own for that, or something else is meant.
     Unclear,
 }
 
@@ -161,6 +161,9 @@ fn whose(label: &str, tabs: bool, step: BrowserMove) -> Whose {
     match step {
         _ if its => Whose::Its,
         CloseTab if pc::is_terminal(label) => Whose::Unclear,
+        // "Vorherige Seite" with Word or a PDF in front is no page in a browser behind it: that one
+        // would come to the front, and what was typed into its form could be gone.
+        Back | Forward => Whose::Unclear,
         _ => Whose::Browsers,
     }
 }
@@ -273,14 +276,28 @@ pub fn brightness(level: Level) -> Result<Done, String> {
 
 /// An open window by the name it goes by, also one that only sounds like it ("Diskort").
 fn open_window(name: &str) -> Option<pc::Target> {
-    let windows = pc::windows();
+    window_meant(&pc::windows(), name)
+}
+
+fn window_meant(windows: &[pc::WindowInfo], name: &str) -> Option<pc::Target> {
     if matches!(name, "browser" | "webbrowser" | "internet" | "internetbrowser") {
-        return pc::browser_window(&windows).ok();
+        return pc::browser_window(windows).ok();
     }
-    pc::pick_window(&windows, name).ok().or_else(|| {
+    // As it is called, which its program or title need not say: "Taschenrechner", "VS Code".
+    if let Some((window, _)) = super::window_called(windows, name) {
+        return Some(labelled(window));
+    }
+    // Steam without a window, and a browser with "ELDEN RING bei Steam": that isn't Steam.
+    let only_about_it = |window: &pc::Target| is_browser(window) && command::is_program(name);
+    pc::pick_window(windows, name).ok().filter(|window| !only_about_it(window)).or_else(|| {
         let program = names::closest(name, windows.iter().map(|w| w.process.as_str()))?.to_string();
         windows.iter().find(|w| w.process == program).map(labelled)
     })
+}
+
+/// Whether "Wechsel zu …" finds a window by that name.
+pub fn is_open(name: &str) -> bool {
+    open_window(name).is_some()
 }
 
 /// Whether a program by that name has a window.
@@ -511,7 +528,13 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
-    if !goes_there(keys, pc::runs_what_is_typed(&front), pc::is_dialog(front.hwnd)) || (keys != "esc" && grave(&front)) {
+    if !goes_there(keys, pc::runs_what_is_typed(&front), pc::is_dialog(front.hwnd)) || sends_or_deletes(&front.label, keys) || (keys != "esc" && grave(&front)) {
+        return Ok(Done::Ai);
+    }
+    // After "Drück Tab" the keyboard is on a button, and Enter or the space bar is the click on it.
+    // On a file in Explorer it is the double click.
+    let starts = |name: &str| keys == "enter" && pc::opens_files(&front.label) && super::clicks::starts_a_program(&front.label, name, Hand::Double);
+    if matches!(keys, "enter" | "space") && pc::focused(Duration::from_millis(300)).is_some_and(|on| on.pressed && super::clicks::for_the_ai(&front, &on.name, Hand::Left) || starts(&on.name)) {
         return Ok(Done::Ai);
     }
     // "Tippe …", "Drück Enter": in Explorer's address bar that is a command in two sentences.
@@ -537,6 +560,16 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
 /// (Strg+S) is lost. Enter is said to it on purpose, once `grave` has looked at what it asks.
 fn goes_there(keys: &str, runs: bool, dialog: bool) -> bool {
     TERMINAL_KEYS.contains(&keys) || (!runs && (!dialog || matches!(keys, "enter" | "tab" | "shift+tab")))
+}
+
+/// Keys that send what is written there or delete: as little for Live alone as the words for it, and
+/// "Strg T" is soon heard as "Strg D". (Enter is how the user sends something with their own word.)
+fn sends_or_deletes(label: &str, keys: &str) -> bool {
+    match keys {
+        "ctrl+enter" | "alt+s" => pc::talks_to_others(label),
+        "ctrl+d" => pc::is_explorer(label) || ["(outlook)", "(olk)", "(hxoutlook)"].iter().any(|app| label.ends_with(app)),
+        _ => false,
+    }
 }
 
 /// The title says that this was never saved ("Unbenannt - Paint", "Dokument1 - Word").
@@ -684,7 +717,7 @@ pub fn halt(said: &str, since_work: Option<Duration>) -> Done {
 /// The last thing done, for "nochmal" and "weiter".
 pub enum Last {
     Command(Command, Instant),
-    /// A request to the AI.
+    /// A request to the AI, or for a song or a video.
     Asked(String),
 }
 
@@ -697,11 +730,33 @@ pub fn again(last: Option<&Last>, or: Option<Command>) -> Option<Command> {
         };
     };
     match last {
-        // "Pause" … "Weiter": the same song, and not the next one.
-        Some(Last::Command(Command::Media("pause"), _)) if or == Command::Media("next") => Some(Command::Media("play")),
+        // "Pause" … "Weiter": the same song, and not the next one. Browsers say a little late that
+        // nothing plays; `rather_on` knows it later.
+        Some(Last::Command(Command::Media("pause"), at)) if or == Command::Media("next") && at.elapsed() < Duration::from_secs(10) => Some(Command::Media("play")),
         Some(Last::Command(command, at)) if at.elapsed() < Duration::from_secs(90) && goes_on(command) => Some(command.clone()),
         _ => Some(or),
     }
+}
+
+/// "Weiter" while a song or a video stands still, stopped by hand: on with it, and not the next one.
+/// `music`: whether something plays, if that can be told.
+pub fn rather_on(or: Command, last: Option<&Last>, music: impl FnOnce() -> Option<bool>) -> Command {
+    if or != Command::Media("next") {
+        return or;
+    }
+    let paused = music().map_or(matches!(last, Some(Last::Command(Command::Media("pause"), _))), |plays| !plays);
+    if paused { Command::Media("play") } else { or }
+}
+
+/// Whether anything plays. Nobody knows of a player that Windows' media controls don't.
+pub fn music() -> Option<bool> {
+    let plays = sound::playing().ok()?;
+    (plays || !front_window().is_some_and(|front| is_app(&front.label, QUIET_PLAYERS))).then_some(plays)
+}
+
+/// "Größer" … "Normale Größe": of the page again, and not of its window.
+pub fn ends_zoom(said: &str, last: Option<&Last>) -> bool {
+    command::normalize(said) == "normale größe" && matches!(last, Some(Last::Command(Command::Press { keys, .. }, at)) if at.elapsed() < Duration::from_secs(300) && keys.starts_with("ctrl+num"))
 }
 
 /// A command one says "mehr" or "weiter" after.
@@ -726,6 +781,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_is_found_by_the_name_it_goes_by() {
+        let window = |hwnd: isize, title: &str, process: &str| pc::WindowInfo { hwnd, title: title.into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground: false };
+        let windows = [
+            window(1, "ELDEN RING bei Steam - Google Chrome", "chrome"), window(2, "Schnitt – Video-Editor", "videoeditor"), window(3, "Notizen.txt – Editor", "notepad"), window(4, "Rechner", "calculatorapp"), window(5, "main.rs - NOVA - Visual Studio Code", "code"), window(6, "Minecraft 1.21.4", "javaw"), window(7, "Minecraft Launcher", "minecraftlauncher"),
+            window(8, "(3) WhatsApp – Mozilla Firefox", "firefox"), window(9, "Lebenslauf.docx - Word", "winword"), window(10, "Freunde - Discord", "discord"),
+        ];
+        for (name, meant) in [
+            ("editor", Some(3)), ("taschenrechner", Some(4)), ("vs code", Some(5)), ("minecraft", Some(6)), ("whatsapp", Some(8)), ("lebenslauf", Some(9)), ("browser", Some(1)), ("elden ring", Some(1)), ("diskort", Some(10)),
+            // Closed to the corner of the taskbar, and the browser shows a page about it.
+            ("steam", None), ("spotify", None),
+        ] {
+            assert_eq!(window_meant(&windows, name).map(|window| window.hwnd), meant, "{name}");
+        }
+    }
+
+    #[test]
     fn more_goes_on_with_what_was_done_last() {
         let last = |command| Last::Command(command, Instant::now());
         let down = Command::Scroll(Scroll::Down);
@@ -737,6 +808,16 @@ mod tests {
         let next = Command::Media("next");
         assert_eq!(again(Some(&last(Command::Media("pause"))), Some(next.clone())), Some(Command::Media("play")), "pause … weiter");
         assert_eq!(again(Some(&last(Command::Media("play"))), Some(next.clone())), Some(next.clone()));
+        assert_eq!(rather_on(next.clone(), None, || Some(false)), Command::Media("play"), "paused with the space bar … weiter");
+        assert_eq!(rather_on(next.clone(), None, || Some(true)), next);
+        let paused = Last::Command(Command::Media("pause"), Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
+        assert_eq!(again(Some(&paused), Some(rather_on(next.clone(), Some(&paused), || Some(true)))), Some(next.clone()), "it plays again since, by hand");
+        assert_eq!(again(Some(&paused), Some(rather_on(next.clone(), Some(&paused), || None))), Some(Command::Media("play")), "a player Windows knows nothing of");
+        assert_eq!(again(Some(&last(next.clone())), Some(rather_on(next.clone(), None, || Some(false)))), Some(next.clone()), "nächstes Lied … weiter");
+        assert_eq!(rather_on(down.clone(), None, || Some(false)), down, "nothing to do with the music");
+        assert!(ends_zoom("Normale Größe", Some(&last(Command::Press { keys: "ctrl+numplus".into(), did: "Größer".into() }))));
+        assert!(!ends_zoom("Normale Größe", Some(&last(Command::Open("paint".into())))), "the window's");
+        assert!(!ends_zoom("Fenster wiederherstellen", Some(&last(Command::Press { keys: "ctrl+numplus".into(), did: "Größer".into() }))));
         assert_eq!(again(Some(&last(Command::Media("pause"))), Some(down.clone())), Some(down.clone()), "noch weiter runter");
         assert!(!repeats(&Command::Close(String::new())), "one window after the other would be gone");
     }
@@ -780,6 +861,8 @@ mod tests {
         assert_eq!(whose("#allgemein - Discord (discord)", false, CloseTab), Whose::Browsers);
         assert_eq!(whose("main.rs - nova - Visual Studio Code (code)", false, NewTab), Whose::Browsers);
         assert_eq!(whose("Spotify Premium (spotify)", false, Back), Whose::Its);
+        assert_eq!(whose("Bericht.docx - Word (winword)", false, Back), Whose::Unclear, "a page of the document");
+        assert_eq!(whose("Bericht.docx - Word (winword)", false, NewTab), Whose::Browsers);
         assert_eq!(whose("Downloads (explorer)", false, Reload), Whose::Its);
     }
 
@@ -795,6 +878,17 @@ mod tests {
         assert_eq!(one_before(&[overlay, front, small]), Some(2), "it comes back up");
         assert_eq!(one_before(&[overlay, front]), None);
         assert_eq!(one_before(&[usual, usual]), Some(0), "with the desktop in front the topmost");
+    }
+
+    #[test]
+    fn keys_that_send_or_delete_are_for_the_ai() {
+        assert!(sends_or_deletes("Neue Nachricht - Gmail - Opera (opera)", "ctrl+enter"));
+        assert!(sends_or_deletes("Angebot - Nachricht (HTML) (outlook)", "alt+s"));
+        assert!(sends_or_deletes("Dokumente (explorer)", "ctrl+d"), "into the recycle bin");
+        assert!(sends_or_deletes("Posteingang (olk)", "ctrl+d"));
+        for (label, keys) in [("Dokument1 - Word (winword)", "ctrl+enter"), ("YouTube - Opera (opera)", "ctrl+d"), ("Dokumente (explorer)", "ctrl+t"), ("Discord (discord)", "enter"), ("Discord (discord)", "ctrl+s")] {
+            assert!(!sends_or_deletes(label, keys), "{label} {keys}");
+        }
     }
 
     #[test]

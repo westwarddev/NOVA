@@ -220,6 +220,8 @@ struct Session {
     strangers_seen: bool,
     /// What the user said since the AI's last answer that NOVA did without it (`open_only`).
     direct: Vec<String>,
+    /// How much the AI read of it the last time, in tokens (`forget_long_ago`).
+    read: u64,
 }
 
 struct Run {
@@ -259,9 +261,9 @@ pub enum Origin {
     Phone(Phone),
 }
 
-/// Added to a request from the phone: the user isn't at the PC.
 /// NOVA Live (nova_live): spoken commands, done at once, nobody asked back.
-const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it only if the request needs the screen and no screenshot came: at the beginning, or after opening an app or a site you still have to work in (it waits until that is up). Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
+const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it only if the request needs the screen and no screenshot came: at the beginning, or after opening an app or a site you still have to work in (it waits until that is up). Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. Only buying, paying, logging in and signing up stay the user's, whichever tool could do it: go up to that last button, then say which one to click. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
+/// Added to a request from the phone: the user isn't at the PC.
 const PHONE_NOTE: &str = "\n\n[Sent from the user's phone through NOVA Companion: they aren't at the PC and read your reply as text on the phone. Keep it short and lead with the answer. You can still work the PC for them: mouse, keyboard (send_input, also into terminals), apps and games. Nobody watches the screen, so don't use show_on_screen with wait: true or ask them to click: do it yourself with mouse, then look_at_screen to check it worked, and say in a sentence what you did. Some actions need their approval on the phone, NOVA asks for it by itself; a few aren't allowed from the phone at all.]";
 /// A phone conversation starts over after this long without a task.
 const PHONE_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -326,11 +328,6 @@ fn session_of<R: Runtime>(app: &AppHandle<R>) -> &Mutex<Session> {
     }
 }
 
-/// An AI provider with a key is set up (without one, NOVA still opens apps and finds files).
-pub fn ai_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
-    resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
-}
-
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
@@ -379,7 +376,7 @@ fn ai_tab_model(db: &Database, provider: Provider) -> Option<String> {
     value["state"]["models"][provider.id()].as_str().filter(|m| crate::ai::is_valid_model_id(m)).map(str::to_string)
 }
 
-/// Whether an AI is connected that can answer.
+/// An AI provider with a key is set up (without one, NOVA still opens apps and finds files).
 pub fn has_ai<R: Runtime>(app: &AppHandle<R>) -> bool {
     resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
 }
@@ -790,7 +787,8 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     let hands_free = crate::nova_live::on() && phone(app).is_none();
     let done = if hands_free { crate::nova_live::done_ahead(&text) } else { None };
     let about_the_screen = hands_free && (done.is_some() || crate::nova_live::command::about_the_screen(&text));
-    let screen = if about_the_screen && !has_image { live_picture(app, false).await } else { None };
+    let to_see = done.as_ref().is_none_or(|(_, to_see)| *to_see);
+    let screen = if about_the_screen && to_see && !has_image { live_picture(app, Changed::Nothing).await } else { None };
     if screen.is_some() {
         log_action(app, "look_at_screen", "Deinen Bildschirm ansehen", Risk::Confirm, "done", "NOVA Live, ohne zu fragen");
     }
@@ -800,6 +798,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             session.system = Some(system_prompt(app));
         }
         if hands_free {
+            forget_long_ago(&mut session);
             forget_live_pictures(&mut session.messages);
         }
         let before = TurnStart::of(&session);
@@ -821,14 +820,16 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             parts.push(picture.clone());
         }
         let direct = done_directly(&std::mem::take(&mut session.direct)).unwrap_or_default();
-        let done = done.map(|note| format!("\n\n[{note}]")).unwrap_or_default();
         // Live's note and what stands on the screen are parts of their own: they go again once
         // newer ones came (`forget_old_pictures`), the user's words stay.
-        let words = format!("{}[{stamp}] {text}{done}{direct}", memory::recall_block(&recalled));
-        if live {
+        let words = format!("{}[{stamp}] {text}{direct}", memory::recall_block(&recalled));
+        // What Live did or tried names buttons and windows: nor are those the user's words.
+        let done = done.map(|(note, _)| Part::Text(format!("[{TRIED}: {note}]")));
+        if live || done.is_some() {
             parts.push(Part::Text(words));
+            parts.extend(done);
             parts.extend(screen.as_ref().map(|(shown, _)| Part::Text(format!("[{shown}]"))));
-            parts.push(Part::Text(note.trim_start().into()));
+            parts.extend((!note.is_empty()).then(|| Part::Text(note.trim_start().into())));
         } else {
             parts.push(Part::Text(format!("{words}{note}")));
         }
@@ -878,7 +879,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             eprintln!("[NOVA] Asking the AI once more in {wait:?}: {error}");
             faultlog::note("KI", || format!("noch einmal in {} ms: {error}", wait.as_millis()));
             if wait > Duration::from_secs(3) {
-                status(channel, Status::Thinking, Some("Die KI ist gerade überlastet, gleich geht es weiter"));
+                status(channel, Status::Thinking, Some("Wartet kurz, die KI ist überlastet"));
             }
             if !wait_unless_cancelled(app, wait).await {
                 break Err("Stopped".to_string());
@@ -943,8 +944,28 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             garbled += 1;
             continue;
         }
+        // Not a word and not a step for the whole request: the island said "Erledigt" to that.
+        // After steps it is fine, they are the answer.
+        if !answered && says_nothing(&turn) {
+            if garbled < if hands_free { 1 } else { 2 } {
+                garbled += 1;
+                continue;
+            }
+            before.restore(&mut lock(session_of(app)));
+            if !hands_free {
+                return Err("Die KI hat nichts geantwortet. Versuch es noch mal.".into());
+            }
+            // Live hears the whole room: what gets no answer twice wasn't meant for NOVA, and the
+            // island goes back to listening (`LIVE_NOTE`).
+            emit(channel, AgentEvent::Text { text: "…".into() });
+            return Ok(());
+        }
 
-        lock(session_of(app)).messages.push(turn.message());
+        {
+            let mut session = lock(session_of(app));
+            session.messages.push(turn.message());
+            session.read = turn.usage.prompt();
+        }
         // Forgotten for good only now that it helped; the turn begins with what is left.
         if whole.take().is_some() {
             before = TurnStart::of(&Session::default());
@@ -979,12 +1000,21 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         // Run the requested tools; every call gets a result, also when skipped.
         opened.changed = Changed::Nothing;
         let mut results = Vec::new();
+        let mut stumbled = false;
         for call in &turn.calls {
             if cancelled(app) {
                 results.push(Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content: "Cancelled by the user.".into(), is_error: true, image: None });
                 continue;
             }
-            results.push(handle_call(app, call, channel, &mut opened).await);
+            if stumbled && BY_HAND.contains(&call.name.as_str()) {
+                results.push(Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content: NOT_AFTER_THAT.into(), is_error: true, image: None });
+                // The AI has to see where it stands now.
+                opened.changed = Changed::Screen;
+                continue;
+            }
+            let result = handle_call(app, call, channel, &mut opened).await;
+            stumbled |= went_wrong(&result);
+            results.push(result);
             // NOVA Live began to draw while this call was being written, and it was turned down.
             if call.name == "draw" {
                 let left = tauri::async_runtime::spawn_blocking(crate::control::draw::leave_off).await.ok().flatten();
@@ -1008,7 +1038,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             // second one x and y would mean something else.
             let shown = matches!(results.last(), Some(Part::ToolResult { image: Some(_), .. }));
             if look && !shown {
-                if let (Some((words, Part::Image { media_type, data })), Some(Part::ToolResult { content, image, .. })) = (live_picture(app, true).await, results.last_mut()) {
+                if let (Some((words, Part::Image { media_type, data })), Some(Part::ToolResult { content, image, .. })) = (live_picture(app, opened.changed).await, results.last_mut()) {
                     content.push_str(&format!(" [{words}]"));
                     *image = Some((media_type, data));
                 }
@@ -1032,14 +1062,42 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     Err("Das waren zu viele Schritte auf einmal. Teil es in kleinere Aufgaben.".into())
 }
 
+/// What clicks and types where the calls before it in the same answer have led.
+const BY_HAND: &[&str] = &["mouse", "send_input", "use_element", "browser_use"];
+const NOT_AFTER_THAT: &str = "Not run: a step before it in the same answer failed, so this could have landed in the wrong place. Put that right first, then do this.";
+
+/// Whether this step on the screen failed or was only half done. "Click on Max, write 'Ich komme später',
+/// Enter" is three calls in one answer: where Max wasn't found, the others wrote to whoever was open.
+fn went_wrong(result: &Part) -> bool {
+    let Part::ToolResult { name, content, is_error, .. } = result else { return false };
+    let on_screen = BY_HAND.contains(&name.as_str()) || matches!(name.as_str(), "open_app" | "open_website" | "open_file" | "window_action" | "draw");
+    on_screen && ((*is_error && content != ALREADY_OPEN) || (name == "mouse" && content.contains(crate::control::BROKE_OFF)))
+}
+
+/// What is said with a picture on which nothing changed after `acted`.
+fn unchanged(acted: Changed) -> &'static str {
+    match acted {
+        Changed::Nothing => "",
+        // A big program takes longer than NOVA waits: told that it had no effect, the AI would start it once more by another way.
+        Changed::App => " Nothing on it changed yet: what you opened may still be starting, or was in front already. Don't open it again; look_at_screen shows it in a moment.",
+        // Said as an order it made the AI copy, save or skip a song four times over.
+        Changed::Screen => " NOTHING on it changed since the last screenshot. If something should have, what you just did had no effect: try it another way. Copying, saving, sound and the like don't show, that is fine.",
+    }
+}
+
+/// The AI ended its answer as usual, only that there is nothing in it.
+fn says_nothing(turn: &provider::Turn) -> bool {
+    turn.stop == Stop::EndTurn && turn.calls.is_empty() && turn.text.trim().is_empty()
+}
+
 /// NOVA Live: the display the user works on, with where its buttons are. After something was done
 /// (`acted`) as soon as it stands still, and saying so if nothing changed at all.
-async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(String, Part)> {
+async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: Changed) -> Option<(String, Part)> {
     use crate::control::view;
     let handle = app.clone();
     let (shot, strangers, controls, changed) = tauri::async_runtime::spawn_blocking(move || {
         let _left_out = crate::capture::leave_out_nova(&handle);
-        if acted {
+        if acted != Changed::Nothing {
             view::settle(&handle);
         }
         let asked = view::ask();
@@ -1053,9 +1111,8 @@ async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(St
     .ok()??;
     note_read_outside(app, strangers);
     let mut words = format!("{SHOWN}, {}×{} px; x and y mean pixels in it.", shot.width, shot.height);
-    if acted && changed == Some(false) {
-        // Said as an order it made the AI copy, save or skip a song four times over.
-        words.push_str(" NOTHING on it changed since the last screenshot. If something should have, what you just did had no effect: try it another way. Copying, saving, sound and the like don't show, that is fine.");
+    if changed == Some(false) {
+        words.push_str(unchanged(acted));
     }
     if !controls.is_empty() {
         words.push(' ');
@@ -1082,6 +1139,8 @@ fn forget_live_pictures(messages: &mut [Message]) {
 
 /// How the words begin that come with a picture of the screen (`live_picture`).
 const SHOWN: &str = "Screenshot of the display now attached";
+/// How the note begins that says what NOVA Live did or tried before the AI was asked.
+const TRIED: &str = "From NOVA Live, about this request";
 
 /// Drops the pictures of all but the newest `keep` tool results (their text stays); with `all`
 /// also those that came with a message, where the buttons were on them, and Live's note on all
@@ -1212,20 +1271,43 @@ fn refuses_the_conversation(error: &str) -> bool {
 
 /// Drops everything before the newest thing the user said; true if that was anything.
 fn keep_only_the_last_request(session: &mut Session) -> bool {
-    let Some(from) = session.messages.iter().rposition(|m| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_)))) else { return false };
-    let parts = &mut session.messages[from].parts;
-    // A wish after one that was stopped stands in one message with what came of that one: its
-    // results without their calls would be refused as well.
-    let over = parts.iter().rposition(|p| matches!(p, Part::ToolResult { .. }) || is_note(p)).map_or(0, |last| last + 1);
-    if (from, over) == (0, 0) || !parts[over..].iter().any(|p| matches!(p, Part::Text(_))) {
-        return false;
-    }
-    parts.drain(..over);
+    keep_the_last_requests(session, 1)
+}
+
+/// Where in this message the user says something: a wish after one that was stopped stands in one
+/// message with what came of that one, and results without their calls would be refused. None:
+/// they say nothing in it.
+fn request_in(message: &Message) -> Option<usize> {
+    let over = message.parts.iter().rposition(|p| matches!(p, Part::ToolResult { .. }) || is_note(p)).map_or(0, |last| last + 1);
+    (message.role == Role::User && message.parts[over..].iter().any(|p| matches!(p, Part::Text(_)))).then_some(over)
+}
+
+/// Drops everything before the last `count` things the user said; true if that was anything.
+fn keep_the_last_requests(session: &mut Session, count: usize) -> bool {
+    let requests = session.messages.iter().enumerate().rev().filter_map(|(at, message)| Some((at, request_in(message)?)));
+    let Some((from, over)) = requests.take(count).last().filter(|first| *first != (0, 0)) else { return false };
+    session.messages[from].parts.drain(..over);
     session.messages.drain(..from);
     provider::forget_thinking(&mut session.messages);
-    session.effort_override = None;
+    // How much the AI is to think stood before what is left, or it still stands there.
+    if !session.messages.iter().any(|m| m.role == Role::Control) {
+        session.effort_override = None;
+    }
     session.recalled.clear();
     true
+}
+
+/// NOVA Live is one conversation for hours, and the AI reads all of it at every step: each wish
+/// took longer and cost more than the one before, up to what the AI takes at all. Past so many
+/// tokens it goes on with the last few wishes, which is what "Mach es größer" can be about.
+const MOST_LIVE_TOKENS: u64 = 120_000;
+const KEEP_LIVE_REQUESTS: usize = 3;
+
+fn forget_long_ago(session: &mut Session) {
+    if session.read > MOST_LIVE_TOKENS && keep_the_last_requests(session, KEEP_LIVE_REQUESTS) {
+        faultlog::note("KI", || format!("Gespräch war {} Token lang, weiter mit den letzten Bitten", session.read));
+        session.read = 0;
+    }
 }
 
 /// Asks with the last request alone; `whole` keeps the rest, in case that doesn't help either.
@@ -1375,11 +1457,13 @@ fn changes(action: &Action) -> Changed {
     }
 }
 
+const ALREADY_OPEN: &str = "This is already open from your earlier call. Don't open it again.";
+
 impl Opened {
     /// Why this call shouldn't open anything, if so.
     fn refuses(&mut self, call: String) -> Option<&'static str> {
         if self.calls.contains(&call) {
-            return Some("This is already open from your earlier call. Don't open it again.");
+            return Some(ALREADY_OPEN);
         }
         if self.calls.len() >= MOST_OPENED {
             return Some("Enough was opened for one message. Don't open more; tell the user what else there is.");
@@ -1424,7 +1508,8 @@ async fn carry_out<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, ch
         // the canvas already, in NOVA Live).
         Err(raw) => match Some(raw).filter(|_| call.name == "draw").and_then(|raw| crate::control::draw::mended(raw)) {
             Some(input) => input,
-            None => return error(json!({ "INVALID_JSON": raw }).to_string()),
+            // The raw text goes first: the log knows this by its beginning (faultlog.rs).
+            None => return error(format!("{} Nothing was done: that was no whole JSON. Write the same call again, shorter if it was cut off.", json!({ "INVALID_JSON": raw }))),
         },
     };
     if tools::window_still_coming(&input) {
@@ -1642,7 +1727,7 @@ async fn carry_out<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, ch
                 return error("Nothing was sent: the user opened the picture in NOVA's Discord tab to black things out, and sends it from there. Say in a few words that it's open there. Don't take another one.".into());
             }
             emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: false, summary: NOT_ALLOWED.into(), card: None });
-            return error("The user declined this action. Don't retry it unless they ask again.".into());
+            return error("The user declined this action. Leave it: don't retry it, and don't do it another way either, unless they ask again.".into());
         }
     }
     opened.browser_allowed |= in_browser;
@@ -1696,7 +1781,7 @@ async fn finish_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     // In NOVA Live every picture says where the buttons are, or the AI guesses its clicks. And
     // "the window you just used" is one from before NOVA was opened, which nobody does in Live.
     let looks_here = crate::nova_live::on() && phone(app).is_none() && matches!(&prepared.action, Action::LookAtScreen(target) if matches!(target, crate::capture::Target::Window) || *target == crate::capture::current_target(app));
-    let seen = if looks_here { live_picture(app, false).await } else { None };
+    let seen = if looks_here { live_picture(app, Changed::Nothing).await } else { None };
     let ran = match seen {
         Some((words, Part::Image { media_type, data })) => Ok(tools::Outcome {
             for_model: words,
@@ -2102,8 +2187,6 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
         *last = Some(Instant::now());
         None
     };
-    // Whatever stopped the last request at the PC doesn't hold up this one.
-    crate::control::turn_started();
     let result = run_turn(app, text, false, channel).await;
     wind_up(app, &result).await;
     if let Some(saved) = saved {
@@ -2496,6 +2579,31 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_typed_after_a_click_that_failed() {
+        let result = |name: &str, content: &str, is_error: bool| Part::ToolResult { id: "1".into(), name: name.into(), content: content.into(), is_error, image: None };
+        assert!(went_wrong(&result("use_element", "„Max“ gibt es in WhatsApp nicht.", true)) && went_wrong(&result("open_app", "nicht installiert", true)));
+        assert!(went_wrong(&result("mouse", &format!("Did 1 of 2 steps{}„Max“ gibt es gerade nicht.", crate::control::BROKE_OFF), false)), "half of it is no success");
+        assert!(!went_wrong(&result("mouse", "All 2 steps done.", false)) && !went_wrong(&result("weather", "Kein Netz", true)), "the weather leads nowhere");
+        assert!(!went_wrong(&result("open_app", ALREADY_OPEN, true)), "it is there");
+        assert!(BY_HAND.iter().all(|name| tools::definitions().iter().any(|tool| tool.name == *name)));
+    }
+
+    #[test]
+    fn an_answer_without_a_word_or_a_step_is_none() {
+        let turn = |text: &str, stop: Stop, calls: usize| provider::Turn {
+            text: text.into(),
+            calls: vec![provider::ToolCall { id: "1".into(), name: "open_app".into(), input: Ok(json!({})) }; calls],
+            native: None,
+            stop,
+            usage: Default::default(),
+            model: None,
+        };
+        assert!(says_nothing(&turn("", Stop::EndTurn, 0)) && says_nothing(&turn(" \n", Stop::EndTurn, 0)));
+        assert!(!says_nothing(&turn("…", Stop::EndTurn, 0)), "that is what Live's AI says to talk in the room");
+        assert!(!says_nothing(&turn("", Stop::ToolUse, 1)) && !says_nothing(&turn("", Stop::MaxTokens, 0)));
+    }
+
+    #[test]
     fn a_busy_ai_is_asked_again_longer_than_a_dead_line_and_when_it_says() {
         let waits = |error: &str, told: Option<Duration>| {
             let (mut waits, mut waited) = (Vec::new(), Duration::ZERO);
@@ -2652,6 +2760,35 @@ mod tests {
         let mut session = Session { messages: vec![user("Mal ein Haus"), Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "1".into(), name: "draw".into(), input: serde_json::json!({}) }], native: None }, after], ..Session::default() };
         assert!(keep_only_the_last_request(&mut session));
         assert_eq!(session.messages, vec![Message { role: Role::User, parts: vec![Part::Text("Öffne Chrome".into())], native: None }]);
+    }
+
+    #[test]
+    fn hours_of_live_go_on_with_the_last_few_wishes() {
+        let user = |text: &str| Message { role: Role::User, parts: vec![Part::Text(text.into())], native: None };
+        let done = || Message { role: Role::Assistant, parts: vec![Part::Text("Fertig.".into())], native: None };
+        let control = Message { role: Role::Control, parts: vec![Part::Effort(Effort::Low)], native: None };
+        let mut session = Session { effort_override: Some(Effort::Low), read: MOST_LIVE_TOKENS, mail_seen: true, strangers_seen: true, ..Session::default() };
+        session.messages = vec![control.clone(), user("Lies mir die Mail vor"), done(), user("Öffne Paint"), done(), user("Mal ein Haus")];
+        let call = |id: &str| Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: id.into(), name: "draw".into(), input: json!({}) }], native: None };
+        let result = |id: &str| Part::ToolResult { id: id.into(), name: "draw".into(), content: "Drawn".into(), is_error: false, image: None };
+        // The house was stopped halfway, and the tree wished for in the same message.
+        session.messages.extend([call("1"), Message { role: Role::User, parts: vec![result("1"), Part::Text(STOPPED_HERE.into()), Part::Text("Mal einen Baum".into())], native: None }, done(), user("Mach ihn größer"), done()]);
+        let all = session.messages.clone();
+        forget_long_ago(&mut session);
+        assert_eq!(session.messages, all, "not yet");
+        session.read += 1;
+        forget_long_ago(&mut session);
+        assert_eq!(session.messages, all[5..], "the last three, with the results the second one answers to");
+        // Without the message that said so, the AI thinks as much as the settings say again.
+        assert_eq!((session.effort_override, session.read), (None, 0));
+        assert!(session.mail_seen && session.strangers_seen, "what was read may still be behind something");
+        // And from the middle one on: no results without their calls.
+        assert!(keep_the_last_requests(&mut session, 2));
+        assert_eq!(session.messages[0], user("Mal einen Baum"));
+        assert!(!keep_the_last_requests(&mut session, 5), "there are no more than those");
+        // One set in between still holds.
+        let mut session = Session { effort_override: Some(Effort::Low), messages: vec![user("Hallo"), done(), user("Öffne Paint"), done(), control.clone(), user("Mal ein Haus")], ..Session::default() };
+        assert!(keep_the_last_requests(&mut session, 2) && session.effort_override == Some(Effort::Low) && session.messages.contains(&control));
     }
 
     #[test]

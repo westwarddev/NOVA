@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{CpuRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::tools::human_size;
+use crate::nova_live::names;
 
 /// CPU and disk rates are the difference between two samples this far apart.
 const SAMPLE: Duration = Duration::from_millis(1000);
@@ -29,7 +30,7 @@ const PROTECTED: &[&str] = &[
 ];
 /// Terminals and command lines: what is typed there runs. Allowed since 1.13.4 (decided
 /// 2026-12-03), shown with the exact text and asked as a high risk (agent/mod.rs).
-const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh"];
+const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm"];
 /// Typing or clicking into these changes Windows itself, which NOVA AI must not do.
 const NO_INPUT: &[&str] = &["regedit", "mmc"];
 
@@ -277,13 +278,28 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
         .or_else(|| windows.iter().find(|w| w.process == program))
         // "Paint" is mspaint, even with Paint.NET above it.
         .or_else(|| windows.iter().find(|w| w.process.strip_prefix("ms") == Some(program.as_str())))
-        // "Word" is winword, even with a "WordPress" tab open above it.
+        // "Microsoft Word" and "Word" are winword, even with WordPad or a page about Word above it.
+        .or_else(|| windows.iter().find(|w| names::runs_as(wanted, &w.process)))
         .or_else(|| windows.iter().find(|w| if is_short(&program) { w.process.starts_with(&program) } else { w.process.contains(&program) }));
     let found = match found {
         Some(window) => Some(window),
-        None => window_by_title(windows, &wanted)?,
+        // Last by what people call it, "Taschenrechner" or "VS Code": without it, the AI waited eight
+        // seconds for a window that was there.
+        None => window_by_title(windows, &wanted)?.or_else(|| match names::window_called(wanted, windows.iter().map(|w| (w.title.as_str(), w.process.as_str(), BROWSERS.contains(&w.process.as_str())))) {
+            Some((at, names::Called::Program)) => windows.get(at),
+            _ => None,
+        }),
     };
-    let window = found.ok_or_else(|| format!("{NO_SUCH_WINDOW} zu „{wanted}“. Läuft die App nicht, startet open_app sie."))?;
+    let window = found.ok_or_else(|| {
+        let mut open: Vec<&str> = Vec::new();
+        for w in windows.iter().filter(|w| !w.process.is_empty()) {
+            if !open.contains(&w.process.as_str()) {
+                open.push(&w.process);
+            }
+        }
+        let open = if open.is_empty() { String::new() } else { format!(" Offen sind: {}.", open.iter().take(12).copied().collect::<Vec<_>>().join(", ")) };
+        format!("{NO_SUCH_WINDOW} zu „{wanted}“.{open} Läuft die App nicht, startet open_app sie.")
+    })?;
     let name: String = window.title.chars().take(60).collect();
     Ok(Target { hwnd: window.hwnd, pid: window.pid, label: format!("{name} ({})", window.process) })
 }
@@ -330,7 +346,7 @@ fn is_editor(label: &str) -> bool {
 
 /// Programs that are for writing: wherever the keyboard is in them, letters are text.
 pub fn is_for_writing(label: &str) -> bool {
-    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "wordpad", "sublime_text"])
+    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "sublime_text"])
 }
 
 /// A terminal or command line: Enter runs what was typed.
@@ -340,7 +356,7 @@ pub fn is_terminal(process_label: &str) -> bool {
 
 /// A terminal, or Windows' "Ausführen" box: whatever is typed there is a command.
 pub fn runs_what_is_typed(window: &Target) -> bool {
-    is_terminal(&window.label) || (is_explorer(&window.label) && is_dialog(window.hwnd))
+    is_terminal(&window.label) || is_console(window.hwnd) || (is_explorer(&window.label) && is_dialog(window.hwnd))
 }
 
 /// File Explorer, whose address bar runs what is typed into it.
@@ -352,7 +368,7 @@ pub fn is_explorer(process_label: &str) -> bool {
 pub fn may_hold_a_command_line(process_label: &str) -> bool {
     const HOLDERS: &[&str] = &[
         "explorer", "searchhost", "startmenuexperiencehost", "code", "code - insiders", "vscodium", "cursor", "windsurf", "zed", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "clion64", "rustrover64", "goland64", "phpstorm64",
-        "studio64", "sublime_text", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
+        "studio64", "sublime_text", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
         // Assistants that can run commands themselves.
         "claude", "codex", "chatgpt", "copilot",
     ];
@@ -605,6 +621,28 @@ pub fn browser_window(all: &[WindowInfo]) -> Result<Target, String> {
     pick_window(all, &window.hwnd.to_string())
 }
 
+/// Opens a page in the browser the user has in front, or else in the one Windows opens links with:
+/// that is often another, and nobody is logged in there.
+pub fn open_page(url: &str) -> Result<(), String> {
+    // One address and nothing the browser could take for more.
+    let plain = url.starts_with("https://") && !url.contains([' ', '"']);
+    let browser = windows().into_iter().find(|w| w.foreground).filter(|w| plain && is_whole_browser(w)).map(|w| win::program_file(w.pid)).filter(|file| !file.is_empty());
+    if browser.is_some_and(|file| crate::shell::run_program(&file, url).is_ok()) {
+        return Ok(());
+    }
+    crate::shell::open_url(url)
+}
+
+/// A browser with its tabs, and not an app made of one page (WhatsApp in Edge): those don't have
+/// the browser's name at the end of their title.
+fn is_whole_browser(window: &WindowInfo) -> bool {
+    let name = match window.process.as_str() {
+        "msedge" => "edge",
+        other => other,
+    };
+    BROWSERS.contains(&window.process.as_str()) && window.title.to_lowercase().rsplit([' ', '\u{a0}']).take(4).any(|word| word.trim_matches(|c: char| !c.is_alphanumeric()) == name)
+}
+
 /// Things NOVA leaves to the user on a web page: anything that spends money, logs
 /// in, signs up or sends something away in their name.
 const PAGE_HANDS_OFF: &[&str] = &[
@@ -648,9 +686,10 @@ pub fn page_lines(elements: &[(String, String, Option<String>)]) -> String {
 }
 
 /// A control's name and the words it was asked for by, made alike: "Speichern unter …" and
-/// "&Speichern unter..." are the same.
+/// "&Speichern unter..." are the same, and so are all quotation marks: the list that goes with a
+/// picture (control/view.rs) writes others than the control has.
 fn plain_name(name: &str) -> String {
-    name.replace('&', "").replace(['…', '\u{a0}'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
+    name.replace('&', "").replace(['…', '\u{a0}'], " ").replace(['"', '„', '“', '”', '‚', '‘', '’', '«', '»'], "'").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
 }
 
 /// `wanted` as words of their own in `text`, not as part of one.
@@ -665,7 +704,8 @@ fn is_short(name: &str) -> bool {
 
 /// How well `name` answers to `wanted` (both as `plain_name` makes them): 0 the same words, 1 with
 /// its keys behind them ("Speichern (Strg+S)"), 2 it begins with them ("Speichern unter"), 3 it has
-/// them somewhere, 4 and 5 the same with part of a word.
+/// them somewhere, 4 and 5 the same with the beginning of a word. Never with its end: "Laden" isn't
+/// "Einladen", nor "Melden" "Abmelden".
 fn closeness(name: &str, wanted: &str) -> Option<u8> {
     if name == wanted {
         return Some(0);
@@ -678,7 +718,7 @@ fn closeness(name: &str, wanted: &str) -> Option<u8> {
     if has_words(name, wanted) {
         return Some(if rest.is_some_and(|rest| !rest.starts_with(char::is_alphanumeric)) { 2 } else { 3 });
     }
-    if is_short(wanted) || !name.contains(wanted) {
+    if is_short(wanted) || !name.match_indices(wanted).any(|(at, _)| !name[..at].ends_with(char::is_alphanumeric)) {
         return None;
     }
     Some(if rest.is_some() { 4 } else { 5 })
@@ -700,7 +740,7 @@ fn closest_name<'a>(names: impl Iterator<Item = (usize, &'a str)>, name: &str, n
 /// "Nachricht senden"), and the question to the user and the guard only had the part. Then it has
 /// to be called by its whole name first. An entry of a list is only chosen, whatever it says
 /// ("Max, kannst du mir das schicken?").
-fn by_its_whole_name(asked: &str, kind: &str, found: &str) -> Result<(), String> {
+pub fn by_its_whole_name(asked: &str, kind: &str, found: &str) -> Result<(), String> {
     if matches!(kind, "item" | "tree" | "cell" | "tab" | "text") {
         return Ok(());
     }
@@ -734,6 +774,8 @@ pub struct Focused {
     /// Text can be written there.
     pub writes: bool,
     pub secret: bool,
+    /// Enter presses it: a button, a link.
+    pub pressed: bool,
     pub name: String,
 }
 
@@ -749,7 +791,7 @@ pub enum PageScroll {
 }
 
 pub use win::before_cursor;
-pub use win::{comes_up, erase, fills_display, focused, half_of_screen, has_tabs, is_dialog, main_window, out_of_reach, own_in_front, scaling_of, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+pub use win::{comes_up, erase, is_console, fills_display, focused, half_of_screen, has_tabs, is_dialog, main_window, out_of_reach, own_in_front, scaling_of, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// What starts with Windows, by the names Windows lists it under: not what the user switched off.
 pub fn startup_programs() -> Vec<String> {
@@ -769,11 +811,27 @@ pub fn can_be_clicked(kind: &str) -> bool {
 
 /// Whether a field goes by the name of a search ("Suchen", "Wikipedia durchsuchen", "Produktsuche",
 /// "Find or start a conversation"): NOVA Live types into it. A "Grund des Besuchs" is none.
-fn names_a_search(name: &str) -> bool {
+pub fn names_a_search(name: &str) -> bool {
     name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| {
         let other = ["besuch", "versuch", "untersuch", "gesuch", "ersuch"].iter().any(|part| word.contains(part));
         ["such", "search", "find"].iter().any(|start| word.starts_with(start)) || (!other && ["durchsuch", "suche", "search"].iter().any(|part| word.contains(part)))
     })
+}
+
+/// Whether to stop looking for a window's search field after `looked` so long. Browsers and apps made
+/// of web pages only build what others can read once someone has asked. But a page whose links are
+/// there and that shows no search field yet has none: an article, where the search hides behind a
+/// button. Whoever says "Such nach …" there waited for nothing.
+fn has_no_search(looked: Duration, is_browser: bool, page_is_there: impl FnOnce() -> bool) -> bool {
+    let (soon, longest) = if is_browser { (400, 1600) } else { (700, 700) };
+    looked > Duration::from_millis(longest) || (looked > Duration::from_millis(soon) && page_is_there())
+}
+
+/// How long to wait before keys go to a window. One that has just been brought to the front, or in
+/// which something was clicked or typed a moment ago, may not take them yet. One that lay there all
+/// along takes them at once: "Nächster Tab" has nothing to wait for.
+fn before_keys(quiet_for: Duration) -> Duration {
+    Duration::from_millis(120).saturating_sub(quiet_for)
 }
 
 #[cfg(windows)]
@@ -814,6 +872,11 @@ mod win {
     }
 
     fn process_name(pid: u32) -> String {
+        super::stem(program_file(pid).rsplit('\\').next().unwrap_or_default())
+    }
+
+    /// The file a process was started from; empty when Windows doesn't say.
+    pub fn program_file(pid: u32) -> String {
         // SAFETY: the handle is closed below; the buffer outlives the call.
         unsafe {
             let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
@@ -821,11 +884,7 @@ mod win {
             let mut len = buffer.len() as u32;
             let done = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len);
             let _ = CloseHandle(process);
-            if done.is_err() {
-                return String::new();
-            }
-            let path = String::from_utf16_lossy(&buffer[..len as usize]);
-            super::stem(path.rsplit('\\').next().unwrap_or_default())
+            if done.is_ok() { String::from_utf16_lossy(&buffer[..len as usize]) } else { String::new() }
         }
     }
 
@@ -897,6 +956,11 @@ mod win {
     /// may be its buttons there ("n": Nicht speichern).
     pub fn is_dialog(window: isize) -> bool {
         seen_owner(handle(window)).is_some() || class_of(handle(window)) == "#32770"
+    }
+
+    /// Windows' own console, whatever program runs in it: a Linux, a game's server.
+    pub fn is_console(window: isize) -> bool {
+        class_of(handle(window)) == "ConsoleWindowClass"
     }
 
     /// Whether a part of a program is a window of its own to a person: a question that locks the
@@ -1087,6 +1151,7 @@ mod win {
             let asked = Instant::now();
             while asked.elapsed() < Duration::from_millis(320) {
                 if there() {
+                    touched();
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -1098,6 +1163,21 @@ mod win {
             return Err("Das Fenster ist gesperrt: Das Programm wartet in einem anderen Fenster auf eine Antwort.".into());
         }
         Err("Windows hat NOVA das Fenster nicht nach vorn holen lassen, darum wurde nichts getippt. Klick es einmal an.".into())
+    }
+
+    /// When NOVA last did something in another window without mouse or keys: brought it to the front,
+    /// pressed a button, filled a field or gave it the keyboard. Programs, browsers above all, get to that a moment later.
+    static TOUCHED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+    fn touched() {
+        *crate::agent::lock(&TOUCHED) = Some(Instant::now());
+    }
+
+    /// How long ago something was done last: a key, a click or a movement of the mouse, the user's
+    /// or NOVA's, or what `touched` stands for.
+    fn quiet_for() -> Duration {
+        let input = Duration::from_millis(crate::wake::mic::input_idle_ms().into());
+        crate::agent::lock(&TOUCHED).map_or(input, |at| input.min(at.elapsed()))
     }
 
     /// When NOVA last pressed keys in another window.
@@ -1470,8 +1550,7 @@ mod win {
             return Err(ABOVE_NOVA.replace("{}", &target.label));
         }
         bring_to_front(window)?;
-        // The app needs a moment before it takes keys.
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(super::before_keys(quiet_for()));
         // SECURITY: a terminal window holds several tabs (Windows Terminal); what is typed
         // goes to the tab in front, so that must still be the one NOVA picked.
         let terminal = super::is_terminal(&target.label);
@@ -1786,6 +1865,7 @@ mod win {
     /// A press that takes long has arrived all the same: many programs only answer once the dialog
     /// it opened is closed again. Taken for a failure, it would be pressed a second time.
     fn given(pressed: windows::core::Result<()>) -> windows::core::Result<()> {
+        touched();
         pressed.or_else(|problem| if problem.code().0 as u32 == UIA_E_TIMEOUT { Ok(()) } else { Err(problem) })
     }
 
@@ -1837,6 +1917,12 @@ mod win {
             given(pattern.SetValue(&BSTR::from(text))).map_err(|e| format!("„{name}“ ließ sich nicht ausfüllen: {e}"))
         }
     }
+
+    /// For the AI: a field that takes nothing from outside takes keys all the same.
+    fn or_type_it(problem: String) -> String {
+        if problem.ends_with("eintragen") { format!("{problem}. Vielleicht geht es mit send_input.") } else { problem }
+    }
+
     // SAFETY: UI Automation's elements are bound to no thread. NOVA makes and uses them on threads of
     // the multithreaded apartment only (NOVA Live's hands and what watches its numbers).
     unsafe impl Send for Control {}
@@ -2103,7 +2189,7 @@ mod win {
                 break document;
             }
             if asked.elapsed() > Duration::from_secs(5) {
-                return Err("Der Browser zeigt keine Seite, die NOVA lesen kann.".into());
+                return Err("Der Browser zeigt keine Seite, die NOVA lesen kann. Was dort zu sehen ist, zeigt look_at_screen.".into());
             }
             std::thread::sleep(Duration::from_millis(120));
         };
@@ -2168,18 +2254,17 @@ mod win {
             super::by_its_whole_name(name, &kind_found, &name_found)?;
         }
         if let Some(text) = text {
-            fill_in(&element, &name_found, text)?;
+            fill_in(&element, &name_found, text).map_err(or_type_it)?;
             if submit {
                 bring_to_front(check(target)?)?;
-                // SAFETY: a COM call on an interface owned here.
-                let _ = unsafe { element.SetFocus() };
+                give_the_keyboard(&element, &name_found)?;
                 send_input(target, &[super::parse_combo("enter")?], 1, None)?;
                 return Ok(format!("„{name_found}“ ausgefüllt und abgeschickt"));
             }
             return Ok(format!("„{name_found}“ ausgefüllt"));
         }
         if !press(&element).map_err(|e| format!("„{name_found}“ ließ sich nicht drücken: {e}"))? {
-            return Err(format!("„{name_found}“ lässt sich von außen nicht drücken."));
+            return Err(format!("„{name_found}“ lässt sich von außen nicht drücken. Klick es mit mouse (element und window) an."));
         }
         Ok(format!("„{name_found}“ gedrückt"))
     }
@@ -2206,6 +2291,7 @@ mod win {
             let field = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50004)).map_err(fail)?;
             let list = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50003)).map_err(fail)?;
             let fields = automation.CreateOrCondition(&field, &list).map_err(fail)?;
+            let link = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50005)).map_err(fail)?;
             let wanted = automation.CreateCacheRequest().map_err(fail)?;
             for property in [UIA_NamePropertyId, UIA_IsPasswordPropertyId, UIA_IsOffscreenPropertyId, UIA_IsEnabledPropertyId] {
                 wanted.AddProperty(property).map_err(fail)?;
@@ -2214,7 +2300,7 @@ mod win {
                 // In a browser only the page itself: its address bar is a "Suchleiste" too.
                 let root = if is_browser { page_root(&automation, window).ok().flatten() } else { automation.ElementFromHandle(window).ok() };
                 let mut best: Option<(bool, SearchField)> = None;
-                if let Some(all) = root.and_then(|root| root.FindAllBuildCache(TreeScope_Descendants, &fields, &wanted).ok()) {
+                if let Some(all) = root.as_ref().and_then(|root| root.FindAllBuildCache(TreeScope_Descendants, &fields, &wanted).ok()) {
                     for index in 0..all.Length().unwrap_or(0).min(300) {
                         let Ok(element) = all.GetElement(index) else { continue };
                         let name = element.CachedName().map(|n| n.to_string()).unwrap_or_default();
@@ -2233,8 +2319,9 @@ mod win {
                 if let Some((_, found)) = best {
                     return Ok(found);
                 }
-                // Browsers and apps made of web pages only build this once someone has asked.
-                if asked.elapsed() > Duration::from_millis(if is_browser { 1600 } else { 700 }) {
+                // One that NOVA opened a moment ago may still be putting itself together.
+                let page_is_there = || is_browser && !crate::shell::opened_within(Duration::from_secs(6)) && root.as_ref().is_some_and(|root| root.FindFirst(TreeScope_Descendants, &link).is_ok());
+                if super::has_no_search(asked.elapsed(), is_browser, page_is_there) {
                     return Err(NONE.into());
                 }
                 std::thread::sleep(Duration::from_millis(150));
@@ -2250,11 +2337,40 @@ mod win {
             if submit {
                 // Coming to the front, a window gives the keyboard to whatever had it before.
                 bring_to_front(window)?;
-                // SAFETY: a COM call on an interface owned here.
-                let _ = unsafe { self.element.SetFocus() };
+                give_the_keyboard(&self.element, &self.name)?;
                 send_input(target, &[super::parse_combo("enter")?], 1, None)?;
             }
             Ok(())
+        }
+    }
+
+    /// Puts the keyboard into a field before Enter is pressed for it. Programs take a moment for
+    /// that and some don't do it at all: Enter would then send the message that is half written
+    /// somewhere else.
+    fn give_the_keyboard(field: &IUIAutomationElement, name: &str) -> Result<(), String> {
+        // SAFETY: a COM call on an interface owned by the caller.
+        let _ = unsafe { field.SetFocus() };
+        touched();
+        let until = Instant::now() + Duration::from_millis(400);
+        while !has_the_keyboard(field) {
+            if Instant::now() > until {
+                return Err(format!("„{name}“ nimmt gerade keine Tasten an."));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    /// It, or something in it: some programs have the real field inside the one they name.
+    fn has_the_keyboard(field: &IUIAutomationElement) -> bool {
+        // SAFETY: COM calls on interfaces owned by the caller or here.
+        unsafe {
+            if field.CurrentHasKeyboardFocus().is_ok_and(|has| has.as_bool()) {
+                return true;
+            }
+            let on = patient(Duration::from_millis(300)).ok().and_then(|automation| automation.GetFocusedElement().ok()).and_then(|on| on.CurrentBoundingRectangle().ok());
+            let (Some(on), Ok(field)) = (on, field.CurrentBoundingRectangle()) else { return false };
+            on.right > on.left && on.left >= field.left - 2 && on.right <= field.right + 2 && on.top >= field.top - 2 && on.bottom <= field.bottom + 2
         }
     }
 
@@ -2310,7 +2426,7 @@ mod win {
         }
         // SAFETY: a plain query.
         let style = unsafe { GetWindowLongPtrW(info.hwndFocus, GWL_STYLE) } as u32;
-        Some(Focused { writes: style & ES_READONLY as u32 == 0, secret: style & ES_PASSWORD as u32 != 0, name: String::new() })
+        Some(Focused { writes: style & ES_READONLY as u32 == 0, secret: style & ES_PASSWORD as u32 != 0, pressed: false, name: String::new() })
     }
 
     /// The text in front of the cursor of such a field.
@@ -2361,7 +2477,7 @@ mod win {
                 "dropdown" | "document" | "" => locked == Some(false),
                 _ => false,
             };
-            Some(Focused { writes, secret, name })
+            Some(Focused { writes, secret, pressed: matches!(kind, "button" | "link" | "menu"), name })
         }
     }
 
@@ -2628,7 +2744,7 @@ mod win {
             super::by_its_whole_name(name, &kind_found, &name_found)?;
         }
         if let Some(text) = text {
-            fill_in(&element, &name_found, text).map_err(|e| if e.ends_with("eintragen") { format!("{e}. Vielleicht geht es mit send_input.") } else { e })?;
+            fill_in(&element, &name_found, text).map_err(or_type_it)?;
             return Ok(format!("„{name_found}“ ausgefüllt"));
         }
         if !press(&element).map_err(|e| format!("„{name_found}“ ließ sich nicht drücken: {e}"))? {
@@ -2712,6 +2828,8 @@ mod win {
     pub fn windows() -> Vec<WindowInfo> { Vec::new() }
     pub fn main_windows() -> Vec<WindowInfo> { Vec::new() }
     pub fn is_dialog(_: isize) -> bool { false }
+    pub fn is_console(_: isize) -> bool { false }
+    pub fn program_file(_: u32) -> String { String::new() }
     pub fn main_window(window: isize) -> isize { window }
     pub fn key_of(_: char) -> Option<((u16, bool), Vec<u16>)> { None }
     pub fn app_of(_: isize) -> String { String::new() }
@@ -2777,6 +2895,23 @@ mod tests {
     }
 
     #[test]
+    fn keys_wait_only_for_a_window_that_came_up_or_was_touched_a_moment_ago() {
+        assert_eq!(before_keys(Duration::from_secs(1)), Duration::ZERO, "it lay there all along");
+        assert_eq!(before_keys(Duration::from_millis(50)), Duration::from_millis(70), "a click 50 ms ago");
+        assert_eq!(before_keys(Duration::ZERO), Duration::from_millis(120), "brought to the front just now");
+    }
+
+    #[test]
+    fn a_page_that_is_there_and_has_no_search_field_is_not_waited_for() {
+        let ms = Duration::from_millis;
+        assert!(has_no_search(ms(450), true, || true));
+        assert!(!has_no_search(ms(450), true, || false), "the browser is still building it");
+        assert!(!has_no_search(ms(150), true, || true), "and may have only begun");
+        assert!(has_no_search(ms(1700), true, || false));
+        assert!(!has_no_search(ms(450), false, || true) && has_no_search(ms(750), false, || false), "a program like before");
+    }
+
+    #[test]
     fn finds_processes_by_id_and_name() {
         let all = vec![(1, "opera".to_string()), (2, "opera".to_string()), (3, "operacrashreporter".to_string()), (4, "code".to_string())];
         assert_eq!(pick_processes(&all, "Opera.exe").unwrap(), ("opera".to_string(), vec![1, 2]));
@@ -2808,6 +2943,16 @@ mod tests {
         assert!(pick_window(&windows, "EA").is_err(), "it isn't open; it is only a part of Steam's name");
         assert_eq!((pick_window(&windows, "Paint").unwrap().hwnd, pick_window(&windows, "paint.net").unwrap().hwnd), (30, 20));
         assert_eq!((pick_window(&windows, "X").unwrap().hwnd, pick_window(&windows, "OBS").unwrap().hwnd), (40, 50));
+        assert_eq!(pick_window(&windows, "Spotify").unwrap_err(), "Kein offenes Fenster passt zu „spotify“. Offen sind: steam, paintdotnet, mspaint, opera, obs64. Läuft die App nicht, startet open_app sie.");
+    }
+
+    #[test]
+    fn a_window_is_found_by_its_programs_full_name() {
+        let windows = [window(5, "Brief - WordPad", "wordpad"), window(6, "Microsoft Word lernen – Opera", "opera"), window(10, "Rechnung - Word", "winword"), window(20, "main.rs - nova - Visual Studio Code", "code"), window(30, "Downloads - Datei-Explorer", "explorer"), window(40, "✳ Claude Code", "windowsterminal"), window(50, "Posteingang - Outlook", "olk"), window(60, "Unbenannt - Paint", "mspaint")];
+        for (wanted, hwnd) in [("Microsoft Word", 10), ("Word", 10), ("WordPad", 5), ("VS Code", 20), ("Visual Studio Code", 20), ("Datei-Explorer", 30), ("Windows Explorer", 30), ("Windows Terminal", 40), ("Microsoft Outlook", 50), ("Microsoft Paint", 60), ("Opera GX", 6), ("Word lernen", 6)] {
+            assert_eq!(pick_window(&windows, wanted).map(|w| w.hwnd), Ok(hwnd), "{wanted}");
+        }
+        assert!(no_such_window(&windows, "Microsoft Excel"), "it has to be started, no other one is meant");
     }
 
     #[test]
@@ -2821,6 +2966,18 @@ mod tests {
         assert_eq!(pick_window(&windows, "#77 Unbenannt – Paint (mspaint)").unwrap().hwnd, 20, "opened again since");
         assert!(pick_window(&windows, " ").is_err(), "nothing isn't the topmost window");
         assert!(pick_window(&windows, "#").is_err());
+    }
+
+    #[test]
+    fn a_window_is_found_by_what_people_call_it() {
+        let windows = [window(1, "Rechner", "calculatorapp"), window(2, "main.rs - Visual Studio Code", "code"), window(3, "Task-Manager", "taskmgr"), window(4, "Lofi - YouTube - Google Chrome", "chrome")];
+        for (wanted, hwnd) in [("Taschenrechner", 1), ("VS Code", 2), ("Task Manager", 3), ("Lofi", 4)] {
+            assert_eq!(pick_window(&windows, wanted).map(|target| target.hwnd), Ok(hwnd), "{wanted}");
+            assert!(!no_such_window(&windows, wanted), "{wanted}");
+        }
+        for gone in ["Discord", "#77 Unbenannt – Editor (notepad)", "77"] {
+            assert!(no_such_window(&windows, gone), "{gone}");
+        }
     }
 
     #[test]
@@ -2855,6 +3012,7 @@ mod tests {
         assert!(!accepts_input("Computerverwaltung (mmc)"));
         assert!(is_terminal("Windows PowerShell (powershell)"));
         assert!(is_terminal("✳ Claude Code (windowsterminal)"));
+        assert!(is_terminal("server (putty)") && may_hold_a_command_line("server (putty)"), "\"Drück Enter\" runs a command there as well");
         assert!(!is_terminal("YouTube – Opera (opera)"));
         assert!(is_explorer("Downloads (explorer)"));
         assert!(!is_explorer("Explorer-Tipps – Opera (opera)"));
@@ -2912,7 +3070,10 @@ mod tests {
         assert_eq!(find("Löschen", &nested), Some(1), "the button, not the entry around it");
         assert_eq!(find("", &nested), None);
         let words = [("link", "Facebook", place(0)), ("button", "Januar", place(100)), ("button", "Maximieren", place(200)), ("item", "Chat mit Max", place(300))];
-        assert_eq!((find("OK", &words), find("Ja", &words), find("Max", &words), find("book", &words)), (None, None, Some(3), Some(0)), "a short name is no part of a word");
+        assert_eq!((find("OK", &words), find("Ja", &words), find("Max", &words), find("book", &words)), (None, None, Some(3), None), "a short name is no part of a word");
+        let words = [("button", "Einladen", place(0)), ("button", "Abmelden", place(100)), ("button", "Mein Chatverlauf", place(200)), ("link", "Video \"Vulkane\" ansehen", place(300))];
+        assert_eq!((find("Laden", &words), find("Melden", &words), find("Chat", &words)), (None, None, Some(2)), "nor is any the end of one: that is another word");
+        assert_eq!((find("Video 'Vulkane' ansehen", &words), find("Video „Vulkane“ ansehen", &words)), (Some(3), Some(3)), "as the list with a picture writes it");
         let toolbar = [("button", "Speichern unter", place(0)), ("button", "Speichern (Strg+S)", place(100))];
         assert_eq!(find("Speichern", &toolbar), Some(1), "its keys behind the name don't make it another one");
         let page = ["Weitere Artikel", "Weiter lesen", "Weiter lesen", "Weiter"];
@@ -2948,6 +3109,24 @@ mod tests {
         let text = page_lines(&[element("document", "Shop", Some("https://shop.example/")), element("text", "Preis", None), element("text", "Preis", None), element("link", "Weiter", Some("https://shop.example/2")), element("button", "Filter", None)]);
         assert_eq!(text, "Page: Shop (https://shop.example/)\nPreis\n[link] Weiter -> https://shop.example/2\n[button] Filter");
         assert!(page_lines(&[element("text", &"x".repeat(LONGEST_PAGE + 5), None)]).ends_with("the page goes on]"));
+    }
+
+    #[test]
+    fn an_app_made_of_a_page_is_no_browser_to_open_others_in() {
+        let window = |title: &str, process: &str| WindowInfo { hwnd: 1, title: title.into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground: true };
+        for (title, process) in [
+            ("Lofi - YouTube - Google Chrome", "chrome"),
+            ("Neuer Tab - Google Chrome (Inkognito)", "chrome"),
+            ("heise online und 3 weitere Seiten - Persönlich – Microsoft\u{200b} Edge", "msedge"),
+            ("heise online — Mozilla Firefox", "firefox"),
+            ("heise online — Mozilla Firefox Privater Modus", "firefox"),
+            ("Kurznachrichten - Opera", "opera"),
+        ] {
+            assert!(is_whole_browser(&window(title, process)), "{title}");
+        }
+        assert!(!is_whole_browser(&window("WhatsApp", "msedge")));
+        assert!(!is_whole_browser(&window("YouTube Music - Lofi", "chrome")));
+        assert!(!is_whole_browser(&window("Google Chrome.docx - Word", "winword")));
     }
 
     #[test]

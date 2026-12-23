@@ -183,6 +183,18 @@ fn let_go(item: Held, at: Option<(i32, i32)>) -> Result<(), String> {
 /// Lets go of every key and button NOVA still holds.
 pub fn release_all() {
     let held: Vec<Held> = std::mem::take(&mut *lock(&HELD));
+    let_go_of(held);
+}
+
+/// The same while NOVA crashes: nothing may be waited for then, the thread that has the list may be
+/// the one that broke.
+pub fn release_in_a_crash() {
+    if let Ok(mut held) = HELD.try_lock() {
+        let_go_of(std::mem::take(&mut *held));
+    }
+}
+
+fn let_go_of(held: Vec<Held>) {
     for item in held.into_iter().rev() {
         let _ = match item {
             Held::Key(key) => win::key(key, false),

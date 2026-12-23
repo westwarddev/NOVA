@@ -173,6 +173,13 @@ impl Inner {
         self.panel_idle_since = Some(Instant::now());
         true
     }
+
+    /// The page is loaded once more: until it reports, what comes waits for it (`pending_wake`).
+    /// What it never took on doesn't come up again by itself, the user has been told.
+    fn load_again(&mut self) {
+        self.panel_loaded = false;
+        self.pending_wake = None;
+    }
 }
 
 #[derive(Default)]
@@ -650,6 +657,22 @@ pub fn be_quiet<R: Runtime>(app: &AppHandle<R>) {
 pub fn page_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
     let inner = state(app).lock();
     inner.panel_loaded && !inner.panel_retiring
+}
+
+/// NOVA's page took nothing on, although it is there: its process has ended (short of memory, a
+/// graphics driver that started over after the PC slept) or hangs, and Windows leaves it like that.
+/// Loaded again it is there for the next wish; otherwise none would come through any more until
+/// NOVA itself is started again.
+pub fn load_page_again<R: Runtime>(app: &AppHandle<R>) {
+    let Some(panel) = panel_window(app) else { return };
+    crate::faultlog::note("NOVA", || "Die Seite für die KI rührt sich nicht, sie wird neu geladen".into());
+    state(app).lock().load_again();
+    // Neither its voice nor what it showed ends by itself now.
+    crate::wake::voice_gone(app);
+    crate::island::nova_gone(app);
+    if let Err(error) = panel.reload() {
+        eprintln!("[NOVA] assistant panel doesn't load again: {error}");
+    }
 }
 
 /// "Hey NOVA" or a double clap: opens the panel, or asks an open one to listen.
@@ -1136,6 +1159,16 @@ mod tests {
         inner.panel_idle_since = None;
         assert!(!inner.close());
         assert!(inner.pending_wake.is_some() && inner.panel_idle_since.is_none());
+    }
+
+    #[test]
+    fn a_page_loaded_again_gets_the_next_wish_once_it_is_there() {
+        let call = |request: &str| WakeCall { source: crate::wake::Source::Typed, listen: false, hears: true, chime: false, headless: true, request: Some(request.into()), toggle: false };
+        let mut inner = Inner { panel_loaded: true, panel_open: true, pending_wake: Some(call("Mal ein Haus")), ..Inner::default() };
+        inner.load_again();
+        // Not ready, so the next one waits for it; the one that got stuck is over.
+        assert!(!inner.panel_loaded && inner.pending_wake.is_none());
+        assert!(inner.panel_open, "a conversation that is open goes on in it");
     }
 
     #[test]

@@ -316,6 +316,27 @@ describe("NOVA Live's bubble", () => {
     expect(label().dataset.shown).toBeUndefined();
   });
 
+  it("is done thinking once the request was stopped before NOVA AI had it", () => {
+    const handedAt = Date.now();
+    const { rerender } = render(<Island data={{ live: live({ heard: "Mal ein Haus", handedAt }) }} />);
+    expect(words().textContent).toBe("Denkt nach");
+    act(() => vi.advanceTimersByTime(800));
+    rerender(<Island data={{ live: live({ heard: "Stopp", did: "Angehalten", didAt: Date.now(), handedAt }) }} />);
+    expect(words().textContent).toBe("Angehalten");
+    act(() => vi.advanceTimersByTime(DID_SHOWN_MS + 50));
+    expect(label().dataset.shown).toBeUndefined();
+  });
+
+  it("gives a sentence its time and its lines, also with something behind it that was done", () => {
+    const open = "Word ist noch offen und fragt vielleicht, ob etwas gespeichert werden soll.";
+    const { rerender } = render(<Island data={{ live: live({ did: open, didAt: Date.now() }) }} />);
+    expect(label().dataset).toMatchObject({ kind: "say", lines: "true" });
+    rerender(<Island data={{ live: live({ did: `${open} · Paint geöffnet`, didAt: Date.now() }) }} />);
+    expect(label().dataset).toMatchObject({ kind: "say", lines: "true" });
+    rerender(<Island data={{ live: live({ did: "Discord geöffnet · Lautstärke 40 %", didAt: Date.now() }) }} />);
+    expect(label().dataset.kind).toBe("did");
+  });
+
   it("lets an old answer go once something else was done, and shows a new one", () => {
     const long = "Morgen wird es wechselhaft, am Vormittag regnet es immer wieder, ab dem Nachmittag kommt die Sonne durch und es werden bis zu neun Grad.";
     const answer = { nova: nova({ state: "completed", reply: long }), novaFocus: true };

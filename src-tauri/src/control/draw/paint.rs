@@ -926,7 +926,7 @@ fn look_around(target: &Target, patience: Duration) -> Result<(Vec<Control>, Fou
             Err(why) => why,
         };
         if Instant::now() > until {
-            faultlog::note("Paint", || format!("In „{}“ nichts gefunden, {}: {problem}", target.label, if classic.is_some() { "klassisch" } else { "neu" }));
+            faultlog::note("Paint", || format!("In {} nichts gefunden, {}: {problem}", faultlog::nameless(&target.label), if classic.is_some() { "klassisch" } else { "neu" }));
             if faultlog::on() {
                 list(&pc::controls(target, PATIENCE).unwrap_or_default());
             }

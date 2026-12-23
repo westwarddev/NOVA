@@ -90,7 +90,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What was heard, as the log may keep it: from the word on that says it is to be written, or that
 /// it is a password, only how much there was.
 pub(crate) fn for_the_log(text: &str) -> String {
-    const WRITES: &[&str] = &["schreib", "schrieb", "geschrieben", "tipp", "diktier", "diktat", "notier", "notiz", "mail", "nachricht", "antworte", "sende", "schick", "passwort", "kennwort", "pin", "iban", "ergänz", "eingeben", "gib"];
+    const WRITES: &[&str] = &["schreib", "schrieb", "geschrieben", "tipp", "diktier", "diktat", "notier", "notiz", "mail", "nachricht", "antworte", "sende", "schick", "passwort", "kennwort", "pin", "iban", "ergänz", "eingeben", "gib", "type", "write", "text", "trag", "füll", "setz", "buchstab", "merk", "frag", "sag", "dass"];
     let mut shown = 0;
     for word in text.split_inclusive(char::is_whitespace) {
         shown += word.len();
@@ -121,7 +121,7 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
             faultlog::note("Live", || if state.on { "an" } else { "aus" }.into());
         }
         if let Some(now) = state.problem.as_ref().filter(|now| Some(*now) != problem.as_ref()) {
-            faultlog::note("Live", || format!("Meldung: {now}"));
+            faultlog::note("Live", || format!("Meldung: {}", faultlog::nameless(now)));
         }
         // Hands that still finish something after the end don't make it look alive.
         if !state.on {
@@ -161,6 +161,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<LiveState, String> {
         return Err("NOVA Live gibt es nur unter Windows.".into());
     }
     if !stt::ready(app) {
+        if let Some(percent) = crate::speech::setup::hearing_loads(app) {
+            return Err(format!("Ich lade mein Gehör noch, {percent} %. Danach geht NOVA Live."));
+        }
         return Err("Für NOVA Live braucht NOVA die Offline-Spracherkennung. Du lädst sie in den Einstellungen bei „Sprache auf diesem PC“.".into());
     }
     // One that is still winding down lets go of the microphone and recognizer first.
@@ -265,7 +268,7 @@ fn with_held(text: String) -> String {
 }
 
 fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let mut recognizer = stt::take(app).map_err(|e| format!("Die Offline-Erkennung startet nicht: {e}"))?;
+    let mut recognizer = stt::take(app).map_err(|e| deaf("startet nicht", &e))?;
     if stop.load(Ordering::SeqCst) {
         stt::give_back(app, recognizer);
         return Ok(());
@@ -320,11 +323,19 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 }
             }
         }
+        // The PC is locked, or another account is in front: whoever talks in the room now is not
+        // to use what belongs to somebody else, and on a screen that takes no input nothing works
+        // anyway. It is no talk that keeps Live on either.
+        stt::live::LiveEvent::Partial(_) if crate::wake::mic::pc_locked() => {}
+        stt::live::LiveEvent::Final(ref text) if !stops_at_least(text) && crate::wake::mic::pc_locked() => {
+            faultlog::note("Live", || "nicht beachtet, der PC ist gesperrt".into());
+            quiet_again(app);
+        }
         // NOVA's own voice (a reply read aloud) is not the user's. "Stopp" and "Live beenden"
         // count all the same: they are what someone says who has heard enough. And in headphones
         // the microphone doesn't hear NOVA at all.
         stt::live::LiveEvent::Partial(_) if crate::wake::hears_nova(app, stt::live::began()) => {}
-        stt::live::LiveEvent::Final(ref text) if crate::wake::hears_nova(app, stt::live::began()) && !command::enough(text) && !command::hushes(text) && !crate::wake::barge::only_the_user_hears(app) => {
+        stt::live::LiveEvent::Final(ref text) if crate::wake::hears_nova(app, stt::live::began()) && !stops_at_least(text) && !crate::wake::barge::only_the_user_hears(app) => {
             faultlog::note("Live", || format!("nicht beachtet, NOVA spricht gerade selbst: {}", for_the_log(text)));
             quiet_again(app);
         }
@@ -378,11 +389,12 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         match stt::live::listen(&mut recognizer, stop, &mut hear) {
             // Its process ended, as a graphics driver does to it now and then: a new one goes on.
             // Not when that one breaks down right away as well.
-            Err(stt::dictation::Failure::Recognizer(_)) if !stop.load(Ordering::SeqCst) && broke_down.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) => {
+            Err(stt::dictation::Failure::Recognizer(why)) if !stop.load(Ordering::SeqCst) && broke_down.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) => {
                 broke_down = Some(Instant::now());
+                faultlog::note("Live", || format!("Erkennung ausgefallen, sie startet neu: {why}"));
                 update(app, |state| state.phase = Phase::Starting);
                 stt::discard(app, recognizer);
-                recognizer = stt::take(app).map_err(|e| format!("Die Offline-Erkennung ist ausgefallen: {e}"))?;
+                recognizer = stt::take(app).map_err(|e| deaf("ausgefallen", &e))?;
             }
             outcome => break outcome,
         }
@@ -398,10 +410,21 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
             stt::discard(app, recognizer);
             Err(match failure {
                 stt::dictation::Failure::Microphone(error) => microphone_problem(&error),
-                stt::dictation::Failure::Recognizer(error) => format!("Die Offline-Erkennung ist ausgefallen: {error}"),
+                stt::dictation::Failure::Recognizer(error) => deaf("ausgefallen", &error),
             })
         }
     }
+}
+
+/// "Stopp", "Live beenden", "Sei still": counts whoever says it, and whenever.
+fn stops_at_least(text: &str) -> bool {
+    command::enough(text) || command::hushes(text)
+}
+
+/// The recognizer doesn't start or broke down. Why is English with codes in it: for the log.
+fn deaf(how: &str, why: &str) -> String {
+    faultlog::note("Live", || format!("Spracherkennung {how}: {why}"));
+    crate::voice::VoiceError::new(crate::voice::Trouble::OfflineFailed, "").message
 }
 
 fn silent_microphone() -> String {
@@ -470,7 +493,10 @@ fn microphone_problem(error: &crate::wake::mic::MicError) -> String {
         MicError::Denied => "Windows lässt NOVA nicht ans Mikrofon. Erlaube es unter Einstellungen › Datenschutz › Mikrofon.".into(),
         MicError::Missing => "Es ist kein Mikrofon angeschlossen.".into(),
         MicError::Lost => "Das Mikrofon ist nicht mehr da.".into(),
-        MicError::Other(code) => format!("Das Mikrofon macht Probleme ({code})."),
+        MicError::Other(code) => {
+            faultlog::note("Live", || format!("Mikrofon: {code}"));
+            "Das Mikrofon lässt sich gerade nicht öffnen. Vielleicht hat es ein anderes Programm. Versuch es gleich noch mal.".into()
+        }
     }
 }
 
@@ -482,6 +508,8 @@ struct Hands {
     typed: Option<String>,
     /// No field to type into for this phrase: don't look again on every word.
     no_field: bool,
+    /// The browser window whose page turned out to have none, a moment ago while the words came.
+    without_field: Option<isize>,
     /// The site NOVA Live opened last ("Öffne Pinterest", then "Such nach …").
     opened: Option<(Site, Instant)>,
     /// When it opened a program last: a search is for that one then.
@@ -555,6 +583,12 @@ const LONGEST_WAIT: Duration = Duration::from_secs(15);
 const LONGEST_WISH: Duration = Duration::from_secs(30);
 /// While something waits for the AI to begin or to be done, that is looked at this often.
 const LOOK_AGAIN: Duration = Duration::from_millis(150);
+
+/// The breath begins with the end of the phrase, not when the hands are done with what is before
+/// it or have opened what it begins with: whoever goes on talking has done so by then.
+fn more_until(when: When) -> Instant {
+    when.heard + MORE
+}
 
 /// What the hands turn to next.
 enum Turn {
@@ -643,6 +677,7 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, inbox: Receiver
                     memory.field = None;
                     memory.typed = None;
                     memory.no_field = false;
+                    memory.without_field = None;
                 }
             }
         }
@@ -727,7 +762,15 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         if !stt::live::UNDER_WAY.load(Ordering::SeqCst) {
             update(app, |state| state.phase = Phase::Listening);
         }
-        memory.held = Some(Held { text: whole, why: Waiting::More, until: Instant::now() + MORE, since, when, ahead });
+        // The breath is not for nothing: what the wish needs next is looked for already.
+        match wanted(&whole) {
+            // "Spiel Minecraft" may be a game installed since NOVA read the list of apps.
+            Some(Wanted::Music(name, "song")) => drop(tools::find_app(app, &name)),
+            Some(_) => {}
+            None if ahead.is_none() && !working(app) && command::about_the_screen(&whole) && command::parse(&whole) == Parsed::Ai => crate::control::view::ask_ahead(),
+            None => {}
+        }
+        memory.held = Some(Held { text: whole, why: Waiting::More, until: more_until(when), since, when, ahead });
         return;
     }
     finish(app, stop, memory, &whole, when, ahead);
@@ -836,6 +879,8 @@ fn type_along(memory: &mut Hands, text: &str) {
             Ok(field) => memory.field = Some((browser.hwnd, field)),
             Err(_) => {
                 memory.no_field = true;
+                // One that was still on its way may have it by the end of the sentence.
+                memory.without_field = Some(browser.hwnd).filter(|_| !crate::shell::opened_within(Duration::from_secs(6)));
                 return;
             }
         }
@@ -916,6 +961,7 @@ fn has_begun<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) {
     if let Some(stuck) = stuck {
         // The user is about to say it again. Should the page still come to it, that would be twice.
         *lock(&CALLED_OFF) = Some((stuck.text, Instant::now()));
+        crate::assistant::load_page_again(app);
         show(app, None, Some("Das ist bei mir hängen geblieben. Sag es bitte noch einmal.".into()));
     } else {
         update(app, |state| {
@@ -978,6 +1024,19 @@ pub fn work_done() {
     *lock(&ENDED) = Some(Instant::now());
     if !on() || input::stopped() {
         lock(&NEXT).clear();
+    }
+}
+
+/// The user took mouse or keyboard back, and the work has stopped. Whoever only clicked beside it
+/// would wait for the rest otherwise.
+pub fn taken_back<R: Runtime>(app: &AppHandle<R>) {
+    update(app, says_why_it_stopped);
+}
+
+fn says_why_it_stopped(state: &mut LiveState) {
+    if state.on {
+        state.did = Some("Angehalten, weil du Maus oder Tastatur benutzt hast.".into());
+        state.problem = None;
     }
 }
 
@@ -1121,7 +1180,10 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         return match clicks::number(app, number, hand) {
             Ok(clicks::Picked::Done(Done::Did(did))) => show(app, Some(did), None),
             Ok(clicks::Picked::Done(Done::No(why))) => show(app, None, Some(why)),
-            Ok(clicks::Picked::Ask(wish)) => ask_ai(app, memory, &wish),
+            Ok(clicks::Picked::Ask(wish, note)) => {
+                leave_note(&wish, &note);
+                ask_ai(app, memory, &wish);
+            }
             Ok(clicks::Picked::Done(Done::Ai)) => ask_ai(app, memory, text),
             Err(problem) => show(app, None, Some(problem)),
         };
@@ -1144,22 +1206,26 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     let commands: Vec<Command> = parsed.into_iter().filter_map(|p| if let Parsed::Fast(c) = p { Some(c) } else { None }).collect();
     if commands.is_empty() {
         // "Spiel Lofi auf YouTube", "Spiel Entspannungsmusik": what NOVA knows without the AI too.
-        match play(app, memory, text) {
-            Some(Ok(did)) => return show(app, Some(did), None),
-            Some(Err(problem)) => return over_to_ai(app, memory, text, &[], Some(problem)),
-            None => {}
+        if played(app, memory, text) {
+            return;
         }
         let mut did = Vec::new();
         if let Some(Ahead { did: Some(opened), front }) = ahead.or_else(|| opens(app, memory, text)) {
             did.push(opened);
-            wait_for_front(front);
+            // The AI gets a picture with it on (`done_ahead`), so it has to be there.
+            if !command::draws_on_a_new_sheet(text) {
+                wait_for_front(front);
+            }
         }
         return over_to_ai(app, memory, text, &did, None);
     }
-    // "Nochmal" after something the AI did.
+    // "Nochmal" after something the AI did, or a song.
     if let ([Command::Again(None)], Some(deeds::Last::Asked(wish))) = (commands.as_slice(), memory.last.as_ref()) {
         let wish = wish.clone();
-        return ask_ai(app, memory, &wish);
+        if !played(app, memory, &wish) {
+            ask_ai(app, memory, &wish);
+        }
+        return;
     }
     if about_the_ais_work(memory, text, &commands) {
         return over_to_ai(app, memory, text, &[], None);
@@ -1174,10 +1240,14 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
             return;
         }
         let command = match command {
-            Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| *c)) {
+            Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| deeds::rather_on(*c, memory.last.as_ref(), deeds::music))) {
                 Some(command) => command,
                 None => return show(app, Some("Es gibt noch nichts zum Wiederholen.".into()), None),
             },
+            // "Wechsel zu Word und mach es groß" while Word isn't open starts it: what comes next waits
+            // for its window, or it would be done to the one in front now.
+            Command::SwitchTo(name) if !deeds::is_open(&name) => Command::Open(name),
+            Command::Window { .. } if deeds::ends_zoom(text, memory.last.as_ref()) => Command::Press { keys: "ctrl+0".into(), did: "Normale Größe".into() },
             command => command,
         };
         if command == Command::Halt {
@@ -1206,7 +1276,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         }
         // "Öffne Discord und such nach Max": the search is for what just opened. "Such nach
         // Katzen und scroll runter": in the page with what was found.
-        if let Some((name, before)) = opening.take_if(|_| elsewhere && !matches!(command, Command::Open(_) | Command::Search { site: Some(_), .. })) {
+        // "Öffne Chrome und such nach Katzen" goes along to the browser that is on its way.
+        let goes_along = matches!(command, Command::Open(_) | Command::Search { site: Some(_), .. }) || (matches!(command, Command::Search { .. }) && starting(memory));
+        if let Some((name, before)) = opening.take_if(|_| elsewhere && !goes_along) {
             match name {
                 Some(name) => comes_up(&name, before),
                 None => wait_for_front(before),
@@ -1266,7 +1338,7 @@ fn about_the_ais_work(memory: &Hands, text: &str, commands: &[Command]) -> bool 
 /// The AI finds another way, or works out what was meant. It is told what is done already, and
 /// what didn't work, so it does neither again.
 fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, did: &[String], failed: Option<String>) {
-    faultlog::note("Live", || failed.as_ref().map_or_else(|| "geht an die KI".to_string(), |why| format!("geht an die KI, weil: {why}")));
+    faultlog::note("Live", || failed.as_ref().map_or_else(|| "geht an die KI".to_string(), |why| format!("geht an die KI, weil: {}", faultlog::nameless(why))));
     if let Some(problem) = failed.as_ref().filter(|_| !crate::agent::has_ai(app)) {
         return show(app, None, Some(problem.clone()));
     }
@@ -1278,17 +1350,28 @@ fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, di
         notes.push(format!("NOVA tried it directly just now and that didn't work: {}. Do it another way.", problem.trim_end_matches('.')));
     }
     if !notes.is_empty() {
-        *lock(&AHEAD) = Some((text.trim().to_string(), notes.join(" ")));
+        leave_note(text, &notes.join(" "));
     }
     ask_ai(app, memory, text);
+}
+
+/// Goes to the AI along with that request. What buttons and windows are called stands in it too: it
+/// comes in brackets there, and no name may end them.
+fn leave_note(request: &str, note: &str) {
+    *lock(&AHEAD) = Some((request.trim().to_string(), note.replace('[', "(").replace(']', ")").replace(char::is_control, " ")));
 }
 
 /// What NOVA did or tried already of a request that then went to the AI: the request, and a note.
 static AHEAD: Mutex<Option<(String, String)>> = Mutex::new(None);
 
-/// For the AI: which part of `request` is done, or what of it failed.
-pub fn done_ahead(request: &str) -> Option<String> {
-    lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, note)| note)
+/// For the AI: which part of `request` is done, or what of it failed. And whether it needs a
+/// picture of how it looks now.
+pub fn done_ahead(request: &str) -> Option<(String, bool)> {
+    let (text, note) = lock(&AHEAD).take().filter(|(text, _)| text == request.trim())?;
+    if command::draws_on_a_new_sheet(&text) {
+        return Some((format!("{note} It comes up with an empty canvas, and draw waits for it by itself: draw right away, there is nothing to look at yet."), false));
+    }
+    Some((note, true))
 }
 
 /// An app that was just started: until its window is in front (it is elsewhere than `before`)
@@ -1322,6 +1405,17 @@ fn comes_up(name: &str, before: Option<isize>) {
         }
         std::thread::sleep(Duration::from_millis(60));
     }
+    // It stayed behind: what comes next would be done to the window that is still in front.
+    if stopped_before || !input::stopped() {
+        if let Some((window, names::Called::Program)) = window_called(&pc::windows(), name) {
+            let _ = pc::window_action(&labelled(window), pc::WindowVerb::Focus);
+        }
+    }
+}
+
+/// The open window that goes by this name.
+fn window_called<'a>(windows: &'a [pc::WindowInfo], name: &str) -> Option<(&'a pc::WindowInfo, names::Called)> {
+    names::window_called(name, windows.iter().map(|w| (w.title.as_str(), w.process.as_str(), pc::BROWSERS.contains(&w.process.as_str())))).map(|(at, how)| (&windows[at], how))
 }
 
 fn goes_by(window: &pc::WindowInfo, name: &str) -> Option<names::Called> {
@@ -1338,11 +1432,13 @@ pub fn open_only<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<St
         .into_iter()
         .map(|p| match p {
             Parsed::Fast(command @ (Command::Open(_) | Command::Search { site: Some(_), .. })) => Some(command),
+            // "Zeig mir Word". "Wechsel zu Deutsch" is said to the AI.
+            Parsed::Fast(Command::SwitchTo(name)) if command::is_program(&name) => Some(Command::SwitchTo(name)),
             _ => None,
         })
         .collect::<Option<_>>()?;
     // All of it or nothing: the AI, which gets the whole request, would open the first one again.
-    if commands.len() > 1 && !commands.iter().all(|command| !matches!(command, Command::Open(name) if !knows(app, name))) {
+    if commands.len() > 1 && !commands.iter().all(|command| !matches!(command, Command::Open(name) | Command::SwitchTo(name) if !knows(app, name))) {
         return None;
     }
     let mut memory = Hands::default();
@@ -1424,17 +1520,45 @@ fn wanted(text: &str) -> Option<Wanted> {
     Some(if video { Wanted::Video(query) } else { Wanted::Music(query, kind) })
 }
 
-fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<Result<String, String>> {
-    let wanted = wanted(text)?;
+/// Sees to "Spiel …", if it is one that can be done without the AI, or hands it on when it failed.
+fn played<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> bool {
+    match play(app, memory, text) {
+        Some(Ok(Done::Did(did))) => {
+            // "Nochmal" is this one, and not what was done before it.
+            memory.last = Some(deeds::Last::Asked(text.trim().to_string()));
+            show(app, Some(did), None);
+        }
+        Some(Ok(Done::No(why))) => show(app, None, Some(why)),
+        Some(Err(problem)) => over_to_ai(app, memory, text, &[], Some(problem)),
+        Some(Ok(Done::Ai)) | None => return false,
+    }
+    true
+}
+
+/// Without Spotify "Spiel Daft Punk" plays on YouTube: Spotify's website would only show the song.
+/// Not when it was to be Spotify.
+fn without_spotify(wanted: Wanted, text: &str) -> Wanted {
+    match wanted {
+        Wanted::Music(query, kind) if !command::normalize(text).contains("spotify") => Wanted::Video(if matches!(kind, "album" | "playlist") { format!("{query} {kind}") } else { query }),
+        wanted => wanted,
+    }
+}
+
+fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<Result<Done, String>> {
+    let mut wanted = wanted(text)?;
     if let Wanted::Music(query, "song") = &wanted {
         // "Spiel Minecraft" is no song.
         if matches!(tools::find_app(app, query), Ok(tools::Found::Sure(names::Fit::Exact | names::Fit::Known(_) | names::Fit::Begins | names::Fit::Initials, ..))) {
             return match open(app, memory, query) {
-                Ok(Done::Did(did)) => Some(Ok(did)),
+                Ok(Done::Did(did)) => Some(Ok(Done::Did(did))),
                 Ok(_) => None,
                 Err(problem) => Some(Err(problem)),
             };
         }
+    }
+    let spotify = !matches!(wanted, Wanted::Music(..)) || has_spotify(app);
+    if !spotify {
+        wanted = without_spotify(wanted, text);
     }
     update(app, |state| state.phase = Phase::Doing);
     let stopped_before = input::stopped();
@@ -1445,24 +1569,31 @@ fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Optio
             Err(problem) => Some(Err(problem)),
         }
     };
-    Some(match wanted {
+    let did = match wanted {
         Wanted::Start => run("media_control", json!({ "action": "play" }))?.map(|_| "Weiter".to_string()),
         // It may only have opened: some browsers want a click first.
         Wanted::Video(query) => run("youtube", json!({ "action": "play", "query": query }))?.map(|video| {
             if video.for_model.starts_with("Now playing") { format!("Spielt „{}“ auf YouTube", video.summary) } else { format!("„{}“ ist auf YouTube offen", if video.summary.is_empty() { query } else { video.summary }) }
         }),
-        Wanted::Music(query, _) if !has_spotify(app) => search_spotify(app, &query),
+        Wanted::Music(query, _) if !spotify => search_spotify(app, &query),
         Wanted::Music(query, kind) => match tools::prepare(app, "spotify_play", &json!({ "query": query, "kind": kind })) {
             Ok(prepared) => match tools::execute(app, &prepared.action) {
                 Ok(played) => Ok(format!("Spielt {}", played.summary)),
                 Err(_) if !stopped_before && input::stopped() => Ok("Angehalten".into()),
-                // Not signed in, or it looks different: at least the search is there.
-                Err(_) => search_spotify(app, &query),
+                // Nobody is signed in: there is no search to show, and the AI would only wait again.
+                Err(why) if why == crate::agent::spotify::NOT_READY => return Some(Ok(Done::No(why))),
+                // It looks different: at least the search is there.
+                Err(why) => {
+                    // Without what was looked for.
+                    faultlog::note("Live", || format!("Spotify hat es nicht gespielt: {}", why.split(['„', '(']).next().unwrap_or_default()));
+                    search_spotify(app, &query)
+                }
             },
             // Not in the middle of a game.
             Err(problem) => Err(problem),
         },
-    })
+    };
+    Some(did.map(Done::Did))
 }
 
 fn has_spotify<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -1474,7 +1605,7 @@ fn search_spotify<R: Runtime>(app: &AppHandle<R>, query: &str) -> Result<String,
     if has_spotify(app) {
         crate::shell::open_spotify_search(query)?;
     } else {
-        crate::shell::open_url(&format!("https://open.spotify.com/search/{}", crate::shell::encode_query(query)))?;
+        pc::open_page(&format!("https://open.spotify.com/search/{}", crate::shell::encode_query(query)))?;
     }
     Ok(format!("Sucht „{query}“ auf Spotify"))
 }
@@ -1501,15 +1632,17 @@ fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
 fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
     let writes = matches!(command, Command::Type(_) | Command::Again(_));
     let what = if !faultlog::on() { String::new() } else if writes { "Type".into() } else { format!("{command:?}").chars().take(200).collect() };
+    // What was clicked can be a chat with its last message.
+    let private = writes || matches!(command, Command::Click { .. });
     let started = Instant::now();
     let done = carry_out(app, memory, command);
     faultlog::note("Sofort", || {
         let how = match &done {
-            Ok(Done::Did(_)) if writes => "ok".into(),
-            Ok(Done::Did(did)) => format!("ok, „{did}“"),
-            Ok(Done::No(why)) => format!("abgelehnt: {why}"),
+            Ok(Done::Did(_)) if private => "ok".into(),
+            Ok(Done::Did(did)) => format!("ok, {}", faultlog::nameless(did)),
+            Ok(Done::No(why)) => format!("abgelehnt: {}", faultlog::nameless(why)),
             Ok(Done::Ai) => "lieber die KI".into(),
-            Err(problem) => format!("FEHLER: {problem}"),
+            Err(problem) => format!("FEHLER: {}", faultlog::nameless(problem)),
         };
         format!("{what} nach {} ms: {how}", started.elapsed().as_millis())
     });
@@ -1518,7 +1651,6 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
 
 fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
     match command {
-        Command::Stop => Ok(Done::Did("Live beendet".into())),
         Command::Open(name) => open(app, memory, &name),
         Command::Search { query, site } => search(app, memory, &query, site),
         Command::Scroll(how) => deeds::scroll(how),
@@ -1548,14 +1680,15 @@ fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comman
         Command::Timer(seconds) => deeds::timer(app, seconds),
         Command::Screenshot => deeds::screenshot(app),
         // `act` sees to these.
-        Command::Halt | Command::Again(_) => Ok(Done::Ai),
+        Command::Stop | Command::Halt | Command::Again(_) => Ok(Done::Ai),
     }
 }
 
 /// "Schließ Paint": what the AI's window_action does, without asking: in Live NOVA may do
 /// everything. The app still asks about unsaved work itself. Not found: the AI looks.
 fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
-    if name == "nova" {
+    // "Schließ das Fenster" with NOVA's own in front: the AI doesn't get to see that one.
+    if name == "nova" || (name.is_empty() && pc::own_in_front().is_some()) {
         if let Some(window) = app.get_webview_window(crate::desktop::MAIN_LABEL) {
             window.close().map_err(|e| e.to_string())?;
         }
@@ -1568,8 +1701,7 @@ fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
         windows.iter().find(|w| pc::BROWSERS.contains(&w.process.as_str())).map(|w| (w.hwnd, names::Called::Program))
     } else {
         let name = [" tab", " seite", " webseite"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(name);
-        let found = |how: names::Called| windows.iter().find(|w| goes_by(w, name) == Some(how)).map(|w| (w.hwnd, how));
-        found(names::Called::Program).or_else(|| found(names::Called::Page))
+        window_called(&windows, name).map(|(w, how)| (w.hwnd, how))
     };
     let Some((window, how)) = window else { return Ok(Done::Ai) };
     let what = if name.is_empty() { "Fenster".to_string() } else { capitalized(name) };
@@ -1585,14 +1717,14 @@ fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
                 return Ok(Done::Did(format!("{what} geschlossen")));
             }
         }
-        return Ok(Done::Did(format!("{what} ist noch offen, vielleicht fragt der Browser nach")));
+        return Ok(Done::Did(format!("{what} ist noch offen, vielleicht fragt der Browser nach.")));
     }
     let Ok(prepared) = tools::prepare(app, "window_action", &json!({ "window": window.to_string(), "action": "close" })) else { return Ok(Done::Ai) };
     tools::execute(app, &prepared.action)?;
     if !pc::windows().iter().any(|w| w.hwnd == window) {
         return Ok(Done::Did(format!("{what} geschlossen")));
     }
-    Ok(Done::Did(format!("{what} ist noch offen und fragt vielleicht, ob etwas gespeichert werden soll")))
+    Ok(Done::Did(format!("{what} ist noch offen und fragt vielleicht, ob etwas gespeichert werden soll.")))
 }
 
 fn capitalized(name: &str) -> String {
@@ -1660,7 +1792,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     // "Öffne Peint": the installed app or game that sounds like it, or the page.
     let apps = app.state::<crate::apps::AppCatalog>().with_own(&app.state::<crate::storage::Database>(), false).unwrap_or_default();
     let games = crate::agent::games::library();
-    if let Some(meant) = names::closest(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
+    if let Some(meant) = names::closest_app(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
         if let tools::Found::Sure(_, action, title) = tools::find_app(app, meant)? {
             return start_app(app, memory, &action, &title);
         }
@@ -1726,6 +1858,15 @@ fn go_to<R: Runtime>(app: &AppHandle<R>, place: places::Place) -> Result<Done, S
             crate::shell::open_system_link(link)?;
             name
         }
+        // The AI may only open the user's own folders, and "Öffne Laufwerk D" ended there.
+        Place::Drive(letter) => {
+            let path = format!("{letter}:\\");
+            if !std::path::Path::new(&path).is_dir() {
+                return Ok(Done::No(format!("Ein Laufwerk {letter} finde ich nicht.")));
+            }
+            crate::shell::open_path(std::path::Path::new(&path))?;
+            return Ok(Done::Did(format!("Laufwerk {letter} geöffnet")));
+        }
         Place::Desktop => return deeds::window(app, "", command::WindowMove::Desktop),
         Place::StartMenu => {
             pc::press_combo(&pc::parse_combo("ctrl+esc")?)?;
@@ -1762,16 +1903,23 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
     if let Some(site) = site {
         return on_site(site);
     }
+    // Its window isn't there yet, and what is in front so long (Discord) may have a search too.
+    if starting(memory) {
+        open_link(opened_browser, &command::search_url(None, query))?;
+        return Ok(Done::Did(format!("Sucht „{query}“ bei Google")));
+    }
     let since = |most: u64| memory.opened.filter(|(_, at)| at.elapsed() < Duration::from_secs(most)).map(|(site, _)| site).filter(|s| s.search.is_some());
     let (just_opened, recent) = (since(20), since(120));
     let front = front_main_window();
     if let Some(browser) = front.as_ref().filter(|w| is_browser(w)) {
         // Typed along already, or the page's field now; Enter sends it.
         let field = match memory.field.take() {
-            Some((window, field)) if window == browser.hwnd => Ok(field),
-            _ => pc::search_field(browser),
+            Some((window, field)) if window == browser.hwnd => Some(field),
+            // Looked for already, while the words came: not a second time.
+            _ if memory.without_field == Some(browser.hwnd) => None,
+            _ => pc::search_field(browser).ok(),
         };
-        if field.is_ok_and(|field| field.fill(browser, query, true).is_ok()) {
+        if field.is_some_and(|field| field.fill(browser, query, true).is_ok()) {
             return Ok(Done::Did(format!("Sucht „{query}“")));
         }
         // No field NOVA can use: the search page of the site that is open. One opened a while ago
@@ -1803,8 +1951,14 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
     Ok(Done::Did(format!("Sucht „{query}“ bei Google")))
 }
 
+/// A browser was opened just now ("Öffne Chrome"), and no page after it: it takes an address before
+/// its window is there.
+fn starting(memory: &Hands) -> bool {
+    memory.opened.is_none() && memory.browser.is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(3))
+}
+
 /// A site, a search page, or the Microsoft Store. In the browser that was opened a moment ago, if
-/// Windows knows it by its program's name; else in the one Windows opens links with.
+/// Windows knows it by its program's name; else in the one in front, or the one for links.
 fn open_link(browser: Option<(&'static str, Instant)>, url: &str) -> Result<(), String> {
     if url.starts_with("ms-windows-store://") {
         return crate::shell::open_store(url);
@@ -1816,7 +1970,7 @@ fn open_link(browser: Option<(&'static str, Instant)>, url: &str) -> Result<(), 
             return Ok(());
         }
     }
-    crate::shell::open_url(url)
+    pc::open_page(url)
 }
 
 /// A window as the PC helpers expect it, labelled "Title (program)".
@@ -1838,7 +1992,9 @@ fn grave(window: &pc::Target) -> bool {
 /// By what a dialog says and what its buttons are called, not by the files it lists: a "Rechnung
 /// bezahlt.pdf" in "Speichern unter" asks nothing.
 fn asks_gravely<'a>(mut controls: impl Iterator<Item = (&'static str, &'a str)>) -> bool {
-    controls.any(|(kind, name)| matches!(kind, "text" | "button") && command::careful(name))
+    // Windows asks about a downloaded program by its publisher: its "Ausführen" installs it.
+    let runs = |name: &str| ["herausgeber", "publisher"].iter().any(|word| name.to_lowercase().contains(word));
+    controls.any(|(kind, name)| matches!(kind, "text" | "button") && (command::careful(name) || runs(name)))
 }
 
 /// Windows' own questions for a password, for more rights and about unknown programs are the
@@ -1916,6 +2072,11 @@ mod tests {
         assert_eq!(for_the_log("Meine PIN: 1234"), "Meine PIN: … (4 Zeichen)");
         assert_eq!(for_the_log("Gib mir einen Tipp für Minecraft"), "Gib … (28 Zeichen)");
         assert_eq!(for_the_log("Spiel Pinguin-Musik"), "Spiel Pinguin-Musik");
+        assert_eq!(for_the_log("Type Hello"), "Type … (5 Zeichen)");
+        assert_eq!(for_the_log("Trag Max Mustermann ein"), "Trag … (18 Zeichen)");
+        assert_eq!(for_the_log("Merk dir, dass ich krank bin"), "Merk … (23 Zeichen)");
+        assert_eq!(for_the_log("Sag Max, ich bin krank"), "Sag … (18 Zeichen)");
+        assert_eq!(for_the_log("Richte Max aus, dass ich krank bin"), "Richte Max aus, dass … (13 Zeichen)");
     }
 
     #[test]
@@ -1926,6 +2087,16 @@ mod tests {
         let mut sound = Sound::NoneYet(Instant::now().checked_sub(Sound::TOLD_AFTER).unwrap());
         assert_eq!((sound.next(0.0), sound.next(0.0)), (Some(true), None));
         assert_eq!((sound.next(0.2), sound.next(0.0)), (Some(false), None));
+    }
+
+    #[test]
+    fn a_locked_pc_does_nothing_but_stop() {
+        for stops in ["Stopp", "Nova, stopp!", "Live beenden", "Hör auf", "Sei still"] {
+            assert!(stops_at_least(stops), "{stops}");
+        }
+        for wish in ["Lies mir meine Mails vor", "Öffne Paint", "Schick Max eine Nachricht", "Mal ein Haus", "Klick auf Stopp", "Mach das Licht aus"] {
+            assert!(!stops_at_least(wish), "{wish}");
+        }
     }
 
     #[test]
@@ -1961,6 +2132,15 @@ mod tests {
     }
 
     #[test]
+    fn without_spotify_music_plays_on_youtube() {
+        let plays = |said: &str| without_spotify(wanted(said).unwrap(), said);
+        assert_eq!(plays("Spiel Daft Punk"), Wanted::Video("daft punk".into()));
+        assert_eq!(plays("Spiel das Album Discovery"), Wanted::Video("discovery album".into()));
+        assert_eq!(plays("Spiel Daft Punk auf Spotify"), Wanted::Music("daft punk".into(), "song"), "its website then");
+        assert_eq!(plays("Spiel das Video ab"), Wanted::Start);
+    }
+
+    #[test]
     fn browsers_are_told_apart_by_their_program() {
         let target = |label: &str| pc::Target { hwnd: 1, pid: 1, label: label.into() };
         assert!(is_browser(&target("YouTube – Opera (opera)")));
@@ -1971,6 +2151,7 @@ mod tests {
     fn the_yes_of_a_dialog_is_as_careful_as_its_question() {
         assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
         assert!(asks_gravely([("text", "Bist du sicher?"), ("button", "Senden"), ("button", "Abbrechen")].into_iter()));
+        assert!(asks_gravely([("text", "Der Herausgeber konnte nicht verifiziert werden. Möchten Sie diese Software ausführen?"), ("button", "Ausführen"), ("button", "Abbrechen")].into_iter()));
         assert!(!asks_gravely([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
         assert!(!asks_gravely([("item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
     }
@@ -2041,6 +2222,35 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_for_more_begins_when_the_phrase_ended() {
+        // The hands opened Paint meanwhile, or did what was said before: that much less to wait.
+        let Some(heard) = Instant::now().checked_sub(Duration::from_millis(300)) else { return };
+        assert!(more_until(When { began: None, heard }) <= Instant::now() + MORE - Duration::from_millis(300));
+    }
+
+    #[test]
+    fn a_search_goes_along_to_a_browser_that_is_on_its_way() {
+        let opened = |at: Option<Instant>| Hands { browser: at.map(|at| ("chrome.exe", at)), ..Hands::default() };
+        assert!(starting(&opened(Some(Instant::now()))));
+        assert!(!starting(&opened(None)));
+        let youtube = Hands { opened: command::site("youtube").map(|site| (site, Instant::now())), ..opened(Some(Instant::now())) };
+        assert!(!starting(&youtube), "then it is for that page");
+        assert!(!starting(&opened(Instant::now().checked_sub(Duration::from_secs(5)))), "its window is there, with a search field perhaps");
+    }
+
+    #[test]
+    fn a_drawing_begins_without_a_picture_of_an_empty_paint() {
+        let done = |said: &str| {
+            *lock(&AHEAD) = Some((said.to_string(), "Already done just now, don't do it again: Paint geöffnet.".to_string()));
+            done_ahead(said).unwrap()
+        };
+        let (note, to_see) = done("Öffne Paint und mal ein Haus");
+        assert!(!to_see && note.starts_with("Already done") && note.contains("draw right away"), "{note}");
+        assert!(done("Öffne Word und schreib einen Brief").1);
+        assert_eq!(done_ahead("Öffne Paint und mal ein Haus"), None);
+    }
+
+    #[test]
     fn a_search_that_was_too_quick_is_done_again_with_all_of_it() {
         let now = Instant::now();
         let when = |ms: u64| When { began: Some(now + Duration::from_millis(ms)), heard: now + Duration::from_millis(ms + 900) };
@@ -2095,6 +2305,26 @@ mod tests {
         assert!(late.pending(false));
         assert!(late.pending(true));
         assert!(!Handed { text: String::new(), since: long_ago, at: long_ago }.pending(true));
+    }
+
+    #[test]
+    fn whoever_takes_the_mouse_back_is_told_that_the_work_stopped() {
+        // The user speaks already: the island goes on showing their words.
+        let mut live = LiveState { on: true, phase: Phase::Hearing, problem: Some("Alt".into()), ..OFF };
+        says_why_it_stopped(&mut live);
+        assert!(live.did.as_deref().is_some_and(|did| did.ends_with('.')) && live.problem.is_none() && live.phase == Phase::Hearing);
+        // Off, `did` would say why Live ended.
+        let mut off = OFF;
+        says_why_it_stopped(&mut off);
+        assert_eq!(off.did, None);
+    }
+
+    #[test]
+    fn what_goes_wrong_with_the_ear_is_said_without_codes() {
+        use crate::wake::mic::MicError;
+        for said in [microphone_problem(&MicError::Other("0x8889000A".into())), deaf("ausgefallen", "ort: session.run failed (0x80004005)")] {
+            assert!(!said.contains("0x") && !said.contains("ort") && said.ends_with('.'), "{said}");
+        }
     }
 
     #[test]

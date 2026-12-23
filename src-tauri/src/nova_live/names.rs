@@ -62,6 +62,20 @@ const KNOWN: &[(&[&str], &[&str])] = &[
     (&["adobe reader", "acrobat reader", "adobe acrobat reader", "acrobat"], &["adobe acrobat reader", "acrobat reader", "adobe acrobat", "adobe acrobat dc", "adobe acrobat reader dc"]),
     (&["cs", "cs go", "counter strike", "counter strike go"], &["counter strike 2", "counter strike global offensive"]),
     (&["blizzard", "battle net launcher"], &["battle net"]),
+    // The files of these are called so in every language; Explorer only shows them in German.
+    (&["zeichentabelle"], &["character map"]),
+    (&["datenträgerbereinigung"], &["disk cleanup"]),
+    (&["defragmentierung", "laufwerke optimieren", "laufwerksoptimierung"], &["dfrgui"]),
+    (&["aufgabenplanung"], &["task scheduler"]),
+    (&["ereignisanzeige"], &["event viewer"]),
+    (&["dienste"], &["services"]),
+    (&["computerverwaltung"], &["computer management"]),
+    (&["systeminformationen"], &["system information"]),
+    (&["systemkonfiguration", "msconfig"], &["system configuration"]),
+    (&["ressourcenmonitor"], &["resource monitor"]),
+    (&["leistungsüberwachung"], &["performance monitor"]),
+    (&["sprachausgabe"], &["narrator"]),
+    (&["solitär", "solitaire", "spider solitär"], &["solitaire casual games", "microsoft solitaire collection"]),
 ];
 
 /// Said with a name and no part of it.
@@ -122,7 +136,9 @@ fn fit(wanted: &[String], name: &str) -> Option<Fit> {
     if name.starts_with(wanted) {
         return Some(Fit::Begins);
     }
-    if name.windows(wanted.len()).any(|part| part == wanted) {
+    // "FC25" and "EA SPORTS FC 25", "GHub" and "Logitech G HUB".
+    let as_one = || length >= 4 && (2..name.len()).any(|count| name.windows(count).any(|part| part.concat() == together));
+    if name.windows(wanted.len()).any(|part| part == wanted) || as_one() {
         return Some(Fit::Inside);
     }
     let mut rest = name.iter();
@@ -167,8 +183,16 @@ pub fn installed<'a>(wanted: &str, names: impl Iterator<Item = &'a str>) -> Opti
 const RUNS_AS: &[(&str, &str)] = &[
     ("mspaint", "Paint"), ("winword", "Word"), ("powerpnt", "PowerPoint"), ("msedge", "Microsoft Edge"), ("chrome", "Google Chrome"), ("firefox", "Mozilla Firefox"), ("opera", "Opera GX"), ("calculatorapp", "Rechner"), ("notepad", "Editor"), ("systemsettings", "Einstellungen"), ("winstore.app", "Microsoft Store"), ("taskmgr", "Task Manager"), ("explorer", "Datei Explorer"),
     ("code", "Visual Studio Code"), ("devenv", "Visual Studio"), ("ms-teams", "Microsoft Teams"), ("olk", "Outlook"), ("photos", "Fotos"), ("windowscamera", "Kamera"), ("obs64", "OBS Studio"), ("snippingtool", "Snipping Tool"), ("leagueclientux", "League of Legends"), ("epicgameslauncher", "Epic Games Launcher"), ("soffice.bin", "LibreOffice"), ("wmplayer", "Windows Media Player"), ("steamwebhelper", "Steam"),
-    ("microsoft.media.player", "Medienwiedergabe"),
+    ("microsoft.media.player", "Medienwiedergabe"), ("acrobat", "Adobe Acrobat Reader"), ("acrord32", "Adobe Acrobat Reader"),
 ];
+
+/// Whether a program goes by that name, also with its maker's or in full: "Microsoft Word" and
+/// "Word" are winword, "VS Code" is code, "Datei-Explorer" explorer. Surely only: "Visual Studio" isn't "Visual Studio Code".
+pub fn runs_as(wanted: &str, process: &str) -> bool {
+    let wanted = said_words(wanted);
+    let known = RUNS_AS.iter().filter(|(runs, _)| *runs == process).map(|(_, name)| *name);
+    known.chain([process]).any(|name| matches!(fit(&wanted, name), Some(Fit::Exact | Fit::Known(_) | Fit::Bare(0 | 1))))
+}
 
 /// How a window answers to a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +221,9 @@ pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option
     if is_a_thing(&wanted.join(" ")) {
         return None;
     }
-    let title = title.replace(['–', '—', '|', '·'], " - ");
+    // "(3) WhatsApp" has three unread messages.
+    let unread = title.strip_prefix('(').and_then(|rest| rest.split_once(") ")).filter(|(count, _)| count.starts_with(|c: char| c.is_ascii_digit()));
+    let title = unread.map_or(title, |(_, title)| title).replace(['–', '—', '|', '·'], " - ");
     let mut parts = title.split(" - ").map(str::trim).filter(|part| !part.is_empty());
     // A game's title is its name and nothing else: "GTA 5" is "Grand Theft Auto V".
     if !browser && !title.contains(" - ") && fit(&wanted, &title) == Some(Fit::Initials) {
@@ -211,12 +237,26 @@ pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option
     parts.any(|part| matches!(fit(&wanted, part), Some(Fit::Exact | Fit::Known(_) | Fit::Begins | Fit::Bare(_)))).then_some(Called::Program)
 }
 
+/// Which of the windows (title, program, whether that is a browser; the topmost first) goes by this
+/// name, and how. The one whose program is called just that, before one that only starts with it:
+/// "Paint" is Windows' own, with Paint.NET above it.
+pub fn window_called<'a>(wanted: &str, windows: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Option<(usize, Called)> {
+    let words = said_words(wanted);
+    let rank = |(at, (title, process, browser)): (usize, (&str, &str, bool))| {
+        let how = called(wanted, title, process, browser)?;
+        let name = RUNS_AS.iter().find(|(runs, _)| *runs == process).map_or(process, |(_, name)| *name);
+        let just_that = how == Called::Program && matches!(fit(&words, name), Some(Fit::Exact | Fit::Known(_)));
+        Some((how == Called::Page, !just_that, at, how))
+    };
+    windows.enumerate().filter_map(rank).min_by_key(|(page, other, at, _)| (*page, *other, *at)).map(|(.., at, how)| (at, how))
+}
+
 /// Something in the app in front rather than an app: "Öffne den Link" was no wish for
 /// "Smartphone-Link", and "Öffne das Video" none for the "Video-Editor".
 pub fn is_a_thing(name: &str) -> bool {
     const THINGS: &[&str] = &[
         "link", "links", "datei", "ordner", "bild", "foto", "video", "clip", "projekt", "dokument", "tabelle", "präsentation", "seite", "fenster", "menü", "chat", "nachricht", "tab", "reiter", "anhang", "spiel", "lied", "song", "musik", "wiedergabe", "download", "player", "launcher", "album", "playlist", "liste", "ding", "app", "programm", "anwendung", "artikel", "beitrag", "kommentar",
-        "kommentare", "ergebnis", "termin", "post", "film", "notiz", "eintrag", "profil", "kanal", "gruppe", "tür", "auto", "es", "sie", "ihn", "ihr", "er", "das", "dies", "dieses", "hier", "da", "dort", "was", "etwas", "alles", "beide", "eins", "neu", "neues", "mal", "wieder", "ab", "an", "auf", "zu", "nicht",
+        "kommentare", "ergebnis", "termin", "post", "film", "notiz", "eintrag", "profil", "kanal", "gruppe", "tür", "auto", "hilfe", "es", "sie", "ihn", "ihr", "er", "das", "dies", "dieses", "hier", "da", "dort", "was", "etwas", "alles", "beide", "eins", "neu", "neues", "mal", "wieder", "ab", "an", "auf", "zu", "nicht",
     ];
     let words = words(name);
     // "Das erste Video", "nächste Seite", "Link oben", "die Drei".
@@ -389,8 +429,25 @@ fn return_digit(c: char) -> &'static str {
     c.to_digit(10).map_or("", |d| SIGNS[d as usize])
 }
 
+/// The app or game of that list that was meant by `heard`. Starting the wrong one is worse than
+/// asking the AI: by the word it is called by, and by the others only if they are long and sound
+/// the same. "Starte FIFA" opened the "Event Viewer", and "Öffne die Karte" "Baldur's Gate 3".
+pub fn closest_app<'a>(heard: &str, apps: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let called_by = |name: &str, word: &str| {
+        let mut words = name.split(|c: char| !c.is_alphanumeric()).map(letters).filter(|w| !w.is_empty() && !matches!(w.as_str(), "the" | "google") && !MAKERS.contains(&w.as_str()));
+        // The Store is a page (`SITES`), and "Story" is none.
+        words.next().is_some_and(|first| first == word && first != "store") || (word.chars().count().min(letters(heard).chars().count()) >= 6 && sound(word) == sound(heard))
+    };
+    nearest(heard, apps, &called_by)
+}
+
 /// The one of `names` that was meant by `heard`; none if it is no clear case.
 pub fn closest<'a>(heard: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    nearest(heard, names, &|_, _| true)
+}
+
+/// `counts`: whether this word of a name with several may stand for all of it.
+fn nearest<'a>(heard: &str, names: impl Iterator<Item = &'a str>, counts: &dyn Fn(&str, &str) -> bool) -> Option<&'a str> {
     let heard = letters(heard);
     let length = heard.chars().count();
     // Short words sound like too many others.
@@ -402,7 +459,7 @@ pub fn closest<'a>(heard: &str, names: impl Iterator<Item = &'a str>) -> Option<
     // (letters that differ, the word that matched, the name)
     let mut found: Vec<(usize, String, &'a str)> = Vec::new();
     for name in names {
-        let words = name.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(|word| (letters(word), false));
+        let words = name.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(|word| (letters(word), false)).filter(|(word, _)| counts(name, word));
         let best = std::iter::once((letters(name), true))
             .chain(words)
             .filter_map(|(word, whole)| {
@@ -436,10 +493,21 @@ fn nearly(length: usize) -> usize {
 /// The page whose name was nearly said. By its letters only: "Öffne die Bibel" sounds like "PayPal"
 /// and "Öffne die Bank" like "Bing", and there are too many pages for that.
 pub fn closest_page(heard: &str) -> Option<Site> {
-    let heard = plain(&letters(heard));
-    let most = nearly(heard.chars().count());
-    let names = super::command::site_names().chain(PAGES.iter().map(|(names, _)| names[0]));
-    let (_, name) = names.map(|name| (crate::closing::edit_distance(&heard, &plain(&letters(name))), name)).filter(|(differ, _)| *differ <= most).min_by_key(|(differ, _)| *differ)?;
+    let heard = letters(heard);
+    // One letter from "Gmail", and most people's mail is somewhere else.
+    if heard == "email" {
+        return None;
+    }
+    let heard = plain(&heard);
+    // "Öffne die Story" is no wish for the Store.
+    let names = super::command::site_names().filter(|name| *name != "store").chain(PAGES.iter().map(|(names, _)| names[0]));
+    let differ = |name: &str| {
+        let name = plain(&letters(name));
+        let differ = crate::closing::edit_distance(&heard, &name);
+        // By the shorter of the two: "Lotto" isn't "Otto".
+        (differ <= nearly(heard.chars().count().min(name.chars().count()))).then_some(differ)
+    };
+    let (_, name) = names.filter_map(|name| Some((differ(name)?, name))).min_by_key(|(differ, _)| *differ)?;
     super::command::site(name).or_else(|| page(name))
 }
 
@@ -450,7 +518,7 @@ mod tests {
     const APPS: &[&str] = &["Paint", "Paint 3D", "Spotify", "Discord", "Blender 4.2", "Visual Studio Code", "Wallpaper Engine", "Rechner", "Editor", "Notepad++", "OBS Studio", "Steam", "Opera GX Browser", "7-Zip File Manager", "Excel", "Word"];
 
     fn meant(heard: &str) -> Option<&'static str> {
-        closest(heard, APPS.iter().copied())
+        closest_app(heard, APPS.iter().copied())
     }
 
     /// A Start menu as Windows and its programs fill it, in the order NOVA lists it.
@@ -484,10 +552,10 @@ mod tests {
 
     #[test]
     fn a_game_is_found_by_its_short_name() {
-        const GAMES: &[&str] = &["Counter-Strike 2", "Euro Truck Simulator 2", "Fortnite", "Grand Theft Auto V Legacy", "Red Dead Redemption 2", "Factorio", "Portal", "Rust", "Swords of Legends Online", "Tom Clancy's Rainbow Six Siege", "The Witcher 3: Wild Hunt"];
+        const GAMES: &[&str] = &["Counter-Strike 2", "Euro Truck Simulator 2", "Fortnite", "Grand Theft Auto V Legacy", "Red Dead Redemption 2", "Factorio", "Portal", "Rust", "Swords of Legends Online", "Tom Clancy's Rainbow Six Siege", "The Witcher 3: Wild Hunt", "EA SPORTS FC™ 25"];
         for (said, name) in [
             ("gta 5", "Grand Theft Auto V Legacy"), ("gta fünf", "Grand Theft Auto V Legacy"), ("gta", "Grand Theft Auto V Legacy"), ("grand theft auto 5", "Grand Theft Auto V Legacy"), ("cs 2", "Counter-Strike 2"), ("cs2", "Counter-Strike 2"), ("counter strike", "Counter-Strike 2"), ("counter strike zwei", "Counter-Strike 2"), ("red dead redemption zwei", "Red Dead Redemption 2"),
-            ("ets 2", "Euro Truck Simulator 2"), ("rainbow six", "Tom Clancy's Rainbow Six Siege"), ("witcher", "The Witcher 3: Wild Hunt"), ("witcher 3", "The Witcher 3: Wild Hunt"), ("fort nite", "Fortnite"),
+            ("ets 2", "Euro Truck Simulator 2"), ("rainbow six", "Tom Clancy's Rainbow Six Siege"), ("witcher", "The Witcher 3: Wild Hunt"), ("witcher 3", "The Witcher 3: Wild Hunt"), ("fort nite", "Fortnite"), ("fc25", "EA SPORTS FC™ 25"), ("fc 25", "EA SPORTS FC™ 25"),
         ] {
             assert_eq!(opens(said, GAMES).map(|(name, _)| name), Some(name), "{said}");
         }
@@ -524,7 +592,7 @@ mod tests {
             ("discord", "Freunde - Discord", "discord", false, Some(Program)), ("chrome", "Lofi - YouTube - Google Chrome", "chrome", true, Some(Program)), ("teams", "Chat | Microsoft Teams", "ms-teams", false, Some(Program)), ("vs code", "main.rs - Visual Studio Code", "code", false, Some(Program)), ("obs", "OBS 30.1", "obs64", false, Some(Program)), ("downloads", "Downloads - Datei-Explorer", "explorer", false, Some(Program)),
             ("minecraft", "Minecraft 1.21.4", "javaw", false, Some(Program)), ("task manager", "Task-Manager", "taskmgr", false, Some(Program)), ("einstellungen", "Einstellungen", "systemsettings", false, Some(Program)), ("edge", "Neuer Tab - Persönlich – Microsoft Edge", "msedge", true, Some(Program)),
             // One page among others: its browser stays.
-            ("youtube", "Lofi - YouTube - Google Chrome", "chrome", true, Some(Page)), ("amazon", "Amazon.de: sneaker - Google Chrome", "chrome", true, Some(Page)), ("whatsapp", "WhatsApp - Google Chrome", "chrome", true, Some(Page)),
+            ("youtube", "Lofi - YouTube - Google Chrome", "chrome", true, Some(Page)), ("amazon", "Amazon.de: sneaker - Google Chrome", "chrome", true, Some(Page)), ("whatsapp", "WhatsApp - Google Chrome", "chrome", true, Some(Page)), ("whatsapp", "(3) WhatsApp - Google Chrome", "chrome", true, Some(Page)),
             // Only letters or a word in it.
             ("ab", "Labor", "winword", false, None), ("mund", "Rotmund.docx - Word", "winword", false, None), ("team", "Steam", "steam", false, None), ("word", "WordPress installieren - Google Chrome", "chrome", true, None), ("discord", "Discord herunterladen - Google Suche - Google Chrome", "chrome", true, None),
             ("gta", "Grand Theft Auto V", "gta5", false, Some(Program)), ("g t a 5", "Grand Theft Auto V", "gta5", false, Some(Program)), ("o b s", "OBS 30.1", "obs64", false, Some(Program)), ("sie", "Super Idle Empire", "game", false, None),
@@ -533,6 +601,21 @@ mod tests {
             ("sie", "Sie haben Post - Word", "winword", false, None), ("video", "Video.mp4 - VLC media player", "vlc", false, None), ("spotify", "Freunde - Discord", "discord", false, None),
         ] {
             assert_eq!(called(said, title, process, browser), meant, "{said}: {title}");
+        }
+    }
+
+    #[test]
+    fn of_several_windows_the_one_called_just_that_is_meant() {
+        use Called::*;
+        let windows = [
+            ("Unbenannt - paint.net v5.1", "paintdotnet", false), ("Discord Bot bauen - YouTube - Google Chrome", "chrome", true), ("Notizen.txt – Editor", "notepad", false), ("Schnitt – Video-Editor", "videoeditor", false), ("Rechner", "calculatorapp", false), ("main.rs - NOVA - Visual Studio Code", "code", false), ("Task-Manager", "taskmgr", false), ("Unbenannt - Paint", "mspaint", false), ("Minecraft 1.21.4", "javaw", false), ("Minecraft Launcher", "minecraftlauncher", false), ("Rechnung.pdf - Adobe Acrobat Reader (64-bit)", "acrobat", false),
+        ];
+        for (said, meant) in [
+            ("paint", Some((7, Program))), ("paint.net", Some((0, Program))), ("editor", Some((2, Program))), ("taschenrechner", Some((4, Program))), ("vs code", Some((5, Program))), ("task manager", Some((6, Program))), ("minecraft", Some((8, Program))), ("adobe reader", Some((10, Program))), ("chrome", Some((1, Program))), ("youtube", Some((1, Page))),
+            // A page about it isn't the program, which may have no window.
+            ("discord", None), ("spotify", None),
+        ] {
+            assert_eq!(window_called(said, windows.iter().copied()), meant, "{said}");
         }
     }
 
@@ -579,6 +662,7 @@ mod tests {
         let names = ["Counter-Strike 2", "Microsoft Teams", "Epic Games Launcher", "Zoom Workplace", "Docker Desktop", "Sticky Notes", "Windows Fax and Scan", "Xbox Game Bar", "Uhr", "Red Dead Redemption 2"];
         for heard in ["Konto", "Tennis", "Gemüse", "Sommer", "Decke", "Stecker", "Schnee", "Chemie", "Jahr", "Theater"] {
             assert_eq!(closest(heard, names.iter().copied()), None, "{heard}");
+            assert_eq!(closest_app(heard, names.iter().copied()), None, "{heard}");
         }
         for heard in ["Bibel", "Bank", "Küche", "Terrasse", "Konto", "Schule"] {
             assert_eq!(closest_page(heard), None, "{heard}");
@@ -589,9 +673,43 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_sounds_like_the_second_of_a_name_starts_no_app() {
+        let apps = [
+            "Baldur's Gate 3", "Euro Truck Simulator 2", "Event Viewer", "Google Chrome", "HP Smart", "Microsoft Edge", "Microsoft Store", "MSI Afterburner", "MSI Center", "ODBC Data Sources (64-bit)", "Opera GX Browser", "Razer Synapse", "Steps Recorder", "System Information", "The Witcher 3: Wild Hunt", "Windows Media Player Legacy", "Blender 4.2",
+        ];
+        for heard in ["FIFA", "Karte", "Druck", "Start", "Story", "Kinder", "Dota", "Hund", "Reporter", "Informationen", "Planer"] {
+            assert_eq!(closest_app(heard, apps.iter().copied()), None, "{heard}");
+        }
+        for (heard, name) in [("Blända", "Blender 4.2"), ("Opra", "Opera GX Browser"), ("Afterbörner", "MSI Afterburner"), ("Synaps", "Razer Synapse"), ("Witscher", "The Witcher 3: Wild Hunt")] {
+            assert_eq!(closest_app(heard, apps.iter().copied()), Some(name), "{heard}");
+        }
+        assert_eq!((closest_page("Lotto"), closest_page("Story"), closest_page("E-Mail")), (None, None, None));
+    }
+
+    #[test]
+    fn windows_own_tools_are_found_by_their_german_names() {
+        let files = ["Character Map", "Control Panel", "Disk Cleanup", "Event Viewer", "Narrator", "On-Screen Keyboard", "Resource Monitor", "services", "Solitaire & Casual Games", "Task Scheduler", "Remotehilfe"];
+        for (said, name) in [("zeichentabelle", "Character Map"), ("datenträgerbereinigung", "Disk Cleanup"), ("ereignisanzeige", "Event Viewer"), ("aufgabenplanung", "Task Scheduler"), ("dienste", "services"), ("bildschirmtastatur", "On-Screen Keyboard"), ("solitär", "Solitaire & Casual Games"), ("remotehilfe", "Remotehilfe")] {
+            assert_eq!(opens(said, &files).map(|(name, _)| name), Some(name), "{said}");
+        }
+        // "Öffne die Hilfe" is the one of the program in front.
+        assert!(is_a_thing("hilfe") && !is_a_thing("remotehilfe"));
+    }
+
+    #[test]
     fn other_words_open_nothing() {
         for heard in ["Musik", "Haus", "Pinterest", "das", "Tor", "Fenster", "Bild", "Minecraft", ""] {
             assert_eq!(meant(heard), None, "{heard}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_known_by_its_full_name() {
+        for (wanted, process) in [("microsoft word", "winword"), ("Word", "winword"), ("VS Code", "code"), ("Datei-Explorer", "explorer"), ("Windows Explorer", "explorer"), ("Windows Terminal", "windowsterminal"), ("Microsoft Excel", "excel"), ("Opera GX", "opera"), ("Rechner", "calculatorapp")] {
+            assert!(runs_as(wanted, process), "{wanted}");
+        }
+        for (wanted, process) in [("Word", "wordpad"), ("Visual Studio", "code"), ("Microsoft", "winword"), ("paint.net", "mspaint"), ("EA", "steam"), ("Post", "olk")] {
+            assert!(!runs_as(wanted, process), "{wanted}");
         }
     }
 }
