@@ -1855,8 +1855,8 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
             }
             site_named = Some(found);
             rest = query.to_string();
-        } else if after.contains(" nach ") || is_program(after) {
-            // "Such auf Spotify nach Drake": in a program NOVA has no search page for.
+        } else if after.contains(" nach ") || is_program(after) || after.split(' ').next().is_some_and(is_program) {
+            // "Such auf Spotify nach Drake", "Such auf Spotify Drake": in a program NOVA has no search page for.
             return None;
         }
         break;
@@ -1894,6 +1894,12 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         }
     }
     query = without_small_words(&query);
+    // "Such das auf YouTube", "Such ihn auf Instagram": what was talked about, and only the AI
+    // knows that. "Such mir was Schönes" isn't looked for as it is said either.
+    let talked_about = !after_nach && matches!(query.as_str(), "das" | "es" | "ihn" | "sie" | "den" | "die" | "das hier" | "den hier" | "die hier");
+    if talked_about || query.strip_prefix("was ").is_some_and(|what| !what.contains(' ') && what.ends_with("es")) {
+        return None;
+    }
     let finds = verb.starts_with("find") && ["den ", "die ", "das ", "alle "].iter().any(|the| query.starts_with(the));
     if !googles && (finds || not_on_the_web(&query)) || goes_on_with_more(&query) || matches!(query.as_str(), "neu" | "mehr" | "etwas" | "irgendwas" | "irgendetwas") {
         return None;
@@ -2452,7 +2458,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Such mir was Schönes", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
