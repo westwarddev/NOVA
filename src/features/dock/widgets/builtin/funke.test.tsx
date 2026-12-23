@@ -323,6 +323,8 @@ describe("Funke: tile and card as a picture", () => {
   });
 
   it("lets the card play along in a picture without keeping or sending anything", () => {
+    // At noon: at night the picture is asleep, and there is nothing to feed.
+    vi.useFakeTimers({ now: new Date(2026, 11, 14, 12) });
     const props = propsFor("m");
     const Card = sparkWidget.Card!;
     const view = render(wrap(<Card {...props} />));
