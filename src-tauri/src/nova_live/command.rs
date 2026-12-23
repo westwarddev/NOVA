@@ -512,6 +512,28 @@ pub fn meanwhile(text: &str) -> Meanwhile {
     }
 }
 
+/// Words around an answer that change nothing about it.
+const AROUND_AN_ANSWER: &[&str] = &[
+    "hey", "nova", "bitte", "danke", "mal", "doch", "jetzt", "aber", "und", "also", "dann", "einfach", "lieber", "ruhig", "es", "das", "sie", "ihn", "ihm", "ihr", "die", "den", "mail", "nachricht", "bild", "ich", "du", "will", "möchte", "auf", "fall", "darfst", "ab", "los", "raus",
+];
+
+/// Said while a question of NOVA's waits for a click: yes, no, or nothing of the kind. "Ja, schick
+/// sie ab" is an answer and no wish for afterwards.
+pub fn answers(text: &str) -> Option<bool> {
+    let said = text.to_lowercase();
+    let (mut yes, mut no) = (false, false);
+    for word in said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        match word {
+            "ja" | "jo" | "jap" | "jep" | "jawohl" | "klar" | "genau" | "gern" | "gerne" | "ok" | "okay" | "passt" | "richtig" => yes = true,
+            "nein" | "nee" | "ne" | "nö" | "nicht" | "keinen" | "ablehnen" | "abgelehnt" | "niemals" => no = true,
+            "mach" | "machs" | "tu" | "tus" | "schick" | "schicke" | "schicken" | "abschicken" | "senden" | "sende" | "absenden" | "erlaub" | "erlaube" | "erlauben" | "erlaubt" | "bestätige" | "bestätigen" => yes = true,
+            word if AROUND_AN_ANSWER.contains(&word) => {}
+            _ => return None,
+        }
+    }
+    if no { Some(false) } else { yes.then_some(true) }
+}
+
 /// What was said, from its word number `skip` on.
 fn from_word(text: &str, skip: usize) -> &str {
     let mut inside = false;
@@ -595,9 +617,13 @@ pub fn hushes(text: &str) -> bool {
     matches!(words.join(" ").as_str(), "sei still" | "sei ruhig" | "sei leise" | "still" | "ruhe" | "halt den mund" | "halt die klappe" | "nicht vorlesen" | "lies nicht vor" | "hör auf zu reden" | "hör auf zu sprechen" | "hör auf vorzulesen" | "hör auf zu lesen")
 }
 
-/// "Nein" to something NOVA asks before it goes on.
-pub fn declines(text: &str) -> bool {
-    matches!(normalize(text).as_str(), "nein" | "nee" | "nö" | "nein nein" | "nein danke" | "nein nicht" | "nicht" | "nein lieber nicht" | "lieber nicht" | "doch nicht" | "auf keinen fall" | "ablehnen" | "nicht erlauben")
+/// Said while a question of NOVA's waits, and no answer (`answers`): may this wish still be about
+/// it? "Ja, und danach mal einen Baum", "Schick Max die Mail", "Klick auf Erlauben": then it takes
+/// nothing back.
+pub fn about_the_question(text: &str) -> bool {
+    let said = normalize(text);
+    let first = said.split(' ').find(|w| !matches!(*w, "nova" | "hey" | "bitte" | "dann")).unwrap_or_default();
+    matches!(first, "ja" | "jo" | "klar" | "okay" | "ok" | "genau" | "gern" | "gerne") || ["schick", "send", "erlaub", "bestätig"].iter().any(|w| first.starts_with(w)) || matches!(parse(text), Parsed::Fast(Command::Click { .. }))
 }
 
 /// "Auf YouTube": where, said a moment after what to search for.
@@ -1704,9 +1730,31 @@ mod tests {
     }
 
     #[test]
-    fn no_is_an_answer_and_a_site_is_where() {
-        assert!(declines("Nein!") && declines("Nein, lieber nicht.") && !declines("Nein, mal eine Katze") && !declines("Ja"));
+    fn what_may_be_about_the_question_takes_nothing_back() {
+        for said in ["Ja, und danach mal einen Baum", "Schick Max die Mail", "Klick auf Erlauben", "Klick auf Ja", "Erlaube das"] {
+            assert!(about_the_question(said), "{said}");
+        }
+        for said in ["Mal eine Blume", "Öffne YouTube", "Mach das Dach rot", "Nein, mal lieber eine Katze"] {
+            assert!(!about_the_question(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_site_is_where() {
         assert!(elsewhere("Auf YouTube.") && elsewhere("bei Amazon") && !elsewhere("auf dem Tisch") && !elsewhere("YouTube"));
+    }
+
+    #[test]
+    fn an_answer_to_a_question_is_no_wish_for_afterwards() {
+        for said in ["Ja", "Ja, schick sie ab.", "Okay, mach das.", "Ja, schick die Mail ab", "Mach das", "Erlauben", "Klar, mach ruhig"] {
+            assert_eq!(answers(said), Some(true), "{said}");
+        }
+        for said in ["Nein", "Nein, danke.", "Nee, lieber nicht", "Schick es nicht ab", "Mach das nicht", "Ablehnen", "Auf keinen Fall!"] {
+            assert_eq!(answers(said), Some(false), "{said}");
+        }
+        for said in ["Mach danach Musik an", "Nein, schreib lieber Hallo", "Nicht schlecht", "Ja, und öffne YouTube", "Schick Max das Bild von gestern", "Das ist das Bild", ""] {
+            assert_eq!(answers(said), None, "{said}");
+        }
     }
 
     #[test]
