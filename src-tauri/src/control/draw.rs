@@ -594,9 +594,10 @@ fn put(hands: &mut dyn Hands, sheet: &Sheet, shape: &Shape, seen: &mut Picture) 
         // on beside the sheet had another slope.
         let ring = pixels::cut(&sheet.path(&shape.paths[0]), sheet.on_canvas());
         // A thin outline doesn't hide the soft edge of what lies below.
-        let line = shape.line.map(|_| sheet.pixels(shape.width)).filter(|line| shape.width >= 3.5 && *line >= 3.5 * hands.grain().max(1.0));
+        let line = shape.line.map(|_| sheet.pixels(shape.width));
+        let hides = line.is_some_and(|line| shape.width >= 3.5 && line >= 3.5 * hands.grain().max(1.0));
         if !ring.is_empty() {
-            let (count, what) = fill_in(hands, &begun_inside(ring, sheet.canvas), fill, line, seen)?;
+            let (count, what) = fill_in(hands, &begun_inside(ring, sheet.canvas), fill, line, hides, seen)?;
             steps += count;
             note(what);
         }
@@ -712,10 +713,11 @@ fn undone(hands: &mut dyn Hands, before: &Picture, now: Picture, left: &mut u32)
 }
 
 /// Fills a closed outline: its rim with the pen, the inside from the bucket, or with the pen where
-/// the paint would run out. `line`: how thick the outline is that comes on top and hides the edge.
-fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
-    /// Beside an outline of its own a shape reaches a pixel further: two that touch leave no hair.
-    const OVER: f64 = 1.0;
+/// the paint would run out. `outline`: how thick the one is that comes on top; `hides`: thick enough
+/// to hide the soft edge between rim and paint.
+fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>, hides: bool, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
+    // Without an outline of its own a shape reaches a pixel further: two that touch leave no hair.
+    let over = if outline.is_some() { 0.0 } else { 1.0 };
     let (left, right) = (ring.iter().map(|p| p.0).min().unwrap_or(0), ring.iter().map(|p| p.0).max().unwrap_or(0));
     let (top, bottom) = (ring.iter().map(|p| p.1).min().unwrap_or(0), ring.iter().map(|p| p.1).max().unwrap_or(0));
     let inside = Inside::of(ring, hands.canvas().1);
@@ -723,29 +725,39 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
     let fine = (2.0 * hands.grain()).max(4.0);
     let (mut steps, mut problem) = (0, None);
     let look = hands.mix(fill);
+    // An outline hides what lies below it, but not what reaches out on its other side.
+    let line = outline.filter(|_| hides);
+    let least = hands.grain().max(2.0);
+    let thin = outline.map_or(fine, |line| (line / 2.0).clamp(least, fine.max(8.0)));
     // A small shape is done with one stroke along its rim, as wide as it takes to the middle, a
     // narrow one with one through its middle. With corners a thin one along the rim goes ahead.
     // A pixel more than it takes: apps round how thick a pen is.
-    let pen = inside.most() + 2.0 + OVER;
+    let pen = inside.most() + 3.0;
     if let Some(look) = look.filter(|_| pen <= 60.0) {
-        let rim = |pen: f64| inside.inset(pen / 2.0 - OVER).map(|path| (path, pen));
+        let rim = |pen: f64| inside.inset(pen / 2.0 - over).map(|path| (path, pen));
         let through = |pen: f64| inside.spine(pen).map(|path| (path, pen));
         let slim = 2.0 * inside.most();
-        let ways: [(&dyn Fn() -> Option<Vec<(Vec<Spot>, f64)>>, f64); 5] = [
+        let thin = outline.map_or(fine, |line| (line - 1.0).clamp(least, fine));
+        let beyond = outline.map_or(3.0, |line| (line / 2.0).clamp(1.5, 3.0));
+        let under = line.map_or(0.0, |line| line / 2.0 - 0.5);
+        let ways: [(&dyn Fn() -> Option<Vec<(Vec<Spot>, f64)>>, f64); 8] = [
             (&|| Some(vec![rim(pen)?]), 2.5),
             (&|| Some(vec![through((slim + 1.0).max(fine))?]), 2.5),
             (&|| Some(vec![rim(fine)?, rim(pen)?]), -0.5),
-            (&|| Some(vec![(ring.to_vec(), fine), through((slim - 1.0).max(fine))?]), 0.3),
-            (&|| Some(vec![(ring.to_vec(), fine), through(slim - 1.0)?, through(slim * 0.5)?]), 0.3),
+            (&|| Some(vec![(ring.to_vec(), thin)]), -0.5),
+            (&|| Some(vec![(ring.to_vec(), thin), rim(pen).map(|(path, pen)| (path, pen + 1.0))?]), -0.2),
+            (&|| Some(vec![(ring.to_vec(), thin), through((slim - 1.0).max(fine))?]), 0.3),
+            (&|| Some([(ring.to_vec(), thin)].into_iter().chain(inside.insets(fine)).collect()), 0.3),
+            (&|| Some([(ring.to_vec(), least)].into_iter().chain(inside.insets(least)).collect()), 0.3),
         ];
-        if let Some(strokes) = ways.iter().find_map(|(way, beside)| way().filter(|strokes| inside.is_done_by(strokes, *beside) && inside.holds(strokes))) {
+        if let Some(strokes) = ways.iter().find_map(|(way, beside)| way().filter(|strokes| inside.is_done_by(strokes, *beside, under) && inside.holds(strokes, beyond))) {
             for (path, pen) in &strokes {
                 let (more, what) = draw_line(hands, path, fill, *pen, seen)?;
                 steps += more;
                 problem = problem.or(what);
             }
             // The edge of a stroke is soft, the wider the more the canvas is zoomed.
-            let full = |seen: &Picture| inside.covered(seen, look, 1.5) >= 0.75 && inside.covered(seen, look, 3.0) >= 0.97;
+            let full = |seen: &Picture| inside.covered(seen, look, under.max(1.5)) >= 0.75 && inside.covered(seen, look, under.max(3.0)) >= 0.97;
             if !full(seen) {
                 // Under the pointer some apps show how thick the pen is.
                 hands.aside()?;
@@ -759,10 +771,8 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
     }
     let before = seen.clone();
     // Under an outline half as thick: its soft edge lies below.
-    let (path, pen) = match line {
-        Some(line) => (None, (line / 2.0).clamp(2.0, 8.0)),
-        None => (inside.inset(fine / 2.0 - OVER).filter(|path| inside.has_tips(path, fine / 2.0)), fine),
-    };
+    let path = if hides { None } else { inside.inset(fine / 2.0 - over).filter(|path| inside.has_tips(path, fine / 2.0)) };
+    let pen = if path.is_some() { fine } else { thin };
     let rim = path.as_deref().unwrap_or(ring);
     let (more, what) = draw_line(hands, rim, fill, pen, seen)?;
     steps += more;
@@ -770,10 +780,10 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
     // Some apps have a pen that stays as it is, whatever NOVA wants.
     let real = pixels::pen(rim, &before, seen);
     let fixed = real.map(|(_, real)| real).filter(|real| (real - pen).abs() > (pen * 0.35).max(2.5));
-    // What the rim doesn't cover, nor the outline that comes on top.
-    let half = (fixed.unwrap_or(pen) / 2.0).max(line.filter(|_| fixed.is_none()).map_or(0.0, |line| line / 2.0 - 2.0));
-    let within = (half + if path.is_some() { fine / 2.0 - OVER } else { 0.0 }).round() as i32 + 1;
+    // What the rim doesn't cover, and what of it will show under the outline that comes on top.
+    let within = (fixed.unwrap_or(pen) / 2.0 + if path.is_some() { fine / 2.0 - over } else { 0.0 }).round() as i32 + 1;
     let area = Area::within(ring, within);
+    let shows = Area::within(ring, within.max(line.map_or(0, |line| (line / 2.0).ceil() as i32)));
     let Some(look) = look else {
         // The ink isn't the colour that was meant: a sky, a wall and a door filled with it would
         // only be one black patch. The outline says more. And nobody waits minutes for a surface.
@@ -841,15 +851,31 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
         }
         *seen = hands.look()?;
     }
-    if line.is_none() {
+    // A pen that stays as it is may have drawn a rim as thick as the outline: that hides nothing.
+    if !line.is_some_and(|line| !fixed.is_some_and(|pen| pen + 1.0 >= line)) {
         // Once more along the rim: between pen and paint a hair of the ground shows.
-        let (path, pen) = [2.0, 1.5].into_iter().find_map(|times| Some((inside.inset(fine * times / 2.0 - OVER)?, fine * times))).unwrap_or_else(|| (ring.to_vec(), fine + 1.0));
-        hands.stroke(&path, fill, pen, false)?;
+        let whole = |pen: f64| inside.inset(pen / 2.0 - over).filter(|path| inside.has_tips(path, pen / 2.0)).map(|path| vec![(path, pen)]);
+        // At the edge of the canvas half of the pen is outside: a thinner one doesn't get there.
+        let mut paths = whole(fine * 2.0).or_else(|| whole(fine * 1.5).filter(|_| inside.at_the_edge(0.0).is_empty())).unwrap_or_else(|| inside.insets(fine));
+        if paths.is_empty() {
+            paths.push((ring.to_vec(), fine + 1.0));
+        }
+        for (path, pen) in paths {
+            hands.stroke(&path, fill, pen, false)?;
+            steps += 1;
+        }
         *seen = hands.look()?;
-        steps += 1;
+    } else {
+        // There the outline doesn't hide it.
+        let wide = (pen + 4.0).max(fine * 2.0);
+        for path in inside.at_the_edge(wide / 2.0) {
+            hands.stroke(&path, fill, wide, false)?;
+            steps += 1;
+            *seen = hands.look()?;
+        }
     }
-    // Of a small star that last stroke filled the rest.
-    Ok((steps, problem.or(bare.filter(|_| area.covered(seen, look) < 0.85))))
+    // Of a small star that last stroke filled the rest, or the outline hides it.
+    Ok((steps, problem.or(bare.filter(|_| shows.covered(seen, look) < 0.85))))
 }
 
 /// Fills with the pen alone. `look`: how the colour looks; `fixed`: how thick the pen is, where
@@ -1762,6 +1788,8 @@ mod tests {
         blind: bool,
         /// Its pen has soft edges, as Paint's brushes have.
         soft: bool,
+        /// How thick its pen is, whatever it is told.
+        fixed: Option<f64>,
         /// Taken back, and can be brought back.
         after: Vec<Picture>,
         /// What is drawn shows only so many looks later.
@@ -1788,7 +1816,7 @@ mod tests {
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, soon: 0 }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, fixed: None, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, soon: 0 }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -1837,6 +1865,8 @@ mod tests {
                 path.splice(2..3, [short(path[1], path[2]), short(path[3], path[2])]);
             }
             let path = &path[..];
+            assert!(width >= 1.0, "a pen {width} pixels wide");
+            let width = self.fixed.unwrap_or(width);
             if self.lost.contains(&number) {
                 return Ok(());
             }
@@ -2006,12 +2036,13 @@ mod tests {
             (json!({ "polygon": [[200, 100], [320, 100], [320, 160]] }), 4),
             // A ray of the sun, a slanting bar, a road marking.
             (json!({ "polygon": [[200, 100], [290, 145], [197, 106]] }), 3),
+            (json!({ "polygon": [[364, 319], [367, 323], [377, 332]] }), 1),
             (json!({ "polygon": [[400, 200], [560, 360], [564, 356], [404, 196]] }), 2),
             (json!({ "rect": [200, 100, 300, 8] }), 2),
             // Narrower at its end: a pen as thick as its middle has no room there.
             (json!({ "curve": [[734, 189], [745, 238], [714, 264], [656, 136], [636, 91], [669, 83], [753, 144], [734, 189]] }), 3),
             // One of many stars in the sky.
-            (json!({ "polygon": [[553, 217], [557, 227], [567, 228], [559, 234], [562, 244], [553, 239], [544, 244], [547, 234], [539, 228], [549, 227]] }), 4),
+            (json!({ "polygon": [[553, 217], [557, 227], [567, 228], [559, 234], [562, 244], [553, 239], [544, 244], [547, 234], [539, 228], [549, 227]] }), 5),
             // A star in one go: its lines part the middle from the tips.
             (json!({ "polygon": [[500, 100], [618, 461], [311, 238], [689, 238], [382, 461]] }), 12),
         ] {
@@ -2039,7 +2070,51 @@ mod tests {
             let mut fake = Fake::new((1000.0 * scale) as i32, (600.0 * scale) as i32);
             fake.soft = true;
             let drawn = fake.draw(json!([star]));
-            assert!(drawn[0].1.is_none() && drawn[0].0 <= 4, "{drawn:?}");
+            assert!(drawn[0].1.is_none() && drawn[0].0 <= 5, "{drawn:?}");
+        }
+    }
+
+    #[test]
+    fn a_pen_that_stays_thin_leaves_nothing_empty_under_a_thick_outline() {
+        for (pen, size) in [(4.0, 1.0), (4.0, 2.0), (5.0, 1.0), (8.0, 2.0)] {
+            let mut fake = Fake::new(1000, 600);
+            (fake.soft, fake.fixed) = (true, Some(pen));
+            let star: Vec<_> = [(724, 518), (727, 527), (737, 525), (731, 533), (737, 540), (727, 539), (724, 548), (721, 539), (711, 540), (717, 533), (711, 525), (721, 527)].iter().map(|(x, y)| json!([500.0 + f64::from(x - 724) * size, 300.0 + f64::from(y - 533) * size])).collect();
+            let drawn = fake.draw(json!([{ "polygon": star, "fill": "red", "color": "red", "width": if size > 1.0 { 14 } else { 4 } }]));
+            let middle = (-4..=4).flat_map(|x| (-4..=4).map(move |y| (AT.0 + 500 + x, AT.1 + 300 + y)));
+            let bare: Vec<_> = middle.filter(|spot| fake.now.at(*spot).is_some_and(|c| apart(c, named("red")) > 60.0)).collect();
+            assert!(bare.is_empty() && drawn[0].1.is_none(), "{pen}, {size}: {drawn:?}, {bare:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_shows_on_the_other_side_of_an_outline() {
+        // A star, a narrow bar, a needle, an eye.
+        let shapes = [
+            json!({ "polygon": [[300, 100], [330, 180], [410, 180], [345, 230], [370, 310], [300, 260], [230, 310], [255, 230], [190, 180], [270, 180]] }),
+            json!({ "polygon": [[142, 479], [612, 478], [142, 472]] }),
+            json!({ "polygon": [[790, 555], [509, 178], [786, 558]] }),
+            json!({ "ellipse": [500, 300, 9, 9] }),
+        ];
+        for (shape, width) in shapes.iter().flat_map(|shape| [1.0f64, 2.0, 3.0, 4.0, 8.0].map(|width| (shape, width))) {
+            let mut fake = Fake::new(1000, 600);
+            fake.soft = true;
+            let mut shape = shape.clone();
+            (shape["fill"], shape["color"], shape["width"]) = (json!("red"), json!("blue"), json!(width));
+            let drawn = fake.draw(json!([shape]));
+            assert!(drawn[0].1.is_none(), "{shape}: {drawn:?}");
+            let ring = Sheet::on(fake.canvas().1).path(&read_shape(&shape).unwrap().paths[0]);
+            let inside = Inside::of(&ring, fake.canvas().1);
+            for spot in (0..600_000).map(|i| (AT.0 + i % 1000, AT.1 + i / 1000)) {
+                let (now, far) = (fake.now.at(spot).unwrap(), ring.windows(2).map(|p| pixels::aside(spot, p[0], p[1])).fold(f64::MAX, f64::min));
+                if far > width.max(2.0) / 2.0 + 1.0 {
+                    if inside.has(spot) {
+                        assert!(apart(now, named("red")) < 40.0 || far < width / 2.0 + 1.5, "{shape}: {now:?} at {spot:?}");
+                    } else {
+                        assert!(apart(now, named("white")) < 40.0, "{shape}: {now:?} at {spot:?}");
+                    }
+                }
+            }
         }
     }
 
@@ -2726,5 +2801,10 @@ mod tests {
         for (x, y, name) in all.into_iter().chain(more) {
             assert_eq!(fake.colour(x, y), named(name), "at {x},{y}");
         }
+        // No hair of the ground between rim and paint where the outline doesn't hide it.
+        let mut fake = Fake::new(1000, 600);
+        fake.soft = true;
+        fake.draw(json!([{ "rect": [-50, 200, 1100, 500], "fill": "purple", "color": "black", "width": 8 }]));
+        assert!((20..980).step_by(60).all(|x| (585..600).all(|y| fake.now.at((AT.0 + x, AT.1 + y)).is_some_and(|c| apart(c, named("purple")) < 20.0))));
     }
 }
