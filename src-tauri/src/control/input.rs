@@ -42,6 +42,7 @@ enum Held {
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static WHY: Mutex<String> = Mutex::new(String::new());
+static STOPPED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
 /// How often NOVA was stopped so far.
 static STOPS: AtomicU64 = AtomicU64::new(0);
@@ -121,6 +122,7 @@ pub fn stop(why: &str) {
     if !STOP.swap(true, Ordering::SeqCst) {
         *lock(&WHY) = why.to_string();
     }
+    *lock(&STOPPED_AT) = Some(Instant::now());
     STOPS.fetch_add(1, Ordering::SeqCst);
     release_all();
 }
@@ -133,6 +135,11 @@ pub fn reset() {
 
 pub fn stopped() -> bool {
     STOP.load(Ordering::SeqCst)
+}
+
+/// When NOVA was stopped last. None: nothing has stopped it since the last request began.
+pub fn stopped_at() -> Option<Instant> {
+    lock(&STOPPED_AT).filter(|_| stopped())
 }
 
 /// `Err` with the reason once NOVA has to stop.
@@ -1373,7 +1380,9 @@ pub(crate) mod tests {
         assert!(old.run(check).is_err() && old.run(|| pause(Duration::from_secs(5))).is_err(), "the old picture must not go on");
         assert!(errand().run(check).is_ok(), "the new one may");
         // "Stopp" twice, and typing in between: the second one counts as well.
+        assert!(stopped_at().is_none(), "the old stop is over");
         stop("Stopped by test");
+        assert!(stopped_at().is_some_and(|at| at.elapsed() < Duration::from_secs(60)));
         let typing = errand();
         assert!(typing.run(called_off).is_ok());
         stop("Stopped by test");
