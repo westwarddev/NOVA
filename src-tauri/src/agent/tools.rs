@@ -2788,7 +2788,7 @@ fn what_to_play(channel: Option<String>, query: Option<String>) -> Option<Youtub
 
 /// Instead of a video that couldn't be found out: YouTube's own results, in the browser.
 fn youtube_results(query: &str) -> Result<Outcome, String> {
-    crate::shell::open_url(&youtube::results_url(query))?;
+    pc::open_page(&youtube::results_url(query))?;
     Ok(Outcome { for_model: format!("NOVA couldn't read a video from YouTube's page, so the search for “{query}” is open in the browser now; nothing plays yet. Start the right video there if you can work the screen, else tell the user to click it."), summary: "Suche auf YouTube geöffnet".into(), ..Outcome::default() })
 }
 

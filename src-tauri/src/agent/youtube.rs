@@ -215,18 +215,28 @@ pub fn results_url(query: &str) -> String {
     format!("https://www.youtube.com/results?search_query={}", crate::shell::encode_query(query))
 }
 
+/// Everything else was paused, so once it was `quiet`, whatever plays is the video, also when
+/// Windows is told another title: the ad's before it, or none.
+fn has_begun(by_title: bool, plays: bool, quiet: &mut bool) -> bool {
+    let begun = by_title || (plays && *quiet);
+    *quiet |= !plays;
+    begun
+}
+
 /// Opens the video in the browser, with whatever else plays paused first, and
-/// says whether Windows reports it playing. False can mean that an ad runs first.
+/// says whether Windows reports it playing.
 pub fn play(video: &Video) -> Result<bool, String> {
+    use crate::media::platform;
     // A player that won't be asked is no reason not to start the video.
-    let _ = crate::media::platform::pause_all(None);
-    crate::shell::open_url(&watch_url(&video.id))?;
+    let _ = platform::pause_all(None);
+    pc::open_page(&watch_url(&video.id))?;
     let started = Instant::now();
+    let mut quiet = false;
     while started.elapsed() < STARTING {
         std::thread::sleep(Duration::from_millis(500));
         let press = started.elapsed() >= AUTOPLAY_WAIT;
-        // Everything else was paused, so with an unknown title whatever plays is this one.
-        if crate::media::platform::find_playing(&|title| video.title == UNTITLED || same_title(title, &video.title), press) == Ok(Some(true)) {
+        let by_title = platform::find_playing(&|title| video.title == UNTITLED || same_title(title, &video.title), press) == Ok(Some(true));
+        if has_begun(by_title, platform::playing().unwrap_or(true), &mut quiet) {
             return Ok(true);
         }
     }
@@ -328,6 +338,18 @@ mod tests {
         assert!(!same_title("Queen - Radio Ga Ga", "Rick Astley - Never Gonna Give You Up"));
         assert!(!same_title("", "Rick Astley"));
         assert!(!same_title("Hello", "Adele - Hello (Official Music Video)"));
+    }
+
+    #[test]
+    fn an_ad_before_the_video_is_nothing_to_wait_for() {
+        let begun = |looks: &[(bool, bool)]| {
+            let mut quiet = false;
+            looks.iter().position(|(by_title, plays)| has_begun(*by_title, *plays, &mut quiet))
+        };
+        assert_eq!(begun(&[(false, false), (false, false), (false, true)]), Some(2), "the ad has a title of its own");
+        assert_eq!(begun(&[(false, true), (false, false), (false, true)]), Some(2), "the music took a moment to pause");
+        assert_eq!(begun(&[(false, true), (false, true), (true, true)]), Some(2), "a player that doesn't pause is not the video");
+        assert_eq!(begun(&[(false, false), (false, false)]), None);
     }
 
     /// Asks the real YouTube: `cargo test --lib -- --ignored youtube_live --nocapture`
