@@ -261,6 +261,17 @@ pub fn normalize(text: &str) -> String {
             *word = full;
         }
     }
+    // "Klick noch einmal auf Weiter": as one word, like "nochmal".
+    if words.first().is_some_and(|first| matches!(*first, "klick" | "doppelklick" | "rechtsklick" | "drück")) {
+        // Not the button "Noch einmal" itself. The "mal" of "Enter noch mal" is gone by now.
+        while let Some(at) = words.windows(2).position(|pair| matches!(pair, ["noch", "einmal" | "mal"])).filter(|at| words[at - 1] != "auf") {
+            words[at] = "nochmal";
+            words.remove(at + 1);
+        }
+        if words.len() > 2 && words.last() == Some(&"noch") {
+            words.pop();
+        }
+    }
     let searches = words.first().is_some_and(|first| SEARCH_VERBS.contains(first));
     // "Öffne Paint, okay?", "Mach lauter, ja". But "Klick auf Okay" is a button.
     if words.first().is_some_and(|first| begins_command(first)) && !searches && !matches!(words[0], "klick" | "doppelklick" | "rechtsklick" | "drück" | "wähl" | "spiel") {
@@ -335,7 +346,7 @@ pub fn normalize(text: &str) -> String {
         }
         // "Scroll dann runter"; "Drück nochmal Enter", "Klick wieder auf Weiter".
         let presses = matches!(words[0], "klick" | "doppelklick" | "rechtsklick" | "drück");
-        while words.len() > 2 && (words[1] == "dann" || (presses && matches!(words[1], "nochmal" | "wieder" | "auch")) || (words[1] == "nochmal" && matches!(words[0], "geh" | "zeig" | "wechsel" | "scroll"))) {
+        while words.len() > 2 && (words[1] == "dann" || (presses && matches!(words[1], "nochmal" | "wieder" | "auch" | "noch")) || (words[1] == "nochmal" && matches!(words[0], "geh" | "zeig" | "wechsel" | "scroll"))) {
             words.remove(1);
         }
         // "Lad die Seite nochmal neu", "Mach nochmal lauter"; "Spiel das Lied nochmal ab" is from its start.
@@ -1129,7 +1140,7 @@ fn fixed(said: &str) -> Option<Command> {
         "zoom zurücksetzen" | "zoom zurück" | "zoom normal" | "normaler zoom" | "zoom 100 prozent" | "zoom auf 100 prozent" => press("ctrl+0", "Normale Größe"),
         "screenshot" | "einmal screenshot" | "screenshot machen" | "mach screenshot" | "screen shot" | "mach einen screenshot vom bildschirm" | "mach einen screenshot vom ganzen bildschirm" | "mach ein foto vom bildschirm" | "mach noch einen screenshot" | "mach einen screenshot davon" | "mach einen screenshot" | "mach ein screenshot" | "bildschirmfoto" | "mach ein bildschirmfoto" | "bildschirmfoto machen" => Command::Screenshot,
         // `normalize` cuts "mal" off the end: "noch mal" arrives as "noch".
-        "nochmal" | "nochmals" | "noch" | "noch einmal" | "noch eins" | "wiederholen" | "wiederhol" | "wiederhol das" | "mach es nochmal" | "mach nochmal" | "mach das nochmal" | "das nochmal" | "das gleiche nochmal" => again(None),
+        "nochmal" | "nochmals" | "noch" | "noch einmal" | "noch eins" | "wiederholen" | "wiederhol" | "wiederhol das" | "mach es nochmal" | "mach nochmal" | "mach das nochmal" | "das nochmal" | "klick nochmal" | "drück nochmal" | "klick noch" | "drück noch" | "das gleiche nochmal" => again(None),
         "noch mehr" | "mehr" | "noch weiter" | "noch ein stück" | "noch ein bisschen" | "ein bisschen mehr" | "noch etwas" | "scroll weiter" | "scroll noch weiter" | "weiter scrollen" => again(Some(Command::Scroll(Scroll::Down))),
         "weiter" => again(Some(Command::Media("next"))),
         "wie spät ist es" | "wie spät ist es gerade" | "wie spät ist es denn" | "wie spät ist es denn gerade" | "wie spät ist es eigentlich" | "wie spät haben wir" | "wie spät haben wir es" | "wie spät" | "wie spät is es" | "wie spät haben wirs" | "sag mal wie spät ist es" | "sag wie spät ist es" | "sag mal wie spät es ist" | "wie viel uhr" | "wie viel uhr is es" | "wie viel uhr ist es" | "wie viel uhr ist es gerade" | "wie viel uhr ist es denn" | "wie viel uhr ist es jetzt" | "wieviel uhr ist es" | "wie viel uhr haben wir" | "wieviel uhr haben wir" | "welche uhrzeit haben wir" | "was ist die uhrzeit" | "zeig mir die uhrzeit" | "sag mir die uhrzeit" | "sag die uhrzeit" | "sag mir wie spät es ist" | "uhrzeit" => Command::Tell(Fact::Time),
@@ -1592,7 +1603,7 @@ const CLICK_VERBS: &[(&str, Hand)] = &[
 /// Words of a place or a look: what is meant shows only on the screen, and the AI sees it.
 const ONLY_SEEN: &[&str] = &[
     "oben", "unten", "links", "rechts", "hier", "da", "dort", "daneben", "darunter", "darüber", "drüber", "drunter", "erste", "ersten", "erstes", "zweite", "zweiten", "dritte", "dritten", "letzte", "letzten", "letztes", "das", "es", "ihn", "sie", "irgendwo", "mitte", "rote", "roten", "blaue", "blauen", "grüne", "grünen", "gelbe", "gelben",
-    "geht", "klappt", "geklappt", "funktioniert", "sagt", "ganze", "passiert", "nichts", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
+    "geht", "klappt", "geklappt", "funktioniert", "sagt", "ganze", "passiert", "nichts", "dreimal", "einfach", "überall", "wieder", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
 ];
 const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "tab", "feld", "textfeld", "menü", "menüpunkt", "symbol", "icon", "eintrag", "option", "punkt", "ordner", "datei", "wort", "farbe"];
 
@@ -2269,6 +2280,9 @@ mod tests {
         assert_eq!(fast("Zoome rein"), fast("Zoom rein"));
         assert_eq!(fast("Schalt die Musik ein"), fast("Schalt die Musik an"));
         assert_eq!(all_fast("Öffne Paint, sorry, Word"), [Command::Open("word".into())]);
+        assert_eq!(fast("Klick noch einmal auf Weiter"), fast("Klick auf Weiter"));
+        assert_eq!(fast("Drück Enter noch einmal"), fast("Drück Enter"));
+        assert_eq!(fast("Klick nochmal"), Command::Again(None));
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
