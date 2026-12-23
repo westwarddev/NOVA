@@ -105,6 +105,7 @@ pub fn speech_helper() -> i32 {
 }
 
 pub fn run() {
+    faultlog::watch_for_crashes();
     tauri::Builder::default()
         // A second launch focuses the running instance instead of opening another window.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| desktop::show_main_window(app)))
@@ -689,6 +690,8 @@ pub fn run() {
 /// NOVA ends, or an installer is about to end it: Windows gets back what is only NOVA's while it
 /// runs. The taskbar comes back before NOVA is gone.
 fn let_go<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    // In the middle of a stroke the mouse button would stay pressed, for every program after her.
+    control::input::stop("NOVA wird beendet.");
     pulse::shutdown(app);
     desktop_layer::shutdown(app);
     windows_look::windows::shutdown(app);
