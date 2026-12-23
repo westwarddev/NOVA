@@ -82,6 +82,8 @@ const OFF: LiveState = LiveState { on: false, phase: Phase::Off, heard: String::
 static STATE: Mutex<LiveState> = Mutex::new(OFF);
 /// The stop flag of the session that runs (or is winding down).
 static SESSION: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+/// It still loads the recognizer. Changes back with SESSION locked.
+static LOADS: AtomicBool = AtomicBool::new(false);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -169,6 +171,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<LiveState, String> {
         let mut session = lock(&SESSION);
         match session.as_ref() {
             Some(running) if !running.load(Ordering::SeqCst) => return Ok(state()),
+            Some(running) if goes_on_after_all(running) => {
+                let running = running.clone();
+                drop(session);
+                update(app, |state| *state = LiveState { on: true, phase: Phase::Starting, since: Some(now_ms()), ..OFF });
+                crate::assistant::ready_for_live(app);
+                crate::voice::end_for_live(app, &running);
+                return Ok(state());
+            }
             Some(_) if Instant::now() < deadline => {
                 drop(session);
                 std::thread::sleep(Duration::from_millis(50));
@@ -194,6 +204,16 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<LiveState, String> {
             format!("NOVA Live startet nicht: {e}")
         })?;
     Ok(state())
+}
+
+/// On, off and on again while the recognizer loads, which can take half a minute the first time:
+/// nothing to wait for, or to be told to try again for. The one that loads goes on.
+fn goes_on_after_all(ended: &AtomicBool) -> bool {
+    let loads = LOADS.load(Ordering::SeqCst);
+    if loads {
+        ended.store(false, Ordering::SeqCst);
+    }
+    loads
 }
 
 pub fn stop<R: Runtime>(app: &AppHandle<R>) -> LiveState {
@@ -284,8 +304,15 @@ fn with_held(text: String) -> String {
 }
 
 fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let mut recognizer = stt::take(app).map_err(|e| format!("Die Offline-Erkennung startet nicht: {e}"))?;
-    if stop.load(Ordering::SeqCst) {
+    LOADS.store(true, Ordering::SeqCst);
+    let loaded = stt::take(app);
+    let ended = {
+        let _session = lock(&SESSION);
+        LOADS.store(false, Ordering::SeqCst);
+        stop.load(Ordering::SeqCst)
+    };
+    let mut recognizer = loaded.map_err(|e| format!("Die Offline-Erkennung startet nicht: {e}"))?;
+    if ended {
         stt::give_back(app, recognizer);
         return Ok(());
     }
@@ -2150,6 +2177,15 @@ mod tests {
         }
         assert_eq!(queue(&mut next, None, "Mal eine Katze"), "Ich habe schon acht Wünsche auf der Liste.");
         assert_eq!(next.len(), MOST_WISHES);
+    }
+
+    #[test]
+    fn on_off_and_on_again_while_it_loads_is_on() {
+        let ended = AtomicBool::new(true);
+        assert!(!goes_on_after_all(&ended) && ended.load(Ordering::SeqCst), "it lets go of the microphone already");
+        LOADS.store(true, Ordering::SeqCst);
+        assert!(goes_on_after_all(&ended) && !ended.load(Ordering::SeqCst));
+        LOADS.store(false, Ordering::SeqCst);
     }
 
     #[test]
