@@ -677,7 +677,7 @@ fn draw_line(hands: &mut dyn Hands, path: &[Spot], colour: Rgb, width: f64, seen
             }
             return Ok((left + u32::from(changed), Some(format!("only {:.0} % of a stroke is there", share * 100.0))));
         }
-        if tries == 1 && (flooded || share(path, &now) < ENOUGH && arrived(path, None, own, seen, &now) >= ENOUGH) {
+        if tries == 1 && (flooded || watch::all_along(path, seen, &now)) {
             hands.too_soon();
         }
         // Undo only what is there to undo: the step before belongs to another shape.
@@ -2097,6 +2097,11 @@ mod tests {
         assert_eq!((fake.strokes, fake.soon), (2, 1), "the bucket was still in hand");
         fake.draw(json!([line(200), line(300)]));
         assert_eq!((fake.strokes, fake.soon), (6, 1), "these didn't arrive, or not all of them");
+        // On another ground than most of the sheet has, too.
+        fake.draw(json!([{ "rect": [100, 450, 500, 100], "fill": "blue" }]));
+        fake.lost = vec![fake.strokes];
+        fake.draw(json!([line(500)]));
+        assert_eq!((fake.soon, fake.colour(300.0, 500.0)), (1, named("red")));
         fake.off = Some((named("green"), [90, 120, 90]));
         fake.draw(json!([{ "line": [[100, 400], [600, 400]], "color": "green", "width": 6 }]));
         assert_eq!(fake.soon, 2, "another colour, but all of it");

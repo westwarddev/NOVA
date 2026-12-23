@@ -74,6 +74,13 @@ pub fn hole(path: &[Spot], there: impl Fn(Spot) -> bool) -> f64 {
     f64::from(longest) * STEP
 }
 
+/// Whether something came all along the path, whatever its colour: then the stroke arrived, and only
+/// the colour (of all of it, or of its beginning) can be the wrong one.
+pub fn all_along(path: &[Spot], before: &Picture, now: &Picture) -> bool {
+    let came = |(x, y): Spot| [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dy)| matches!((before.at((x + dx, y + dy)), now.at((x + dx, y + dy))), (Some(was), Some(is)) if apart(was, is) > 24.0));
+    hole(path, came) <= 10.0
+}
+
 /// The one colour a stroke has that was drawn in another one than expected.
 pub fn other_colour(path: &[Spot], before: &Picture, now: &Picture) -> Option<Rgb> {
     let spots = pixels::along(path, 5.0);
