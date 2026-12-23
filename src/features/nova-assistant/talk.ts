@@ -2,6 +2,7 @@ import { startLive, useLive } from "@/features/nova-live/live";
 import { prewarmAssistant } from "./api";
 import { conversationSettled, useConversation } from "./conversation";
 import { awaitHearing } from "./hearing";
+import { speechSetup } from "./speech/api";
 import { beginTurn, discardTurn, mark } from "./speech/timings";
 import type { AgentStatus, WakeCall } from "./types";
 import { clearVoiceError, isLiveCommand, isStopCommand, listen, speak, speaksGerman, speechActive, speechAudible, stopListening, stopSpeaking, useVoice, voiceLine } from "./voice";
@@ -109,7 +110,10 @@ async function goLive(options: TalkOptions): Promise<void> {
   } catch (error) {
     if (mine !== current) return;
     const problem = error instanceof Error ? error.message : String(error);
-    useVoice.setState({ error: problem });
+    // On a new PC what is missing is the offline hearing: the button that gets it comes along.
+    const missing = await speechSetup().then((setup) => setup.hearingBytes, () => 0);
+    if (mine !== current) return;
+    useVoice.setState({ error: problem, offlineBytes: missing || null });
     await say(problem, options, "problem");
   }
 }
