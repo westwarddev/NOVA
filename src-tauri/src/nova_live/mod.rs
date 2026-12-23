@@ -1493,7 +1493,7 @@ fn comes_up(name: &str, before: Option<isize>) {
         std::thread::sleep(Duration::from_millis(60));
     }
     // It stayed behind: what comes next would be done to the window that is still in front.
-    if stopped_before || !input::stopped() {
+    if input::called_off().is_ok() {
         if let Some((window, names::Called::Program)) = window_called(&pc::windows(), name) {
             let _ = pc::window_action(&labelled(window), pc::WindowVerb::Focus);
         }
