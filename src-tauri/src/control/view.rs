@@ -105,11 +105,34 @@ pub struct Asked {
     found: mpsc::Receiver<Result<Vec<Thing>, String>>,
 }
 
+/// Asked while NOVA Live still waited whether more of the wish comes (`ask_ahead`).
+static AHEAD: Mutex<Option<Asked>> = Mutex::new(None);
+
+/// The wish that is being said needs a picture in a moment: the window in front is asked for its
+/// controls already, which is what takes longest of it.
+pub fn ask_ahead() {
+    *lock(&AHEAD) = None;
+    let asked = ask();
+    *lock(&AHEAD) = asked;
+}
+
+/// Whether what was asked ahead still says how it looks: the same page of the same window, a moment
+/// ago, and nobody has touched mouse or keys since (`quiet_for`): they may have scrolled.
+fn still_so(ahead: &Asked, front: &pc::WindowInfo, quiet_for: Duration) -> bool {
+    let ago = ahead.since.elapsed();
+    ahead.front.hwnd == front.hwnd && ahead.front.title == front.title && ago < Duration::from_secs(1) && quiet_for >= ago
+}
+
 /// Asks the window in front for its controls. The answer comes while the picture is taken, so
 /// nobody waits for both.
 pub fn ask() -> Option<Asked> {
     lock(&KNOWN).0.clear();
     let front = in_front(pc::windows(), whose_front)?;
+    let ahead = lock(&AHEAD).take();
+    if let Some(ahead) = ahead.filter(|ahead| still_so(ahead, &front, Duration::from_millis(crate::wake::mic::input_idle_ms().into()))) {
+        // From now on it gets as long as any other.
+        return Some(Asked { patience: ahead.patience + ahead.since.elapsed(), ..ahead });
+    }
     let target = pc::Target { hwnd: front.hwnd, pid: front.pid, label: format!("{} ({})", front.title, front.process) };
     if pc::is_guarded_game(&target.label) || !pc::accepts_input(&target.label) {
         return None;
@@ -512,6 +535,18 @@ mod tests {
         ];
         let named = worth_naming(all, &picture(), false);
         assert_eq!(lines(&named, &picture()), "tab \"Neuer Tab\" 200,15; link \"Video\" 400,110; link \"Ganz zu sehen\" 400,250; button \"Halb neben dem Bildschirm\" 1265,65");
+    }
+
+    #[test]
+    fn controls_asked_for_while_the_wish_was_said_count_for_the_same_page_only() {
+        let Some(before) = Instant::now().checked_sub(Duration::from_millis(500)) else { return };
+        let ahead = |since: Instant| Asked { front: window(1, "chrome", true, false), label: String::new(), since, patience: PATIENCE, found: mpsc::channel().1 };
+        let (front, long) = (window(1, "chrome", true, false), Duration::from_secs(60));
+        assert!(still_so(&ahead(before), &front, long));
+        assert!(!still_so(&ahead(before), &window(2, "discord", true, false), long));
+        assert!(!still_so(&ahead(before), &pc::WindowInfo { title: "Ein anderer Tab".into(), ..front.clone() }, long));
+        assert!(!still_so(&ahead(before), &front, Duration::from_millis(100)), "scrolled since");
+        assert!(Instant::now().checked_sub(Duration::from_secs(5)).is_none_or(|long_ago| !still_so(&ahead(long_ago), &front, long)));
     }
 
     #[test]
