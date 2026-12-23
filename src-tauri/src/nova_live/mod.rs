@@ -1501,11 +1501,13 @@ fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
 fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
     let writes = matches!(command, Command::Type(_) | Command::Again(_));
     let what = if !faultlog::on() { String::new() } else if writes { "Type".into() } else { format!("{command:?}").chars().take(200).collect() };
+    // What was clicked can be a chat with its last message.
+    let private = writes || matches!(command, Command::Click { .. });
     let started = Instant::now();
     let done = carry_out(app, memory, command);
     faultlog::note("Sofort", || {
         let how = match &done {
-            Ok(Done::Did(_)) if writes => "ok".into(),
+            Ok(Done::Did(_)) if private => "ok".into(),
             Ok(Done::Did(did)) => format!("ok, „{did}“"),
             Ok(Done::No(why)) => format!("abgelehnt: {why}"),
             Ok(Done::Ai) => "lieber die KI".into(),
