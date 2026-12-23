@@ -1400,6 +1400,10 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
     // Called off before it began: the mouse stays the user's.
     input::check()?;
     super::take_over(app);
+    // Where Paint was just started from NOVA's dock, the pointer still rests on it, and the dock's
+    // window takes the mouse right over the lower half of the canvas.
+    let dock = crate::dock::step_aside();
+    dock.wait();
     #[cfg(debug_assertions)]
     let since = std::time::Instant::now();
     // The canvas is compared stroke by stroke, and the island says what NOVA draws right over Paint's
