@@ -209,6 +209,13 @@ pub fn normalize(text: &str) -> String {
     }
     // "Öffne bitte den Store", "Such mal schnell nach …": politeness inside a command too.
     words.retain(|w| *w != "bitte");
+    // "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?"
+    if let Some(at) = words.iter().position(|w| *w == "und").filter(|at| *at + 2 < words.len() && matches!(&words[..*at], ["sei" | "wärst" | "bist", .., "so", "lieb" | "nett" | "gut"])) {
+        words.drain(..=at);
+        if ASKED_AS.iter().any(|(asked, _)| *asked == words[0]) {
+            words.insert(1, "du");
+        }
+    }
     // "Ja, mach mal lauter", "So, dann öffne Paint", "Nein, zurück": what is meant comes after it.
     // "Noah, öffne Paint" was "NOVA, öffne Paint".
     if let Some(at) = words.iter().position(|w| !CHATTER.contains(w) && !CALLS.contains(w) && (*w == "nur" || !NAME_MISHEARD.contains(w))).filter(|at| *at > 0) {
@@ -384,7 +391,7 @@ const HESITATION: &[&str] = &["äh", "ähm", "öh", "öhm", "ehm", "hm", "hmm", 
 /// Said before a command, but words of their own: only cut off where a command follows.
 const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "los", "na", "schon", "hopp", "zuerst", "erstmal", "digga", "mann", "bruder", "digger", "bro", "alter", "yo", "liebe"];
 const ABOUT_A_WINDOW: &[&str] = &["öffne", "starte", "schließ", "schließe", "minimier", "minimiere", "maximier", "maximiere"];
-const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("uff", "auf"), ("ma", "mal"), ("zua", "zu"), ("nunter", "runter"), ("nauf", "hoch"), ("bisserl", "bisschen")];
+const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("det", "das"), ("uff", "auf"), ("ma", "mal"), ("zua", "zu"), ("nunter", "runter"), ("nauf", "hoch"), ("bisserl", "bisschen")];
 
 /// "Klick nicht auf Senden", "Such nicht nach Katzen", "Schließ nie Discord": told not to. The
 /// button "Nicht speichern" is one all the same.
@@ -462,7 +469,7 @@ fn polite(said: &str) -> String {
     loop {
         match words.as_slice() {
             ["für", "mich" | "uns", ..] => drop(words.drain(..2)),
-            [soft, ..] if matches!(*soft, "mir" | "uns" | "gern" | "gerne" | "bitte" | "dann" | "auch") || SOFT_WORDS.contains(soft) => drop(words.remove(0)),
+            [soft, ..] if matches!(*soft, "mir" | "uns" | "gern" | "gerne" | "bitte" | "dann" | "auch" | "vielleicht" | "eventuell") || SOFT_WORDS.contains(soft) => drop(words.remove(0)),
             _ => break,
         }
     }
@@ -1124,7 +1131,7 @@ fn measured(said: &str) -> Option<Command> {
     loudness(said).or_else(|| scrolled(said)).or_else(|| tabs(said)).or_else(|| timer(said)).or_else(|| keys(said))
 }
 
-const A_BIT: &[&str] = &["bisschen", "bissel", "bissle", "wenig", "etwas", "stück", "stückchen", "minimal", "bissl", "tick"];
+const A_BIT: &[&str] = &["bisschen", "bissel", "bissle", "wenig", "etwas", "stück", "stückchen", "minimal", "bissl", "tick", "ticken"];
 const A_LOT: &[&str] = &["viel", "deutlich", "richtig", "weit", "ordentlich"];
 
 fn only(words: &[&str], fine: &[&str]) -> bool {
@@ -1137,7 +1144,7 @@ fn loudness(said: &str) -> Option<Command> {
     const SOUND: &[&str] = &["lautstärke", "ton", "musik", "sound", "volume", "video", "lied", "song"];
     const LIGHT: &[&str] = &["helligkeit", "bildschirmhelligkeit"];
     const SCREEN: &[&str] = &["bildschirm", "monitor", "display"];
-    const AROUND: &[&str] = &["mach", "a", "kleines", "plus", "minus", "dieses", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
+    const AROUND: &[&str] = &["mach", "a", "kleines", "plus", "minus", "dieses", "nochmal", "doch", "lieber", "vielleicht", "ticken", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
     let mut words: Vec<&str> = said.split(' ').collect();
     // "Mach das hier leiser", "Mach den PC lauter", "Mach alles leiser."
     if matches!(words[0], "mach" | "stell") && words.iter().any(|w| matches!(*w, "lauter" | "leiser")) {
@@ -1155,7 +1162,7 @@ fn loudness(said: &str) -> Option<Command> {
     let amount = words.iter().filter(|w| !matches!(**w, "ein" | "eine" | "einen")).find_map(|w| count::number(w)).filter(|n| *n <= 100);
     // "Mach leise", "Stell das laut": a good deal, but not all of it.
     let much = words.len() <= 3 && has(&["mach", "stell"]) && !has(&["ganz", "volle", "voll", "halbe"]) && !light;
-    let up = has(&["lauter", "heller", "hoch", "rauf", "höher", "erhöh", "erhöhen", "plus"]) || (much && has(&["laut"]));
+    let up = has(&["lauter", "heller", "hoch", "rauf", "höher", "erhöh", "erhöhen", "plus"]) || (words[0] == "dreh" && words.last() == Some(&"auf") && has(SOUND)) || (much && has(&["laut"]));
     let down = has(&["leiser", "dunkler", "runter", "niedriger", "verringer", "reduzier", "senk", "verringern", "reduzieren", "senken", "minus"]) || (much && has(&["leise"]));
     let wrap = |level| if light { Command::Brightness(level) } else { Command::Volume(level) };
     // "Auf 50 Prozent" alone is the volume: nothing else is asked for that way.
@@ -2021,6 +2028,9 @@ fn open(said: &str) -> Option<String> {
         return (is_name(name) && (!article || known(name)) && name.split(' ').count() <= 3).then(|| name.to_string());
     }
     let (name, _) = bare_name(name.strip_suffix(" auf").unwrap_or(name));
+    // "Öffne Paint Paint": said twice, or heard twice.
+    let twice: Vec<&str> = name.split(' ').collect();
+    let name = if twice.len() % 2 == 0 && twice[..twice.len() / 2] == twice[twice.len() / 2..] { &name[..name.len() / 2] } else { name };
     // "Öffne einen YouTube-Tab", "ein Chrome-Fenster".
     let name = name.strip_suffix(" tab").filter(|name| site(name).is_some()).or_else(|| name.strip_suffix(" fenster").filter(|name| is_program(name))).unwrap_or(name);
     // "Geh auf Einstellungen", "Zeig mir Katzen": only a place NOVA knows, the rest is on the
@@ -2237,6 +2247,12 @@ mod tests {
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_ne!(parse("Vielleicht hol Discord nach vorne"), Parsed::Fast(Command::SwitchTo("vielleicht hol discord".into())));
         assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", None)]);
+        for said in ["Könntest du vielleicht mal Paint öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint"] {
+            assert_eq!(fast(said), Command::Open("paint".into()), "{said}");
+        }
+        assert_eq!(fast("Nochmal lauter"), fast("Noch lauter"));
+        assert_eq!(fast("Dreh mal die Mucke auf"), Command::Volume(Level::By(10)));
+        assert_eq!(fast("Mach det Fenster zu"), Command::Close(String::new()));
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
