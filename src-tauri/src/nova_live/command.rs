@@ -1577,7 +1577,9 @@ fn window(said: &str) -> Option<Command> {
     let moved = |to: &[&str]| {
         let verb = ["mach ", "schieb ", "verschieb ", "pack ", "setz ", "leg ", "zieh ", "beweg ", "stell ", "tu ", "bring ", "hol "].iter().find_map(|verb| said.strip_prefix(verb));
         // "Discord nach links": without a verb only what surely is a program.
-        to.iter().find_map(|to| verb.and_then(|rest| rest.strip_suffix(to)).or_else(|| said.strip_suffix(to).filter(|name| is_program(name))))
+        let name = to.iter().find_map(|to| verb.and_then(|rest| rest.strip_suffix(to)).or_else(|| said.strip_suffix(to).filter(|name| is_program(name))));
+        // "Schieb Discord weiter nach links", "… rüber auf den anderen Monitor", "… ganz nach rechts."
+        name.map(|name| [" weiter", " rüber", " ganz"].iter().find_map(|how| name.strip_suffix(how)).unwrap_or(name))
     };
     let (name, how) = if let Some(name) = said.strip_prefix("minimier ").or_else(|| said.strip_suffix(" minimieren")).or_else(|| between("mach ", " ganz klein")).or_else(|| between("mach ", " klein")).or_else(|| between("mach ", " kleiner")) {
         (name, WindowMove::Minimize)
@@ -1585,11 +1587,11 @@ fn window(said: &str) -> Option<Command> {
         (name, WindowMove::Maximize)
     } else if let Some(name) = between("mach ", " auf vollbild").or_else(|| between("mach ", " in vollbild")).or_else(|| between("mach ", " vollbild")) {
         (name, WindowMove::FullScreen)
-    } else if let Some(name) = moved(&[" nach links", " auf die linke seite", " auf die linke hälfte", " links"]) {
+    } else if let Some(name) = moved(&[" nach links", " auf die linke seite", " auf die linke hälfte", " in die linke hälfte", " links hin", " links"]) {
         (name, WindowMove::LeftHalf)
-    } else if let Some(name) = moved(&[" nach rechts", " auf die rechte seite", " auf die rechte hälfte", " rechts"]) {
+    } else if let Some(name) = moved(&[" nach rechts", " auf die rechte seite", " auf die rechte hälfte", " in die rechte hälfte", " rechts hin", " rechts"]) {
         (name, WindowMove::RightHalf)
-    } else if let Some(name) = moved(&[" auf den anderen bildschirm", " auf den anderen monitor", " auf den zweiten bildschirm", " auf den zweiten monitor", " auf den nächsten bildschirm", " auf den nächsten monitor", " auf monitor 2", " auf monitor zwei", " auf bildschirm 2", " auf bildschirm zwei", " auf anderen bildschirm", " auf anderen monitor", " rüber"]) {
+    } else if let Some(name) = moved(&[" auf den anderen bildschirm rüber", " auf den anderen monitor rüber", " zum anderen bildschirm", " zum anderen monitor", " auf den anderen bildschirm", " auf den anderen monitor", " auf den zweiten bildschirm", " auf den zweiten monitor", " auf den nächsten bildschirm", " auf den nächsten monitor", " auf monitor 2", " auf monitor zwei", " auf bildschirm 2", " auf bildschirm zwei", " auf anderen bildschirm", " auf anderen monitor", " rüber"]) {
         (name, WindowMove::OtherScreen)
     } else {
         // "Mach Discord weg": out of the way, not closed.
@@ -1875,7 +1877,8 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
             return None;
         }
     }
-    if said == "google chrome" || (googles && ["öffnen und ", "starten und ", "aufmachen und "].iter().any(|then| rest.contains(then))) {
+    // "Google Chrome im Vollbild", "Google Chrome Erweiterungen": more often the browser than a search.
+    if said.starts_with("google chrome") || (googles && ["öffnen und ", "starten und ", "aufmachen und "].iter().any(|then| rest.contains(then))) {
         return None;
     }
     // "Google Maps Berlin", "Google Bilder Katzen."
@@ -2328,6 +2331,9 @@ mod tests {
         for said in ["Kannst du Weiter anklicken?", "Klick da auf Weiter", "Klick auf Weiter drauf"] {
             assert_eq!(fast(said), fast("Klick auf Weiter"), "{said}");
         }
+        assert_eq!(fast("Schieb Discord rüber auf den anderen Monitor"), Command::Window { name: "discord".into(), how: WindowMove::OtherScreen });
+        assert_eq!(fast("Schieb Discord ganz nach links"), Command::Window { name: "discord".into(), how: WindowMove::LeftHalf });
+        assert_eq!(parse("Google Chrome im Vollbild"), Parsed::Ai);
         assert_eq!(fast("Klick nochmal"), Command::Again(None));
         assert_eq!(parse("Drück Tab, Tab, Enter"), Parsed::Ai);
         assert_eq!(all_fast("Minimier Discord und Spotify"), [Command::Window { name: "discord".into(), how: WindowMove::Minimize }, Command::Window { name: "spotify".into(), how: WindowMove::Minimize }]);
