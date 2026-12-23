@@ -3164,7 +3164,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
                 MediaAction::Unmute => platform::set_volume(None, Some(false))?.describe(),
                 MediaAction::Seek => {
                     let seconds = level.unwrap_or(0.0) as u64;
-                    platform::seek(seconds * 1000)?;
+                    platform::seek_heard(seconds * 1000)?;
                     format!("Zu {} gesprungen", everyday::duration_words(seconds))
                 }
             };
@@ -3172,7 +3172,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         }
         Action::NowPlaying => {
             use crate::media::platform;
-            let state = platform::state()?;
+            let state = platform::state_heard()?;
             let playing = state.as_ref().map_or_else(|| "Es läuft nichts.".to_string(), |s| s.describe());
             let position = state.as_ref().and_then(|s| s.timeline()).map_or_else(String::new, |(at, of)| format!("\nAt {} of {}.", everyday::duration_words(at / 1000), everyday::duration_words(of / 1000)));
             let volume = platform::volume().map(|v| v.describe()).unwrap_or_default();
