@@ -36,12 +36,6 @@ pub struct VolumeState {
     pub(crate) muted: bool,
 }
 
-impl MediaState {
-    pub fn playing(&self) -> bool {
-        self.status == "playing"
-    }
-}
-
 /// A program's own volume in the Windows mixer, all its sessions together.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -283,6 +277,8 @@ pub(crate) mod platform {
     };
     use windows::Storage::Streams::DataReader;
 
+    const NOTHING_PLAYS: &str = "Es läuft nichts";
+
     fn err(e: windows::core::Error) -> String {
         e.message().to_string()
     }
@@ -376,26 +372,59 @@ pub(crate) mod platform {
     }
 
     pub fn control(action: &str) -> CommandResult<()> {
+        with_com(false, || steer(&current_session()?.ok_or(NOTHING_PLAYS)?, action))
+    }
+
+    fn steer(session: &Session, action: &str) -> CommandResult<()> {
+        let controls = session.GetPlaybackInfo().map_err(err)?.Controls().map_err(err)?;
+        let (supported, operation) = match action {
+            "toggle" => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
+            "play" => (controls.IsPlayEnabled().unwrap_or(false), session.TryPlayAsync()),
+            // Some players only offer the button that does both.
+            "pause" if !controls.IsPauseEnabled().unwrap_or(false) && plays(session) => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
+            "pause" => (controls.IsPauseEnabled().unwrap_or(false), session.TryPauseAsync()),
+            "next" => (controls.IsNextEnabled().unwrap_or(false), session.TrySkipNextAsync()),
+            "previous" => (controls.IsPreviousEnabled().unwrap_or(false), session.TrySkipPreviousAsync()),
+            other => return Err(format!("Die Wiedergabe kennt „{other}“ nicht")),
+        };
+        if !supported {
+            return Err("Das kann dieser Player nicht".into());
+        }
+        let accepted = operation.map_err(err)?.join().map_err(err)?;
+        if accepted {
+            Ok(())
+        } else {
+            Err("Der Player reagiert nicht darauf".into())
+        }
+    }
+
+    fn plays(session: &Session) -> bool {
+        session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).is_ok_and(|status| status == Status::Playing)
+    }
+
+    /// Whether any player plays. Not by `state`: that only knows the one Windows shows, which can
+    /// be a paused video while the music goes on, and some players don't tell its title.
+    pub fn playing() -> CommandResult<bool> {
+        with_com(false, || Ok(all_sessions()?.iter().any(plays)))
+    }
+
+    /// "Pause", "Nächstes Lied" as someone says it: about what can be heard, whichever player
+    /// Windows shows. Pausing stops all of it.
+    pub fn control_heard(action: &str) -> CommandResult<()> {
         with_com(false, || {
-            let session = current_session()?.ok_or("Es läuft nichts")?;
-            let controls = session.GetPlaybackInfo().map_err(err)?.Controls().map_err(err)?;
-            let (supported, operation) = match action {
-                "toggle" => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
-                "play" => (controls.IsPlayEnabled().unwrap_or(false), session.TryPlayAsync()),
-                "pause" => (controls.IsPauseEnabled().unwrap_or(false), session.TryPauseAsync()),
-                "next" => (controls.IsNextEnabled().unwrap_or(false), session.TrySkipNextAsync()),
-                "previous" => (controls.IsPreviousEnabled().unwrap_or(false), session.TrySkipPreviousAsync()),
-                other => return Err(format!("Die Wiedergabe kennt „{other}“ nicht")),
-            };
-            if !supported {
-                return Err("Das kann dieser Player nicht".into());
+            let current = current_session()?;
+            if current.as_ref().is_none_or(|current| !plays(current)) || action == "pause" {
+                let heard: Vec<Session> = all_sessions()?.into_iter().filter(plays).collect();
+                match action {
+                    "pause" if !heard.is_empty() => {
+                        let done: Vec<CommandResult<()>> = heard.iter().map(|session| steer(session, "pause")).collect();
+                        return if done.iter().any(Result::is_ok) { Ok(()) } else { done.into_iter().next().unwrap_or(Ok(())) };
+                    }
+                    "next" | "previous" if !heard.is_empty() => return steer(&heard[0], action),
+                    _ => {}
+                }
             }
-            let accepted = operation.map_err(err)?.join().map_err(err)?;
-            if accepted {
-                Ok(())
-            } else {
-                Err("Der Player reagiert nicht darauf".into())
-            }
+            steer(&current.ok_or(NOTHING_PLAYS)?, action)
         })
     }
 
@@ -643,6 +672,12 @@ pub(crate) mod platform {
         Err(UNSUPPORTED.into())
     }
     pub fn control(_: &str) -> CommandResult<()> {
+        Err(UNSUPPORTED.into())
+    }
+    pub fn control_heard(_: &str) -> CommandResult<()> {
+        Err(UNSUPPORTED.into())
+    }
+    pub fn playing() -> CommandResult<bool> {
         Err(UNSUPPORTED.into())
     }
     pub fn volume() -> CommandResult<VolumeState> {

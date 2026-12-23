@@ -10,7 +10,7 @@ use tauri::{AppHandle, Runtime};
 
 use super::command::{self, Hand};
 use super::deeds::hands_off;
-use super::{com, count, front_window, is_browser, labelled, names, Done, Phase};
+use super::{asks_gravely, aside, com, count, for_the_user, front_window, is_browser, labelled, names, Done, Phase};
 use crate::agent::pc;
 use crate::control::{self, input, overlay, MouseAction};
 
@@ -80,17 +80,11 @@ fn for_the_ai(window: &pc::Target, name: &str) -> bool {
     command::careful(name) || (is_browser(window) && pc::refused_on_page(name, false).is_some())
 }
 
-/// The window that is clicked in: the one in front, also when that is a dialog ("Speichern unter"),
-/// an open menu, the Start menu or the desktop, which `front_window` doesn't count. The taskbar and
-/// NOVA's own small windows are none; whoever just clicked there means the window below.
+/// The window that is clicked in: the one in front, also when that is an open menu, the Start menu
+/// or the desktop, which `front_window` doesn't count. The taskbar and NOVA's own small windows are
+/// none; whoever just clicked there means the window below.
 fn clicked_in() -> Option<pc::Target> {
     front_window().or_else(other_in_front).filter(|window| !for_the_user(&window.label))
-}
-
-/// Windows' own questions for a password, for more rights and about unknown programs are the
-/// user's alone.
-fn for_the_user(label: &str) -> bool {
-    ["()", "(credentialuibroker)", "(consent)", "(smartscreen)", "(lockapp)", "(logonui)"].iter().any(|app| label.ends_with(app))
 }
 
 fn other_in_front() -> Option<pc::Target> {
@@ -320,8 +314,8 @@ impl View {
     /// A dialog that asks whether to send, delete, buy or run something: its "Ja" is the thing
     /// itself, and as careful.
     fn asks_gravely(&self, window: &pc::Target) -> bool {
-        let dialog = !above_the_numbers(window) && window.label != pc::DESKTOP && (win::about(window.hwnd).is_some_and(|(_, class)| class == "#32770") || !pc::windows().iter().any(|w| w.hwnd == window.hwnd));
-        dialog && (command::careful(&window.label) || grave(self.controls.iter().map(|c| (c.kind, c.name.as_str()))))
+        let dialog = !above_the_numbers(window) && window.label != pc::DESKTOP && aside(window.hwnd);
+        dialog && (command::careful(&window.label) || asks_gravely(self.controls.iter().map(|c| (c.kind, c.name.as_str()))))
     }
 
     /// The controls that name means; several only where the same thing is there more than once.
@@ -373,12 +367,6 @@ fn is_there(all: &[((&str, &str), Seen)], frame: Option<Rect>, web: bool, before
     let stays = count > 0 && count == *before;
     *before = count;
     count >= 6 || stays
-}
-
-/// By what a dialog says and what its buttons are called, not by the files it lists: a "Rechnung
-/// bezahlt.pdf" in "Speichern unter" asks nothing.
-fn grave<'a>(mut controls: impl Iterator<Item = (&'static str, &'a str)>) -> bool {
-    controls.any(|(kind, name)| matches!(kind, "text" | "button") && command::careful(name))
 }
 
 /// The part of it that nothing lies on: all of it, or the half whose middle is free.
@@ -1121,9 +1109,9 @@ mod tests {
 
     #[test]
     fn yes_is_as_careful_as_what_the_dialog_asks() {
-        assert!(grave([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
-        assert!(!grave([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
-        assert!(!grave([("item", "Rechnung bezahlt.pdf"), ("button", "Speichern")].into_iter()));
+        assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
+        assert!(!asks_gravely([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
+        assert!(!asks_gravely([("item", "Rechnung bezahlt.pdf"), ("button", "Speichern")].into_iter()));
         assert!(for_the_user("Windows-Sicherheit (credentialuibroker)"));
         assert!(!for_the_user("Speichern unter (mspaint)"));
     }

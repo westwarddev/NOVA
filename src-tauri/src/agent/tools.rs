@@ -3136,28 +3136,28 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         }
         Action::Media { action, level } => {
             use crate::media::platform;
-            let playing = || platform::state().map(|s| s.is_some_and(|s| s.is_playing()));
             let said = match action {
-                MediaAction::Play if playing()? => "Läuft schon".to_string(),
-                MediaAction::Pause if !playing()? => "Es läuft nichts".to_string(),
+                MediaAction::Play if platform::playing()? => "Läuft schon".to_string(),
+                MediaAction::Pause if !platform::playing()? => "Es läuft nichts".to_string(),
                 // Not a toggle: a browser reports its state late, and that would do the opposite.
                 MediaAction::Play => {
-                    platform::control("play")?;
+                    platform::control_heard("play")?;
                     "Läuft weiter".to_string()
                 }
                 MediaAction::Pause => {
-                    platform::control("pause")?;
+                    platform::control_heard("pause")?;
                     "Angehalten".to_string()
                 }
                 MediaAction::Next => {
-                    platform::control("next")?;
+                    platform::control_heard("next")?;
                     "Nächster Titel".to_string()
                 }
                 MediaAction::Previous => {
-                    platform::control("previous")?;
+                    platform::control_heard("previous")?;
                     "Voriger Titel".to_string()
                 }
-                MediaAction::VolumeUp => platform::set_volume(Some(platform::volume()?.level() + VOLUME_STEP), None)?.describe(),
+                // As the key for it: louder means it should be heard.
+                MediaAction::VolumeUp => platform::set_volume(Some(platform::volume()?.level() + VOLUME_STEP), Some(false))?.describe(),
                 MediaAction::VolumeDown => platform::set_volume(Some(platform::volume()?.level() - VOLUME_STEP), None)?.describe(),
                 MediaAction::SetVolume => platform::set_volume(*level, None)?.describe(),
                 MediaAction::Mute => platform::set_volume(None, Some(true))?.describe(),

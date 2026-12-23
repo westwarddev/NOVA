@@ -869,30 +869,15 @@ pub fn on_a_screen(x: i32, y: i32) -> bool {
     win::on_a_screen(x, y)
 }
 
-/// A program that runs as administrator while NOVA doesn't. Windows drops NOVA's clicks there
-/// without a word: `SendInput` says that all is well.
-pub fn above_nova(pid: u32) -> bool {
-    win::above_nova(pid)
-}
-
-/// Integrity levels. `theirs`: Err(true) when Windows forbids NOVA to look at that one's rights,
-/// as it does for those above it; Err(false) when it can't be told.
-fn outranks(theirs: Result<u32, bool>, ours: u32) -> bool {
-    /// SECURITY_MANDATORY_HIGH_RID: an administrator's programs.
-    const HIGH: u32 = 0x3000;
-    ours < HIGH && theirs.map_or_else(|forbidden| forbidden, |theirs| theirs >= HIGH)
-}
-
 #[cfg(windows)]
 mod win {
     use std::sync::atomic::Ordering;
 
-    use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::{ClientToScreen, MonitorFromPoint, MONITOR_DEFAULTTONULL};
-    use windows::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL, TOKEN_QUERY};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, OpenProcess, OpenProcessToken, SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_TIME_CRITICAL};
+    use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
         MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
@@ -986,35 +971,6 @@ mod win {
     pub fn on_a_screen(x: i32, y: i32) -> bool {
         // SAFETY: only asks which display a point is on (none: null).
         !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid()
-    }
-
-    /// The integrity level of a process. Err: it doesn't let NOVA look.
-    fn level(process: HANDLE) -> windows::core::Result<u32> {
-        // SAFETY: the token is closed right away; the buffer is passed with its size and holds the
-        // label and the SID it points to, 8-byte aligned as the label needs it.
-        unsafe {
-            let mut token = HANDLE::default();
-            OpenProcessToken(process, TOKEN_QUERY, &mut token)?;
-            let mut label = [0u64; 16];
-            let mut size = 0u32;
-            let read = GetTokenInformation(token, TokenIntegrityLevel, Some(label.as_mut_ptr().cast()), size_of_val(&label) as u32, &mut size);
-            let _ = CloseHandle(token);
-            read?;
-            let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
-            let last = u32::from(*GetSidSubAuthorityCount(sid)).saturating_sub(1);
-            Ok(*GetSidSubAuthority(sid, last))
-        }
-    }
-
-    pub fn above_nova(pid: u32) -> bool {
-        // SAFETY: the handle is closed right away.
-        unsafe {
-            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
-            let theirs = level(process);
-            let _ = CloseHandle(process);
-            let Ok(ours) = level(GetCurrentProcess()) else { return false };
-            super::outranks(theirs.map_err(|e| e.code() == E_ACCESSDENIED), ours)
-        }
     }
 
     pub fn wheel(amount: i32, sideways: bool) -> Result<(), String> {
@@ -1257,9 +1213,6 @@ mod win {
     pub fn on_a_screen(_: i32, _: i32) -> bool {
         true
     }
-    pub fn above_nova(_: u32) -> bool {
-        false
-    }
     pub fn wheel(_: i32, _: bool) -> Result<(), String> {
         Err(NO.into())
     }
@@ -1486,14 +1439,6 @@ pub(crate) mod tests {
             assert_eq!(win::on_the_mouse(button, false), button);
         }
         assert_eq!(win::on_the_mouse(Button::Middle, true), Button::Middle);
-    }
-
-    #[test]
-    fn an_administrators_window_is_out_of_reach() {
-        let (medium, high, system) = (0x2000, 0x3000, 0x4000);
-        assert!(outranks(Ok(high), medium) && outranks(Ok(system), medium) && outranks(Err(true), medium));
-        assert!(!outranks(Ok(medium), medium) && !outranks(Err(false), medium));
-        assert!(!outranks(Ok(high), high) && !outranks(Err(true), high), "NOVA is one itself");
     }
 
     /// Real input on this PC: `cargo test --lib real_input -- --ignored --test-threads=1`.

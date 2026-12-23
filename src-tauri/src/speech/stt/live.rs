@@ -155,6 +155,7 @@ impl Reading {
     fn end(&mut self, phrase: Phrase, rate: u32, sure: u32, the_pc: bool, send: &mut dyn FnMut(LiveEvent)) {
         // No "Stopp" is that long: a video needn't be read all the time.
         if the_pc && phrase.audio.len() > rate as usize * 2 {
+            crate::faultlog::note("Ohr", || format!("{} ms Ton aus dem PC selbst, nicht beachtet", phrase.audio.len() as u64 * 1000 / u64::from(rate.max(1))));
             return send(LiveEvent::Nothing);
         }
         let number = phrase.early.unwrap_or_else(|| {
@@ -188,6 +189,9 @@ impl Reading {
         set_began(ended.began);
         let text = said(text.trim(), ended.sure, writes());
         let counts = !ended.the_pc || crate::nova_live::command::is_halt(&text) || crate::nova_live::command::says_stop(&text);
+        if !text.is_empty() && !counts {
+            crate::faultlog::note("Ohr", || format!("kam aus dem PC selbst, nicht beachtet: {}", crate::nova_live::for_the_log(&text)));
+        }
         send(if text.is_empty() || !counts { LiveEvent::Nothing } else { LiveEvent::Final(text) });
     }
 }

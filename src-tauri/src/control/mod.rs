@@ -378,7 +378,7 @@ pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
         if under((point.x, point.y), true).is_some_and(|(hwnd, pid)| pid == std::process::id() && input::stays_on_top(hwnd)) {
             return Err(ITSELF.into());
         }
-        return in_window(on.target.label.clone(), on.target.pid, action);
+        return in_window(on.target.label.clone(), on.target.hwnd, action);
     }
     may_click_at(point.x, point.y, action, &windows)
 }
@@ -418,6 +418,10 @@ fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo])
         if action == MouseAction::Click && crate::capture::title_of(hwnd).as_deref() == Some(crate::dock::TITLE) {
             return Ok(pc::DESKTOP.into());
         }
+        // Its main window scrolls like any other; the wheel says yes to nothing.
+        if action == MouseAction::Scroll && crate::capture::title_of(hwnd).as_deref() == Some(pc::OWN_TITLE) {
+            return Ok(format!("{} (nova)", pc::OWN_TITLE));
+        }
         return Err(ITSELF.into());
     }
     // Not in the list: the desktop, the taskbar, an open menu or a dialog. The guard needs its program.
@@ -431,11 +435,11 @@ fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo])
             format!("Menü ({process})")
         }
     };
-    in_window(label, pid, action)
+    in_window(label, hwnd, action)
 }
 
 /// The rules for a window, whichever part of it is clicked.
-fn in_window(label: String, pid: u32, action: MouseAction) -> Result<String, String> {
+fn in_window(label: String, hwnd: isize, action: MouseAction) -> Result<String, String> {
     if !pc::accepts_input(&label) {
         return Err(format!("In {label} klickt NOVA nicht: Das verändert Windows selbst."));
     }
@@ -445,8 +449,9 @@ fn in_window(label: String, pid: u32, action: MouseAction) -> Result<String, Str
     if pc::is_guarded_game(&label) {
         return Err(format!("In {label} benutzt NOVA die Maus nicht: Der Schutz gegen Schummeln kann das als Betrug werten und das Konto sperren."));
     }
-    if action != MouseAction::Move && input::above_nova(pid) {
-        return Err(format!("{label} läuft mit Administratorrechten. Dort lässt Windows NOVA nicht klicken, das musst du selbst machen."));
+    // `SendInput` would say that all is well.
+    if action != MouseAction::Move && pc::out_of_reach(hwnd) {
+        return Err(pc::ABOVE_NOVA.replace("{}", &label));
     }
     Ok(label)
 }

@@ -114,6 +114,9 @@ pub fn once(typed: &Typed) -> Result<Done, String> {
         _ if typed.sure => return Err("Der Cursor steht in keinem Textfeld.".into()),
         _ => return Ok(Done::Ai),
     }
+    if typed.enter && super::grave(&front) {
+        return Ok(Done::Ai);
+    }
     // Whatever stops it stopped it for good, and a part may stand there already: the AI would
     // write all of it once more.
     match write_behind(&front, &field, &typed.text, typed.enter) {

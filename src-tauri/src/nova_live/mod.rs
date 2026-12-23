@@ -30,6 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::agent::{pc, tools};
 use crate::control::input;
+use crate::faultlog;
 use crate::speech::stt;
 use command::{Command, Parsed, Site};
 
@@ -86,6 +87,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// What was heard, as the log may keep it: from the word on that says it is to be written, or that
+/// it is a password, only how much there was.
+pub(crate) fn for_the_log(text: &str) -> String {
+    const WRITES: &[&str] = &["schreib", "schrieb", "geschrieben", "tipp", "diktier", "diktat", "notier", "notiz", "mail", "nachricht", "antworte", "sende", "schick", "passwort", "kennwort", "pin", "iban", "ergänz", "eingeben", "gib"];
+    let mut shown = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        shown += word.len();
+        let plain: String = word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let is_one = |sign: &&str| if sign.len() < 4 { plain == **sign } else { plain.contains(*sign) };
+        if WRITES.iter().any(|sign| is_one(&sign)) && shown < text.len() {
+            return format!("{} … ({} Zeichen)", text[..shown].trim_end(), text[shown..].chars().count());
+        }
+    }
+    text.to_string()
+}
+
 /// The microphone's peak as the island shows it: 0 to 1 in tenths.
 fn level_step(peak: f32) -> f32 {
     ((peak * 2.5).clamp(0.0, 1.0) * 10.0).round() / 10.0
@@ -98,7 +115,14 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
     let _one_at_a_time = lock(&IN_ORDER);
     let state = {
         let mut state = lock(&STATE);
+        let (was_on, problem) = (state.on, state.problem.clone());
         change(&mut state);
+        if state.on != was_on {
+            faultlog::note("Live", || if state.on { "an" } else { "aus" }.into());
+        }
+        if let Some(now) = state.problem.as_ref().filter(|now| Some(*now) != problem.as_ref()) {
+            faultlog::note("Live", || format!("Meldung: {now}"));
+        }
         // Hands that still finish something after the end don't make it look alive.
         if !state.on {
             state.phase = Phase::Off;
@@ -301,6 +325,7 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         // the microphone doesn't hear NOVA at all.
         stt::live::LiveEvent::Partial(_) if crate::wake::hears_nova(app, stt::live::began()) => {}
         stt::live::LiveEvent::Final(ref text) if crate::wake::hears_nova(app, stt::live::began()) && !command::enough(text) && !command::hushes(text) && !crate::wake::barge::only_the_user_hears(app) => {
+            faultlog::note("Live", || format!("nicht beachtet, NOVA spricht gerade selbst: {}", for_the_log(text)));
             quiet_again(app);
         }
         stt::live::LiveEvent::Nothing => quiet_again(app),
@@ -322,6 +347,10 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 crate::wake::barge::hush(app);
             }
             let writes = lock(&STATE).dictating;
+            faultlog::note("Live", || match &shown {
+                shown if writes => format!("beim Diktieren gehört ({} Zeichen)", shown.chars().count()),
+                shown => format!("gehört{}: {}", if working(app) { ", während NOVA arbeitet" } else { "" }, for_the_log(shown)),
+            });
             // The end of Live doesn't wait behind what the hands do right now: opening an app takes
             // seconds. Only a wish that was just said still goes first ("Mal ein Haus … Live beenden").
             let over = !writes && command::enough(&text) && !command::is_halt(&text) && lock(&HELD).is_empty();
@@ -1161,6 +1190,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
                 clicks::hide_numbers(app);
                 did.push("Nummern weg".to_string());
             } else if let Done::Did(what) = deeds::halt(text, since) {
+                if what == "Pause" {
+                    memory.last = Some(deeds::Last::Command(Command::Media("pause"), Instant::now()));
+                }
                 did.push(what);
             }
             continue;
@@ -1234,6 +1266,7 @@ fn about_the_ais_work(memory: &Hands, text: &str, commands: &[Command]) -> bool 
 /// The AI finds another way, or works out what was meant. It is told what is done already, and
 /// what didn't work, so it does neither again.
 fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, did: &[String], failed: Option<String>) {
+    faultlog::note("Live", || failed.as_ref().map_or_else(|| "geht an die KI".to_string(), |why| format!("geht an die KI, weil: {why}")));
     if let Some(problem) = failed.as_ref().filter(|_| !crate::agent::has_ai(app)) {
         return show(app, None, Some(problem.clone()));
     }
@@ -1466,6 +1499,24 @@ fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
 }
 
 fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
+    let writes = matches!(command, Command::Type(_) | Command::Again(_));
+    let what = if !faultlog::on() { String::new() } else if writes { "Type".into() } else { format!("{command:?}").chars().take(200).collect() };
+    let started = Instant::now();
+    let done = carry_out(app, memory, command);
+    faultlog::note("Sofort", || {
+        let how = match &done {
+            Ok(Done::Did(_)) if writes => "ok".into(),
+            Ok(Done::Did(did)) => format!("ok, „{did}“"),
+            Ok(Done::No(why)) => format!("abgelehnt: {why}"),
+            Ok(Done::Ai) => "lieber die KI".into(),
+            Err(problem) => format!("FEHLER: {problem}"),
+        };
+        format!("{what} nach {} ms: {how}", started.elapsed().as_millis())
+    });
+    done
+}
+
+fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
     match command {
         Command::Stop => Ok(Done::Did("Live beendet".into())),
         Command::Open(name) => open(app, memory, &name),
@@ -1474,7 +1525,7 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
         Command::Browser(step) => deeds::browser(step),
         Command::Tabs(by) => deeds::tabs(by),
         Command::Tab(number) => deeds::tab(number),
-        Command::Media(action) => deeds::media(app, action),
+        Command::Media(action) => deeds::media(action),
         Command::Volume(level) => deeds::volume(level),
         Command::Brightness(level) => deeds::brightness(level),
         Command::Close(name) => close(app, &name),
@@ -1713,7 +1764,7 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
     }
     let since = |most: u64| memory.opened.filter(|(_, at)| at.elapsed() < Duration::from_secs(most)).map(|(site, _)| site).filter(|s| s.search.is_some());
     let (just_opened, recent) = (since(20), since(120));
-    let front = front_window();
+    let front = front_main_window();
     if let Some(browser) = front.as_ref().filter(|w| is_browser(w)) {
         // Typed along already, or the page's field now; Enter sends it.
         let field = match memory.field.take() {
@@ -1773,15 +1824,47 @@ fn labelled(window: &pc::WindowInfo) -> pc::Target {
     pc::Target { hwnd: window.hwnd, pid: window.pid, label: format!("{} ({})", window.title, window.process) }
 }
 
-/// The window in front.
-fn front_window() -> Option<pc::Target> {
-    pc::windows().iter().find(|w| w.foreground).map(labelled)
+/// Anything but a program's main window: a dialog ("Speichern unter"), an open menu.
+fn aside(window: isize) -> bool {
+    pc::is_dialog(window) || !pc::open_windows().iter().any(|w| w.hwnd == window)
 }
 
-/// The window in front, or the topmost one where NOVA itself or the desktop is in front.
+/// A dialog that asks whether to send, delete, buy or run something ("Möchten Sie die Datei
+/// wirklich löschen?"): its "Ja" is the thing itself, and as careful. So is one that doesn't say.
+fn grave(window: &pc::Target) -> bool {
+    aside(window.hwnd) && (command::careful(&window.label) || pc::controls(window, Duration::from_millis(1500)).map_or(true, |all| asks_gravely(all.iter().map(|c| (c.kind, c.name.as_str())))))
+}
+
+/// By what a dialog says and what its buttons are called, not by the files it lists: a "Rechnung
+/// bezahlt.pdf" in "Speichern unter" asks nothing.
+fn asks_gravely<'a>(mut controls: impl Iterator<Item = (&'static str, &'a str)>) -> bool {
+    controls.any(|(kind, name)| matches!(kind, "text" | "button") && command::careful(name))
+}
+
+/// Windows' own questions for a password, for more rights and about unknown programs are the
+/// user's alone.
+fn for_the_user(label: &str) -> bool {
+    ["()", "(credentialuibroker)", "(consent)", "(smartscreen)", "(lockapp)", "(logonui)"].iter().any(|app| label.ends_with(app))
+}
+
+/// The window in front, or the dialog a program has in front of it ("Speichern unter"): that is
+/// where keys go and what there is to click.
+fn front_window() -> Option<pc::Target> {
+    pc::windows().iter().find(|w| w.foreground).map(labelled).filter(|window| !for_the_user(&window.label))
+}
+
+/// The window in front, or the topmost one where NOVA itself or the desktop is in front. With a
+/// dialog in front the one it belongs to: that is the one to move, or to make larger.
 fn window_to_use() -> Option<pc::Target> {
     let windows = pc::windows();
-    windows.iter().find(|w| w.foreground).or_else(|| windows.iter().find(|w| !w.minimized)).map(labelled)
+    let front = windows.iter().find(|w| w.foreground).map(|w| pc::main_window(w.hwnd));
+    windows.iter().find(|w| Some(w.hwnd) == front).or_else(|| windows.iter().find(|w| !w.minimized && pc::comes_up(w.hwnd).0)).map(labelled)
+}
+
+/// The window in front, unless that is a dialog: the search field of "Speichern unter" finds files,
+/// and a browser's dialog has no tabs.
+fn front_main_window() -> Option<pc::Target> {
+    front_window().filter(|window| !pc::is_dialog(window.hwnd))
 }
 
 fn is_browser(target: &pc::Target) -> bool {
@@ -1789,7 +1872,7 @@ fn is_browser(target: &pc::Target) -> bool {
 }
 
 fn front_browser() -> Option<pc::Target> {
-    front_window().filter(is_browser)
+    front_main_window().filter(is_browser)
 }
 
 fn now_ms() -> i64 {
@@ -1823,6 +1906,17 @@ pub async fn nova_live_status() -> CommandResult<LiveState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_never_holds_what_was_to_be_written() {
+        assert_eq!(for_the_log("Öffne Paint und mal ein Haus"), "Öffne Paint und mal ein Haus");
+        assert_eq!(for_the_log("Schreib Liebe Oma"), "Schreib … (9 Zeichen)");
+        assert_eq!(for_the_log("Kannst du Max eine Nachricht schicken dass ich krank bin"), "Kannst du Max eine Nachricht … (27 Zeichen)");
+        assert_eq!(for_the_log("Mein Passwort ist Hund"), "Mein Passwort … (8 Zeichen)");
+        assert_eq!(for_the_log("Meine PIN: 1234"), "Meine PIN: … (4 Zeichen)");
+        assert_eq!(for_the_log("Gib mir einen Tipp für Minecraft"), "Gib … (28 Zeichen)");
+        assert_eq!(for_the_log("Spiel Pinguin-Musik"), "Spiel Pinguin-Musik");
+    }
 
     #[test]
     fn a_muted_microphone_is_mentioned_once_and_forgotten_when_it_is_on() {
@@ -1871,6 +1965,14 @@ mod tests {
         let target = |label: &str| pc::Target { hwnd: 1, pid: 1, label: label.into() };
         assert!(is_browser(&target("YouTube – Opera (opera)")));
         assert!(!is_browser(&target("Opera-Notizen (notepad)")));
+    }
+
+    #[test]
+    fn the_yes_of_a_dialog_is_as_careful_as_its_question() {
+        assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
+        assert!(asks_gravely([("text", "Bist du sicher?"), ("button", "Senden"), ("button", "Abbrechen")].into_iter()));
+        assert!(!asks_gravely([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
+        assert!(!asks_gravely([("item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
     }
 
     fn held(text: &str, why: Waiting, wait_ms: u64) -> Held {

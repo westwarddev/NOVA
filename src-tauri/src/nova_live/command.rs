@@ -114,6 +114,8 @@ pub enum WindowMove {
     Maximize,
     Restore,
     FullScreen,
+    /// "Vollbild aus".
+    NoFullScreen,
     LeftHalf,
     RightHalf,
     OtherScreen,
@@ -1373,7 +1375,7 @@ fn fixed(said: &str) -> Option<Command> {
         "minimieren" | "minimier" | "fenster klein" | "fenster kleiner" | "fenster minimieren" | "fenster weg" | "klein machen" => window(WindowMove::Minimize),
         "maximieren" | "maximier" | "mach groß" | "fenster groß" | "fenster größer" | "fenster maximieren" | "groß machen" => window(WindowMove::Maximize),
         "fenster wiederherstellen" | "fenster normal" | "normale größe" | "stell das fenster wieder her" | "stell fenster her" => window(WindowMove::Restore),
-        "vollbild aus" | "vollbild beenden" | "vollbild weg" | "vollbildmodus aus" | "vollbild verlassen" | "vollbildmodus verlassen" | "vollbildmodus beenden" | "verlass den vollbildmodus" | "verlass das vollbild" | "raus aus dem vollbild" | "beende vollbild" | "beende vollbildmodus" | "geh aus dem vollbild raus" | "geh aus dem vollbild" | "geh raus aus dem vollbild" | "beende den vollbildmodus" | "beende das vollbild" => window(WindowMove::FullScreen),
+        "vollbild aus" | "vollbild beenden" | "vollbild weg" | "vollbildmodus aus" | "vollbild verlassen" | "vollbildmodus verlassen" | "vollbildmodus beenden" | "verlass den vollbildmodus" | "verlass das vollbild" | "raus aus dem vollbild" | "beende vollbild" | "beende vollbildmodus" | "geh aus dem vollbild raus" | "geh aus dem vollbild" | "geh raus aus dem vollbild" | "beende den vollbildmodus" | "beende das vollbild" => window(WindowMove::NoFullScreen),
         "vollbild" | "vollbildmodus" | "in vollbild" | "ins vollbild" | "in vollbildmodus" | "in den vollbildmodus" | "geh in den vollbildmodus" | "geh ins vollbild" | "video auf vollbild" | "video größer" | "film groß" | "film größer" | "film in vollbild" | "film auf vollbild" | "vollbild an" | "vollbildmodus an" | "ganzer bildschirm" | "video groß" | "video vollbild" | "video in vollbild" | "fullscreen" | "full screen" => window(WindowMove::FullScreen),
         "fenster links" | "fenster nach links" | "fenster auf linke seite" | "fenster linke hälfte" | "fenster linke seite" => window(WindowMove::LeftHalf),
         "fenster rechts" | "fenster nach rechts" | "fenster auf rechte seite" | "fenster rechte hälfte" | "fenster rechte seite" => window(WindowMove::RightHalf),
@@ -2938,6 +2940,7 @@ mod tests {
         let here = |how| Command::Window { name: String::new(), how };
         for (said, how) in [
             ("Minimier das Fenster", WindowMove::Minimize), ("Mach das Fenster groß", WindowMove::Maximize), ("Maximieren", WindowMove::Maximize), ("Vollbild", WindowMove::FullScreen), ("Mach das Video groß", WindowMove::FullScreen), ("Fenster nach links", WindowMove::LeftHalf),
+            ("Vollbild aus", WindowMove::NoFullScreen), ("Raus aus dem Vollbild", WindowMove::NoFullScreen), ("Beende den Vollbildmodus", WindowMove::NoFullScreen), ("Geh in den Vollbildmodus", WindowMove::FullScreen),
             ("Schieb das Fenster nach rechts", WindowMove::RightHalf), ("Schieb das Fenster auf den anderen Bildschirm", WindowMove::OtherScreen), ("Nächstes Fenster", WindowMove::Previous), ("Zeig den Desktop", WindowMove::Desktop), ("Alles minimieren", WindowMove::Desktop),
         ] {
             assert_eq!(fast(said), here(how), "{said}");
