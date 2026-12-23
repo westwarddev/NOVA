@@ -1137,7 +1137,7 @@ fn loudness(said: &str) -> Option<Command> {
     const SOUND: &[&str] = &["lautstärke", "ton", "musik", "sound", "volume", "video", "lied", "song"];
     const LIGHT: &[&str] = &["helligkeit", "bildschirmhelligkeit"];
     const SCREEN: &[&str] = &["bildschirm", "monitor", "display"];
-    const AROUND: &[&str] = &["mach", "a", "kleines", "plus", "minus", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
+    const AROUND: &[&str] = &["mach", "a", "kleines", "plus", "minus", "dieses", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
     let mut words: Vec<&str> = said.split(' ').collect();
     // "Mach das hier leiser", "Mach den PC lauter", "Mach alles leiser."
     if matches!(words[0], "mach" | "stell") && words.iter().any(|w| matches!(*w, "lauter" | "leiser")) {
@@ -1445,7 +1445,7 @@ const THINGS: &[&str] = &[
     "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute", "stream", "livestream",
     "licht", "augen", "mund", "klappe", "schublade", "kühlschrank", "dose", "flasche", "heizung", "rolladen", "rollladen", "gardinen", "vorhang", "bett", "schule", "arbeit", "hause", "mama", "papa", "oma", "opa", "essen", "bühne", "keinen",
 ];
-const ORDINALS: &[&str] = &["erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
+const ORDINALS: &[&str] = &["oberste", "obersten", "oberstes", "unterste", "untersten", "unterstes", "mittlere", "mittleren", "erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
 
 /// Whether that can be the name of an app or a window, and nothing else was said.
 fn is_name(name: &str) -> bool {
@@ -2477,7 +2477,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
