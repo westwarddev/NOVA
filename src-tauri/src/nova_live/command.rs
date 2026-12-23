@@ -1067,8 +1067,8 @@ fn fixed(said: &str) -> Option<Command> {
     let window = |how| Command::Window { name: String::new(), how };
     let again = |or: Option<Command>| Command::Again(or.map(Box::new));
     Some(match said {
-        "wieder runter" | "geh wieder runter" | "weiter nach unten scrollen" | "roll runter" | "runterscrollen" | "eine seite runter" | "scroll auf der seite runter" | "runter" | "nach unten" | "scroll runter" | "scroll nach unten" | "weiter runter" | "noch weiter runter" | "scrollen" | "scroll" | "runter scrollen" | "nach unten scrollen" | "weiter nach unten" | "scroll weiter runter" | "scroll weiter nach unten" | "down" | "scroll down" => Command::Scroll(Scroll::Down),
-        "wieder hoch" | "wieder rauf" | "geh wieder hoch" | "scroll zurück" | "hochscrollen" | "eine seite hoch" | "scroll auf der seite hoch" | "hoch" | "rauf" | "nach oben" | "scroll hoch" | "scroll nach oben" | "weiter hoch" | "noch weiter hoch" | "hoch scrollen" | "nach oben scrollen" | "weiter nach oben" | "scroll weiter hoch" | "scroll weiter nach oben" | "up" | "scroll up" => Command::Scroll(Scroll::Up),
+        "wieder runter" | "geh wieder runter" | "weiter nach unten scrollen" | "roll runter" | "runterscrollen" | "eine seite runter" | "scroll eine seite runter" | "scroll auf der seite runter" | "runter" | "nach unten" | "scroll runter" | "scroll nach unten" | "weiter runter" | "noch weiter runter" | "scrollen" | "scroll" | "runter scrollen" | "nach unten scrollen" | "weiter nach unten" | "scroll weiter runter" | "scroll weiter nach unten" | "down" | "scroll down" => Command::Scroll(Scroll::Down),
+        "wieder hoch" | "wieder rauf" | "geh wieder hoch" | "scroll zurück" | "hochscrollen" | "eine seite hoch" | "scroll eine seite hoch" | "scroll auf der seite hoch" | "hoch" | "rauf" | "nach oben" | "scroll hoch" | "scroll nach oben" | "weiter hoch" | "noch weiter hoch" | "hoch scrollen" | "nach oben scrollen" | "weiter nach oben" | "scroll weiter hoch" | "scroll weiter nach oben" | "up" | "scroll up" => Command::Scroll(Scroll::Up),
         "ganz nach oben" | "ganz oben" | "zum anfang" | "zum seitenanfang" | "zum anfang der seite" | "scroll zum anfang" | "scroll zum anfang der seite" | "scroll an den anfang" | "scroll an den anfang der seite" | "scroll nach ganz oben" | "bis ganz nach oben" | "bis ganz hoch" | "scroll bis ganz nach oben" | "scroll bis ganz oben" | "scroll bis zum anfang" | "geh zum anfang" | "geh an den anfang" | "an den anfang" | "nach ganz oben" | "scroll ganz nach oben" | "scroll ganz hoch" | "ganz hoch" => Command::Scroll(Scroll::Top),
         "ganz nach unten" | "ganz unten" | "zum ende" | "ganz ans ende" | "zum seitenende" | "zum ende der seite" | "ans ende der seite" | "scroll zum ende" | "scroll zum ende der seite" | "scroll ans ende" | "scroll ans ende der seite" | "scroll bis ans ende der seite" | "scroll bis zum ende der seite" | "scroll nach ganz unten" | "komplett runter" | "scroll komplett runter" | "scroll komplett nach unten" | "scroll bis zum schluss" | "bis ganz nach unten" | "bis ganz runter" | "bis ganz unten" | "scroll bis ganz nach unten" | "scroll bis ganz runter" | "scroll bis ganz unten" | "scroll bis zum ende" | "scroll bis ans ende" | "geh zum ende" | "geh ans ende" | "ans ende" | "nach ganz unten" | "scroll ganz nach unten" | "scroll ganz runter" | "ganz runter" => Command::Scroll(Scroll::Bottom),
         "neuer tab" | "neuen tab" | "neuen tab öffnen" | "einen neuen tab öffnen" | "neuen tab auf" | "tab öffnen" | "einen tab öffnen" | "noch ein tab" | "noch einen tab" | "mach noch einen tab auf" | "öffne noch einen tab" | "öffne einen tab" | "mach einen tab auf" | "noch einen neuen tab" | "neues tab" | "tab auf" | "neuer tab auf" | "mach einen neuen tab auf" | "öffne einen neuen tab" | "öffne neuen tab" | "new tab" => Command::Browser(NewTab),
@@ -1450,7 +1450,7 @@ const NO_NAME: &[&str] = &[
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
 /// Smartphone-Link.
 const THINGS: &[&str] = &[
-    "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute", "stream", "livestream",
+    "startmenü", "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute", "stream", "livestream",
     "licht", "augen", "mund", "klappe", "schublade", "kühlschrank", "dose", "flasche", "heizung", "rolladen", "rollladen", "gardinen", "vorhang", "bett", "schule", "arbeit", "hause", "mama", "papa", "oma", "opa", "essen", "bühne", "keinen",
 ];
 const ORDINALS: &[&str] = &["oberste", "obersten", "oberstes", "unterste", "untersten", "unterstes", "mittlere", "mittleren", "erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
@@ -1530,7 +1530,7 @@ fn window_name(said: &str) -> Option<String> {
 fn window(said: &str) -> Option<Command> {
     let between = |before: &str, after: &str| said.strip_prefix(before).and_then(|rest| rest.strip_suffix(after));
     let moved = |to: &[&str]| {
-        let verb = ["mach ", "schieb ", "verschieb ", "pack ", "setz ", "leg ", "zieh ", "beweg ", "stell ", "tu "].iter().find_map(|verb| said.strip_prefix(verb));
+        let verb = ["mach ", "schieb ", "verschieb ", "pack ", "setz ", "leg ", "zieh ", "beweg ", "stell ", "tu ", "bring ", "hol "].iter().find_map(|verb| said.strip_prefix(verb));
         // "Discord nach links": without a verb only what surely is a program.
         to.iter().find_map(|to| verb.and_then(|rest| rest.strip_suffix(to)).or_else(|| said.strip_suffix(to).filter(|name| is_program(name))))
     };
@@ -1544,7 +1544,7 @@ fn window(said: &str) -> Option<Command> {
         (name, WindowMove::LeftHalf)
     } else if let Some(name) = moved(&[" nach rechts", " auf die rechte seite", " auf die rechte hälfte", " rechts"]) {
         (name, WindowMove::RightHalf)
-    } else if let Some(name) = moved(&[" auf den anderen bildschirm", " auf den anderen monitor", " auf den zweiten bildschirm", " auf den zweiten monitor", " auf den nächsten bildschirm", " auf den nächsten monitor", " auf anderen bildschirm", " auf anderen monitor", " rüber"]) {
+    } else if let Some(name) = moved(&[" auf den anderen bildschirm", " auf den anderen monitor", " auf den zweiten bildschirm", " auf den zweiten monitor", " auf den nächsten bildschirm", " auf den nächsten monitor", " auf monitor 2", " auf monitor zwei", " auf bildschirm 2", " auf bildschirm zwei", " auf anderen bildschirm", " auf anderen monitor", " rüber"]) {
         (name, WindowMove::OtherScreen)
     } else {
         // "Mach Discord weg": out of the way, not closed.
@@ -2261,6 +2261,8 @@ mod tests {
         assert_eq!(fast("Mach det Fenster zu"), Command::Close(String::new()));
         assert_eq!(fast("Mach das ganze Fenster zu"), Command::Close(String::new()));
         assert_eq!(parse("Schließ das blaue Fenster"), Parsed::Ai);
+        assert_eq!(fast("Bring das Fenster auf den anderen Monitor"), Command::Window { name: String::new(), how: WindowMove::OtherScreen });
+        assert_eq!(fast("Verschieb Chrome auf Monitor 2"), Command::Window { name: "chrome".into(), how: WindowMove::OtherScreen });
         assert_eq!(fast("Schließ das Chrome-Fenster"), Command::Close("chrome".into()));
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
