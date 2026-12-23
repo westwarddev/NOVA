@@ -224,10 +224,16 @@ pub fn play(video: &Video) -> Result<bool, String> {
     let started = Instant::now();
     while started.elapsed() < STARTING {
         std::thread::sleep(Duration::from_millis(500));
-        let press = started.elapsed() >= AUTOPLAY_WAIT;
+        // With an advertisement first this can take all twelve seconds. Whoever has said the next
+        // thing meanwhile ("Leiser", "Stopp") doesn't wait for that.
+        let next = crate::nova_live::goes_on(started);
+        let press = next || started.elapsed() >= AUTOPLAY_WAIT;
         // Everything else was paused, so with an unknown title whatever plays is this one.
         if crate::media::platform::find_playing(&|title| video.title == UNTITLED || same_title(title, &video.title), press) == Ok(Some(true)) {
             return Ok(true);
+        }
+        if next {
+            break;
         }
     }
     Ok(false)

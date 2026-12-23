@@ -256,6 +256,17 @@ impl When {
     }
 }
 
+/// When NOVA Live last heard something it does without the AI.
+static COMMANDED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// For what the hands only wait for to see whether it worked: the next command came after `since`
+/// ("Spiel Lofi auf YouTube" – "Leiser"), and would wait with them.
+pub fn goes_on(since: Instant) -> bool {
+    std::thread::current().name() == Some(HANDS) && lock(&COMMANDED).is_some_and(|at| at > since)
+}
+
+const HANDS: &str = "nova-live-hands";
+
 /// The beginning of a sentence that waits for its rest: shown together with what comes.
 static HELD: Mutex<String> = Mutex::new(String::new());
 
@@ -279,7 +290,7 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
     stt::live::PATIENT.store(false, Ordering::SeqCst);
     {
         let (app, stop) = (app.clone(), stop.clone());
-        std::thread::Builder::new().name("nova-live-hands".into()).spawn(move || hands(&app, &stop, inbox)).map_err(|e| e.to_string())?;
+        std::thread::Builder::new().name(HANDS.into()).spawn(move || hands(&app, &stop, inbox)).map_err(|e| e.to_string())?;
     }
     #[cfg(debug_assertions)]
     say_from_file(app, stop, to_hands.clone());
@@ -370,6 +381,9 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
             }
             // "Hey Nuba, öffne Paint": called by name all the same. Not in the middle of a sentence.
             let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
+            if command::parse_all(&text).iter().any(|parsed| matches!(parsed, Parsed::Fast(_))) {
+                *lock(&COMMANDED) = Some(Instant::now());
+            }
             let _ = to_hands.send(Heard::Final(text, When::just_now()));
         }
     };
@@ -482,6 +496,8 @@ struct Hands {
     typed: Option<String>,
     /// No field to type into for this phrase: don't look again on every word.
     no_field: bool,
+    /// The browser window whose page turned out to have none, a moment ago while the words came.
+    without_field: Option<isize>,
     /// The site NOVA Live opened last ("Öffne Pinterest", then "Such nach …").
     opened: Option<(Site, Instant)>,
     /// When it opened a program last: a search is for that one then.
@@ -555,6 +571,12 @@ const LONGEST_WAIT: Duration = Duration::from_secs(15);
 const LONGEST_WISH: Duration = Duration::from_secs(30);
 /// While something waits for the AI to begin or to be done, that is looked at this often.
 const LOOK_AGAIN: Duration = Duration::from_millis(150);
+
+/// The breath begins with the end of the phrase, not when the hands are done with what is before
+/// it or have opened what it begins with: whoever goes on talking has done so by then.
+fn more_until(when: When) -> Instant {
+    when.heard + MORE
+}
 
 /// What the hands turn to next.
 enum Turn {
@@ -643,6 +665,7 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, inbox: Receiver
                     memory.field = None;
                     memory.typed = None;
                     memory.no_field = false;
+                    memory.without_field = None;
                 }
             }
         }
@@ -727,7 +750,15 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         if !stt::live::UNDER_WAY.load(Ordering::SeqCst) {
             update(app, |state| state.phase = Phase::Listening);
         }
-        memory.held = Some(Held { text: whole, why: Waiting::More, until: Instant::now() + MORE, since, when, ahead });
+        // The breath is not for nothing: what the wish needs next is looked for already.
+        match wanted(&whole) {
+            // "Spiel Minecraft" may be a game installed since NOVA read the list of apps.
+            Some(Wanted::Music(name, "song")) => drop(tools::find_app(app, &name)),
+            Some(_) => {}
+            None if ahead.is_none() && !working(app) && command::about_the_screen(&whole) && command::parse(&whole) == Parsed::Ai => crate::control::view::ask_ahead(),
+            None => {}
+        }
+        memory.held = Some(Held { text: whole, why: Waiting::More, until: more_until(when), since, when, ahead });
         return;
     }
     finish(app, stop, memory, &whole, when, ahead);
@@ -836,6 +867,8 @@ fn type_along(memory: &mut Hands, text: &str) {
             Ok(field) => memory.field = Some((browser.hwnd, field)),
             Err(_) => {
                 memory.no_field = true;
+                // One that was still on its way may have it by the end of the sentence.
+                memory.without_field = Some(browser.hwnd).filter(|_| !crate::shell::opened_within(Duration::from_secs(6)));
                 return;
             }
         }
@@ -1152,7 +1185,10 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         let mut did = Vec::new();
         if let Some(Ahead { did: Some(opened), front }) = ahead.or_else(|| opens(app, memory, text)) {
             did.push(opened);
-            wait_for_front(front);
+            // The AI gets a picture with it on (`done_ahead`), so it has to be there.
+            if !command::draws_on_a_new_sheet(text) {
+                wait_for_front(front);
+            }
         }
         return over_to_ai(app, memory, text, &did, None);
     }
@@ -1206,7 +1242,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         }
         // "Öffne Discord und such nach Max": the search is for what just opened. "Such nach
         // Katzen und scroll runter": in the page with what was found.
-        if let Some((name, before)) = opening.take_if(|_| elsewhere && !matches!(command, Command::Open(_) | Command::Search { site: Some(_), .. })) {
+        // "Öffne Chrome und such nach Katzen" goes along to the browser that is on its way.
+        let goes_along = matches!(command, Command::Open(_) | Command::Search { site: Some(_), .. }) || (matches!(command, Command::Search { .. }) && starting(memory));
+        if let Some((name, before)) = opening.take_if(|_| elsewhere && !goes_along) {
             match name {
                 Some(name) => comes_up(&name, before),
                 None => wait_for_front(before),
@@ -1286,9 +1324,14 @@ fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, di
 /// What NOVA did or tried already of a request that then went to the AI: the request, and a note.
 static AHEAD: Mutex<Option<(String, String)>> = Mutex::new(None);
 
-/// For the AI: which part of `request` is done, or what of it failed.
-pub fn done_ahead(request: &str) -> Option<String> {
-    lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, note)| note)
+/// For the AI: which part of `request` is done, or what of it failed. And whether it needs a
+/// picture of how it looks now.
+pub fn done_ahead(request: &str) -> Option<(String, bool)> {
+    let (text, note) = lock(&AHEAD).take().filter(|(text, _)| text == request.trim())?;
+    if command::draws_on_a_new_sheet(&text) {
+        return Some((format!("{note} It comes up with an empty canvas, and draw waits for it by itself: draw right away, there is nothing to look at yet."), false));
+    }
+    Some((note, true))
 }
 
 /// An app that was just started: until its window is in front (it is elsewhere than `before`)
@@ -1762,16 +1805,23 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
     if let Some(site) = site {
         return on_site(site);
     }
+    // Its window isn't there yet, and what is in front so long (Discord) may have a search too.
+    if starting(memory) {
+        open_link(opened_browser, &command::search_url(None, query))?;
+        return Ok(Done::Did(format!("Sucht „{query}“ bei Google")));
+    }
     let since = |most: u64| memory.opened.filter(|(_, at)| at.elapsed() < Duration::from_secs(most)).map(|(site, _)| site).filter(|s| s.search.is_some());
     let (just_opened, recent) = (since(20), since(120));
     let front = front_main_window();
     if let Some(browser) = front.as_ref().filter(|w| is_browser(w)) {
         // Typed along already, or the page's field now; Enter sends it.
         let field = match memory.field.take() {
-            Some((window, field)) if window == browser.hwnd => Ok(field),
-            _ => pc::search_field(browser),
+            Some((window, field)) if window == browser.hwnd => Some(field),
+            // Looked for already, while the words came: not a second time.
+            _ if memory.without_field == Some(browser.hwnd) => None,
+            _ => pc::search_field(browser).ok(),
         };
-        if field.is_ok_and(|field| field.fill(browser, query, true).is_ok()) {
+        if field.is_some_and(|field| field.fill(browser, query, true).is_ok()) {
             return Ok(Done::Did(format!("Sucht „{query}“")));
         }
         // No field NOVA can use: the search page of the site that is open. One opened a while ago
@@ -1801,6 +1851,11 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
     }
     open_link(opened_browser, &command::search_url(None, query))?;
     Ok(Done::Did(format!("Sucht „{query}“ bei Google")))
+}
+
+/// A browser was opened just now ("Öffne Chrome"): it takes an address before its window is there.
+fn starting(memory: &Hands) -> bool {
+    memory.browser.is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(3))
 }
 
 /// A site, a search page, or the Microsoft Store. In the browser that was opened a moment ago, if
@@ -2038,6 +2093,42 @@ mod tests {
         // An answer is short.
         let asked = held("Öffne", Waiting::Asked, 0);
         assert!(goes_with(&asked, "Paint") && !goes_with(&asked, "und dann hat er mir gestern noch gesagt dass er morgen gar nicht kommen kann"));
+    }
+
+    #[test]
+    fn the_wait_for_more_begins_when_the_phrase_ended() {
+        // The hands opened Paint meanwhile, or did what was said before: that much less to wait.
+        let Some(heard) = Instant::now().checked_sub(Duration::from_millis(300)) else { return };
+        assert!(more_until(When { began: None, heard }) <= Instant::now() + MORE - Duration::from_millis(300));
+    }
+
+    #[test]
+    fn whoever_goes_on_does_not_wait_for_a_video_to_begin() {
+        let Some(since) = Instant::now().checked_sub(Duration::from_secs(1)) else { return };
+        *lock(&COMMANDED) = Some(Instant::now());
+        let on = |name: &str| std::thread::Builder::new().name(name.into()).spawn(move || (goes_on(since), goes_on(Instant::now() + Duration::from_secs(1)))).unwrap().join().unwrap();
+        assert_eq!(on(HANDS), (true, false), "said since, and said before");
+        assert_eq!(on("the AI's"), (false, false), "it goes on by itself");
+    }
+
+    #[test]
+    fn a_search_goes_along_to_a_browser_that_is_on_its_way() {
+        let opened = |at: Option<Instant>| Hands { browser: at.map(|at| ("chrome.exe", at)), ..Hands::default() };
+        assert!(starting(&opened(Some(Instant::now()))));
+        assert!(!starting(&opened(None)));
+        assert!(!starting(&opened(Instant::now().checked_sub(Duration::from_secs(5)))), "its window is there, with a search field perhaps");
+    }
+
+    #[test]
+    fn a_drawing_begins_without_a_picture_of_an_empty_paint() {
+        let done = |said: &str| {
+            *lock(&AHEAD) = Some((said.to_string(), "Already done just now, don't do it again: Paint geöffnet.".to_string()));
+            done_ahead(said).unwrap()
+        };
+        let (note, to_see) = done("Öffne Paint und mal ein Haus");
+        assert!(!to_see && note.starts_with("Already done") && note.contains("draw right away"), "{note}");
+        assert!(done("Öffne Word und schreib einen Brief").1);
+        assert_eq!(done_ahead("Öffne Paint und mal ein Haus"), None);
     }
 
     #[test]

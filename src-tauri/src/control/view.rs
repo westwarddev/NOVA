@@ -105,11 +105,33 @@ pub struct Asked {
     found: mpsc::Receiver<Result<Vec<Thing>, String>>,
 }
 
+/// Asked while NOVA Live still waited whether more of the wish comes (`ask_ahead`).
+static AHEAD: Mutex<Option<Asked>> = Mutex::new(None);
+
+/// The wish that is being said needs a picture in a moment: the window in front is asked for its
+/// controls already, which is what takes longest of it.
+pub fn ask_ahead() {
+    *lock(&AHEAD) = None;
+    let asked = ask();
+    *lock(&AHEAD) = asked;
+}
+
+/// Whether what was asked ahead still says how it looks: the same page of the same window, a moment
+/// ago, and nothing was done since.
+fn still_so(ahead: &Asked, front: &pc::WindowInfo, acted: Option<Instant>) -> bool {
+    ahead.front.hwnd == front.hwnd && ahead.front.title == front.title && ahead.since.elapsed() < Duration::from_secs(2) && acted.is_none_or(|acted| acted < ahead.since)
+}
+
 /// Asks the window in front for its controls. The answer comes while the picture is taken, so
 /// nobody waits for both.
 pub fn ask() -> Option<Asked> {
     lock(&KNOWN).0.clear();
     let front = in_front(pc::windows(), whose_front)?;
+    let ahead = lock(&AHEAD).take();
+    if let Some(ahead) = ahead.filter(|ahead| still_so(ahead, &front, *lock(&ACTED))) {
+        // From now on it gets as long as any other.
+        return Some(Asked { patience: ahead.patience + ahead.since.elapsed(), ..ahead });
+    }
     let target = pc::Target { hwnd: front.hwnd, pid: front.pid, label: format!("{} ({})", front.title, front.process) };
     if pc::is_guarded_game(&target.label) || !pc::accepts_input(&target.label) {
         return None;
@@ -525,6 +547,18 @@ mod tests {
 
     fn window(hwnd: isize, process: &str, foreground: bool, minimized: bool) -> pc::WindowInfo {
         pc::WindowInfo { hwnd, title: format!("Fenster {hwnd}"), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized, foreground }
+    }
+
+    #[test]
+    fn controls_asked_for_while_the_wish_was_said_count_for_the_same_page_only() {
+        let Some(before) = Instant::now().checked_sub(Duration::from_millis(500)) else { return };
+        let ahead = |since: Instant| Asked { front: window(1, "chrome", true, false), label: String::new(), since, patience: PATIENCE, found: mpsc::channel().1 };
+        let (front, now) = (window(1, "chrome", true, false), Instant::now());
+        assert!(still_so(&ahead(before), &front, None));
+        assert!(!still_so(&ahead(before), &window(2, "discord", true, false), None));
+        assert!(!still_so(&ahead(before), &pc::WindowInfo { title: "Ein anderer Tab".into(), ..front.clone() }, None));
+        assert!(!still_so(&ahead(before), &front, Some(now)), "clicked since");
+        assert!(now.checked_sub(Duration::from_secs(5)).is_none_or(|long_ago| !still_so(&ahead(long_ago), &front, None)));
     }
 
     #[test]
