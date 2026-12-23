@@ -84,6 +84,23 @@ pub fn input(value: &Value) -> String {
     clean(value).to_string()
 }
 
+/// Tools whose answers are about NOVA's own steps on the screen. Everything else may bring back a
+/// mail, a page or a file.
+const OWN_STEPS: &[&str] = &["draw", "mouse", "use_element", "send_input", "window_action", "open_app", "open_website", "search_web_in_browser", "youtube", "spotify_play", "spotify_control", "media_control", "start_game", "show_on_screen"];
+/// Even what goes wrong with them may repeat what is in them.
+const NOT_EVEN_ERRORS: &[&str] = &["powershell", "write_mail", "discord_send", "clipboard", "memory", "create_document"];
+
+/// What a tool answered, as far as it is nobody's business but NOVA's.
+pub fn answer(name: &str, content: &str, is_error: bool) -> String {
+    if OWN_STEPS.contains(&name) || (is_error && !NOT_EVEN_ERRORS.contains(&name)) {
+        // What couldn't be read as JSON goes back to the AI whole, with all it wanted to type.
+        if !content.starts_with("{\"INVALID_JSON\"") {
+            return content.chars().take(600).collect();
+        }
+    }
+    format!("({} Zeichen)", content.chars().count())
+}
+
 fn shorten(path: &std::path::Path) {
     let Ok(text) = std::fs::read(path) else { return };
     let half = text.len() / 2;
@@ -155,6 +172,16 @@ mod tests {
         let shown = input(&json!({ "action": "type", "text": "mein Passwort", "steps": [{ "value": "geheim" }, { "name": "OK" }], "to": ["a@b.de"], "message": null }));
         assert!(!shown.contains("Passwort") && !shown.contains("geheim") && !shown.contains("a@b"), "{shown}");
         assert!(shown.contains("(13 Zeichen)") && shown.contains("(6 Zeichen)") && shown.contains("\"OK\""), "{shown}");
+    }
+
+    #[test]
+    fn what_a_tool_brought_back_from_elsewhere_is_only_counted() {
+        assert_eq!(answer("mouse", "Clicked at 10, 20.", false), "Clicked at 10, 20.");
+        assert_eq!(answer("read_file", "Liebe Oma", false), "(9 Zeichen)");
+        assert_eq!(answer("read_file", "Die Datei gibt es nicht", true), "Die Datei gibt es nicht");
+        assert_eq!(answer("write_mail", "an oma@example.com", true), "(18 Zeichen)");
+        let raw = json!({ "INVALID_JSON": "{\"text\": \"geheim\"" }).to_string();
+        assert!(!answer("send_input", &raw, true).contains("geheim"));
     }
 
     #[test]
