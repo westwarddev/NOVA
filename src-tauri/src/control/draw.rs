@@ -602,7 +602,7 @@ fn put(hands: &mut dyn Hands, sheet: &Sheet, shape: &Shape, seen: &mut Picture) 
         let line = shape.line.map(|_| sheet.pixels(shape.width));
         let hides = line.is_some_and(|line| shape.width >= 3.5 && line >= 3.5 * hands.grain().max(1.0));
         if !ring.is_empty() {
-            let (count, what) = fill_in(hands, &begun_inside(ring, sheet.canvas), fill, line, hides, seen)?;
+            let (count, what) = fill_in(hands, &begun_inside(ring, sheet.canvas), fill, line.zip(shape.line), hides, seen)?;
             steps += count;
             note(what);
         }
@@ -719,9 +719,10 @@ fn undone(hands: &mut dyn Hands, before: &Picture, now: Picture, left: &mut u32)
 }
 
 /// Fills a closed outline: its rim with the pen, the inside from the bucket, or with the pen where
-/// the paint would run out. `outline`: how thick the one is that comes on top; `hides`: thick enough
-/// to hide the soft edge between rim and paint.
-fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>, hides: bool, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
+/// the paint would run out. `outline`: how thick the one is that comes on top, and its colour;
+/// `hides`: thick enough to hide the soft edge between rim and paint.
+fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<(f64, Rgb)>, hides: bool, seen: &mut Picture) -> Result<(u32, Option<String>), String> {
+    let (outline, ink) = (outline.map(|(line, _)| line), outline.and_then(|(_, ink)| hands.mix(ink)));
     // Without an outline of its own a shape reaches a pixel further: two that touch leave no hair.
     let over = if outline.is_some() { 0.0 } else { 1.0 };
     let (left, right) = (ring.iter().map(|p| p.0).min().unwrap_or(0), ring.iter().map(|p| p.0).max().unwrap_or(0));
@@ -862,8 +863,15 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
         *seen = hands.look()?;
     }
     let done = |seen: &Picture, a: Spot, b: Spot| whole && inside.one_colour(seen, (a, b), deep, Some(look));
+    // An outline hides what is below it, and not the soft edge of another that was there before: that
+    // of the wall showed as a light line right above that of the roof, the old one inside the new.
+    let peeps = line.is_some_and(|line| {
+        let near = Area::within(ring, within + pixels::INSET);
+        let odd = |c: Rgb| apart(c, look) > 60.0 && ink.is_none_or(|ink| apart(c, ink) > 100.0);
+        Area::within(ring, within.max((line / 2.0) as i32)).spots().filter(|spot| !near.has(*spot) && seen.at(*spot).is_some_and(odd)).count() > 12
+    });
     // A pen that stays as it is may have drawn a rim as thick as the outline: that hides nothing.
-    if !line.is_some_and(|line| !fixed.is_some_and(|pen| pen + 1.0 >= line)) {
+    if peeps || !line.is_some_and(|line| !fixed.is_some_and(|pen| pen + 1.0 >= line)) {
         // Once more along the rim: between pen and paint a hair of the ground shows.
         let all = |pen: f64| inside.inset(pen / 2.0 - over).filter(|path| inside.has_tips(path, pen / 2.0)).map(|path| vec![(path, pen)]);
         // At the edge of the canvas half of the pen is outside: a thinner one doesn't get there.
@@ -2167,6 +2175,30 @@ mod tests {
                 let far = red.filter(|spot| !area.has(*spot)).map(|spot| ring.windows(2).map(|p| pixels::aside(spot, p[0], p[1])).fold(f64::MAX, f64::min)).fold(0.0, f64::max);
                 assert!(far <= 3.0, "{shape} at {scale}: {far} beyond its outline");
             }
+        }
+    }
+
+    #[test]
+    fn where_two_outlines_touch_nothing_shows_between_them() {
+        for (size, width) in [(1000, 3.5), (1000, 4.0), (1000, 5.0), (1060, 4.0), (1152, 4.0), (1300, 4.0), (1152, 3.5), (1400, 6.0)] {
+            let mut fake = Fake::new(size, size * 6 / 10);
+            fake.soft = true;
+            fake.draw(json!([
+                { "rect": [0, 0, 1000, 420], "fill": "light_blue" },
+                { "rect": [330, 260, 340, 230], "fill": "light_yellow", "color": "black", "width": width },
+                { "polygon": [[290, 260], [500, 110], [710, 260]], "fill": "dark_red", "color": "black", "width": width },
+            ]));
+            let sheet = Sheet::on(fake.canvas().1);
+            let at = |x: f64, y: f64| sheet.place((x, y));
+            let ((left, top), (right, bottom)) = (at(345.0, 240.0), at(655.0, 275.0));
+            // Above the wall only the roof and its outline, and nothing of the sky.
+            let odd: Vec<Vec<Rgb>> = [left, (left + right) / 2, right].iter().map(|x| (top..bottom).map(|y| fake.now.at((*x, y)).unwrap()).filter(|c| apart(*c, named("light_blue")) < 100.0).collect()).collect();
+            assert!(odd.iter().all(Vec::is_empty), "{size} {width}: {odd:?}");
+            // "Mach das Dach blau": nothing of the red one looks out below the new outline.
+            fake.draw(json!([{ "polygon": [[290, 260], [500, 110], [710, 260]], "fill": "blue", "color": "black", "width": width }]));
+            let ((left, top), (right, bottom)) = (at(285.0, 105.0), at(715.0, 265.0));
+            let red = (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))).filter(|spot| fake.now.at(*spot).is_some_and(|c| c[0] > 90 && c[1] < 60)).count();
+            assert!(red <= 12, "{size} {width}: {red}");
         }
     }
 

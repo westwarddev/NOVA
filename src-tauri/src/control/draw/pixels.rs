@@ -241,6 +241,10 @@ impl Area {
         x >= 0 && y >= 0 && x < self.width && y < self.height && self.inside[(y * self.width + x) as usize]
     }
 
+    pub fn spots(&self) -> impl Iterator<Item = Spot> + '_ {
+        (0..self.inside.len()).filter(|i| self.inside[*i]).map(|i| self.spot(i))
+    }
+
     pub fn size(&self) -> usize {
         self.inside.iter().filter(|inside| **inside).count()
     }
