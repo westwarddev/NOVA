@@ -576,18 +576,18 @@ pub fn definitions() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "draw",
-            description: "Draw or paint a picture for the user (\"zeichne ein Haus in Paint\", \"mal mir eine Katze\"), or write on a drawing. Always this for drawings, never mouse. In Paint NOVA opens the app, finds canvas, pens, bucket and colours, draws every shape, checks each stroke on the canvas and returns a picture of the result; you only plan the picture. The sheet is 1000 wide and 600 high, x to the right, y DOWN from the top left corner. Shapes are painted in the order you list them, later ones cover earlier ones: background first (sky and ground run to the edges of the sheet), then the big forms, then what lies on them, details last. Plan before you draw: decide where the ground line is and how big the main thing is (it should fill most of the sheet and nothing important may be cut off), then make the parts fit exactly: the roof starts where the wall ends, door and windows lie inside the wall, wheels touch the ground, eyes lie inside the head, both sides are mirrored around the same middle. Closed forms with fill look best; give living things and objects a dark outline (color) as well. Use curve for anything soft (animals, clouds, leaves, faces), 12 to 40 shapes for a nice picture, all in one call. If the canvas already shows something that has nothing to do with the request, use clear. Then compare the returned picture with the request; a part that is wrong is taken back with undo and drawn better. For a changed wish (\"mach das Dach blau\") just draw the new shape over the old one. Example, a small house: [{\"rect\":[0,0,1000,420],\"fill\":\"light_blue\"},{\"rect\":[0,420,1000,180],\"fill\":\"green\"},{\"ellipse\":[860,100,55,55],\"fill\":\"yellow\"},{\"rect\":[330,260,340,230],\"fill\":\"light_yellow\",\"color\":\"black\"},{\"polygon\":[[290,260],[500,110],[710,260]],\"fill\":\"dark_red\",\"color\":\"black\"},{\"rect\":[465,370,70,120],\"fill\":\"brown\",\"color\":\"black\"},{\"rect\":[370,310,65,60],\"fill\":\"white\",\"color\":\"black\"},{\"rect\":[565,310,65,60],\"fill\":\"white\",\"color\":\"black\"}].",
+            description: "Draw or paint a picture for the user (\"zeichne ein Haus in Paint\", \"mal mir eine Katze\"), change one (\"mach das Dach blau\", \"mal noch einen Baum dazu\"), or write on a drawing. Always this for drawings, never mouse, use_element or send_input, and nothing before it, also no open_app and no screenshot: NOVA opens Paint or brings it to the front, finds canvas, pens, bucket and colours, draws every shape, checks each stroke on the canvas and returns a picture of the result; you only plan the picture. The sheet is 1000 wide and 600 high, x to the right, y DOWN from the top left corner. Shapes are painted in the order you list them, later ones cover earlier ones: background first (sky and ground run to the edges of the sheet), then the big forms, then what lies on them, details last. Plan before you draw: decide where the ground line is and how big the main thing is (it should fill most of the sheet and nothing important may be cut off), then make the parts fit exactly: the roof starts where the wall ends, door and windows lie inside the wall, wheels touch the ground, eyes lie inside the head, both sides are mirrored around the same middle. Closed forms with fill look best; give living things and objects a dark outline (color) as well. Use curve for anything soft (animals, clouds, leaves, faces), 12 to 40 shapes for a nice picture, all in one call. Then compare the returned picture with the request; a part that is wrong is taken back with undo and drawn better. If draw reports an error, see what is in its way, put that right and call draw again. For a changed wish (\"mach das Dach blau\") just draw the new shape over the old one, with clear: false. To add to or change a picture whose shapes you don't know (the user drew it, or it was drawn long ago), call draw with shapes: [] and clear: false first: nothing is drawn, and you get the sheet as it is now, in its own coordinates. Example, a small house: what \"Haus\", clear true, shapes [{\"rect\":[0,0,1000,420],\"fill\":\"light_blue\"},{\"rect\":[0,420,1000,180],\"fill\":\"green\"},{\"ellipse\":[860,100,55,55],\"fill\":\"yellow\"},{\"rect\":[330,260,340,230],\"fill\":\"light_yellow\",\"color\":\"black\"},{\"polygon\":[[290,260],[500,110],[710,260]],\"fill\":\"dark_red\",\"color\":\"black\"},{\"rect\":[465,370,70,120],\"fill\":\"brown\",\"color\":\"black\"},{\"rect\":[370,310,65,60],\"fill\":\"white\",\"color\":\"black\"},{\"rect\":[565,310,65,60],\"fill\":\"white\",\"color\":\"black\"}].",
             schema: json!({
                 "type": "object",
                 "properties": {
                     "what": string("What the drawing shows, in a word or two in the user's language, e.g. 'Haus'."),
-                    "undo": { "type": "integer", "description": "First take back this many of the last shapes you drew (counted over all calls, the newest first)." },
-                    "clear": { "type": "boolean", "description": "First empty the whole canvas." },
-                    "window": string("Only for another drawing app than Paint: the window."),
-                    "area": { "type": "array", "items": { "type": "number" }, "description": "With another app: the free canvas in your last screenshot, [x, y, width, height]. Its pen and colour are the ones chosen there; pick them with mouse first." },
+                    "undo": { "type": "integer", "description": "First take back this many of the last shapes you drew (counted over all calls, the newest first). Goes before shapes." },
+                    "clear": { "type": "boolean", "description": "true: a new picture, the whole canvas is emptied first. false: what is on it stays, to add to it or change it. Goes before shapes." },
+                    "window": string("Only for another drawing app than Paint: the window. Leave it out for Paint."),
+                    "area": { "type": "array", "items": { "type": "number" }, "description": "Only with another app: the free canvas in your last screenshot, [x, y, width, height]. Its pen and colour are the ones chosen there; pick them with mouse first." },
                     "shapes": {
                         "type": "array",
-                        "description": "What to draw, in order (at most 150), after everything else in this call. Each has exactly one of rect, ellipse, polygon, line, curve or text.",
+                        "description": "What to draw, in order (at most 150). NOVA draws along while you write, so this comes last, after what, clear and undo. Each has exactly one of rect, ellipse, polygon, line, curve or text; leave out the fields it doesn't need. []: draw nothing and only get a picture of the sheet as it is.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -599,14 +599,14 @@ pub fn definitions() -> Vec<ToolSpec> {
                                 "text": string("Written in capital-height letters, one line."),
                                 "at": { "type": "array", "items": { "type": "number" }, "description": "text: its middle [x, y]" },
                                 "size": { "type": "number", "description": "text: height of the letters (default 60)" },
-                                "color": string("Line or outline colour: a name or #rrggbb. Left out on a filled shape: no outline."),
-                                "fill": string("Fill colour of a closed form. Left out: not filled."),
+                                "color": string(&format!("Colour of the line, the outline or the letters. Left out on a filled shape: no outline. Paint has just these: {}. Anything else (#rrggbb) becomes the one of them that is most like it.", crate::control::draw::colour_names().join(", "))),
+                                "fill": string("Fill colour of a closed form, one of the same. Left out: not filled."),
                                 "width": { "type": "number", "description": "Line width in units of the sheet (default 4)" },
                             },
                         },
                     },
                 },
-                "required": ["what", "shapes"],
+                "required": ["what", "clear", "shapes"],
             }),
         },
         ToolSpec {
@@ -2407,13 +2407,14 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
             let job = crate::control::draw::read(input)?;
             let what = if job.what.is_empty() { "Bild" } else { &job.what };
             let title = match (job.shapes.len(), job.undo) {
+                (0, 0) if !job.clear => "Zeichenfläche ansehen".to_string(),
                 (0, 0) => "Zeichenfläche leeren".to_string(),
                 (0, _) => format!("Zeichnung: {} zurücknehmen", many(job.undo, "1 Form", "Formen")),
                 (count, _) => format!("Zeichnen: {what} ({})", many(count, "1 Form", "Formen")),
             };
             Ok(Prepared {
                 title,
-                detail: Some(format!("In {}. NOVA bewegt die Maus sichtbar; bewegst du deine Maus oder drückst eine Taste, hört es auf.", job.place.label())),
+                detail: Some(format!("In {}. {}NOVA bewegt die Maus sichtbar; bewegst du deine Maus oder drückst eine Taste, hört es auf.", job.place.label(), if job.clear { "Was dort jetzt zu sehen ist, wird vorher gelöscht. " } else { "" })),
                 risk: Risk::Confirm,
                 action: Action::Draw(job),
             })
@@ -2907,6 +2908,9 @@ fn chrono_like(ms: i64) -> String {
 
 /// Runs a prepared action. Blocking; call off the async runtime.
 pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcome, String> {
+    if super::changes(action) != super::Changed::Nothing {
+        crate::control::view::acting(app);
+    }
     match action {
         Action::Search(query) => {
             let result = crate::finder::search(app, query)?;
@@ -2953,7 +2957,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         Action::OpenApp { id, name } => {
             let db = app.state::<crate::storage::Database>();
             let path = app.state::<crate::apps::AppCatalog>().resolve(&db, id)?;
-            crate::shell::open_path(&path)?;
+            crate::control::draw::opening(name, || crate::shell::open_path(&path))?;
             Ok(Outcome { for_model: format!("Started {name}"), summary: format!("{name} geöffnet"), card: Some(json!({ "kind": "app", "name": name })), image: None })
         }
         Action::StartLive => {
@@ -2970,12 +2974,21 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: overview.to_string(), summary: "Nachgesehen".into(), card: Some(card), image: None })
         }
         Action::LookAtScreen(target) => {
+            // In NOVA Live the AI clicks by the list of controls, which so far only came with the
+            // pictures it gets by itself.
+            use crate::control::view;
+            let live = crate::nova_live::on();
+            let asked = if live { view::ask() } else { None };
             let shot = crate::capture::capture(app, target)?;
+            if live {
+                view::looked(app, &shot.geometry);
+            }
+            let controls = view::controls(&shot.geometry, asked);
             Ok(Outcome {
                 for_model: {
                     let count = crate::capture::display_count(app);
                     let others = if count > 1 && !matches!(target, Target::All) { format!(" This PC has {count} displays; 'all' shows them together, 'display' picks one.") } else { String::new() };
-                    format!("Screenshot of {} ({}×{} px) attached.{others}", shot.label, shot.width, shot.height)
+                    format!("Screenshot of {} ({}×{} px) attached.{others}{}{controls}", shot.label, shot.width, shot.height, if controls.is_empty() { "" } else { " " })
                 },
                 summary: format!("{} angesehen", shot.label),
                 card: Some(json!({ "kind": "screenshot", "label": shot.label, "dataUrl": format!("data:{};base64,{}", shot.mime, shot.data) })),
@@ -3591,7 +3604,12 @@ It works once within 10 minutes; the page itself explains the rest."),
         Action::Draw(job) => {
             let done = crate::control::draw::finish(app, job)?;
             let what = if job.what.is_empty() { "Bild" } else { &job.what };
-            Ok(Outcome { summary: if job.shapes.is_empty() { "Zeichnung geändert".into() } else { format!("Gezeichnet: {what}") }, for_model: done.text, card: None, image: done.image })
+            let summary = match job.shapes.len() + job.undo + usize::from(job.clear) {
+                0 => "Zeichenfläche angesehen".into(),
+                _ if job.shapes.is_empty() => "Zeichnung geändert".into(),
+                _ => format!("Gezeichnet: {what}"),
+            };
+            Ok(Outcome { summary, for_model: done.text, card: None, image: done.image })
         }
         Action::Minecraft(task) => {
             let text = crate::control::minecraft_task(app, task)?;
@@ -4023,6 +4041,21 @@ mod tests {
             assert!(!tool.schema.to_string().contains("additionalProperties"));
             assert!(tool.description.len() > 20);
         }
+    }
+
+    #[test]
+    fn the_drawing_ai_gets_an_example_that_works_and_every_colour() {
+        let tools = definitions();
+        let draw = tools.iter().find(|t| t.name == "draw").unwrap();
+        let example = &draw.description[draw.description.find("[{").unwrap()..=draw.description.rfind(']').unwrap()];
+        let shapes: Vec<Value> = serde_json::from_str(example).unwrap();
+        assert!(shapes.len() == 8 && shapes.iter().all(|shape| crate::control::draw::read_entry(shape, 1).is_ok_and(|read| read.len() == 1)));
+        let shape = &draw.schema["properties"]["shapes"]["items"]["properties"];
+        for name in crate::control::draw::colour_names() {
+            assert!(shape["color"]["description"].as_str().unwrap().contains(name), "{name}");
+        }
+        // Whether the sheet is emptied has to be known before the first stroke.
+        assert!(draw.schema["required"].as_array().unwrap().contains(&json!("clear")));
     }
 
     #[test]
