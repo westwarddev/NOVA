@@ -83,7 +83,11 @@ pub fn forget() {
 /// NOVA is about to do something that should show on the screen.
 pub fn acting<R: Runtime>(app: &AppHandle<R>) {
     let place = lock(&BEFORE).as_ref().map(|before| before.geometry);
-    *lock(&AT_ACT) = place.and_then(|place| look(app, &place)).map(Arc::new);
+    *lock(&AT_ACT) = place.and_then(|place| {
+        // In every look alike, or the glow around the island would be a change when it is gone.
+        let _left_out = crate::capture::leave_out_nova(app);
+        look(app, &place)
+    }).map(Arc::new);
     *lock(&ACTED) = Some(Instant::now());
 }
 
@@ -306,6 +310,7 @@ pub fn settle<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     let last = lock(&AT_ACT).clone().or(last);
+    let _left_out = crate::capture::leave_out_nova(app);
     std::thread::sleep(FIRST);
     let Some(geometry) = last.as_ref().map(|last| last.geometry).or_else(crate::capture::last_geometry) else { return std::thread::sleep(FIRST) };
     let mut before = look(app, &geometry);
@@ -372,6 +377,7 @@ fn busy() -> bool {
 /// Whether what was done since the last picture of this screen shows on it. None: there is no
 /// such picture, or nothing was done.
 pub fn changed<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<bool> {
+    let _left_out = crate::capture::leave_out_nova(app);
     let now = Arc::new(look(app, geometry)?);
     let before = lock(&BEFORE).replace(now.clone())?;
     let place = |look: &Look| (look.geometry.x, look.geometry.y, look.geometry.width, look.geometry.height);
@@ -383,6 +389,7 @@ pub fn changed<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<bo
 /// nothing came of it.
 pub fn looked<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) {
     if !acted_since(lock(&BEFORE).as_deref(), *lock(&ACTED)) {
+        let _left_out = crate::capture::leave_out_nova(app);
         if let Some(now) = look(app, geometry) {
             *lock(&BEFORE) = Some(Arc::new(now));
         }
