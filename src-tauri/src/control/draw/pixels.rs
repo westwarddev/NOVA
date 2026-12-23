@@ -159,7 +159,7 @@ pub fn along(path: &[Spot], step: f64) -> Vec<Spot> {
 /// stroke has no straight piece to measure, or left no trace.
 pub fn pen(path: &[Spot], before: &Picture, now: &Picture) -> Option<(Rgb, f64)> {
     let mut found: Vec<(usize, Rgb)> = Vec::new();
-    for pair in corners(path).windows(2) {
+    for pair in corners(path, ROUNDED).windows(2) {
         let (dx, dy) = towards(pair[0], pair[1]);
         let long = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
         for share in [0.3, 0.5, 0.7].into_iter().filter(|_| long >= 8.0) {
@@ -239,6 +239,10 @@ impl Area {
     pub fn has(&self, spot: Spot) -> bool {
         let (x, y) = (spot.0 - self.left, spot.1 - self.top);
         x >= 0 && y >= 0 && x < self.width && y < self.height && self.inside[(y * self.width + x) as usize]
+    }
+
+    pub fn spots(&self) -> impl Iterator<Item = Spot> + '_ {
+        (0..self.inside.len()).filter(|i| self.inside[*i]).map(|i| self.spot(i))
     }
 
     pub fn size(&self) -> usize {
@@ -374,7 +378,8 @@ impl Inside {
         let on = (0..area.inside.len()).map(|i| area.has(kept(area.spot(i), canvas))).collect();
         area.inside = on;
         let deep = depths(&area.inside, area.width as usize);
-        let mut corners = corners(ring);
+        // (Any more, and a sun without an outline shows its corners.)
+        let mut corners = corners(ring, 0.5);
         if corners.len() > 1 && corners.first() == corners.last() {
             corners.pop();
         }
@@ -396,6 +401,44 @@ impl Inside {
     /// Where it goes up to the edge of the canvas: along there, `by` pixels less at both ends.
     pub fn at_the_edge(&self, by: f64) -> Vec<Vec<Spot>> {
         self.sides().filter(|side| self.ends(*side)).map(|(a, b)| along(&[a, b], 1.0)).filter(|path| path.len() as f64 > by * 2.0 + 1.0).map(|path| vec![path[by as usize], path[path.len() - 1 - by as usize]]).collect()
+    }
+
+    /// A closed path without what `held` says of it: lines along the edge of the canvas, where the
+    /// paint can't run out and nobody sees a seam.
+    pub fn off_the_edge(&self, path: &[Spot], held: impl Fn(Spot, Spot) -> bool) -> Vec<Vec<Spot>> {
+        let mut pieces: Vec<Vec<Spot>> = Vec::new();
+        let mut on = false;
+        for side in path.windows(2) {
+            let needed = !(self.ends((side[0], side[1])) && held(side[0], side[1]));
+            match pieces.last_mut().filter(|_| on && needed) {
+                Some(piece) => piece.push(side[1]),
+                None if needed => pieces.push(side.to_vec()),
+                None => {}
+            }
+            on = needed;
+        }
+        // Where the path begins it only goes on.
+        if pieces.len() > 1 && on && pieces[0][0] == path[0] && path.last() == path.first() {
+            let first = pieces.remove(0);
+            pieces.last_mut().expect("one is left").extend(&first[1..]);
+        }
+        pieces
+    }
+
+    /// Whether all is of that colour along a line at the edge of the canvas, as far in as a rim goes.
+    /// None: of one colour, whichever. Where the line ends the next one covers that: the sky reaches
+    /// a pixel into the ground below it.
+    pub fn one_colour(&self, picture: &Picture, (a, b): (Spot, Spot), deep: i32, colour: Option<Rgb>) -> bool {
+        let (left, top, right, bottom) = self.canvas;
+        // From the edge towards the middle.
+        let inwards = |at: i32, low: i32, high: i32| if at <= low + 1 { 1 } else if at >= high - 2 { -1 } else { 0 };
+        let (dx, dy) = if a.0 == b.0 { (inwards(a.0, left, right), 0) } else { (0, inwards(a.1, top, bottom)) };
+        let mut like = colour;
+        let line = along(&[a, b], 1.0);
+        let middle = line.iter().skip(deep as usize).take(line.len().saturating_sub(2 * deep as usize));
+        middle.copied().all(|(x, y)| {
+            (-1..=deep).filter_map(|by| picture.at((x + dx * by, y + dy * by))).all(|c| apart(c, *like.get_or_insert(c)) < if colour.is_some() { HARDLY } else { SAME })
+        })
     }
 
     /// The lines of the outline.
@@ -572,7 +615,7 @@ impl Inside {
                 path.push(self.area.spot(deepest[deepest.len() / 2]));
             }
         }
-        let path: Vec<Spot> = corners(&path).into_iter().map(|(x, y)| (x as i32, y as i32)).collect();
+        let path: Vec<Spot> = corners(&path, ROUNDED).into_iter().map(|(x, y)| (x as i32, y as i32)).collect();
         (path.len() > 1).then_some(path)
     }
 }
@@ -598,10 +641,11 @@ fn towards(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     (dx / length, dy / length)
 }
 
-/// The points of a path that matter: what lies less than a pixel beside the line between two
-/// others is only how it was rounded.
-fn corners(path: &[Spot]) -> Vec<(f64, f64)> {
-    const HAIR: f64 = 0.8;
+/// What lies less than that beside a line is only how it was rounded to whole pixels.
+const ROUNDED: f64 = 0.8;
+
+/// The points of a path that matter: more than `hair` pixels beside the line between two others.
+fn corners(path: &[Spot], hair: f64) -> Vec<(f64, f64)> {
     let at = |i: usize| (f64::from(path[i].0), f64::from(path[i].1));
     let mut keep = vec![false; path.len()];
     let mut open = Vec::new();
@@ -611,7 +655,7 @@ fn corners(path: &[Spot]) -> Vec<(f64, f64)> {
     }
     while let Some((from, to)) = open.pop() {
         let off = |i: usize| aside(path[i], path[from], path[to]);
-        if let Some(far) = (from + 1..to).max_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|i| off(*i) > HAIR) {
+        if let Some(far) = (from + 1..to).max_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|i| off(*i) > hair) {
             keep[far] = true;
             open.extend([(from, far), (far, to)]);
         }
@@ -751,7 +795,7 @@ pub fn hairs(inside: &Inside, area: &Area, picture: &Picture, colour: Rgb) -> (V
             let lost = spots[..from].iter().chain(&spots[to..]).any(|spot| area.has(*spot));
             spots = spots[from..to].to_vec();
             if !lost && !spots.is_empty() && spots.iter().all(fits) {
-                hair = Some((corners(&spots).into_iter().map(|(x, y)| (x as i32, y as i32)).collect(), thick));
+                hair = Some((corners(&spots, ROUNDED).into_iter().map(|(x, y)| (x as i32, y as i32)).collect(), thick));
             }
         }
         found.push((bare, hair, patch));

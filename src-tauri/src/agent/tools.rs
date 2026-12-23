@@ -583,7 +583,7 @@ pub fn definitions() -> Vec<ToolSpec> {
                 "properties": {
                     "what": string("What the drawing shows, in a word or two in the user's language, e.g. 'Haus'."),
                     "undo": { "type": "integer", "description": "First take back this many of the last shapes you drew (counted over all calls, the newest first). Goes before shapes." },
-                    "clear": { "type": "boolean", "description": "true: a new picture, the whole canvas is emptied first. false: what is on it stays, to add to it or change it. Goes before shapes." },
+                    "clear": { "type": "boolean", "description": "true: a new picture, on an empty canvas; a picture of the user's own stays, NOVA then takes another Paint window. false: what is on it stays, to add to it or change it. Goes before shapes." },
                     "window": string("Only for another drawing app than Paint: the window. Leave it out for Paint."),
                     "area": { "type": "array", "items": { "type": "number" }, "description": "Only with another app: the free canvas in your last screenshot, [x, y, width, height]. Its pen and colour are the ones chosen there; pick them with mouse first." },
                     "shapes": {

@@ -37,6 +37,19 @@ pub struct Slow {
     pub tools: u64,
     /// Every so many strokes one isn't noticed at all.
     pub lose: usize,
+    /// The canvas is shown at so many percent, blended (0: as it is), and its pens have soft edges.
+    pub zoom: i32,
+}
+
+impl Slow {
+    fn scale(self) -> f64 {
+        if self.zoom == 0 { 1.0 } else { f64::from(self.zoom) / 100.0 }
+    }
+
+    /// How big the canvas is on the screen.
+    fn shown(self) -> (i32, i32) {
+        ((f64::from(W) * self.scale()).round() as i32, (f64::from(H) * self.scale()).round() as i32)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -59,6 +72,11 @@ struct State {
     wanted: Pen,
     /// Where the stroke under way is.
     at: Option<(i32, i32)>,
+    /// With soft edges: the canvas before this stroke, and how much of the ink each pixel has.
+    below: Vec<u32>,
+    ink: Vec<f32>,
+    /// What isn't shown yet: left, top, right, bottom.
+    fresh: Option<(i32, i32, i32, i32)>,
     pointer: Option<(i32, i32)>,
     strokes: usize,
 }
@@ -89,6 +107,32 @@ fn on_sheet(x: i32, y: i32) -> Option<usize> {
     ((0..W).contains(&x) && (0..H).contains(&y)).then_some((y * W + x) as usize)
 }
 
+fn mixed(a: u32, b: u32, share: f32) -> u32 {
+    let part = |shift: u32| {
+        let (a, b) = ((a >> shift & 0xff) as f32, (b >> shift & 0xff) as f32);
+        ((a + (b - a) * share).round() as u32) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
+/// The canvas as it is shown at another size: only what changed, a box of its own pixels.
+fn zoom(pixels: &[u32], out: &mut Vec<u32>, slow: Slow, (left, top, right, bottom): (i32, i32, i32, i32)) {
+    let ((width, height), scale) = (slow.shown(), slow.scale());
+    out.resize((width * height) as usize, WHITE);
+    let (on, off) = (|at: i32| (f64::from(at) * scale) as i32 - 2, |at: i32| (f64::from(at) * scale) as i32 + 3);
+    for (y, x) in (on(top).max(0)..off(bottom).min(height)).flat_map(|y| (on(left).max(0)..off(right).min(width)).map(move |x| (y, x))) {
+        let own = |at: i32, most: i32| {
+            let at = ((f64::from(at) + 0.5) / scale - 0.5).clamp(0.0, f64::from(most - 1));
+            (at as i32, (at as i32 + 1).min(most - 1), at.fract() as f32)
+        };
+        let ((left, right, over), (top, bottom, down)) = (own(x, W), own(y, H));
+        let at = |x: i32, y: i32| pixels[(y * W + x) as usize];
+        out[(y * width + x) as usize] = mixed(mixed(at(left, top), at(right, top), over), mixed(at(left, bottom), at(right, bottom), over), down);
+    }
+}
+
+const ALL: (i32, i32, i32, i32) = (0, 0, W, H);
+
 fn dab(pixels: &mut [u32], (x, y): (i32, i32), pen: Pen) {
     let radius = f64::from(pen.width) / 2.0;
     let reach = radius.ceil() as i32;
@@ -116,7 +160,39 @@ impl State {
         self.pen
     }
 
+    fn begin(&mut self, at: (i32, i32), pen: Pen) {
+        if self.slow.zoom > 0 {
+            (self.below, self.ink) = (self.pixels.clone(), vec![0.0; self.pixels.len()]);
+        }
+        self.line(at, at, pen);
+    }
+
+    /// `from` and `to` are pixels of the screen here.
+    fn soft_line(&mut self, from: (i32, i32), to: (i32, i32), pen: Pen) {
+        let scale = self.slow.scale();
+        let own = |(x, y): (i32, i32)| ((f64::from(x) + 0.5) / scale - 0.5, (f64::from(y) + 0.5) / scale - 0.5);
+        let (a, b, radius) = (own(from), own(to), f64::from(pen.width) / 2.0);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let long = dx * dx + dy * dy;
+        let ends = |a: f64, b: f64, most: i32| ((a.min(b) - radius - 1.0).floor().max(0.0) as i32, (a.max(b) + radius + 2.0).ceil().min(f64::from(most)) as i32);
+        let ((left, right), (top, bottom)) = (ends(a.0, b.0, W), ends(a.1, b.1, H));
+        self.fresh = Some(self.fresh.map_or((left, top, right, bottom), |f| (f.0.min(left), f.1.min(top), f.2.max(right), f.3.max(bottom))));
+        for (x, y) in (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))) {
+            let (px, py) = (f64::from(x) - a.0, f64::from(y) - a.1);
+            let t = if long > 0.0 { ((px * dx + py * dy) / long).clamp(0.0, 1.0) } else { 0.0 };
+            let much = (radius + 0.5 - (px - dx * t).hypot(py - dy * t)).clamp(0.0, 1.0) as f32;
+            let i = (y * W + x) as usize;
+            if much > self.ink[i] {
+                self.ink[i] = much;
+                self.pixels[i] = mixed(self.below[i], pen.colour, much);
+            }
+        }
+    }
+
     fn line(&mut self, from: (i32, i32), to: (i32, i32), pen: Pen) {
+        if self.slow.zoom > 0 {
+            return self.soft_line(from, to, pen);
+        }
         let count = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
         for i in 0..=count {
             let part = f64::from(i) / f64::from(count);
@@ -126,17 +202,20 @@ impl State {
     }
 
     fn flood(&mut self, (x, y): (i32, i32), colour: u32) {
+        let (x, y) = ((f64::from(x) / self.slow.scale()) as i32, (f64::from(y) / self.slow.scale()) as i32);
         let Some(ground) = on_sheet(x, y).map(|i| self.pixels[i]).filter(|ground| *ground != colour) else { return };
         let mut open = vec![(x, y)];
         while let Some((x, y)) = open.pop() {
             if let Some(i) = on_sheet(x, y).filter(|i| self.pixels[*i] == ground) {
                 self.pixels[i] = colour;
+                self.fresh = Some(ALL);
                 open.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
             }
         }
     }
 
     fn step_back(&mut self) {
+        self.fresh = Some(ALL);
         if let Some(before) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.pixels, before));
             self.touched();
@@ -144,6 +223,7 @@ impl State {
     }
 
     fn step_forward(&mut self) {
+        self.fresh = Some(ALL);
         if let Some(after) = self.redo.pop() {
             self.undo.push(std::mem::replace(&mut self.pixels, after));
             self.touched();
@@ -187,6 +267,7 @@ pub fn keys(combo: &str) {
         "delete" => {
             state.keep();
             state.pixels.fill(WHITE);
+            state.fresh = Some(ALL);
             state.touched();
         }
         _ => {}
@@ -212,8 +293,9 @@ pub fn controls() -> Vec<Control> {
     for i in 0..COLOURS.len() {
         add("item", "Farbe", "", swatch(i), PALETTE + i);
     }
-    add("", "", "scrollViewer", (190, 150, 1300, 700), NOTHING);
-    add("", "", "image", (AT.0, AT.1, W, H), NOTHING);
+    add("", "", "scrollViewer", (190, 150, 1300, 705), NOTHING);
+    let (width, height) = with(|state| state.slow.shown());
+    add("", "", "image", (AT.0, AT.1, width, height), NOTHING);
     add("slider", "Größe", "", (100, 200, 30, 200), SIZE);
     add("slider", "Deckkraft", "", (100, 420, 30, 200), NOTHING);
     add("text", "1152 × 648px", "CanvasSizeTextBlock", (300, 860, 100, 20), NOTHING);
@@ -229,7 +311,8 @@ fn swatch(i: usize) -> (i32, i32, i32, i32) {
 pub fn start(slow: Slow) {
     let pen = Pen { bucket: true, colour: COLOURS[0], width: 5 };
     let blank = vec![WHITE; (W * H) as usize];
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { slow, pixels: blank.clone(), shown: blank, dirty: Some(Instant::now()), undo: Vec::new(), redo: Vec::new(), pen, next: Vec::new(), wanted: pen, at: None, pointer: None, strokes: 0 });
+    let (width, height) = slow.shown();
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { slow, pixels: blank.clone(), shown: vec![WHITE; (width * height) as usize], dirty: Some(Instant::now()), undo: Vec::new(), redo: Vec::new(), pen, next: Vec::new(), wanted: pen, at: None, below: Vec::new(), ink: Vec::new(), fresh: None, pointer: None, strokes: 0 });
     if hwnd() == 0 {
         std::thread::spawn(open);
         while hwnd() == 0 {
@@ -265,6 +348,12 @@ fn show() -> bool {
             return false;
         }
         state.dirty = None;
+        if state.slow.zoom > 0 {
+            if let Some(fresh) = state.fresh.take() {
+                zoom(&state.pixels, &mut state.shown, state.slow, fresh);
+            }
+            return true;
+        }
         state.shown.clone_from(&state.pixels);
         // What the pen would draw.
         if let Some(spot) = state.pointer.filter(|(x, y)| on_sheet(*x, *y).is_some()) {
@@ -302,7 +391,7 @@ unsafe extern "system" fn answer(window: HWND, message: u32, w: WPARAM, l: LPARA
                 if pen.bucket {
                     state.flood(at, pen.colour);
                 } else {
-                    dab(&mut state.pixels, at, pen);
+                    state.begin(at, pen);
                     state.at = Some(at);
                 }
                 state.touched();
@@ -343,9 +432,9 @@ unsafe extern "system" fn answer(window: HWND, message: u32, w: WPARAM, l: LPARA
         WM_PAINT => unsafe {
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(window, &mut paint);
-            let (shown, first) = with(|state| (state.shown.clone(), state.wanted.colour));
-            let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: W, biHeight: -H, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-            SetDIBitsToDevice(dc, AT.0, AT.1, W as u32, H as u32, 0, 0, 0, H as u32, shown.as_ptr().cast(), &info, DIB_RGB_COLORS);
+            let (shown, first, (width, height)) = with(|state| (state.shown.clone(), state.wanted.colour, state.slow.shown()));
+            let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            SetDIBitsToDevice(dc, AT.0, AT.1, width as u32, height as u32, 0, 0, 0, height as u32, shown.as_ptr().cast(), &info, DIB_RGB_COLORS);
             COLOURS.iter().enumerate().for_each(|(i, colour)| fill(dc, swatch(i), *colour));
             fill(dc, FIRST, first);
             let _ = EndPaint(window, &paint);

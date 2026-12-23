@@ -15,10 +15,22 @@ type Rect = (i32, i32, i32, i32);
 
 /// Straight on it is one jump after the other, between which Paint draws the line itself
 /// (straighter than many small steps would be); slowly when that was too fast.
-const QUICK: Pace = Pace { speed: 14.0, turn: Duration::from_millis(18) };
-const CALM: Pace = Pace { speed: 0.9, turn: Duration::from_millis(48) };
+const QUICK: Pace = Pace { speed: 14.0, turn: Duration::from_millis(18), way: WAY };
+const CALM: Pace = Pace { speed: 0.9, turn: Duration::from_millis(48), way: WAY };
+/// The same in Paint: what gets lost there is a corner, and going round a whole sky at a snail's
+/// pace took seconds.
+const SLOW: Pace = Pace { speed: 2.4, ..CALM };
 /// In an app NOVA doesn't know: a web page takes in less at once.
-const EVEN: Pace = Pace { speed: 2.4, turn: Duration::from_millis(18) };
+const EVEN: Pace = Pace { speed: 2.4, turn: Duration::from_millis(18), way: WAY };
+/// To the beginning of a stroke: onto the canvas the pointer comes like a hand. From one stroke to
+/// the next it needn't, there are a hundred of them in a picture.
+const WAY: Duration = Duration::from_millis(60);
+const NEXT: Duration = Duration::from_millis(12);
+/// So long before a stroke Paint gets a tool or a colour (20 more pass until the pen goes down).
+const TOOL: Duration = Duration::from_millis(16);
+/// Paint takes a new width a picture or two later; a stroke begun before is drawn with the old one,
+/// and a filled surface gets stripes.
+const WIDTH: Duration = Duration::from_millis(40);
 /// Until the app has drawn what it was told.
 const DRAWN: Duration = Duration::from_millis(34);
 /// How long an app may take to say what is in its window.
@@ -306,6 +318,8 @@ pub struct Paint {
     pace: Pace,
     /// How long this Paint takes until a new tool or colour is in hand, beyond the usual.
     settles: Duration,
+    /// From then on Paint has in hand what was chosen last. The pointer is on its way meanwhile.
+    due: Instant,
     /// The last stroke came too soon for its tool or colour; it needn't be slower for that.
     soon: bool,
     /// Colours that come out otherwise than the palette shows them, and how.
@@ -375,7 +389,7 @@ impl Paint {
             return Err("Die Zeichenfläche in Paint ist nicht zu sehen.".into());
         }
         let colours = palette(&controls, &found.colours);
-        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, settles: Duration::ZERO, soon: false, taught: Vec::new() };
+        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, settles: Duration::ZERO, due: Instant::now(), soon: false, taught: Vec::new() };
         paint.ready();
         paint.report("Paint gefunden");
         Ok(paint)
@@ -387,7 +401,8 @@ impl Paint {
         let named = |at: Option<usize>| at.map_or("fehlt".to_string(), |i| format!("„{}“", self.controls[i].name));
         faultlog::note("Paint", || {
             format!(
-                "{when}: Zeichenfläche {:?} von {:?} in {:?}, eigene Größe {:?}, {}Pinsel {}, Stift {}, Eimer {}, Größe {}, Deckkraft {}, Rückgängig {}, Einpassen {}, Farbe 1 {}, {} Farben",
+                "{when} ({}): Zeichenfläche {:?} von {:?} in {:?}, eigene Größe {:?}, {}Pinsel {}, Stift {}, Eimer {}, Größe {}, Deckkraft {}, Rückgängig {}, Einpassen {}, Farbe 1 {}, {} Farben",
+                win::about(self.target.hwnd, self.target.pid),
                 self.canvas,
                 found.canvas,
                 found.view,
@@ -443,7 +458,24 @@ impl Paint {
             }
         }
         self.colour = Some(at);
-        input::pause(self.settles)
+        self.takes(TOOL + self.settles);
+        Ok(())
+    }
+
+    /// Paint takes so long from now on until it has that in hand.
+    fn takes(&mut self, long: Duration) {
+        self.due = self.due.max(Instant::now() + long);
+    }
+
+    /// Goes where a stroke begins and waits there until Paint is ready for it. At which pace it
+    /// goes on: `pace`, but the pointer is there already.
+    fn go(&self, (x, y): Spot, pace: Pace) -> Result<Pace, String> {
+        let (left, top, right, bottom) = self.canvas;
+        let on = input::cursor().is_some_and(|at| (left..right).contains(&at.0) && (top..bottom).contains(&at.1));
+        let far = input::cursor().map_or(0.0, |at| f64::from(at.0 - x).hypot(f64::from(at.1 - y)));
+        input::move_to(x, y, Duration::from_millis((far / 9.0) as u64).min(if on { NEXT } else { WAY }))?;
+        input::pause(self.due.saturating_duration_since(Instant::now()))?;
+        Ok(Pace { way: Duration::ZERO, ..pace })
     }
 
     /// Whether "Colour 1" has that colour now.
@@ -483,7 +515,8 @@ impl Paint {
             }
         }
         self.tool = Some(tool);
-        input::pause(Duration::from_millis(16) + self.settles)
+        self.takes(TOOL + self.settles);
+        Ok(())
     }
 
     /// With the mouse, as a person would: for what doesn't take an order from outside. In its upper
@@ -513,9 +546,7 @@ impl Paint {
             self.key_in(wanted)?;
         }
         self.width = Some(wanted);
-        // Paint takes the new width a picture or two later; a stroke begun before is drawn with
-        // the old one, and a filled surface gets stripes.
-        std::thread::sleep(Duration::from_millis(60));
+        self.takes(WIDTH);
         Ok(())
     }
 
@@ -618,9 +649,10 @@ impl Hands for Paint {
         let calm = calm && !std::mem::take(&mut self.soon);
         if calm {
             // Not quite as fast any more from now on: a stroke that gets lost takes longer than ten.
-            self.pace = Pace { speed: (self.pace.speed * 0.6).max(CALM.speed), turn: (self.pace.turn * 3 / 2).min(CALM.turn) };
+            self.pace = Pace { speed: (self.pace.speed * 0.6).max(SLOW.speed), turn: (self.pace.turn * 3 / 2).min(SLOW.turn), ..self.pace };
         }
-        input::trace(&path, if calm { CALM } else { self.pace })
+        let pace = self.go(*from, if calm { SLOW } else { self.pace })?;
+        input::trace(&path, pace)
     }
 
     fn grain(&self) -> f64 {
@@ -636,7 +668,8 @@ impl Hands for Paint {
         self.take(Tool::Bucket)?;
         self.pick(colour)?;
         self.mine(at, NOTIFIED)?;
-        input::trace(&[at], QUICK)
+        let pace = self.go(at, QUICK)?;
+        input::trace(&[at], pace)
     }
 
     fn undo(&mut self, steps: u32) -> Result<(), String> {
@@ -715,6 +748,11 @@ impl Hands for Paint {
 
     fn canvas(&self) -> (isize, (i32, i32, i32, i32)) {
         (self.target.hwnd, self.canvas)
+    }
+
+    fn whole(&self) -> bool {
+        let (left, top, width, height) = self.found.canvas;
+        self.canvas == (left, top, left + width, top + height)
     }
 
     fn lacks(&self) -> Option<&'static str> {
@@ -850,13 +888,19 @@ fn unasked(target: &Target) -> Result<(), String> {
     Ok(())
 }
 
+/// What a control is called, for the log. Not the title: it has the name of the user's picture in it.
+fn said_of(name: &str) -> String {
+    let name = name.trim();
+    if name.ends_with("Paint") && name != "Paint" { format!("{} Zeichen", name.chars().count()) } else { name.chars().take(28).collect() }
+}
+
 /// All that Paint says about itself, for the log, in lines that fit there.
 fn list(controls: &[Control]) {
     if !faultlog::on() {
         return;
     }
     for (row, some) in controls.chunks(14).take(16).enumerate() {
-        faultlog::note("Paint", || some.iter().enumerate().map(|(i, c)| format!("{}:{} „{}“ {} {:?}", row * 14 + i, c.kind, c.name.chars().take(28).collect::<String>(), c.id.chars().take(20).collect::<String>(), c.rect)).collect::<Vec<_>>().join(" | "));
+        faultlog::note("Paint", || some.iter().enumerate().map(|(i, c)| format!("{}:{} „{}“ {} {:?}", row * 14 + i, c.kind, said_of(&c.name), c.id.chars().take(20).collect::<String>(), c.rect)).collect::<Vec<_>>().join(" | "));
     }
 }
 
@@ -1059,6 +1103,26 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<Target, String> {
     Err("Paint ist nicht aufgegangen.".into())
 }
 
+/// What the AI gets where NOVA would have to wipe out something that isn't its own.
+pub const TAKEN: &str = "In Paint ist ein Bild, das nicht von NOVA ist, und ein zweites Paint ist nicht aufgegangen. Es ist noch da, gezeichnet wurde nichts. Frag, ob es weg kann. Erst nach einem Ja: draw mit clear: true und shapes: [], danach das neue Bild.";
+
+/// One more window of Paint, with a sheet of its own.
+pub fn another<R: Runtime>(app: &AppHandle<R>) -> Result<Target, String> {
+    let there = || crate::agent::pc::open_windows().into_iter().filter(super::is_paint);
+    let known: Vec<isize> = there().map(|w| w.hwnd).collect();
+    launch(app).map_err(|_| TAKEN)?;
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(window) = there().find(|w| !known.contains(&w.hwnd)) {
+            return Ok(super::target(&window));
+        }
+        if Instant::now() > until {
+            return Err(TAKEN.into());
+        }
+        input::pause(Duration::from_millis(100))?;
+    }
+}
+
 fn launch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     use crate::agent::tools;
     // Where Paint isn't in the Start menu, its name also finds paint.net or Paint 3D.
@@ -1072,8 +1136,9 @@ fn launch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 /// What Windows itself knows about Paint's window.
 #[cfg(windows)]
 mod win {
-    use windows::core::BOOL;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::core::{BOOL, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, GetParent, GetTopWindow, GetWindow, GetWindowRect, GetWindowTextW, IsWindow, IsWindowVisible, IsZoomed, GW_HWNDNEXT, GW_OWNER};
 
@@ -1115,6 +1180,21 @@ mod win {
         }
     }
 
+    /// Which Paint it is, for the log: the folder of the new one has its version in its name.
+    pub fn about(hwnd: isize, pid: u32) -> String {
+        let (mut buffer, mut length) = ([0u16; 1024], 1024);
+        // SAFETY: the buffer is as long as `length` says, and the handle is closed right after.
+        let path = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().and_then(|process| {
+                let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
+                let _ = CloseHandle(process);
+                named.ok()
+            })
+        }.map(|()| String::from_utf16_lossy(&buffer[..length as usize])).unwrap_or_default();
+        let folder = path.split('\\').find(|part| part.contains("Paint_")).or(path.rsplit('\\').nth(1)).unwrap_or("unbekannt");
+        format!("{folder}, Fenster {:?}{}", rect(handle(hwnd)), if maximized(hwnd) { " maximiert" } else { "" })
+    }
+
     fn rect(window: HWND) -> Rect {
         let mut rect = RECT::default();
         // SAFETY: a valid out pointer; a window that has gone away leaves it empty.
@@ -1153,6 +1233,7 @@ mod win {
     pub fn alive(_: isize) -> bool { false }
     pub fn maximized(_: isize) -> bool { false }
     pub fn asks(_: isize) -> Option<String> { None }
+    pub fn about(_: isize, _: u32) -> String { String::new() }
     pub fn classic(_: isize) -> Option<(super::Rect, super::Rect)> { None }
 }
 
@@ -1234,6 +1315,11 @@ slider|Zoom|ZoomSliderControl|1498,972,130,32";
         let sliders = [(164, 394, 32, 239), (164, 693, 32, 240)];
         assert_eq!(free(found.canvas, found.view, &sliders), (332, 331, 1484, 968));
         assert_eq!(free((150, 331, 1500, 637), found.view, &sliders).0, 210);
+    }
+
+    #[test]
+    fn the_log_doesnt_name_the_users_picture() {
+        assert_eq!([said_of("Kontoauszug Mai.png \u{2013} Paint"), said_of("Farbe 1: Schwarz"), said_of("Paint")], ["27 Zeichen", "Farbe 1: Schwarz", "Paint"]);
     }
 
     #[test]
