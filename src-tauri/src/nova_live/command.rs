@@ -1863,9 +1863,11 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         return None;
     }
     let googles = verb.starts_with("goog");
-    // "Google öffnen", "Google Chrome starten", "Google Maps aufmachen": the page or the program itself.
-    if let Some((name, "öffnen" | "starten" | "aufmachen" | "aufrufen" | "auf" | "schließen" | "zumachen" | "beenden" | "zu" | "minimieren" | "maximieren")) = said.rsplit_once(' ').filter(|_| verb == "google") {
-        if is_program(name) || name == "google" {
+    // "Google öffnen", "Google Drive aufmachen", "Google Chrome nach links": the page or the program itself.
+    const DONE_WITH: &[&str] = &[" öffnen", " starten", " aufmachen", " aufrufen", " auf", " schließen", " zumachen", " beenden", " zu", " minimieren", " maximieren", " nach vorne", " nach links", " nach rechts"];
+    if let Some(name) = DONE_WITH.iter().find_map(|done| said.strip_suffix(done)).filter(|_| verb == "google") {
+        let product = name.strip_prefix("google ").is_some_and(|what| matches!(what, "drive" | "docs" | "sheets" | "tabellen" | "slides" | "übersetzer" | "translate" | "kalender" | "fotos" | "mail" | "meet" | "play" | "play store" | "earth" | "lens" | "classroom" | "konto"));
+        if product || is_program(name) || name == "google" {
             return None;
         }
     }
@@ -2331,6 +2333,8 @@ mod tests {
         assert_eq!(parse("Schließ die Fenster"), Parsed::Ai);
         assert_eq!(fast("Google öffnen"), Command::Open("google".into()));
         assert_eq!(fast("Google Chrome öffnen"), Command::Open("google chrome".into()));
+        assert_eq!(fast("Google Drive bitte öffnen"), Command::Open("google drive".into()));
+        assert_eq!(fast("Google Dosen öffnen"), search_for("dosen öffnen", None));
         assert_eq!(parse("Öffne eine leere Seite"), Parsed::Ai);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
