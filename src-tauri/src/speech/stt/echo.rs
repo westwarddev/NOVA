@@ -6,11 +6,11 @@
 //! as that does, in low and in high tones, a moment later, is the PC's; and once it is known how
 //! much softer it arrives, one with nothing louder in it is, too.
 //!
-//! Tried with recordings of people in simulated rooms, never on a real PC: of 159 sentences of a
-//! talking "video" 42 still got through, and of 90 commands spoken 5 to 15 dB louder than it 9 were
-//! taken for the video (without this one, but with two seconds of the video read into them).
-//! With headphones nothing was lost. So a short phrase is read all the same, and a "Stopp" counts
-//! (`live.rs`).
+//! Tried with recordings of people in simulated rooms, never on a real PC: of 172 sentences of a
+//! talking "video" 11 to 17 still got through, 37 where the microphone evens out the loudness. Of 40
+//! commands of several words none was lost that was 5 to 15 dB louder than the video, and 3 that were
+//! as loud as it; of 40 single words 1 to 10, and 21. With headphones nothing was lost. So a short
+//! phrase is read all the same, and "Stopp", "Leiser" and "Pause" count (`said_to_a_video`).
 
 use std::collections::VecDeque;
 
@@ -22,8 +22,8 @@ const LOOK_MS: usize = 16;
 /// Kept for longer than any phrase (19 s).
 const KEPT: usize = 1_200;
 /// The sound needs this long from Windows to the microphone, at most (half a second: a wireless
-/// loudspeaker). Below zero as the two are collected one after the other.
-const DELAYS: std::ops::Range<isize> = -4..36;
+/// loudspeaker). Below nothing are the looks for a voice the PC gives back.
+const DELAYS: std::ops::Range<isize> = -8..36;
 /// In a shorter phrase likeness means nothing (half a second). "Stopp" is one.
 pub const ENOUGH: usize = 32;
 /// From here on it is alike: 1 would be the same ups and downs.
@@ -187,6 +187,11 @@ impl Echo {
             _ => 0..0,
         };
         if let Some((likeness, delay, played)) = self.most_alike(&heard, from, delays) {
+            // Heard first and played after that: the user's own voice, given back by the PC (Windows'
+            // "listen to this device", or a mixer). With it every word was taken for the PC's.
+            if likeness >= ALIKE && delay < 0 {
+                return false;
+            }
             let (softer, uneven) = softer(&heard, &played);
             // Louder than the PC was until now: somebody speaks along with it, or its volume was
             // turned up. The longer it goes on, the surer it is the volume.
@@ -201,6 +206,9 @@ impl Echo {
                 return true;
             }
         }
+        if self.way.as_ref().is_some_and(|way| self.gone_quiet(way, from, to)) {
+            self.way = None;
+        }
         // Once it is known how the PC sounds here: is there anything more?
         self.way.as_ref().is_some_and(|way| {
             /// Also when it has just stopped.
@@ -208,6 +216,29 @@ impl Echo {
             let played = self.fading(from as isize - way.delay - LATELY as isize, to.max(from) as isize - way.delay);
             played.iter().flatten().any(|loud| *loud > level(PLAYS)) && more(&heard, &played[LATELY..], &way.softer, &self.noise()) < SAYS_SOMETHING
         })
+    }
+
+    /// The PC plays, but isn't heard as it was: somebody put headphones on, or turned the
+    /// loudspeakers down by their knob. With what was known, everybody softer than the
+    /// loudspeakers were would still be taken for them, as long as anything plays.
+    fn gone_quiet(&self, way: &Way, from: usize, to: usize) -> bool {
+        /// Two seconds before the phrase count too: in the phrase the user is loud.
+        const LATELY: usize = 125;
+        const LESS: f32 = 10.0;
+        let noise = self.noise();
+        let (mut there, mut missing) = (0, 0);
+        for look in from.saturating_sub(LATELY).max(self.heard.gone) as isize..to as isize {
+            let (heard, played) = (self.heard.at(look).map(level), self.played.at(look - way.delay).map(level));
+            for range in 0..RANGES.len() {
+                let expected = played[range] + way.softer[range];
+                if expected > noise[range] + LESS {
+                    there += 1;
+                    missing += usize::from(heard[range] < expected - LESS);
+                }
+            }
+        }
+        // From the loudspeakers it was at most 0.38 of it, in headphones about two thirds.
+        missing * 5 > there * 2
     }
 
     /// How loud the microphone is while nobody speaks.
@@ -398,6 +429,32 @@ pub(super) mod tests {
             echo.align();
         }
         assert!(echo.heard.looks.len() == KEPT && echo.now() == 31 * 16_000 / 256);
+    }
+
+    #[test]
+    fn whoever_puts_headphones_on_is_still_heard() {
+        // The video sounds from the loudspeakers for six seconds, then only in the headphones. And
+        // the user is softer than the loudspeakers were.
+        let (video, user) = (talk(4, 12.0), talk(2, 12.0));
+        let mut room = in_the_room(&video, 60, 0.5);
+        for (i, heard) in room.iter_mut().enumerate().skip(6 * 16_000) {
+            *heard = if i < 9 * 16_000 { 0.0 } else { user.get(i).copied().unwrap_or(0.0) * 0.1 };
+        }
+        let mut echo = listen(&room, &video);
+        assert!(echo.is_the_pc(100, 300), "from the loudspeakers");
+        // From nine seconds on: a word, and a sentence.
+        for looks in [24, 120] {
+            let mut echo = Echo { way: Some(Way { delay: echo.way.as_ref().unwrap().delay, softer: echo.way.as_ref().unwrap().softer }), ..listen(&room, &video) };
+            assert!(!echo.is_the_pc(563, 563 + looks), "{looks} looks");
+        }
+    }
+
+    #[test]
+    fn a_voice_the_pc_gives_back_is_still_the_users() {
+        // "Listen to this device", or a mixer: what the PC plays is the user, a moment after it was heard.
+        let user = in_the_room(&talk(2, 6.0), 0, 1.0);
+        let given_back: Vec<f32> = std::iter::repeat_n(0.0, 48 * 16).chain(user.iter().map(|sample| sample * 0.5)).take(user.len()).collect();
+        assert!(!listen(&user, &given_back).is_the_pc(100, 300));
     }
 
     #[test]

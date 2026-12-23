@@ -184,6 +184,10 @@ const CAREFUL: &[&str] = &[
     "vorbestell", "gebot", "bieten", "mitbieten", "leihen", "mieten", "purchase", "preorder", "subscribe", "abonnieren", "donate",
 ];
 /// Those of them that count in a search too: "Such nach Autoteilen" buys and shares nothing.
+/// Names that only begin like one of those: "Postman", "Kaufland". To open what is called so, or to
+/// move its window, sends, deletes and buys nothing. A button of such a name stays with
+/// the AI (`careful`), and so does each other word of what was said ("Postfach leeren").
+const ONLY_NAMES: &[&str] = &["sendung", "sender", "postman", "posteingang", "postfach", "poster", "postbank", "kaufland", "kaufhaus", "teilnehm", "befehlsblock"];
 const COMMAND_LINES: &[&str] = &["terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung"];
 
 /// Lower case, letters, digits, dots and spaces; the wake word and politeness cut off.
@@ -198,6 +202,8 @@ pub fn normalize(text: &str) -> String {
             // "1,5 Stunden" is one number, and not a one and a five.
             ',' if digit(i.checked_sub(1)) && digit(Some(i + 1)) => '.',
             c if c.is_alphanumeric() || *c == '.' => *c,
+            // "C++" and "Notepad++" are other things than "C" and "Notepad". "Strg+C" are two keys.
+            '+' if lower.get(i + 1) == Some(&'+') && i > 0 && lower[i - 1].is_alphanumeric() || i > 1 && lower[i - 1] == '+' && lower[i - 2].is_alphanumeric() => '+',
             _ => ' ',
         })
         .collect();
@@ -250,9 +256,10 @@ pub fn normalize(text: &str) -> String {
         words.drain(at..at + 2);
     }
     // "Öffner Pint" was "Öffne Paint".
-    if words.len() > 1 && matches!(words[0], "öffner" | "öffnet" | "offne" | "öffen" | "eröffne") {
+    if words.len() > 1 && matches!(words[0], "öffner" | "offner" | "öffnet" | "offne" | "öffen" | "eröffne") {
         words[0] = "öffne";
     }
+    as_it_was_said(&mut words);
     // "Machst du mal lauter?", "Öffnest du mir Paint?" But "Jetzt öffnest du Paint" explains it to somebody.
     if words.len() > 2 && words[1] == "du" && !explains {
         if let Some((_, verb)) = ASKED_AS.iter().find(|(asked, _)| *asked == words[0]) {
@@ -394,6 +401,60 @@ pub fn normalize(text: &str) -> String {
     polite(&words.join(" "))
 }
 
+/// Whole commands as the recognizer hears them now and then, set right where nothing else can have
+/// been meant. (Of 500 spoken by synthetic voices, these came more than once or would be common.)
+fn as_it_was_said(words: &mut Vec<&str>) {
+    let meant: &[&str] = match words.as_slice() {
+        ["leise"] => &["leiser"],
+        ["pausa"] => &["pause"],
+        ["helle"] => &["heller"],
+        ["dunkle"] => &["dunkler"],
+        ["unter"] => &["runter"],
+        ["neue", "tab" | "tap"] => &["neuer", "tab"],
+        ["nächste", "tab" | "tap"] => &["nächster", "tab"],
+        ["vorige" | "vorherige" | "letzte", "tab" | "tap"] => &["voriger", "tab"],
+        ["druck" | "duck" | "drift" | "track", "enter"] => &["drück", "enter"],
+        ["druck" | "duck" | "drift" | "track", "escape"] => &["drück", "escape"],
+        ["musik", "on"] => &["musik", "an"],
+        ["next" | "nächster", "song" | "sound"] => &["nächster", "song"],
+        ["zum" | "sum" | "summen", "rein"] => &["zoom", "rein"],
+        ["zum" | "sum" | "summen", "raus"] => &["zoom", "raus"],
+        ["voll", "bild"] => &["vollbild"],
+        ["zeig", "nummer"] => &["zeig", "nummern"],
+        ["liebe", "beenden"] => &["live", "beenden"],
+        ["verkleinere" | "verkleiner" | "verkleinert", "das", "fenster"] => &["fenster", "kleiner"],
+        ["vergrößere" | "vergrößer" | "vergrößert", "das", "fenster"] => &["fenster", "größer"],
+        ["point", what @ ("öffnen" | "starten" | "schließen" | "auf" | "zu")] => {
+            *words = vec!["paint", what];
+            return;
+        }
+        ["öffne" | "starte" | "schließ", "point"] => {
+            words[1] = "paint";
+            return;
+        }
+        // "Kick auf Weiter"; the site is only called "Kick".
+        ["kick", "auf", _, ..] => {
+            words[0] = "klick";
+            return;
+        }
+        // "Nach YouTube auf" was "Mach YouTube auf"; "Of my Instagram", "Startet Spotify" and "Starke Discord".
+        ["nach", name @ .., "auf" | "zu" | "aus"] if is_program(&name.join(" ")) => {
+            words[0] = "mach";
+            return;
+        }
+        ["startet" | "starke", name @ ..] if is_program(&name.join(" ")) => {
+            words[0] = "starte";
+            return;
+        }
+        ["of", name] | ["of", "a" | "my" | "the", name] if is_program(name) || *name == "pint" => {
+            *words = vec!["öffne", name];
+            return;
+        }
+        _ => return,
+    };
+    *words = meant.to_vec();
+}
+
 /// "Such nach Katzen, okay?", "Öffne Paint, ja?": what hangs on behind a comma is no part of it.
 fn without_tag(text: &str) -> &str {
     let whole = text.trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -468,7 +529,7 @@ fn begins_command(word: &str) -> bool {
 
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
-    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("click", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
+    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scoll", "scroll"), ("schroll", "scroll"), ("click", "klick"), ("drückt", "drück"), ("fügt", "füg"), ("kopiert", "kopier"), ("speichert", "speicher"), ("wechselt", "wechsel"), ("zeigt", "zeig"), ("macht", "mach"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
     ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("zoome", "zoom"), ("zoomt", "zoom"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
@@ -874,10 +935,23 @@ fn understood(text: &str) -> Parsed {
     }
     let words: Vec<&str> = said.split(' ').collect();
     let careful = if SEARCH_VERBS.contains(&words[0]) && !words.contains(&"und") { COMMAND_LINES } else { CAREFUL };
-    if words.iter().any(|w| careful.iter().any(|c| w.starts_with(c))) || words.windows(2).any(|pair| pair == ["neu", "starten"]) {
+    if words.windows(2).any(|pair| pair == ["neu", "starten"]) {
         return Parsed::Ai;
     }
-    if let Some(command) = known(&said) {
+    let begins = |w: &str, list: &[&str]| list.iter().any(|c| w.starts_with(c));
+    let (names, acts): (Vec<&str>, Vec<&str>) = words.iter().filter(|w| begins(w, careful)).partition(|w| begins(w, ONLY_NAMES));
+    if !acts.is_empty() {
+        return Parsed::Ai;
+    }
+    let parsed = meant(&said);
+    let harmless = names.is_empty() || matches!(parsed, Parsed::Fast(Command::Open(_) | Command::SwitchTo(_) | Command::Window { .. }));
+    if harmless { parsed } else { Parsed::Ai }
+}
+
+/// What a command means that has nothing in it one has to be careful with.
+fn meant(said: &str) -> Parsed {
+    let words: Vec<&str> = said.split(' ').collect();
+    if let Some(command) = known(said) {
         return Parsed::Fast(command);
     }
     // "Musik ausmachen", "Auf Anmelden klicken", "Nach Katzen suchen": the verb at the end. Only
@@ -896,30 +970,30 @@ fn understood(text: &str) -> Parsed {
             return Parsed::Fast(command);
         }
     }
-    if is_halt(&said) || matches!(said.as_str(), "ende" | "beenden") {
+    if is_halt(said) || matches!(said, "ende" | "beenden") {
         return Parsed::Fast(Command::Halt);
     }
     // Said into the room: nothing to do, and nothing for the AI.
-    if matches!(said.as_str(), "fertig" | "danke schön" | "dankeschön" | "vielen dank" | "danke dir" | "super danke" | "ja danke" | "danke danke" | "super" | "perfekt" | "cool" | "geil" | "nice" | "krass" | "prima" | "sehr gut" | "sehr schön" | "gut gemacht" | "super gemacht") {
+    if matches!(said, "fertig" | "danke schön" | "dankeschön" | "vielen dank" | "danke dir" | "super danke" | "ja danke" | "danke danke" | "super" | "perfekt" | "cool" | "geil" | "nice" | "krass" | "prima" | "sehr gut" | "sehr schön" | "gut gemacht" | "super gemacht") {
         return Parsed::Nothing;
     }
-    if refuses(&said) || not_now(&said) {
+    if refuses(said) || not_now(said) {
         return Parsed::Ai;
     }
     // A click first: "Klick auf Schließen" closes nothing called "klick auf".
-    if let Some(command) = click(&said).or_else(|| window(&said)).or_else(|| close(&said)) {
+    if let Some(command) = click(said).or_else(|| window(said)).or_else(|| close(said)) {
         return Parsed::Fast(command);
     }
-    if let Some(command) = searched(&said) {
+    if let Some(command) = searched(said) {
         return Parsed::Fast(command);
     }
-    if let Some(name) = switch(&said) {
+    if let Some(name) = switch(said) {
         return Parsed::Fast(Command::SwitchTo(name));
     }
-    if let Some(name) = game(&said) {
+    if let Some(name) = game(said) {
         return Parsed::Fast(Command::Open(name));
     }
-    if let Some(name) = open(&said) {
+    if let Some(name) = open(said) {
         return Parsed::Fast(Command::Open(name));
     }
     Parsed::Ai
@@ -985,7 +1059,10 @@ pub fn perhaps_live(name: &str) -> bool {
     let lower = name.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let [before @ .., last] = words.as_slice() else { return false };
-    // "Twitch live" is about Twitch.
+    // "Twitch live" is about Twitch, and "Half-Life" is a game that isn't there.
+    if matches!(before, [.., "half" | "second"]) {
+        return false;
+    }
     LIVE_WORDS.contains(last) && (1..=3).contains(&before.len()) && !before.iter().any(|w| NOT_NOW.contains(w) || w.chars().any(|c| c.is_ascii_digit())) && site(&before.join(" ")).is_none()
 }
 
@@ -1790,7 +1867,8 @@ const THINGS: &[&str] = &[
 ];
 const ORDINALS: &[&str] = &["leere", "leeren", "leeres", "oberste", "obersten", "oberstes", "unterste", "untersten", "unterstes", "mittlere", "mittleren", "erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
 
-/// Whether that can be the name of an app or a window, and nothing else was said.
+/// Whether that can be the name of an app or a window, and nothing else was said. Games begin with
+/// "The" ("The Witcher 3", "The Sims 4").
 fn is_name(name: &str) -> bool {
     let first = name.split(' ').next().unwrap_or_default();
     // "Öffne zweimal Paint."
@@ -1803,7 +1881,7 @@ fn is_name(name: &str) -> bool {
     }
     // "Datei-Explorer", "Video Player": those are.
     let thing = THINGS.contains(&first) && !(name.contains(' ') && is_program(name));
-    PROGRAMS.contains(&name) || (name.chars().count() > 1 && !thing && !ORDINALS.contains(&first) && !name.split(' ').any(|w| NO_NAME.contains(&w)) && !["mein", "dein", "sein", "unser", "euer", "eure"].iter().any(|w| first.starts_with(w)))
+    PROGRAMS.contains(&name) || (name.chars().count() > 1 && !thing && !ORDINALS.contains(&first) && !name.strip_prefix("the ").unwrap_or(name).split(' ').any(|w| NO_NAME.contains(&w)) && !["mein", "dein", "sein", "unser", "euer", "eure"].iter().any(|w| first.starts_with(w)))
 }
 
 /// A name without the words around it, and whether an article stood before it.
@@ -2085,10 +2163,19 @@ pub fn unfinished(text: &str) -> bool {
 
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
 pub fn careful(name: &str) -> bool {
+    to_be_careful(name, &[])
+}
+
+/// The same for an app that is to be started: "Postman" is fine, a terminal or an installer never.
+pub fn careful_to_start(title: &str) -> bool {
+    to_be_careful(title, ONLY_NAMES)
+}
+
+fn to_be_careful(name: &str, but: &[&str]) -> bool {
     let name = normalize(name);
     // "DiscordSetup.exe" is one word.
     let anywhere = ["neu starten", "in den papierkorb", "to trash", "to recycle bin", "setup", "install"].iter().any(|words| name.contains(words));
-    anywhere || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
+    anywhere || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)) && !but.iter().any(|fine| w.starts_with(fine)))
 }
 
 /// After the beginning of a sentence ("Such nach …") something whole of its own: "Öffne YouTube"
@@ -2155,6 +2242,14 @@ pub fn without_dangling(text: &str) -> &str {
     let lower = trimmed.to_lowercase();
     // Only where lower case didn't change any length ("ẞ"), so the place is the same.
     [" und mal", " und mal mir", " und male", " und zeichne", " und dann", " und", " oder", " dann"].iter().find(|end| lower.len() == trimmed.len() && lower.ends_with(**end)).map_or(text, |end| &trimmed[..trimmed.len() - end.len()])
+}
+
+/// Counts even if it sounded like the PC itself: "Stopp", and what one calls out into a video that
+/// drowns it ("Leiser", "Pause"). A video says that of all things next to never, and it does no harm.
+/// `writes`: in a dictation those are words like any other.
+pub fn said_to_a_video(text: &str, writes: bool) -> bool {
+    let to_the_sound = || matches!(beside_work(text), Some(Command::Media("volume_up" | "volume_down" | "mute" | "unmute" | "pause") | Command::Volume(Level::By(_))));
+    is_halt(text) || says_stop(text) || !writes && to_the_sound()
 }
 
 /// What can be done beside NOVA's work without getting in its way: the sound and the clock.
@@ -2623,9 +2718,11 @@ pub fn address(name: &str) -> Option<String> {
 const HEARD_AS: &[(&str, &str)] = &[
     ("minicraft", "minecraft"), ("minikraft", "minecraft"), ("maincraft", "minecraft"), ("mainkraft", "minecraft"), ("mein craft", "minecraft"), ("mein kraft", "minecraft"),
     ("lufi", "lofi"), ("low fi", "lofi"), ("lo fi", "lofi"),
+    // Alone, Luffy is somebody people look for.
+    ("luffy musik", "lofi musik"), ("luffy girl", "lofi girl"), ("luffy beats", "lofi beats"), ("luffy hip hop", "lofi hip hop"),
     ("fortnait", "fortnite"), ("fortneit", "fortnite"), ("fort nite", "fortnite"),
     ("robloks", "roblox"), ("roblocks", "roblox"),
-    ("pinterist", "pinterest"), ("jutub", "youtube"),
+    ("pinterist", "pinterest"), ("jutub", "youtube"), ("sputifi", "spotify"),
 ];
 
 /// The words as meant, where the recognizer is known to mishear a name.
@@ -2804,6 +2901,79 @@ mod tests {
     }
 
     #[test]
+    fn a_command_is_known_as_the_recognizer_hears_it() {
+        for (heard, meant) in [
+            ("Drückt Enter.", "Drück Enter"), ("Duck Enter.", "Drück Enter"), ("Track escape.", "Drück Escape"), ("Fügt das ein.", "Füg das ein"), ("Macht das Fenster zu.", "Mach das Fenster zu"), ("Macht lauter.", "Mach lauter"), ("Wechselt zu Chrome.", "Wechsel zu Chrome"), ("Kopiert das.", "Kopier das"),
+            ("Click.", "Klick"), ("Click auf Weiter.", "Klick auf Weiter"), ("Scoll runter.", "Scroll runter"), ("Unter.", "Runter"), ("Leise.", "Leiser"), ("Dunkle.", "Dunkler"), ("Pausa.", "Pause"), ("Vorige Tab.", "Voriger Tab"), ("Musik on.", "Musik an"), ("Next Song.", "Nächster Song"), ("Zum Rein.", "Zoom rein"), ("Liebe Beenden.", "Live beenden"),
+            ("Nach YouTube auf.", "Mach YouTube auf"), ("Startet Spotify.", "Starte Spotify"), ("Of my Instagram.", "Öffne Instagram"), ("Of a pint.", "Öffne Pint"),
+            ("Point öffnen.", "Paint öffnen"), ("Öffne Point.", "Öffne Paint"), ("Starke Discord.", "Starte Discord"), ("Kick auf Weiter.", "Klick auf Weiter"), ("Verkleinere das Fenster.", "Mach das Fenster kleiner"), ("Vergrößere das Fenster.", "Mach das Fenster größer"),
+        ] {
+            assert!(matches!(parse(meant), Parsed::Fast(_)), "{meant}");
+            assert_eq!(parse(heard), parse(meant), "{heard}");
+        }
+        // Talk that begins like that stays talk.
+        for said in ["Macht nichts.", "Macht Spaß.", "Macht ihr das Licht aus?", "Drückt mir die Daumen.", "Startet gleich.", "Of course.", "Nach Hause.", "Leise rieselt der Schnee.", "Unter dem Tisch.", "Zeigt sich morgen.", "Kopiert der das?", "Starke Leistung.", "Verkleinere das Haus.", "Kick auf."] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_kept_as_it_is_called() {
+        // "C++ Tutorial" was searched for as "c tutorial", and "Notepad++" was Windows' own Notepad.
+        assert_eq!(fast("Such auf YouTube nach C++ Tutorial"), Command::Search { query: "c++ tutorial".into(), site: site("youtube") });
+        assert_eq!(fast("Öffne Notepad++."), Command::Open("notepad++".into()));
+        assert_eq!(normalize("Drück Strg+C"), "drück strg c");
+        assert_eq!(normalize("Was ist 2 ++ 3"), "was ist 2 3");
+        // Games are called "The …". "The" alone, or in the middle, is something else.
+        assert_eq!(fast("Starte The Witcher 3"), Command::Open("the witcher 3".into()));
+        assert_eq!(parse("Öffne the"), Parsed::Ai);
+        // Luffy himself is looked for too.
+        assert_eq!(fast("Such auf YouTube nach Luffy Musik"), fast("Such auf YouTube nach Lofi Musik"));
+        assert_eq!(fast("Such auf YouTube nach Luffy"), Command::Search { query: "luffy".into(), site: site("youtube") });
+    }
+
+    #[test]
+    fn a_name_that_only_begins_like_sending_is_opened() {
+        assert_eq!(fast("Öffne Postman"), Command::Open("postman".into()));
+        assert_eq!(fast("Postman öffnen"), Command::Open("postman".into()));
+        assert_eq!(fast("Minimier Postman"), Command::Window { name: "postman".into(), how: WindowMove::Minimize });
+        assert_eq!(fast("Wechsel zu Postman"), Command::SwitchTo("postman".into()));
+        assert!(!careful_to_start("Postman öffnen"));
+        // Whatever sends, deletes, buys, installs or takes commands stays with the AI, and so does every
+        // button, also one of such a name.
+        for said in [
+            "Klick auf Sendung", "Klick auf Posteingang", "Sendung anklicken", "Doppelklick auf Postman", "Drück auf Sender", "Schließ Postman", "Postfach leeren", "Öffne das Postfach und lösch alles", "Öffne Postman und sende das ab", "Sende die Sendung", "Kauf ein Poster",
+            "Öffne Setup", "Starte Gaming Setup", "Starte Postman Setup", "Spiel Setup und installier es", "Spiel Discord Installer", "Wechsel zu Setup", "Öffne Postman Terminal", "Starte PowerShell", "Spiel PowerShell", "Spiel das Video an Max senden",
+        ] {
+            assert!(parse_all(said).contains(&Parsed::Ai), "{said}: {:?}", parse_all(said));
+        }
+        for name in ["Postman Setup öffnen", "Windows PowerShell öffnen", "Terminal", "Eingabeaufforderung", "Postbank löschen", "Developer cmd"] {
+            assert!(careful_to_start(name), "{name}");
+        }
+        for name in ["Postman", "Sendung", "Posteingang", "Kaufland"] {
+            assert!(careful(name), "a button {name}");
+        }
+    }
+
+    #[test]
+    fn what_is_misheard_is_no_way_around_the_care() {
+        for (heard, meant) in [
+            ("Kick auf Kaufen", "Klick auf Kaufen"), ("Kick auf Senden", "Klick auf Senden"), ("Kick auf Löschen", "Klick auf Löschen"), ("Kick auf Installieren", "Klick auf Installieren"), ("Click auf Jetzt kaufen", "Klick auf Jetzt kaufen"),
+            ("Öffne the PowerShell", "Öffne PowerShell"), ("Öffne the cmd", "Öffne cmd"), ("Öffne the Regedit", "Öffne Regedit"), ("Öffne the Terminal", "Öffne Terminal"), ("Starke PowerShell", "Starte PowerShell"), ("Startet Regedit", "Starte Regedit"), ("Nach PowerShell auf", "Mach PowerShell auf"),
+        ] {
+            // The name is said a little differently, so not the same command, but never one where there was none.
+            assert!(parse(heard) == Parsed::Ai || matches!(parse(meant), Parsed::Fast(_)), "{heard}: {:?}, {meant}: {:?}", parse(heard), parse(meant));
+        }
+    }
+
+    #[test]
+    fn a_game_that_is_not_there_is_not_nova_live() {
+        for name in ["half-life", "half life", "second life"] {
+            assert!(!perhaps_live(name) && !is_live_start(&format!("Starte {name}")), "{name}");
+        }
+    }
+
+    #[test]
     fn what_opens_goes_first_and_the_rest_to_the_ai() {
         let paint = Some(Command::Open("paint".into()));
         for said in ["Öffne Paint und mal ein Haus", "Öffne Paint. Mal ein Haus.", "Kannst du Paint öffnen und dort ein Haus zeichnen?", "Paint öffnen, dann ein Haus malen", "Mach bitte Paint auf und zeichne was"] {
@@ -2873,6 +3043,7 @@ mod tests {
         assert_eq!(fast("Suche nach Minikraft"), Command::Search { query: "minecraft".into(), site: None });
         assert_eq!(fast("Such im Store nach Minicraft"), Command::Search { query: "minecraft".into(), site: site("store") });
         assert_eq!(corrected("lufi musik"), "lofi musik");
+        assert_eq!(corrected("sputifi"), "spotify");
         // Only whole words: "Minikraftwerk" stays what it is.
         assert_eq!(corrected("minikraftwerk"), "minikraftwerk");
         assert!(matches!(crate::agent::local::parse("Spiel Lufi Musik auf YouTube."), crate::agent::local::Intent::YouTube(_)));
@@ -3190,6 +3361,18 @@ mod tests {
         for said in ["Weiter", "Runter", "Next", "Öffne YouTube", "Mach das Dach blau", "Mehr"] {
             assert_eq!(beside_work(said), None, "{said}");
         }
+    }
+
+    #[test]
+    fn what_is_called_into_a_loud_video_counts() {
+        for said in ["Stopp!", "Pause.", "Leiser!", "Mach mal leiser.", "Mach das ein bisschen leiser.", "Lauter.", "Ton aus."] {
+            assert!(said_to_a_video(said, false), "{said}");
+        }
+        // Volle Lautstärke only from the user, and everything else a video may say too.
+        for said in ["Volle Lautstärke.", "Öffne Paint.", "Weiter.", "Nächstes Video.", "Schließ das.", "Die Musik wurde immer leiser.", "Wir machen eine Pause."] {
+            assert!(!said_to_a_video(said, false), "{said}");
+        }
+        assert!(said_to_a_video("Stopp", true) && !said_to_a_video("Leiser", true), "in a dictation that is a word");
     }
 
     fn search_for(query: &str, place: Option<&str>) -> Command {

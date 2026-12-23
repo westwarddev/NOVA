@@ -89,9 +89,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What was heard, as the log may keep it: from the word on that says it is to be written, or that
-/// it is a password, only how much there was.
+/// What was heard, as the log may keep it: in a dictation only how much there was.
 pub(crate) fn for_the_log(text: &str) -> String {
+    let writes = lock(&STATE).dictating;
+    kept(text, writes)
+}
+
+/// From the word on that says it is to be written, or that it is a password, only how much there was.
+fn kept(text: &str, writes: bool) -> String {
+    if writes {
+        return format!("beim Diktieren ({} Zeichen)", text.chars().count());
+    }
     const WRITES: &[&str] = &["schreib", "schrieb", "geschrieben", "tipp", "diktier", "diktat", "notier", "notiz", "mail", "nachricht", "antworte", "sende", "schick", "passwort", "kennwort", "pin", "iban", "ergänz", "eingeben", "gib", "type", "write", "text", "trag", "füll", "setz", "buchstab", "merk", "frag", "sag", "dass"];
     let mut shown = 0;
     for word in text.split_inclusive(char::is_whitespace) {
@@ -1924,7 +1932,7 @@ fn open_page(memory: &mut Hands, site: Site) -> Result<Done, String> {
 
 fn start_app<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, action: &tools::Action, title: &str) -> Result<Done, String> {
     // "Öffne Windows Terminal" and what else runs commands stays with the AI, by whatever name.
-    if command::careful(title) {
+    if command::careful_to_start(title) {
         return Ok(Done::Ai);
     }
     let started = tools::execute(app, action);
@@ -2167,18 +2175,21 @@ mod tests {
 
     #[test]
     fn the_log_never_holds_what_was_to_be_written() {
-        assert_eq!(for_the_log("Öffne Paint und mal ein Haus"), "Öffne Paint und mal ein Haus");
-        assert_eq!(for_the_log("Schreib Liebe Oma"), "Schreib … (9 Zeichen)");
-        assert_eq!(for_the_log("Kannst du Max eine Nachricht schicken dass ich krank bin"), "Kannst du Max eine Nachricht … (27 Zeichen)");
-        assert_eq!(for_the_log("Mein Passwort ist Hund"), "Mein Passwort … (8 Zeichen)");
-        assert_eq!(for_the_log("Meine PIN: 1234"), "Meine PIN: … (4 Zeichen)");
-        assert_eq!(for_the_log("Gib mir einen Tipp für Minecraft"), "Gib … (28 Zeichen)");
-        assert_eq!(for_the_log("Spiel Pinguin-Musik"), "Spiel Pinguin-Musik");
-        assert_eq!(for_the_log("Type Hello"), "Type … (5 Zeichen)");
-        assert_eq!(for_the_log("Trag Max Mustermann ein"), "Trag … (18 Zeichen)");
-        assert_eq!(for_the_log("Merk dir, dass ich krank bin"), "Merk … (23 Zeichen)");
-        assert_eq!(for_the_log("Sag Max, ich bin krank"), "Sag … (18 Zeichen)");
-        assert_eq!(for_the_log("Richte Max aus, dass ich krank bin"), "Richte Max aus, dass … (13 Zeichen)");
+        assert_eq!(kept("Öffne Paint und mal ein Haus", false), "Öffne Paint und mal ein Haus");
+        assert_eq!(kept("Schreib Liebe Oma", false), "Schreib … (9 Zeichen)");
+        assert_eq!(kept("Kannst du Max eine Nachricht schicken dass ich krank bin", false), "Kannst du Max eine Nachricht … (27 Zeichen)");
+        assert_eq!(kept("Mein Passwort ist Hund", false), "Mein Passwort … (8 Zeichen)");
+        assert_eq!(kept("Meine PIN: 1234", false), "Meine PIN: … (4 Zeichen)");
+        assert_eq!(kept("Gib mir einen Tipp für Minecraft", false), "Gib … (28 Zeichen)");
+        assert_eq!(kept("Spiel Pinguin-Musik", false), "Spiel Pinguin-Musik");
+        assert_eq!(kept("Type Hello", false), "Type … (5 Zeichen)");
+        assert_eq!(kept("Trag Max Mustermann ein", false), "Trag … (18 Zeichen)");
+        assert_eq!(kept("Merk dir, dass ich krank bin", false), "Merk … (23 Zeichen)");
+        assert_eq!(kept("Sag Max, ich bin krank", false), "Sag … (18 Zeichen)");
+        assert_eq!(kept("Richte Max aus, dass ich krank bin", false), "Richte Max aus, dass … (13 Zeichen)");
+        // What a video drowns, or NOVA's own voice, is written down there as "nicht beachtet": in a
+        // dictation it is the user's text.
+        assert_eq!(kept("Liebe Oma, ich bin krank", true), "beim Diktieren (24 Zeichen)");
     }
 
     #[test]

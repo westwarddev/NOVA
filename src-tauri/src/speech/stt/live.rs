@@ -121,7 +121,8 @@ struct Ended {
     number: u64,
     began: Instant,
     sure: u32,
-    /// It sounded like what the PC plays: only a "Stopp" counts, in case it wasn't.
+    /// It sounded like what the PC plays: only what one says to a video counts ("Stopp",
+    /// "Leiser"), in case it wasn't.
     the_pc: bool,
 }
 
@@ -188,7 +189,7 @@ impl Reading {
         self.understood = Some(ended.number);
         set_began(ended.began);
         let text = said(text.trim(), ended.sure, writes());
-        let counts = !ended.the_pc || crate::nova_live::command::is_halt(&text) || crate::nova_live::command::says_stop(&text);
+        let counts = !ended.the_pc || crate::nova_live::command::said_to_a_video(&text, writes());
         if !text.is_empty() && !counts {
             crate::faultlog::note("Ohr", || format!("kam aus dem PC selbst, nicht beachtet: {}", crate::nova_live::for_the_log(&text)));
         }
@@ -340,12 +341,15 @@ pub fn listen_to(
                             let now = echo.now();
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
-                                let only_the_pc = echo.is_the_pc(now - pause, now);
-                                if !only_the_pc {
+                                /// A fifth of a second more on both sides: of a short word too little may be in
+                                /// what is looked at. (In simulated rooms 54 instead of 83 of 240 single words
+                                /// were lost so, and a few more sentences of the video got through.)
+                                const AROUND: usize = 12;
+                                if !echo.is_the_pc(now - pause, now) {
                                     phrase.somebody = true;
-                                } else if phrase.somebody {
+                                } else if phrase.somebody || !echo.is_the_pc(now.saturating_sub(pause + AROUND), now) {
                                     pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS));
-                                    let the_pc = echo.is_the_pc(phrase.from, now - pause);
+                                    let the_pc = echo.is_the_pc(phrase.from.saturating_sub(AROUND), now - pause + AROUND);
                                     // The last sound may reach a little into what was looked at.
                                     phrase.audio.truncate(phrase.audio.len().saturating_sub(samples(ms_of(pause) - 150)));
                                     (phrase.early, phrase.words) = (None, None);
@@ -644,15 +648,15 @@ mod tests {
     }
 
     /// What is made of 6 s that the PC plays and the microphone hears from the loudspeakers, and
-    /// of somebody who says something of 400 ms at `user`, all of it read as `words`. The microphone
-    /// makes everything `quieter` by so much.
-    fn beside_a_video(user: Option<usize>, quieter: f32, words: &'static str) -> Vec<LiveEvent> {
+    /// of somebody who says something at `user` (from there on, so many ms, so loud), all of it
+    /// read as `words`. The microphone makes everything `quieter` by so much.
+    fn beside_a_video(user: Option<(usize, usize, f32)>, quieter: f32, words: &'static str) -> Vec<LiveEvent> {
         use super::super::echo::tests::{in_the_room, talk};
         let video = talk(4, 6.0);
         let mut room = in_the_room(&video, 60, 0.2);
-        for (i, said) in talk(9, 0.4).iter().take(6_400).enumerate() {
-            if let Some(at) = user {
-                room[at * 16 + i] += said * 3.0;
+        if let Some((at, ms, loud)) = user {
+            for (heard, said) in room[at * 16..].iter_mut().zip(&talk(9, 0.4)[..ms * 16]) {
+                *heard += said * loud;
             }
         }
         room.iter_mut().for_each(|sample| *sample /= quieter);
@@ -693,9 +697,19 @@ mod tests {
         // Also with a microphone that makes everything quiet.
         for quieter in [1.0, 20.0] {
             assert_eq!(beside_a_video(None, quieter, "Öffne Paint."), vec![], "{quieter}");
-            let mut events = beside_a_video(Some(3_000), quieter, "Öffne Paint.");
+            let mut events = beside_a_video(Some((3_000, 400, 3.0)), quieter, "Öffne Paint.");
             events.retain(|event| matches!(event, LiveEvent::Final(_)));
             assert_eq!(events, vec![LiveEvent::Final("Öffne Paint.".into())], "{quieter}");
+        }
+    }
+
+    #[test]
+    fn a_short_word_into_a_video_counts_whenever_it_is_said() {
+        // What was heard is looked at half a second at a time, again and again: wherever a word
+        // lies in that, it is found. (This is also so without `AROUND`, which only the recordings show.)
+        for at in (3_000..3_600).step_by(40) {
+            let events = beside_a_video(Some((at, 130, 3.0)), 1.0, "Öffne Paint.");
+            assert!(events.contains(&LiveEvent::Final("Öffne Paint.".into())), "at {at} ms");
         }
     }
 
@@ -712,6 +726,9 @@ mod tests {
         };
         assert_eq!(told("Stopp!", 900), vec![LiveEvent::Final("Stopp!".into())]);
         assert_eq!(told("Hör auf damit.", 1_500), vec![LiveEvent::Final("Hör auf damit.".into())]);
+        // A loud video drowns a single word: these are said to it.
+        assert_eq!(told("Leiser.", 600), vec![LiveEvent::Final("Leiser.".into())]);
+        assert_eq!(told("Pause.", 600), vec![LiveEvent::Final("Pause.".into())]);
         assert_eq!(told("Öffne Paint.", 900), vec![LiveEvent::Nothing]);
         assert_eq!(told("Stopp sagte sie und ging", 4_000), vec![LiveEvent::Nothing]);
     }
