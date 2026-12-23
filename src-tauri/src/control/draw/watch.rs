@@ -51,6 +51,12 @@ pub fn watch(hands: &mut dyn Hands, before: &Picture, patience: Patience, good: 
     Ok(now)
 }
 
+/// The canvas once it is as it should be, or once nothing changes any more.
+pub fn until(hands: &mut dyn Hands, good: &dyn Fn(&Picture) -> bool) -> Result<Picture, String> {
+    let now = hands.look()?;
+    if good(&now) { Ok(now) } else { watch(hands, &now, CHANGE, good) }
+}
+
 /// The canvas once nothing changes any more.
 pub fn still(hands: &mut dyn Hands) -> Result<Picture, String> {
     let now = hands.look()?;

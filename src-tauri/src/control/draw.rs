@@ -483,19 +483,31 @@ impl Sheet {
         Sheet { canvas, left: f64::from(canvas.0) + (width - SHEET.0 * scale) / 2.0, top: f64::from(canvas.1) + (height - SHEET.1 * scale) / 2.0, scale }
     }
 
+    /// Where a point of the sheet lies on the screen; one beside the sheet lies beside the canvas.
     fn place(&self, (x, y): (f64, f64)) -> Spot {
         // What touches the sheet's edge runs on to the canvas' edge: a sky is a whole sky.
         let run = |at: f64, end: f64, on: f64, low: i32, high: i32| {
-            if at <= TO_THE_EDGE {
+            let on = on.round() as i32;
+            if at.abs() <= TO_THE_EDGE {
                 low
-            } else if at >= end - TO_THE_EDGE {
+            } else if (at - end).abs() <= TO_THE_EDGE {
                 high
+            } else if at < 0.0 {
+                on.min(low)
+            } else if at > end {
+                on.max(high)
             } else {
-                (on.round() as i32).clamp(low, high)
+                on.clamp(low, high)
             }
         };
+        let (left, top, right, bottom) = self.on_canvas();
+        (run(x, SHEET.0, self.left + x * self.scale, left, right), run(y, SHEET.1, self.top + y * self.scale, top, bottom))
+    }
+
+    /// Where a stroke may go: left, top, right, bottom.
+    fn on_canvas(&self) -> (i32, i32, i32, i32) {
         let (left, top, right, bottom) = self.canvas;
-        (run(x, SHEET.0, self.left + x * self.scale, left + 1, right - 2), run(y, SHEET.1, self.top + y * self.scale, top + 1, bottom - 2))
+        (left + 1, top + 1, right - 2, bottom - 2)
     }
 
     fn path(&self, points: &[(f64, f64)]) -> Vec<Spot> {
@@ -527,9 +539,7 @@ trait Hands {
     fn stroke(&mut self, path: &[Spot], colour: Rgb, width: f64, calm: bool) -> Result<(), String>;
     /// How many pixels of the screen one of the picture takes: more than one on a small picture
     /// that is shown big. No pen is thinner than that.
-    fn grain(&self) -> f64 {
-        1.0
-    }
+    fn grain(&self) -> f64;
     /// Whether there is a paint bucket.
     fn pours(&self) -> bool;
     fn pour(&mut self, at: Spot, colour: Rgb) -> Result<(), String>;
@@ -577,21 +587,22 @@ fn put(hands: &mut dyn Hands, sheet: &Sheet, shape: &Shape, seen: &mut Picture) 
         }
     };
     if let Some(fill) = shape.fill {
-        let mut ring = sheet.path(&shape.paths[0]);
-        if ring.first() != ring.last() {
-            ring.push(ring[0]);
-        }
-        let ring = begun_inside(ring, sheet.canvas);
+        // Cut off at the canvas' edge: with its points moved there one by one, a mountain that goes
+        // on beside the sheet had another slope.
+        let ring = pixels::cut(&sheet.path(&shape.paths[0]), sheet.on_canvas());
         // A thin outline doesn't hide the soft edge of what lies below.
         let line = shape.line.map(|_| sheet.pixels(shape.width)).filter(|line| shape.width >= 3.5 && *line >= 3.5 * hands.grain().max(1.0));
-        let (count, what) = fill_in(hands, &ring, fill, line, seen)?;
-        steps += count;
-        note(what);
+        if !ring.is_empty() {
+            let (count, what) = fill_in(hands, &begun_inside(ring, sheet.canvas), fill, line, seen)?;
+            steps += count;
+            note(what);
+        }
     }
     // A pen that stays as it is has drawn the outline already, with the rim of what was to be filled.
     if let Some(line) = shape.line.filter(|line| shape.fill.is_none() || hands.mix(*line).is_some()) {
-        for path in &shape.paths {
-            let (count, what) = draw_line(hands, &sheet.path(path), line, sheet.pixels(shape.width), seen)?;
+        for path in shape.paths.iter().flat_map(|path| pixels::pieces(&sheet.path(path), sheet.on_canvas())) {
+            let path = if path.len() > 3 && path.first() == path.last() { begun_inside(path, sheet.canvas) } else { path };
+            let (count, what) = draw_line(hands, &path, line, sheet.pixels(shape.width), seen)?;
             steps += count;
             note(what);
         }
@@ -721,7 +732,7 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
             (&|| Some(vec![(ring.to_vec(), fine), through((slim - 1.0).max(fine))?]), 0.3),
             (&|| Some(vec![(ring.to_vec(), fine), through(slim - 1.0)?, through(slim * 0.5)?]), 0.3),
         ];
-        if let Some(strokes) = ways.iter().find_map(|(way, beside)| way().filter(|strokes| inside.is_done_by(strokes, *beside))) {
+        if let Some(strokes) = ways.iter().find_map(|(way, beside)| way().filter(|strokes| inside.is_done_by(strokes, *beside) && inside.holds(strokes))) {
             for (path, pen) in &strokes {
                 let (more, what) = draw_line(hands, path, fill, *pen, seen)?;
                 steps += more;
@@ -732,7 +743,7 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
             if !full(seen) {
                 // Under the pointer some apps show how thick the pen is.
                 hands.aside()?;
-                *seen = hands.look()?;
+                *seen = watch::until(hands, &full)?;
             }
             if full(seen) {
                 return Ok((steps, problem));
@@ -752,7 +763,10 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
     problem = problem.or(what);
     // Some apps have a pen that stays as it is, whatever NOVA wants.
     let real = pixels::pen(rim, &before, seen);
-    let within = if path.is_some() { pen - OVER } else { pen / 2.0 }.round() as i32 + 1;
+    let fixed = real.map(|(_, real)| real).filter(|real| (real - pen).abs() > (pen * 0.35).max(2.5));
+    // What the rim doesn't cover, nor the outline that comes on top.
+    let half = (fixed.unwrap_or(pen) / 2.0).max(line.filter(|_| fixed.is_none()).map_or(0.0, |line| line / 2.0 - 2.0));
+    let within = (half + if path.is_some() { fine / 2.0 - OVER } else { 0.0 }).round() as i32 + 1;
     let area = Area::within(ring, within);
     let Some(look) = look else {
         // The ink isn't the colour that was meant: a sky, a wall and a door filled with it would
@@ -761,7 +775,6 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
         let (more, what) = hatch_in(hands, ring, &area, fill, ink, Some(pen), seen)?;
         return Ok((steps + more, problem.or(what)));
     };
-    let fixed = real.map(|(_, real)| real).filter(|real| (real - pen).abs() > (pen * 0.35).max(2.5));
     if !hands.pours() {
         let (more, what) = hatch_in(hands, ring, &area, fill, look, fixed, seen)?;
         return Ok((steps + more, problem.or(what)));
@@ -773,21 +786,19 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
             break;
         }
         hands.pour(pour.at, fill)?;
-        let mut now = hands.look()?;
-        if now.at(pour.at).is_none_or(|c| apart(c, look) > 40.0) {
-            input::pause(Duration::from_millis(120))?;
-            now = hands.look()?;
-        }
+        let hit = |now: &Picture| now.at(pour.at).is_some_and(|c| apart(c, look) < 40.0);
+        let now = watch::until(hands, &hit)?;
         let changed = now.differing(seen) > 0;
-        if now.spilled(seen, look, (left - 6, top - 6, right + 6, bottom + 6)) > 40 {
+        let ran_out = |now: &Picture, before: &Picture| now.spilled(before, look, (left - 6, top - 6, right + 6, bottom + 6)) > 40;
+        if ran_out(&now, seen) {
             // It did run out: back, and by hand.
             hands.undo(1)?;
-            *seen = hands.look()?;
+            *seen = watch::until(hands, &|now| !ran_out(now, seen))?;
             break;
         }
         poured += 1;
         steps += u32::from(changed);
-        let hit = now.at(pour.at).is_some_and(|c| apart(c, look) < 40.0);
+        let hit = hit(&now);
         *seen = now;
         if !hit {
             hands.again()?;
@@ -796,10 +807,11 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
             }
         }
     }
+    let mut bare = None;
     if area.covered(seen, look) < 0.97 {
         let (more, what) = hatch_in(hands, ring, &area, fill, look, fixed, seen)?;
         steps += more;
-        problem = problem.or(what);
+        bare = what;
     }
     // Twice at most: what still shows after that is too little to see.
     for _ in 0..2 {
@@ -818,7 +830,7 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
             if part.len() > 3 {
                 let (more, what) = hatch_in(hands, &part, &Area::within(&part, within), fill, look, fixed, seen)?;
                 steps += more;
-                problem = problem.or(what);
+                bare = bare.or(what);
             }
         }
         *seen = hands.look()?;
@@ -830,7 +842,8 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, line: Option<f64>, s
         *seen = hands.look()?;
         steps += 1;
     }
-    Ok((steps, problem))
+    // Of a small star that last stroke filled the rest.
+    Ok((steps, problem.or(bare.filter(|_| area.covered(seen, look) < 0.85))))
 }
 
 /// Fills with the pen alone. `look`: how the colour looks; `fixed`: how thick the pen is, where
@@ -844,7 +857,8 @@ fn hatch_in(hands: &mut dyn Hands, ring: &[Spot], area: &Area, fill: Rgb, look: 
         hands.stroke(&stroke, fill, pen, false)?;
         steps += 1;
     }
-    *seen = hands.look()?;
+    // Only a tip or two may be missing now. What isn't shown yet would be drawn a second time.
+    *seen = watch::until(hands, &|now| area.covered(now, look) >= 0.9)?;
     for stroke in gaps(area, seen, look, fine) {
         hands.stroke(&stroke, fill, fine, false)?;
         steps += 1;
@@ -1772,6 +1786,10 @@ mod tests {
             self.bucket
         }
 
+        fn grain(&self) -> f64 {
+            1.0
+        }
+
         fn pour(&mut self, at: Spot, colour: Rgb) -> Result<(), String> {
             self.pours += 1;
             self.before.push(self.now.clone());
@@ -1897,6 +1915,10 @@ mod tests {
             (json!({ "polygon": [[200, 100], [290, 145], [197, 106]] }), 3),
             (json!({ "polygon": [[400, 200], [560, 360], [564, 356], [404, 196]] }), 2),
             (json!({ "rect": [200, 100, 300, 8] }), 2),
+            // Narrower at its end: a pen as thick as its middle has no room there.
+            (json!({ "curve": [[734, 189], [745, 238], [714, 264], [656, 136], [636, 91], [669, 83], [753, 144], [734, 189]] }), 3),
+            // One of many stars in the sky.
+            (json!({ "polygon": [[553, 217], [557, 227], [567, 228], [559, 234], [562, 244], [553, 239], [544, 244], [547, 234], [539, 228], [549, 227]] }), 4),
             // A star in one go: its lines part the middle from the tips.
             (json!({ "polygon": [[500, 100], [618, 461], [311, 238], [689, 238], [382, 461]] }), 12),
         ] {
@@ -1910,11 +1932,35 @@ mod tests {
                 let area = Area::within(&ring, 0);
                 assert!(Area::within(&ring, 1).bare(&fake.now, named("red")) <= 2, "{shape} at {scale}: {} bare", Area::within(&ring, 1).bare(&fake.now, named("red")));
                 // And it is no bigger than it was meant to be.
-                let red = fake.now.rgba.chunks_exact(4).filter(|c| apart([c[0], c[1], c[2]], named("red")) < 60.0).count();
-                let around = pixels::along(&ring, 1.0).len();
-                assert!(red <= area.size() + around * 5 / 2, "{shape} at {scale}: {red} for {} and {around} around", area.size());
+                let red = (0..fake.now.width * fake.now.height).map(|i| (AT.0 + i % fake.now.width, AT.1 + i / fake.now.width)).filter(|spot| fake.now.at(*spot).is_some_and(|c| apart(c, named("red")) < 60.0));
+                let far = red.filter(|spot| !area.has(*spot)).map(|spot| ring.windows(2).map(|p| pixels::aside(spot, p[0], p[1])).fold(f64::MAX, f64::min)).fold(0.0, f64::max);
+                assert!(far <= 3.0, "{shape} at {scale}: {far} beyond its outline");
             }
         }
+    }
+
+    #[test]
+    fn what_a_thick_outline_covers_need_not_be_filled() {
+        let star = json!({ "polygon": [[724, 518], [727, 527], [737, 525], [731, 533], [737, 540], [727, 539], [724, 548], [721, 539], [711, 540], [717, 533], [711, 525], [721, 527]], "fill": "gray", "color": "green", "width": 14 });
+        for scale in [1.0, 1.44] {
+            let mut fake = Fake::new((1000.0 * scale) as i32, (600.0 * scale) as i32);
+            fake.soft = true;
+            let drawn = fake.draw(json!([star]));
+            assert!(drawn[0].1.is_none() && drawn[0].0 <= 4, "{drawn:?}");
+        }
+    }
+
+    #[test]
+    fn paint_that_shows_late_is_not_poured_again() {
+        let mut fake = Fake::new(1152, 648);
+        fake.late = 4;
+        let drawn = fake.draw(house());
+        assert!(drawn.iter().all(|(_, problem)| problem.is_none()), "{drawn:?}");
+        check_house(&fake);
+        assert_eq!(drawn.iter().map(|(steps, _)| *steps as usize).sum::<usize>(), fake.before.len());
+        let mut quick = Fake::new(1152, 648);
+        quick.draw(house());
+        assert_eq!((fake.pours, fake.strokes), (quick.pours, quick.strokes));
     }
 
     #[test]
@@ -2523,5 +2569,31 @@ mod tests {
         // Its edge runs on to the canvas' edge, what lies inside stays where it is.
         assert_eq!((sheet.place((0.0, 0.0)), sheet.place((1000.0, 600.0)), sheet.place((10.0, 300.0))), ((101, 51), (1298, 648), (210, 350)));
         assert_eq!(sheet.area(), (200, 50, 1000, 600));
+        // What goes on beside the sheet goes on beside the canvas, too.
+        assert_eq!((sheet.place((-150.0, 300.0)), sheet.place((500.0, 700.0)), sheet.place((-50.0, 640.0))), ((50, 350), (700, 750), (101, 690)));
+    }
+
+    #[test]
+    fn a_shape_that_goes_on_beside_the_sheet_is_cut_off_there() {
+        let mut fake = Fake::new(1000, 600);
+        // A mountain whose foot lies outside, a circle on the edge, and a line across everything.
+        let drawn = fake.draw(json!([
+            { "polygon": [[-200, 600], [200, 200], [600, 600]], "fill": "gray", "color": "black" },
+            { "ellipse": [1000, 300, 100, 100], "color": "red" },
+            { "line": [[600, -100], [800, 100], [1100, 100]], "color": "blue" },
+        ]));
+        assert!(drawn.iter().all(|(_, problem)| problem.is_none()), "{drawn:?}");
+        // One that lies beside it altogether isn't even read; drawn it is nothing.
+        let mut beside = read_shape(&json!({ "rect": [200, 100, 50, 50], "fill": "red", "color": "black" })).unwrap();
+        beside.paths[0].iter_mut().for_each(|point| point.0 += 1000.0);
+        let (sheet, mut seen) = (Sheet::on(fake.canvas().1), fake.look().unwrap());
+        assert_eq!(put(&mut fake, &sheet, &beside, &mut seen), Ok((0, None)));
+        // Its slope is straight, down to the left edge of the sheet and no further.
+        let all = [(100.0, 300.0, "black"), (50.0, 350.0, "black"), (10.0, 390.0, "black"), (100.0, 280.0, "white"), (30.0, 340.0, "white"), (100.0, 330.0, "gray"), (20.0, 420.0, "gray"), (300.0, 300.0, "black"), (500.0, 500.0, "black")];
+        // Nothing runs along the edge: there the drawing ends, not the circle or the line.
+        let more = [(900.0, 300.0, "red"), (996.0, 300.0, "white"), (996.0, 240.0, "white"), (720.0, 20.0, "blue"), (650.0, 3.0, "white"), (900.0, 100.0, "blue"), (4.0, 500.0, "gray"), (996.0, 130.0, "white")];
+        for (x, y, name) in all.into_iter().chain(more) {
+            assert_eq!(fake.colour(x, y), named(name), "at {x},{y}");
+        }
     }
 }

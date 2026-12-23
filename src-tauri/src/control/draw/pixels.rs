@@ -216,7 +216,7 @@ impl Area {
         }
     }
 
-    fn has(&self, spot: Spot) -> bool {
+    pub fn has(&self, spot: Spot) -> bool {
         let (x, y) = (spot.0 - self.left, spot.1 - self.top);
         x >= 0 && y >= 0 && x < self.width && y < self.height && self.inside[(y * self.width + x) as usize]
     }
@@ -382,6 +382,11 @@ impl Inside {
             .map(|i| self.area.spot(i))
             .filter(|spot| kept(*spot, self.canvas) == *spot)
             .all(|spot| strokes.iter().any(|(path, pen)| path.windows(2).any(|p| aside(spot, p[0], p[1]) <= pen / 2.0 + beside)))
+    }
+
+    /// Whether strokes, each as thick as it says, stay inside but for a pixel or three.
+    pub fn holds(&self, strokes: &[(Vec<Spot>, f64)]) -> bool {
+        strokes.iter().all(|(path, pen)| along(path, 2.0).into_iter().all(|spot| self.at(spot) >= pen / 2.0 - 3.0 || self.edges(spot) != (None, None)))
     }
 
     /// How much of what lies at least `by` pixels in has that colour.
@@ -666,6 +671,49 @@ pub fn cut(ring: &[Spot], (left, top, right, bottom): (i32, i32, i32, i32)) -> V
     }
     ring.extend(ring.first().copied());
     ring
+}
+
+/// What of a path lies in a box: one piece, or several where it leaves the box and comes back.
+pub fn pieces(path: &[Spot], (left, top, right, bottom): (i32, i32, i32, i32)) -> Vec<Vec<Spot>> {
+    let within = |p: Spot| (left..=right).contains(&p.0) && (top..=bottom).contains(&p.1);
+    if path.iter().copied().all(within) {
+        return if path.is_empty() { Vec::new() } else { vec![path.to_vec()] };
+    }
+    let mut out: Vec<Vec<Spot>> = Vec::new();
+    // Whether the next line goes on where the last one ended.
+    let mut on = false;
+    for pair in path.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+        // The part of the line that lies on the right side of all four edges.
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for (way, room) in [(-dx, a.0 - left), (dx, right - a.0), (-dy, a.1 - top), (dy, bottom - a.1)] {
+            let share = f64::from(room) / way;
+            if way < 0.0 {
+                from = from.max(share);
+            } else if way > 0.0 {
+                to = to.min(share);
+            } else if room < 0 {
+                to = -1.0;
+            }
+        }
+        if from >= to {
+            on = false;
+            continue;
+        }
+        let at = |share: f64| (a.0 + (dx * share).round() as i32, a.1 + (dy * share).round() as i32);
+        match out.last_mut().filter(|_| on) {
+            Some(piece) => piece.push(at(to)),
+            None => out.push(vec![at(from), at(to)]),
+        }
+        on = to >= 1.0;
+    }
+    // Of a closed one the end goes on with the beginning.
+    if on && out.len() > 1 && path.first() == path.last() {
+        let first = out.remove(0);
+        out.last_mut().into_iter().for_each(|last| last.extend(&first[1..]));
+    }
+    out
 }
 
 /// Short strokes with a pen `pen` pixels wide over what of the area doesn't have the colour yet:
@@ -971,6 +1019,21 @@ mod tests {
         // A sky reaches the edge of the canvas: there it stays, only its lower side moves.
         let sky = Inside::of(&[(101, 51), (398, 51), (398, 150), (101, 150), (101, 51)], CANVAS);
         assert_eq!(sky.inset(5.0).unwrap(), [(101, 51), (398, 51), (398, 145), (101, 145), (101, 51)]);
+    }
+
+    #[test]
+    fn a_path_that_leaves_the_canvas_comes_back_where_it_does() {
+        const BOX: (i32, i32, i32, i32) = (0, 0, 100, 100);
+        assert_eq!(pieces(&[(10, 10), (90, 90)], BOX), [[(10, 10), (90, 90)]]);
+        assert_eq!(pieces(&[(50, 50)], BOX), [[(50, 50)]]);
+        assert_eq!(pieces(&[(50, 50), (150, 50), (150, 80), (50, 80)], BOX), [[(50, 50), (100, 50)], [(100, 80), (50, 80)]]);
+        assert_eq!(pieces(&[(-50, 50), (150, 50)], BOX), [[(0, 50), (100, 50)]]);
+        assert!(pieces(&[(150, 50), (50, 150)], BOX).is_empty() && pieces(&[(150, 50)], BOX).is_empty() && pieces(&[], BOX).is_empty());
+        // It only touches the edge: nothing to draw.
+        assert!(pieces(&[(150, 20), (100, 50), (150, 80)], BOX).is_empty());
+        // A closed one that began inside is one piece, not two.
+        assert_eq!(pieces(&[(80, 50), (120, 50), (120, 20), (40, 20), (80, 50)], BOX), [[(100, 20), (40, 20), (80, 50), (100, 50)]]);
+        assert_eq!(cut(&[(-100, 100), (50, 25), (200, 100), (-100, 100)], BOX), [(0, 50), (50, 25), (100, 50), (100, 100), (0, 100), (0, 50)]);
     }
 
     #[test]
