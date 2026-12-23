@@ -1864,9 +1864,10 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
     Ok(Done::Did(format!("Sucht „{query}“ bei Google")))
 }
 
-/// A browser was opened just now ("Öffne Chrome"): it takes an address before its window is there.
+/// A browser was opened just now ("Öffne Chrome"), and no page after it: it takes an address before
+/// its window is there.
 fn starting(memory: &Hands) -> bool {
-    memory.browser.is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(3))
+    memory.opened.is_none() && memory.browser.is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(3))
 }
 
 /// A site, a search page, or the Microsoft Store. In the browser that was opened a moment ago, if
@@ -2118,6 +2119,8 @@ mod tests {
         let opened = |at: Option<Instant>| Hands { browser: at.map(|at| ("chrome.exe", at)), ..Hands::default() };
         assert!(starting(&opened(Some(Instant::now()))));
         assert!(!starting(&opened(None)));
+        let youtube = Hands { opened: command::site("youtube").map(|site| (site, Instant::now())), ..opened(Some(Instant::now())) };
+        assert!(!starting(&youtube), "then it is for that page");
         assert!(!starting(&opened(Instant::now().checked_sub(Duration::from_secs(5)))), "its window is there, with a search field perhaps");
     }
 
