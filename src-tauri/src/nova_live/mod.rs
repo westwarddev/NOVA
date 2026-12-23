@@ -294,6 +294,7 @@ fn halted() -> bool {
 fn stops_the_hands<R: Runtime>(app: &AppHandle<R>, text: &str, when: When) {
     if BUSY.load(Ordering::SeqCst) && calls_off(text) {
         *lock(&HALTED) = Some(when.heard);
+        crate::agent::cancel_run(app);
         crate::control::stop(app);
     }
 }
