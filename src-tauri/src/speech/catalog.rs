@@ -238,23 +238,25 @@ pub const ITEMS: &[Item] = &[
         label: "Parakeet TDT 0.6B v3 + Silero VAD",
         kind: Kind::Recognizer,
         engine: Engine::Parakeet,
+        // The revision these files were first pinned to (the `version` below) is gone from the
+        // server (404, seen 2026-12-22); this one has the very same files, by their hashes.
         files: &[
-            File { name: "nemo128.onnx", url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/", "nemo128.onnx"), sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f", size: 139_764, zip_entry: None },
+            File { name: "nemo128.onnx", url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/96a516af41686ac16739edcdf3f3292d8cab5789/", "nemo128.onnx"), sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f", size: 139_764, zip_entry: None },
             File {
                 name: "encoder-model.int8.onnx",
-                url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/", "encoder-model.int8.onnx"),
+                url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/96a516af41686ac16739edcdf3f3292d8cab5789/", "encoder-model.int8.onnx"),
                 sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
                 size: 652_183_999,
                 zip_entry: None,
             },
             File {
                 name: "decoder_joint-model.int8.onnx",
-                url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/", "decoder_joint-model.int8.onnx"),
+                url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/96a516af41686ac16739edcdf3f3292d8cab5789/", "decoder_joint-model.int8.onnx"),
                 sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
                 size: 18_202_004,
                 zip_entry: None,
             },
-            File { name: "vocab.txt", url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/", "vocab.txt"), sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", size: 93_939, zip_entry: None },
+            File { name: "vocab.txt", url: concat!("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/96a516af41686ac16739edcdf3f3292d8cab5789/", "vocab.txt"), sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", size: 93_939, zip_entry: None },
             File { name: "silero_vad.onnx", url: "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/onnx/model.onnx", sha256: "a4a068cd6cf1ea8355b84327595838ca748ec29a25bc91fc82e6c299ccdc5808", size: 2_243_022, zip_entry: None },
         ],
         license: "CC-BY-4.0 (NVIDIA Parakeet) · MIT (Silero VAD)",
@@ -291,6 +293,8 @@ mod tests {
                 assert!(file.size > 0 && !file.name.contains(['/', '\\']));
                 // Revisions are pinned (a tag, a commit or a package version), never "main".
                 assert!(!file.url.contains("/resolve/main/"));
+                // Its history was rewritten: this one answers "not found", and nobody could get the recognizer.
+                assert!(!file.url.contains("/resolve/8f23f0c"));
             }
         }
         assert_eq!(voice("nova:thorsten-high").map(|i| i.id), Some("thorsten-high"));
