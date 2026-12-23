@@ -1660,7 +1660,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     // "Öffne Peint": the installed app or game that sounds like it, or the page.
     let apps = app.state::<crate::apps::AppCatalog>().with_own(&app.state::<crate::storage::Database>(), false).unwrap_or_default();
     let games = crate::agent::games::library();
-    if let Some(meant) = names::closest(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
+    if let Some(meant) = names::closest_app(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
         if let tools::Found::Sure(_, action, title) = tools::find_app(app, meant)? {
             return start_app(app, memory, &action, &title);
         }
