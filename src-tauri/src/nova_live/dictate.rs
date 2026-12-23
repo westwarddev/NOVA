@@ -239,7 +239,7 @@ pub fn typed(text: &str) -> Option<Typed> {
         return None;
     }
     let made_up = verb == Verb::Dictate && NOT_WORDS.contains(&first) && a_message(rest);
-    if made_up || to_think_up(text, rest, quoted, verb == Verb::Give) || !sure && (NOT_WORDS.contains(&first) && capital.is_none() && !a_saying(rest) || a_message(rest) || to_somebody(text, rest)) {
+    if made_up || to_think_up(text, rest, quoted, verb == Verb::Give) || !sure && (NOT_WORDS.contains(&first) && capital.is_none() && !a_saying(rest) && !states(rest) || a_message(rest) || to_somebody(text, rest)) {
         return None;
     }
     if !quoted && rest.len() > 1 && how_it_looks(text, rest) {
@@ -377,11 +377,16 @@ fn to_think_up(text: &str, rest: &[Word], quoted: bool, give: bool) -> bool {
         // "Die Zahlen von eins bis zehn"
         "die" | "alle" if matches!(word(1), "zahlen" | "buchstaben") => word(2) == "von" || rest.len() == 2,
         // "Den Namen Müller": what it is called, and maybe where it goes.
-        _ if its && !quoted && matches!(word(1), "namen" | "name" | "titel" | "betreff" | "adresse" | "anschrift" | "e-mail" | "email" | "straße" | "ort" | "datum" | "postleitzahl" | "telefonnummer" | "handynummer") => true,
+        _ if its && !quoted && !states(rest) && matches!(word(1), "namen" | "name" | "titel" | "betreff" | "adresse" | "anschrift" | "e-mail" | "email" | "straße" | "ort" | "datum" | "postleitzahl" | "telefonnummer" | "handynummer") => true,
         _ => its && !quoted && (give || rest.len() <= 2),
     };
     // "Python Code für Tetris"
     made || (1..rest.len().min(4)).any(|at| matches!(word(at - 1), "code" | "programm" | "skript" | "script") && matches!(word(at), "für" | "zum" | "der" | "das" | "die"))
+}
+
+/// "Der Film war gut", "Mein Name ist Max": told, and nothing to be made up.
+fn states(rest: &[Word]) -> bool {
+    rest.len() > 3 && matches!(rest[0].2.as_str(), "der" | "die" | "das" | "mein" | "meine" | "dein" | "deine" | "unser" | "unsere") && matches!(rest[2].2.as_str(), "ist" | "war" | "sind" | "waren" | "hat" | "kommt" | "wird" | "geht" | "kann")
 }
 
 /// "Schreib kein Problem", "… was machst du", "… mit freundlichen Grüßen": begins like something to
@@ -416,7 +421,7 @@ fn to_somebody(text: &str, rest: &[Word]) -> bool {
     let first = &text[rest[0].0..rest[0].1];
     let named = first.chars().next().is_some_and(char::is_uppercase) && !NO_NAMES.contains(&rest[0].2.as_str()) && !ASKS.contains(&rest[0].2.as_str());
     let goes_on = rest.get(1).is_some_and(|(.., w)| matches!(w.as_str(), "ich" | "wir" | "du" | "wann" | "wo" | "wie" | "was" | "warum" | "kannst" | "bitte" | "hallo" | "hi" | "hey" | "danke" | "vielen" | "viele" | "alles" | "guten" | "gute" | "ja" | "nein" | "ok" | "okay"));
-    let to_her = rest.len() <= 4 && matches!(rest[0].2.as_str(), "der" | "dem" | "den") && rest.get(1).is_some_and(|(at, ..)| text[*at..].starts_with(char::is_uppercase));
+    let to_her = rest.len() <= 4 && !states(rest) && matches!(rest[0].2.as_str(), "der" | "dem" | "den") && rest.get(1).is_some_and(|(at, ..)| text[*at..].starts_with(char::is_uppercase));
     let addressed = rest.len() > 1 && first.ends_with(':');
     let to = rest.len() > 2 && rest[rest.len() - 2].2 == "an" && text[rest[rest.len() - 1].0..].chars().next().is_some_and(char::is_uppercase);
     named && (goes_on || addressed) || to || to_her
@@ -1112,7 +1117,7 @@ mod tests {
     #[test]
     fn everyday_words_need_no_ai() {
         for said in [
-            "kein Problem", "was machst du", "was geht", "es tut mir leid", "das ist super", "mir geht es gut", "alles klar", "alles Gute zum Geburtstag", "mit freundlichen Grüßen", "nicht schlimm", "noch einen schönen Tag", "auf jeden Fall", "in zehn Minuten bin ich da",
+            "Der Film war gut", "Mein Name ist Max", "das Essen ist fertig", "kein Problem", "was machst du", "was geht", "es tut mir leid", "das ist super", "mir geht es gut", "alles klar", "alles Gute zum Geburtstag", "mit freundlichen Grüßen", "nicht schlimm", "noch einen schönen Tag", "auf jeden Fall", "in zehn Minuten bin ich da",
         ] {
             assert!(super::typed(&format!("Schreib {said}")).is_some_and(|t| !t.sure), "{said}");
         }
