@@ -95,14 +95,11 @@ pub fn flooded(path: &[Spot], colour: Option<Rgb>, width: f64, before: &Picture,
     let Some(colour) = colour else { return false };
     // As much as the pen shows under the pointer.
     const FEW: usize = 400;
-    let new = |i: usize| {
-        let c = |picture: &Picture| [picture.rgba[i * 4], picture.rgba[i * 4 + 1], picture.rgba[i * 4 + 2]];
-        apart(c(now), colour) < 24.0 && apart(c(before), colour) >= 24.0
-    };
     if (before.width, before.height) != (now.width, now.height) {
         return false;
     }
-    let came: Vec<usize> = (0..now.rgba.len() / 4).filter(|i| new(*i)).collect();
+    let new = now.changed(before).filter(|(_, was, is)| apart(*is, colour) < 24.0 && apart(*was, colour) >= 24.0);
+    let came: Vec<usize> = new.map(|((x, y), _, _)| ((y - now.top) * now.width + x - now.left) as usize).collect();
     if came.len() <= FEW {
         return false;
     }
