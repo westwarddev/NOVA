@@ -8,20 +8,24 @@ use tauri::{AppHandle, Runtime};
 use super::pixels::{apart, Picture, Rgb, Spot};
 use super::Hands;
 use crate::agent::pc::{self, Control, Target};
-use crate::control::input;
+use crate::control::input::{self, Pace};
 
 type Rect = (i32, i32, i32, i32);
 
-/// Pixels a millisecond: straight on it is one jump after the other, between which Paint draws
-/// the line itself (straighter than many small steps would be); slowly when that was too fast.
-const QUICK: f64 = 14.0;
-const CALM: f64 = 0.9;
+/// Straight on it is one jump after the other, between which Paint draws the line itself
+/// (straighter than many small steps would be); slowly when that was too fast.
+const QUICK: Pace = Pace { speed: 14.0, turn: Duration::from_millis(18) };
+const CALM: Pace = Pace { speed: 0.9, turn: Duration::from_millis(48) };
+/// In an app NOVA doesn't know: a web page takes in less at once.
+const EVEN: Pace = Pace { speed: 2.4, turn: Duration::from_millis(18) };
 /// Until the app has drawn what it was told.
 const DRAWN: Duration = Duration::from_millis(34);
 /// How long an app may take to say what is in its window.
 const PATIENCE: Duration = Duration::from_millis(2500);
 /// Until a Paint that just opened shows its canvas: on a slow PC that takes a while.
 const LOADED: Duration = Duration::from_secs(8);
+/// How long a notification may hang over the canvas.
+const NOTIFIED: Duration = Duration::from_secs(6);
 /// Smaller than this the canvas is no fun: Paint gets the whole screen.
 const WIDE: i32 = 820;
 
@@ -298,6 +302,9 @@ pub struct Paint {
     /// Paint tells nothing about itself: the canvas was found by looking, and there is nothing to
     /// look up.
     blind: bool,
+    pace: Pace,
+    /// Colours that come out otherwise than the palette shows them, and how.
+    taught: Vec<(Rgb, Rgb)>,
 }
 
 impl Paint {
@@ -358,7 +365,7 @@ impl Paint {
             return Err("Die Zeichenfläche in Paint ist nicht zu sehen.".into());
         }
         let colours = palette(&controls, &found.colours);
-        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind };
+        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, taught: Vec::new() };
         paint.ready();
         Ok(paint)
     }
@@ -446,7 +453,8 @@ impl Paint {
     fn click(&self, at: usize) -> Result<(), String> {
         let (x, y, w, h) = self.controls[at].place().unwrap_or(self.controls[at].rect);
         let spot = (x + w / 2, y + h * 2 / 5);
-        self.mine(spot)?;
+        // Not for long: over the buttons it is rather something that stays.
+        on_top(&self.target, spot, Duration::from_millis(600))?;
         input::trace(&[spot], QUICK)
     }
 
@@ -538,13 +546,19 @@ impl Paint {
 
     /// The mouse goes where Paint is, or nowhere.
     fn mine(&self, spot: Spot) -> Result<(), String> {
-        on_top(&self.target, spot)
+        on_top(&self.target, spot, NOTIFIED)
     }
 }
 
 impl Hands for Paint {
     fn mix(&self, colour: Rgb) -> Option<Rgb> {
-        self.nearest(colour).map(|(look, _)| look)
+        self.nearest(colour).map(|(look, _)| self.taught.iter().rev().find(|(of, _)| *of == look).map_or(look, |(_, comes)| *comes))
+    }
+
+    fn comes_out(&mut self, colour: Rgb, like: Rgb) {
+        if let Some((look, _)) = self.nearest(colour) {
+            self.taught.push((look, like));
+        }
     }
 
     fn stroke(&mut self, path: &[Spot], colour: Rgb, width: f64, calm: bool) -> Result<(), String> {
@@ -560,7 +574,11 @@ impl Hands for Paint {
         self.thick(width)?;
         self.pick(colour)?;
         self.mine(*from)?;
-        input::trace(&path, if calm { CALM } else { QUICK })
+        if calm {
+            // Not quite as fast any more from now on: a stroke that gets lost takes longer than ten.
+            self.pace = Pace { speed: (self.pace.speed * 0.6).max(CALM.speed), turn: (self.pace.turn * 3 / 2).min(CALM.turn) };
+        }
+        input::trace(&path, if calm { CALM } else { self.pace })
     }
 
     fn grain(&self) -> f64 {
@@ -596,6 +614,10 @@ impl Hands for Paint {
         Ok(())
     }
 
+    fn redo(&mut self) -> Result<(), String> {
+        press(&self.target, "ctrl+y")
+    }
+
     fn again(&mut self) -> Result<(), String> {
         unasked(&self.target)?;
         pc::window_action(&self.target, pc::WindowVerb::Focus)?;
@@ -625,6 +647,11 @@ impl Hands for Paint {
         #[cfg(test)]
         let _clock = Clock(&super::tests::EYES, Instant::now());
         input::pause(DRAWN)?;
+        grab(self.canvas)
+    }
+
+    fn glance(&mut self) -> Result<Picture, String> {
+        std::thread::sleep(DRAWN * 3);
         grab(self.canvas)
     }
 
@@ -675,8 +702,8 @@ impl Hands for Pen {
 
     fn stroke(&mut self, path: &[Spot], _: Rgb, _: f64, calm: bool) -> Result<(), String> {
         let Some(from) = path.first() else { return Ok(()) };
-        on_top(&self.target, *from)?;
-        input::trace(path, if calm { CALM } else { 2.4 })
+        on_top(&self.target, *from, NOTIFIED)?;
+        input::trace(path, if calm { CALM } else { EVEN })
     }
 
     fn pours(&self) -> bool {
@@ -691,6 +718,10 @@ impl Hands for Pen {
         (0..steps).try_for_each(|_| press(&self.target, "ctrl+z"))
     }
 
+    fn redo(&mut self) -> Result<(), String> {
+        press(&self.target, "ctrl+y")
+    }
+
     fn again(&mut self) -> Result<(), String> {
         pc::window_action(&self.target, pc::WindowVerb::Focus)
     }
@@ -698,6 +729,11 @@ impl Hands for Pen {
     fn look(&mut self) -> Result<Picture, String> {
         // A web page draws a little later than Paint.
         input::pause(DRAWN * 2)?;
+        grab(self.area)
+    }
+
+    fn glance(&mut self) -> Result<Picture, String> {
+        std::thread::sleep(DRAWN * 3);
         grab(self.area)
     }
 
@@ -719,15 +755,22 @@ fn grab((left, top, right, bottom): (i32, i32, i32, i32)) -> Result<Picture, Str
     Ok(Picture { left, top, width, height, rgba: crate::capture::grab(left, top, width, height)? })
 }
 
-/// Another window may have come up over the canvas: it comes to the front again, or NOVA stops.
-fn on_top(target: &Target, (x, y): Spot) -> Result<(), String> {
+/// Another window may have come up over the canvas: it comes to the front again. A notification
+/// stays on top of everything and goes by itself; what stays longer ends it.
+fn on_top(target: &Target, (x, y): Spot, patience: Duration) -> Result<(), String> {
     let there = || input::window_at(x, y).is_some_and(|(window, _)| window == target.hwnd);
     if there() {
         return Ok(());
     }
+    let until = Instant::now() + patience;
     pc::window_action(target, pc::WindowVerb::Focus)?;
-    input::pause(Duration::from_millis(120))?;
-    if there() { Ok(()) } else { Err(format!("Über der Zeichenfläche von {} liegt ein anderes Fenster.", target.label)) }
+    while Instant::now() < until {
+        input::pause(Duration::from_millis(120))?;
+        if there() {
+            return Ok(());
+        }
+    }
+    Err(format!("Über der Zeichenfläche von {} liegt ein anderes Fenster.", target.label))
 }
 
 fn seen(controls: &[Control]) -> Vec<Seen<'_>> {
@@ -877,8 +920,42 @@ fn palette(controls: &[Control], colours: &[usize]) -> Vec<(Rgb, usize)> {
     if right <= left || bottom <= top {
         return Vec::new();
     }
-    let Ok(picture) = grab((left, top, right, bottom)) else { return Vec::new() };
-    colours.iter().zip(&rects).filter_map(|(at, (x, y, w, h))| Some((picture.at((x + w / 2, y + h / 2))?, *at))).collect()
+    let mut looks = Vec::new();
+    for again in 0..5 {
+        // A window that just came up or grew is still fading in.
+        if again > 0 {
+            std::thread::sleep(Duration::from_millis(110));
+        }
+        let Ok(picture) = grab((left, top, right, bottom)) else { continue };
+        looks = rects.iter().map(|(x, y, w, h)| picture.at((x + w / 2, y + h / 2))).collect();
+        if standard(&looks) {
+            break;
+        }
+    }
+    plausible(looks).into_iter().zip(colours).filter_map(|(look, at)| Some((look?, *at))).collect()
+}
+
+/// Where a swatch shows one of Paint's own colours, in the order Paint has them.
+fn is_standard(at: usize, look: &Option<Rgb>) -> bool {
+    look.zip(super::COLOURS.get(at)).is_some_and(|(look, (_, colour))| apart(look, *colour) < 30.0)
+}
+
+/// Whether these are Paint's own colours, most of them in plain view.
+fn standard(looks: &[Option<Rgb>]) -> bool {
+    looks.iter().enumerate().filter(|(at, look)| is_standard(*at, look)).count() * 2 >= super::COLOURS.len()
+}
+
+/// What was read off the screen, made good where something lay over it (a tooltip, another
+/// program's notification): one colour read wrong, and its strokes never seem to arrive.
+fn plausible(looks: Vec<Option<Rgb>>) -> Vec<Option<Rgb>> {
+    let known = super::COLOURS.len();
+    let kinds: std::collections::HashSet<Rgb> = looks.iter().take(known).flatten().copied().collect();
+    // Hardly any two alike, and not Paint's own: a palette NOVA doesn't know, it is as it looks.
+    if looks.len() < known || (!standard(&looks) && kinds.len() * 2 > known) {
+        return looks;
+    }
+    // The places after them are for the user's own colours; empty they look like a gray.
+    looks.iter().enumerate().take(known).map(|(at, look)| if is_standard(at, look) { *look } else { Some(super::COLOURS[at].1) }).collect()
 }
 
 /// Opens Paint and waits for its window.
@@ -1272,5 +1349,28 @@ text|1152 × 648px||500,980,120,20";
             let _ = DestroyWindow(window);
             assert!(!win::alive(window.0 as isize));
         }
+    }
+
+    #[test]
+    fn a_covered_colour_is_still_the_right_one() {
+        let paints = || super::super::COLOURS.iter().map(|(_, colour)| Some(*colour)).collect::<Vec<_>>();
+        let mut looks = paints();
+        // As the screen shows them, a little off.
+        looks[3] = Some([240, 30, 40]);
+        // NOVA's own island hung over these, and there are empty places for the user's colours.
+        for at in 5..10 {
+            looks[at] = Some([195, 243, 250]);
+        }
+        looks.extend([Some([32, 32, 32]); 10]);
+        let read = plausible(looks);
+        assert_eq!(read.len(), 20);
+        assert_eq!((read[3], read[6], read[9]), (Some([240, 30, 40]), Some([34, 177, 76]), Some([163, 73, 164])));
+        // Something lies over all of it.
+        assert_eq!(plausible(vec![Some([20, 20, 20]); 30]), paints());
+        assert_eq!(plausible(vec![None; 20]), paints());
+        // Other colours than NOVA knows are as they look, and so are a few.
+        let other: Vec<Option<Rgb>> = (0..28).map(|i| Some([i * 9, 255 - i * 9, 120])).collect();
+        assert_eq!(plausible(other.clone()), other);
+        assert_eq!(plausible(other[..3].to_vec()), other[..3]);
     }
 }

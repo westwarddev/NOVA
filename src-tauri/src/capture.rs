@@ -186,7 +186,8 @@ pub fn downscale(rgba: &[u8], width: u32, height: u32, max_edge: u32) -> (Vec<u8
 
 #[cfg(windows)]
 mod win {
-    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
@@ -194,8 +195,8 @@ mod win {
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+        IsWindowVisible, SetWindowDisplayAffinity, GWL_EXSTYLE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_TOPMOST,
     };
 
     pub fn hwnd(raw: isize) -> HWND {
@@ -292,6 +293,25 @@ mod win {
         let mut affinity = WDA_NONE.0;
         // SAFETY: valid out pointer.
         unsafe { GetWindowDisplayAffinity(hwnd(raw), &mut affinity).is_err() || affinity == WDA_NONE.0 }
+    }
+
+    /// NOVA's own windows that lie over other programs, also those that are hidden for the moment.
+    pub fn own_floating_windows() -> Vec<isize> {
+        unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
+            // SAFETY: `list` is the Vec below, alive for the whole EnumWindows call; the rest are plain queries.
+            unsafe {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                if pid == std::process::id() && GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+                    (*(list.0 as *mut Vec<isize>)).push(window.0 as isize);
+                }
+            }
+            BOOL(1)
+        }
+        let mut found: Vec<isize> = Vec::new();
+        // SAFETY: the callback only pushes into `found`, which outlives the call.
+        let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut found as isize)) };
+        found
     }
 
     /// Waits until Windows has drawn the desktop anew (twice: the frame being drawn now may not know yet).
@@ -707,15 +727,32 @@ impl Drop for LeftOut {
     }
 }
 
-/// NOVA's own face, which lies over everything: its island and its panel. The AI has to see what
-/// is under them, and nothing may move over a canvas that is being compared.
-pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
-    // Before Windows 10 2004 a window left out isn't gone but black, all of it: better the small
-    // island as it is than a black box many times its size.
+/// Whether this Windows can leave a window out of pictures. Before Windows 10 2004 it isn't gone but
+/// black, all of it: better the small island as it is than a black box many times its size.
+fn can_leave_out(build: &str) -> bool {
+    build.trim().split('.').next().and_then(|build| build.parse::<u32>().ok()).is_none_or(|build| build >= 19041)
+}
+
+fn leaves_out() -> bool {
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let can = *CAN.get_or_init(|| crate::windows_look::windows::windhawk::build().and_then(|build| build.split('.').next()?.parse::<u32>().ok()).is_none_or(|build| build >= 19041));
-    let labels: &[&str] = if can { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[] };
+    *CAN.get_or_init(|| crate::windows_look::windows::windhawk::build().is_none_or(|build| can_leave_out(&build)))
+}
+
+/// NOVA's own face, which lies over everything: its island and its panel. The AI has to see what
+/// is under them.
+pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
+    let labels: &[&str] = if leaves_out() { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[] };
     LeftOut::new(own_windows(app, labels))
+}
+
+/// Everything of NOVA's that can lie over another program, the dock and the dot too, for as long as
+/// a canvas is compared stroke by stroke: the island hangs right over Paint's colours.
+pub fn leave_out_all_of_nova() -> LeftOut {
+    #[cfg(windows)]
+    let all = if leaves_out() { win::own_floating_windows() } else { Vec::new() };
+    #[cfg(not(windows))]
+    let all = Vec::new();
+    LeftOut::new(all)
 }
 
 /// Where NOVA's panel is while it is open (left, top, width, height).
@@ -929,6 +966,41 @@ mod tests {
         let (same, w, h) = downscale(&rgba, 4, 2, 10);
         assert_eq!((w, h), (4, 2));
         assert_eq!(same, rgba);
+    }
+
+    #[test]
+    fn windows_are_only_left_out_where_windows_can() {
+        assert!(can_leave_out("19041") && can_leave_out("26200.8000"));
+        // There it would be a black field over the program below.
+        assert!(!can_leave_out("18363.1556"));
+        assert!(can_leave_out(""), "one that doesn't say is a new one");
+    }
+
+    /// The island is out of NOVA's pictures while it draws, and back in them afterwards.
+    #[test]
+    #[cfg(windows)]
+    fn novas_windows_come_back_into_pictures() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
+        // SAFETY: a window of this thread, gone at the end of the test.
+        unsafe {
+            let Ok(window) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("Static"), w!(""), WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, None, None, None, None) else { return };
+            let raw = window.0 as isize;
+            assert!(win::own_floating_windows().contains(&raw));
+            // Without a desktop there is no telling.
+            let takes = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE).is_ok() && !win::in_pictures(raw);
+            let _ = SetWindowDisplayAffinity(window, WDA_NONE);
+            if takes {
+                let drawing = leave_out_all_of_nova();
+                let picture = LeftOut::new(vec![raw]);
+                assert!(!win::in_pictures(raw));
+                drop(picture);
+                assert!(!win::in_pictures(raw), "a picture taken meanwhile doesn't bring it back");
+                drop(drawing);
+                assert!(win::in_pictures(raw));
+            }
+            let _ = DestroyWindow(window);
+        }
     }
 
     #[test]
