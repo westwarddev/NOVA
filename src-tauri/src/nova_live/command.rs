@@ -1424,7 +1424,7 @@ pub fn picked(text: &str) -> Option<(u32, Hand)> {
 
 /// What stands for the window in front rather than for a name.
 fn in_front(name: &str) -> bool {
-    matches!(name, "" | "fenster" | "das fenster" | "das fenster hier" | "das wieder" | "dieses fenster" | "aktuelle fenster" | "das aktuelle fenster" | "das" | "es" | "das hier" | "dies" | "dieses" | "hier" | "app" | "die app" | "programm" | "das programm" | "ding")
+    matches!(name, "" | "fenster" | "das fenster" | "das fenster hier" | "das wieder" | "dieses fenster" | "aktuelle fenster" | "das aktuelle fenster" | "ganze fenster" | "das ganze fenster" | "offene fenster" | "das offene fenster" | "ganze programm" | "das ganze programm" | "das" | "es" | "das hier" | "dies" | "dieses" | "hier" | "app" | "die app" | "programm" | "das programm" | "ding")
 }
 
 /// Programs as people call them. Only for what is said without a verb of its own ("Word" in
@@ -1516,6 +1516,10 @@ fn window_name(said: &str) -> Option<String> {
     }
     // "Das obere Fenster": which one that is, is seen on the screen only.
     if named.is_some() && ["ober", "unter", "recht", "link", "hinter", "vorder", "mittler", "groß", "klein"].iter().any(|w| name.strip_prefix(w).is_some_and(|end| matches!(end, "e" | "en" | "es"))) {
+        return None;
+    }
+    // "Das blaue Fenster", "das nervige Fenster": the same.
+    if named.is_some() && said.starts_with("das ") && !name.contains(' ') && name.ends_with('e') && !is_program(name) {
         return None;
     }
     // "Geh zu deinem Bruder", "Mach den Kreis größer": nothing that is a window.
@@ -2255,6 +2259,9 @@ mod tests {
         assert_eq!(fast("Kannst du die Helligkeit runterdrehen?"), fast("Dreh die Helligkeit runter"));
         assert_eq!(fast("Dreh mal die Mucke auf"), Command::Volume(Level::By(10)));
         assert_eq!(fast("Mach det Fenster zu"), Command::Close(String::new()));
+        assert_eq!(fast("Mach das ganze Fenster zu"), Command::Close(String::new()));
+        assert_eq!(parse("Schließ das blaue Fenster"), Parsed::Ai);
+        assert_eq!(fast("Schließ das Chrome-Fenster"), Command::Close("chrome".into()));
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
