@@ -49,8 +49,8 @@ async fn ask<R: Runtime>(app: &AppHandle<R>, system: &str, message: String, tool
     }
     let messages = [Message::user(vec![Part::Text(message)])];
     let tools: Vec<ToolSpec> = tool.into_iter().collect();
-    let request = provider::build(&Request { provider, key: &key, model: &model, system, messages: &messages, tools: &tools, effort: Effort::Low, web: false });
-    let answer = tokio::time::timeout(PATIENCE, super::design::read(request, provider));
+    let request = Request { provider, key: &key, model: &model, system, messages: &messages, tools: &tools, effort: Effort::Low, web: false };
+    let answer = tokio::time::timeout(PATIENCE, super::design::ask_once(&request));
     let turn = tokio::select! {
         turn = answer => turn.map_err(|_| "Das hat zu lange gedauert. Versuch es nochmal.".to_string())?.map_err(|e| super::design::in_german(&e))?,
         () = STOP.notified() => return Err("Abgebrochen.".into()),
