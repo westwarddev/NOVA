@@ -785,12 +785,11 @@ fn has_no_search(looked: Duration, is_browser: bool, page_is_there: impl FnOnce(
     looked > Duration::from_millis(longest) || (looked > Duration::from_millis(soon) && page_is_there())
 }
 
-/// How long to wait before keys go to a window. One that has just come to the front, or in which
-/// something was clicked or typed a moment ago, may not take them yet. One that lay there all along
-/// takes them at once: "Nächster Tab" has nothing to wait for.
-fn before_keys(was_in_front: bool, quiet_for: Duration) -> Duration {
-    const TAKES_THEM_AFTER: Duration = Duration::from_millis(120);
-    if was_in_front { TAKES_THEM_AFTER.saturating_sub(quiet_for) } else { TAKES_THEM_AFTER }
+/// How long to wait before keys go to a window. One that has just been brought to the front, or in
+/// which something was clicked or typed a moment ago, may not take them yet. One that lay there all
+/// along takes them at once: "Nächster Tab" has nothing to wait for.
+fn before_keys(quiet_for: Duration) -> Duration {
+    Duration::from_millis(120).saturating_sub(quiet_for)
 }
 
 #[cfg(windows)]
@@ -1104,6 +1103,7 @@ mod win {
             let asked = Instant::now();
             while asked.elapsed() < Duration::from_millis(320) {
                 if there() {
+                    touched();
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -1117,8 +1117,8 @@ mod win {
         Err("Windows hat NOVA das Fenster nicht nach vorn holen lassen, darum wurde nichts getippt. Klick es einmal an.".into())
     }
 
-    /// When NOVA last did something in another window without mouse or keys: a button pressed, a
-    /// field filled or given the keyboard. Programs, browsers above all, get to that a moment later.
+    /// When NOVA last did something in another window without mouse or keys: brought it to the front,
+    /// pressed a button, filled a field or gave it the keyboard. Programs, browsers above all, get to that a moment later.
     static TOUCHED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
     fn touched() {
@@ -1501,9 +1501,8 @@ mod win {
         if out_of_reach(target.hwnd) {
             return Err(ABOVE_NOVA.replace("{}", &target.label));
         }
-        let was_in_front = is_foreground(window);
         bring_to_front(window)?;
-        std::thread::sleep(super::before_keys(was_in_front, quiet_for()));
+        std::thread::sleep(super::before_keys(quiet_for()));
         // SECURITY: a terminal window holds several tabs (Windows Terminal); what is typed
         // goes to the tab in front, so that must still be the one NOVA picked.
         let terminal = super::is_terminal(&target.label);
@@ -2815,10 +2814,9 @@ mod tests {
 
     #[test]
     fn keys_wait_only_for_a_window_that_came_up_or_was_touched_a_moment_ago() {
-        assert_eq!(before_keys(true, Duration::from_secs(1)), Duration::ZERO, "it lay there all along");
-        assert_eq!(before_keys(true, Duration::from_millis(50)), Duration::from_millis(70), "a click 50 ms ago");
-        // It came up just now, however long nobody has touched anything.
-        assert_eq!(before_keys(false, Duration::from_secs(60)), Duration::from_millis(120));
+        assert_eq!(before_keys(Duration::from_secs(1)), Duration::ZERO, "it lay there all along");
+        assert_eq!(before_keys(Duration::from_millis(50)), Duration::from_millis(70), "a click 50 ms ago");
+        assert_eq!(before_keys(Duration::ZERO), Duration::from_millis(120), "brought to the front just now");
     }
 
     #[test]
