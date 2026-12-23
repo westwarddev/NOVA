@@ -104,9 +104,13 @@ export function islandAssistantOf(input: LinkInput): IslandAssistant {
   const lastStep = current ? current.segments.findLastIndex((segment) => segment.type === "tool") : -1;
   const after = current && lastStep >= 0 ? current.segments.slice(lastStep + 1).map((segment) => (segment.type === "text" ? segment.text : "")).join("") : null;
   const talk = talkState(input, stillOpen, reply !== "");
-  const state = unmeant && !streaming && tools.length === 0 && talk === "completed" ? "idle" : talk;
+  // Having looked at the screen to find that out is nothing that was done, nor a picture to show.
+  const nothing = unmeant && !streaming && tools.every((tool) => tool.name === "look_at_screen");
+  // Not a word about the last step: "Erledigt" would be a lie if it failed, or if the user said no to it.
+  const last = said === "" && !streaming && talk === "completed" ? tools.at(-1)?.state : undefined;
+  const state = last === "failed" ? "error" : (nothing || last === "declined") && talk === "completed" ? "idle" : talk;
   const loading = input.hearing?.wanted && input.hearing.percent !== null ? { percent: input.hearing.percent } : null;
-  const problem = loading || listening || voice.waking ? null : problemOf(input, current?.error ?? (input.state === "error" ? input.detail : null));
+  const problem = loading || listening || voice.waking ? null : problemOf(input, current?.error ?? (last === "failed" ? "" : input.state === "error" ? input.detail : null));
 
   return {
     state,
@@ -118,9 +122,10 @@ export function islandAssistantOf(input: LinkInput): IslandAssistant {
     ...(after === null ? {} : { closing: readable(after, streaming).text }),
     streaming,
     speech: input.speech,
-    task: running?.title ?? null,
+    // The only word about a thought is that the AI is overloaded and NOVA waits: up to half a minute.
+    task: running?.title ?? (input.busy && input.state === "thinking" ? input.detail : null),
     confirm,
-    result,
+    result: nothing ? null : result,
     problem: problem?.message ?? null,
     fixes: problem?.fixes ?? [],
     loading,

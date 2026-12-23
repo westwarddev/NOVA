@@ -146,6 +146,12 @@ pub fn hearing_bytes<R: Runtime>(app: &AppHandle<R>) -> u64 {
     HEARING.into_iter().filter_map(catalog::item).filter(|item| !super::installed(app, item)).map(|item| item.size()).sum()
 }
 
+/// How far the offline hearing is, 0–99, while it is being downloaded, whoever asked for it.
+pub fn hearing_loads<R: Runtime>(app: &AppHandle<R>) -> Option<u8> {
+    let parts = HEARING.map(|id| (part_bytes(id), part_state(app, id)));
+    parts.iter().any(|(_, state)| matches!(state, Install::Downloading { .. })).then(|| percent(&parts))
+}
+
 /// What this PC should use, and how far along it is.
 pub fn setup<R: Runtime>(app: &AppHandle<R>) -> Setup {
     let hearing_bytes = hearing_bytes(app);

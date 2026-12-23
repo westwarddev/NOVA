@@ -815,9 +815,19 @@ pub async fn speech_install<R: Runtime>(app: AppHandle<R>, id: String) -> Comman
     if item.id == "thorsten" {
         crate::tts::tts_install(app.clone()).await?;
     } else {
+        // Whoever loads the hearing here on a new PC wants NOVA to hear, and it hears nothing
+        // without the runtime, which has a button of its own further down.
+        if let Some(runtime) = catalog::item("runtime").filter(|_| needs_runtime(item) && runtime_dir(&app).is_none()) {
+            begin_install(&app, runtime);
+        }
         begin_install(&app, item);
     }
     Ok(status(&app))
+}
+
+/// Piper's voices also run with a program of their own.
+fn needs_runtime(item: &Item) -> bool {
+    matches!(item.engine, catalog::Engine::Parakeet | catalog::Engine::Kokoro)
 }
 
 /// Removes a downloaded item.
@@ -920,6 +930,13 @@ pub(crate) fn recognizer_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hearing_brings_along_what_it_runs_with() {
+        let needs = |id: &str| needs_runtime(catalog::item(id).unwrap());
+        assert!(needs("parakeet") && needs("martin"));
+        assert!(!needs("runtime") && !needs("thorsten") && !needs("kerstin"));
+    }
 
     #[test]
     fn prefs_default_to_auto_throughout() {
