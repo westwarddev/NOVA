@@ -3,10 +3,12 @@
 //! log-mel features (nemo128.onnx) → encoder → token-and-duration decoding.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use ort::session::Session;
 use ort::value::Tensor;
 
+use super::words::{Words, LIKELY};
 use crate::speech::runtime::{self, Device, Runtime};
 
 /// Tokens emitted for one encoder frame before NOVA moves on regardless.
@@ -40,30 +42,130 @@ pub fn detokenize(vocab: &[String], tokens: &[usize]) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Greedy decoding for a token-and-duration transducer: at each frame the
-/// joint network names a token (or blank) and how many frames to skip.
-pub fn tdt_decode(frames: usize, blank: usize, mut step: impl FnMut(usize, Option<usize>) -> Result<(Vec<f32>, Vec<f32>), String>) -> Result<Vec<usize>, String> {
-    let mut tokens: Vec<usize> = Vec::new();
-    let mut t = 0;
-    let mut emitted = 0;
-    while t < frames {
-        // `step` gives the token and duration logits for frame t after the last token.
-        let (logits, durations) = step(t, tokens.last().copied())?;
-        let token = argmax(&logits);
-        let skip = argmax(&durations);
-        if token != blank {
-            tokens.push(token);
-            emitted += 1;
+/// Readings of a phrase that are followed at the same time. Two or three words get more of them:
+/// there the first sound decides on the language, and is often heard wrong. A long sentence
+/// carries itself, and twice as many readings take twice as long.
+const READINGS: usize = 4;
+const READINGS_OF_A_LONG_ONE: usize = 2;
+/// Longer than any command (encoder frames of 80 ms).
+const LONG: usize = 75;
+/// So many tokens are looked at for each reading and frame.
+const CHOICES: usize = 4;
+
+/// What the joint network says after one step: a logit per token and per number of frames to
+/// skip, and the state it is in once the token counts.
+pub struct Step<S> {
+    pub tokens: Vec<f32>,
+    pub durations: Vec<f32>,
+    pub state: S,
+}
+
+/// One way to read the phrase, up to encoder frame `at`.
+#[derive(Clone)]
+struct Reading<S> {
+    at: usize,
+    /// Tokens in this frame so far.
+    here: usize,
+    tokens: Vec<usize>,
+    state: S,
+    /// How well it fits the sound (a log probability).
+    fits: f32,
+    /// What its finished words are worth (`Words`), and the word that is being spelled.
+    words: f32,
+    word: String,
+}
+
+impl<S> Reading<S> {
+    /// Takes the letters of a token in.
+    fn spell(&mut self, token: &str, likely: &Words) {
+        if token.starts_with('▁') || !token.chars().any(char::is_alphanumeric) {
+            self.words += likely.complete(&self.word);
+            self.word.clear();
         }
-        if skip > 0 {
-            t += skip;
-            emitted = 0;
-        } else if token == blank || emitted == MAX_TOKENS_PER_STEP {
-            t += 1;
-            emitted = 0;
+        self.word.extend(token.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase));
+    }
+
+    fn so_far(&self, likely: &Words) -> f32 {
+        self.fits + self.words + likely.so_far(&self.word)
+    }
+
+    fn whole(&self, likely: &Words) -> f32 {
+        self.fits + self.words + likely.complete(&self.word)
+    }
+}
+
+/// Decoding for a token-and-duration transducer: at each frame the joint network names a token
+/// (or blank) and how many frames to skip. Follows the best few readings instead of only the
+/// likeliest token, and prefers one with words people say to NOVA (`likely`).
+pub fn tdt_decode<S: Clone>(frames: usize, vocab: &[String], blank: usize, start: S, likely: &Words, mut step: impl FnMut(usize, Option<usize>, &S) -> Result<Step<S>, String>) -> Result<Vec<usize>, String> {
+    let readings = if frames > LONG { READINGS_OF_A_LONG_ONE } else { READINGS };
+    let mut open = vec![Reading { at: 0, here: 0, tokens: Vec::new(), state: start, fits: 0.0, words: 0.0, word: String::new() }];
+    let mut best: Option<(f32, Vec<usize>)> = None;
+    // Always the ones furthest behind, so what is compared has heard about the same.
+    while let Some(at) = open.iter().map(|reading| reading.at).min() {
+        let (now, mut next): (Vec<_>, Vec<_>) = open.into_iter().partition(|reading| reading.at == at);
+        for reading in now {
+            let Step { tokens, durations, state } = step(at, reading.tokens.last().copied(), &reading.state)?;
+            let skip = argmax(&durations);
+            let total = log_sum(&tokens);
+            let mut choices = likeliest(&tokens, CHOICES);
+            if !choices.contains(&blank) {
+                choices.push(blank);
+            }
+            for token in choices {
+                let mut to = Reading { fits: reading.fits + tokens[token] - total, ..reading.clone() };
+                if token == blank {
+                    to.at += skip.max(1);
+                    to.here = 0;
+                } else {
+                    to.tokens.push(token);
+                    to.state = state.clone();
+                    to.here += 1;
+                    to.spell(vocab.get(token).map_or("", String::as_str), likely);
+                    if skip > 0 || to.here == MAX_TOKENS_PER_STEP {
+                        to.at += skip.max(1);
+                        to.here = 0;
+                    }
+                }
+                if to.at >= frames {
+                    let worth = to.whole(likely);
+                    if best.as_ref().is_none_or(|(most, _)| worth > *most) {
+                        best = Some((worth, to.tokens));
+                    }
+                    continue;
+                }
+                // The same words at the same place count once.
+                match next.iter_mut().find(|other| other.at == to.at && other.tokens == to.tokens) {
+                    Some(other) if other.fits < to.fits => *other = to,
+                    Some(_) => {}
+                    None => next.push(to),
+                }
+            }
+        }
+        next.sort_by(|a, b| b.so_far(likely).total_cmp(&a.so_far(likely)));
+        next.truncate(readings);
+        open = next;
+    }
+    Ok(best.map(|(_, tokens)| tokens).unwrap_or_default())
+}
+
+/// The logarithm of the sum of the exponentials: what turns logits into log probabilities.
+fn log_sum(values: &[f32]) -> f32 {
+    let most = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    most + values.iter().map(|value| (value - most).exp()).sum::<f32>().ln()
+}
+
+/// The places of the `count` largest values.
+fn likeliest(values: &[f32], count: usize) -> Vec<usize> {
+    let mut places: Vec<usize> = Vec::with_capacity(count + 1);
+    for (place, value) in values.iter().enumerate() {
+        if places.len() < count || *value > values[places[count - 1]] {
+            let before = places.iter().position(|&other| *value > values[other]).unwrap_or(places.len());
+            places.insert(before, place);
+            places.truncate(count);
         }
     }
-    Ok(tokens)
+    places
 }
 
 fn argmax(values: &[f32]) -> usize {
@@ -121,11 +223,11 @@ impl Parakeet {
         let frame = |t: usize| -> Vec<f32> { (0..dim).map(|d| data[d * steps + t]).collect() };
         let vocab_len = self.vocab.len();
         let state_len: usize = self.state_shape.iter().product();
-        let mut state = (vec![0f32; state_len], vec![0f32; state_len]);
+        let start = Arc::new((vec![0f32; state_len], vec![0f32; state_len]));
         let blank = self.blank;
         let shape = self.state_shape;
         let decoder = &mut self.decoder;
-        let tokens = tdt_decode(valid, blank, |t, last| {
+        let tokens = tdt_decode(valid, &self.vocab, blank, start, &LIKELY, |t, last, state| {
             let outputs = decoder
                 .run(ort::inputs![
                     "encoder_outputs" => Tensor::from_array(([1usize, dim, 1], frame(t))).map_err(fail)?,
@@ -136,14 +238,12 @@ impl Parakeet {
                 ])
                 .map_err(fail)?;
             let (_, logits) = outputs["outputs"].try_extract_tensor::<f32>().map_err(fail)?;
-            let token_logits = logits[..vocab_len.min(logits.len())].to_vec();
-            let durations = logits.get(vocab_len..).unwrap_or(&[]).to_vec();
-            let next = (outputs["output_states_1"].try_extract_tensor::<f32>().map_err(fail)?.1.to_vec(), outputs["output_states_2"].try_extract_tensor::<f32>().map_err(fail)?.1.to_vec());
-            // The new state counts only once a real token was emitted.
-            if argmax(&token_logits) != blank {
-                state = next;
-            }
-            Ok((token_logits, durations))
+            Ok(Step {
+                tokens: logits[..vocab_len.min(logits.len())].to_vec(),
+                durations: logits.get(vocab_len..).unwrap_or(&[]).to_vec(),
+                // Counts only for a reading that takes a real token from here.
+                state: Arc::new((outputs["output_states_1"].try_extract_tensor::<f32>().map_err(fail)?.1.to_vec(), outputs["output_states_2"].try_extract_tensor::<f32>().map_err(fail)?.1.to_vec())),
+            })
         })?;
         Ok(detokenize(&self.vocab, &tokens))
     }
@@ -161,24 +261,63 @@ mod tests {
         assert_eq!(detokenize(&vocab, &[0, 1]), "Hallo");
     }
 
+    fn table(tokens: &[&str]) -> Vec<String> {
+        tokens.iter().map(|token| token.to_string()).collect()
+    }
+
+    /// Logits that say exactly these probabilities, and how many frames to skip.
+    fn named(probabilities: &[f32], skip: usize) -> Step<()> {
+        let durations = (0..5).map(|n| if n == skip { 9.0 } else { 0.0 }).collect();
+        Step { tokens: probabilities.iter().map(|p| p.max(1e-9).ln()).collect(), durations, state: () }
+    }
+
     #[test]
     fn decodes_tokens_and_durations() {
         // Frames 0..6; blank = 3. Frame 0: token 1, stay; then blank, skip 2; frame 2: token 2 and skip 4 → done.
-        let script = |t: usize, last: Option<usize>| -> (Vec<f32>, Vec<f32>) {
-            match (t, last) {
-                (0, None) => (vec![0.0, 9.0, 0.0, 0.0], vec![9.0, 0.0, 0.0, 0.0, 0.0]),
-                (0, Some(1)) => (vec![0.0, 0.0, 0.0, 9.0], vec![0.0, 0.0, 9.0, 0.0, 0.0]),
-                (2, _) => (vec![0.0, 0.0, 9.0, 0.0], vec![0.0, 0.0, 0.0, 0.0, 9.0]),
-                _ => (vec![0.0, 0.0, 0.0, 9.0], vec![0.0, 9.0, 0.0, 0.0, 0.0]),
-            }
-        };
-        let tokens = tdt_decode(6, 3, |t, last| {
-            Ok(script(t, last))
+        let vocab = table(&["<unk>", "▁a", "▁b", "<blk>"]);
+        let tokens = tdt_decode(6, &vocab, 3, (), &Words::new(""), |t, last, _| {
+            Ok(match (t, last) {
+                (0, None) => named(&[0.0, 0.9, 0.0, 0.1], 0),
+                (0, Some(1)) => named(&[0.0, 0.1, 0.0, 0.9], 2),
+                (2, _) => named(&[0.0, 0.0, 0.9, 0.1], 4),
+                _ => named(&[0.0, 0.0, 0.0, 1.0], 1),
+            })
         })
         .unwrap();
         assert_eq!(tokens, vec![1, 2]);
         // A frame that keeps naming tokens moves on after ten.
-        let stuck = tdt_decode(2, 3, |_, _| Ok((vec![0.0, 9.0, 0.0, 0.0], vec![9.0, 0.0, 0.0, 0.0, 0.0]))).unwrap();
+        let stuck = tdt_decode(2, &vocab, 3, (), &Words::new(""), |_, _, _| Ok(named(&[0.0, 1.0, 0.0, 0.0], 0))).unwrap();
         assert_eq!(stuck.len(), 2 * MAX_TOKENS_PER_STEP);
+    }
+
+    /// "Öffne Paint" as it was read: the first sound is a little more like "Of" than like "Öff".
+    fn of_a_pint(_: usize, last: Option<usize>, _: &()) -> Result<Step<()>, String> {
+        Ok(match last {
+            None => named(&[0.55, 0.0, 0.0, 0.4, 0.0, 0.0, 0.05], 1),
+            Some(0) => named(&[0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.1], 1),
+            Some(1) => named(&[0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.1], 1),
+            Some(3) => named(&[0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.1], 1),
+            Some(4) => named(&[0.0, 0.0, 0.45, 0.0, 0.0, 0.4, 0.15], 1),
+            _ => named(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 1),
+        })
+    }
+
+    #[test]
+    fn a_command_wins_over_words_that_sound_like_it() {
+        let vocab = table(&["▁Of", "▁a", "▁pint", "▁Öff", "ne", "▁Paint", "<blk>"]);
+        let read = |words: &'static str| detokenize(&vocab, &tdt_decode(5, &vocab, 6, (), &Words::new(words), of_a_pint).unwrap());
+        assert_eq!(read(""), "Of a pint", "what the sound alone says");
+        assert_eq!(read("öffne paint"), "Öffne Paint");
+        // Only whole words count: this isn't "öffnen", and nothing here sounds like the others.
+        assert_eq!(read("öffnen schließen"), "Of a pint");
+        // The last word counts too, though nothing comes after it.
+        assert_eq!(read("öffne"), "Öffne pint");
+    }
+
+    #[test]
+    fn finds_the_likeliest_tokens() {
+        assert_eq!(likeliest(&[0.1, 3.0, -1.0, 2.0, 5.0], 3), vec![4, 1, 3]);
+        assert_eq!(likeliest(&[1.0, 2.0], 4), vec![1, 0]);
+        assert!((log_sum(&[0.25f32.ln(), 0.75f32.ln()])).abs() < 1e-5);
     }
 }

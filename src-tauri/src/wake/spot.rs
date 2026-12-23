@@ -170,16 +170,6 @@ pub fn without_call(text: String) -> String {
     }
 }
 
-/// A phrase as Parakeet reads it best: at a steady level whatever the microphone
-/// gives, with a moment of silence around it so the first and last sound count.
-fn prepared(audio: &[f32]) -> Vec<f32> {
-    let peak = audio.iter().fold(0f32, |most, sample| most.max(sample.abs())).max(0.001);
-    // Limited: amplifying near-silence only makes noise.
-    let gain = (0.5 / peak).min(12.0);
-    let pad = std::iter::repeat_n(0.0, 16_000 / 5);
-    pad.clone().chain(audio.iter().map(|sample| sample * gain)).chain(pad).collect()
-}
-
 /// Puts together what belongs to one call: the name, and what was said after it over one or two breaths.
 #[derive(Default)]
 struct Attention {
@@ -313,7 +303,7 @@ struct Words {
 /// What a phrase says; of long talk only the beginning, unless that calls NOVA.
 fn transcribed(asr: &mut dyn stt::Transcriber, phrase: &Phrase) -> Result<Words, String> {
     let seconds = phrase.audio.len() as f64 / phrase.rate.max(1) as f64;
-    let mut words = |audio: &[f32]| asr.transcribe(&prepared(&crate::speech::wav::resample(audio, phrase.rate, 16_000)));
+    let mut words = |audio: &[f32]| asr.transcribe(&stt::prepared(audio, phrase.rate));
     if !phrase.whole && phrase.audio.len() > samples(phrase.rate, LONGEST_PHRASE) {
         let beginning = words(&phrase.audio[..samples(phrase.rate, BEGINNING)])?;
         if read_call(&beginning).0 == Call::No {
@@ -599,7 +589,7 @@ mod tests {
                 // What the microphone's cut leaves: the "Hey" starts too late.
                 let cut: Vec<f32> = normal.iter().skip(1600).copied().collect();
                 for (condition, audio) in [("clean", &normal), ("quiet", &quiet), ("noisy", &noisy), ("cut", &cut)] {
-                    let text = asr.transcribe(&prepared(audio)).unwrap_or_default();
+                    let text = asr.transcribe(&stt::prepared(audio, 16_000)).unwrap_or_default();
                     let (verdict, request) = read_call(&text);
                     total += 1;
                     match verdict {
@@ -640,12 +630,12 @@ mod tests {
     fn measure(label: &str, recognizer: &mut Recognizer, call: &[f32]) {
         use std::time::Instant;
         let Recognizer { asr, vad, .. } = recognizer;
-        let text = asr.transcribe(&prepared(&crate::speech::wav::resample(call, 48_000, 16_000))).unwrap();
+        let text = asr.transcribe(&stt::prepared(call, 48_000)).unwrap();
         println!("{label}: heard {text:?} → {:?}", read_call(&text).0);
         let decodes = (0..20)
             .map(|_| {
                 let started = Instant::now();
-                asr.transcribe(&prepared(&crate::speech::wav::resample(call, 48_000, 16_000))).unwrap();
+                asr.transcribe(&stt::prepared(call, 48_000)).unwrap();
                 started.elapsed().as_secs_f64() * 1000.0
             })
             .collect();
@@ -888,7 +878,7 @@ mod tests {
     impl stt::Transcriber for Reads {
         fn transcribe(&mut self, audio: &[f32]) -> Result<String, String> {
             std::thread::sleep(self.takes);
-            // Without the silence `prepared` puts around it.
+            // Without the silence `stt::prepared` puts around it.
             self.lengths.lock().unwrap().push(audio.len() as f64 / 16_000.0 - 0.4);
             self.texts.pop_front().unwrap_or(Ok("")).map(str::to_string)
         }
@@ -974,14 +964,5 @@ mod tests {
         assert!(matches!(stopped(mic::MicError::Denied).shown, Listener::Unavailable { settings: Some("privacy-microphone"), .. }));
         assert!(stopped(mic::MicError::Lost).again < stopped(mic::MicError::Denied).again, "plugged in again it goes on at once");
         assert!(matches!(Stopped::from(&Failure::Recognizer("broken".into())).shown, Listener::Unavailable { .. }));
-    }
-
-    #[test]
-    fn prepares_any_level_for_reading() {
-        let audio = prepared(&[0.01, -0.02]);
-        assert_eq!(audio.len(), 2 + 2 * 3200);
-        assert!((audio[3201] - -0.24).abs() < 0.001, "amplified, but limited");
-        assert!((prepared(&[0.8, -0.2])[3200] - 0.5).abs() < 0.001, "brought down too");
-        assert_eq!(prepared(&[]).len(), 2 * 3200);
     }
 }
