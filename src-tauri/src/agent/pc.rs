@@ -605,6 +605,28 @@ pub fn browser_window(all: &[WindowInfo]) -> Result<Target, String> {
     pick_window(all, &window.hwnd.to_string())
 }
 
+/// Opens a page in the browser the user has in front, or else in the one Windows opens links with:
+/// that is often another, and nobody is logged in there.
+pub fn open_page(url: &str) -> Result<(), String> {
+    // One address and nothing the browser could take for more.
+    let plain = url.starts_with("https://") && !url.contains([' ', '"']);
+    let browser = windows().into_iter().find(|w| w.foreground).filter(|w| plain && is_whole_browser(w)).map(|w| win::program_file(w.pid)).filter(|file| !file.is_empty());
+    if browser.is_some_and(|file| crate::shell::run_program(&file, url).is_ok()) {
+        return Ok(());
+    }
+    crate::shell::open_url(url)
+}
+
+/// A browser with its tabs, and not an app made of one page (WhatsApp in Edge): those don't have
+/// the browser's name at the end of their title.
+fn is_whole_browser(window: &WindowInfo) -> bool {
+    let name = match window.process.as_str() {
+        "msedge" => "edge",
+        other => other,
+    };
+    BROWSERS.contains(&window.process.as_str()) && window.title.to_lowercase().rsplit([' ', '\u{a0}']).take(4).any(|word| word.trim_matches(|c: char| !c.is_alphanumeric()) == name)
+}
+
 /// Things NOVA leaves to the user on a web page: anything that spends money, logs
 /// in, signs up or sends something away in their name.
 const PAGE_HANDS_OFF: &[&str] = &[
@@ -816,6 +838,11 @@ mod win {
     }
 
     fn process_name(pid: u32) -> String {
+        super::stem(program_file(pid).rsplit('\\').next().unwrap_or_default())
+    }
+
+    /// The file a process was started from; empty when Windows doesn't say.
+    pub fn program_file(pid: u32) -> String {
         // SAFETY: the handle is closed below; the buffer outlives the call.
         unsafe {
             let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
@@ -823,11 +850,7 @@ mod win {
             let mut len = buffer.len() as u32;
             let done = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len);
             let _ = CloseHandle(process);
-            if done.is_err() {
-                return String::new();
-            }
-            let path = String::from_utf16_lossy(&buffer[..len as usize]);
-            super::stem(path.rsplit('\\').next().unwrap_or_default())
+            if done.is_ok() { String::from_utf16_lossy(&buffer[..len as usize]) } else { String::new() }
         }
     }
 
@@ -2747,6 +2770,7 @@ mod win {
     pub fn main_windows() -> Vec<WindowInfo> { Vec::new() }
     pub fn is_dialog(_: isize) -> bool { false }
     pub fn is_console(_: isize) -> bool { false }
+    pub fn program_file(_: u32) -> String { String::new() }
     pub fn main_window(window: isize) -> isize { window }
     pub fn key_of(_: char) -> Option<((u16, bool), Vec<u16>)> { None }
     pub fn app_of(_: isize) -> String { String::new() }
@@ -2983,6 +3007,24 @@ mod tests {
         let text = page_lines(&[element("document", "Shop", Some("https://shop.example/")), element("text", "Preis", None), element("text", "Preis", None), element("link", "Weiter", Some("https://shop.example/2")), element("button", "Filter", None)]);
         assert_eq!(text, "Page: Shop (https://shop.example/)\nPreis\n[link] Weiter -> https://shop.example/2\n[button] Filter");
         assert!(page_lines(&[element("text", &"x".repeat(LONGEST_PAGE + 5), None)]).ends_with("the page goes on]"));
+    }
+
+    #[test]
+    fn an_app_made_of_a_page_is_no_browser_to_open_others_in() {
+        let window = |title: &str, process: &str| WindowInfo { hwnd: 1, title: title.into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground: true };
+        for (title, process) in [
+            ("Lofi - YouTube - Google Chrome", "chrome"),
+            ("Neuer Tab - Google Chrome (Inkognito)", "chrome"),
+            ("heise online und 3 weitere Seiten - Persönlich – Microsoft\u{200b} Edge", "msedge"),
+            ("heise online — Mozilla Firefox", "firefox"),
+            ("heise online — Mozilla Firefox Privater Modus", "firefox"),
+            ("Kurznachrichten - Opera", "opera"),
+        ] {
+            assert!(is_whole_browser(&window(title, process)), "{title}");
+        }
+        assert!(!is_whole_browser(&window("WhatsApp", "msedge")));
+        assert!(!is_whole_browser(&window("YouTube Music - Lofi", "chrome")));
+        assert!(!is_whole_browser(&window("Google Chrome.docx - Word", "winword")));
     }
 
     #[test]

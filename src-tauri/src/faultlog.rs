@@ -202,6 +202,23 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, db: &Database) {
     }
 }
 
+/// A fault in NOVA's own code ends her on the spot: the log says where it was, and no key or mouse
+/// button stays pressed that she held. What the fault says isn't kept, it may quote what was being
+/// written.
+pub fn watch_for_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |fault| {
+        crate::control::input::release_in_a_crash();
+        note("NOVA", || crashed(fault.location()));
+        usual(fault);
+    }));
+}
+
+fn crashed(place: Option<&std::panic::Location<'_>>) -> String {
+    let thread = std::thread::current();
+    format!("ABSTURZ in {}, Thread {}", place.map_or_else(|| "?".into(), |at| format!("{}:{}", at.file(), at.line())), thread.name().unwrap_or("ohne Namen"))
+}
+
 fn begun<R: Runtime>(app: &AppHandle<R>) {
     note("NOVA", || format!("Version {}, Protokoll läuft", app.package_info().version));
 }
@@ -297,6 +314,13 @@ mod tests {
         assert!(text.len() < MOST as usize && text.starts_with("alt\n") && text.trim_end().ends_with("neu"));
         *PLACE.lock().unwrap() = None;
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_crash_says_where_it_was() {
+        let said = std::thread::Builder::new().name("nova-live-hands".into()).spawn(|| crashed(Some(std::panic::Location::caller()))).unwrap().join().unwrap();
+        assert!(said.contains(".rs:") && said.contains("nova-live-hands"), "{said}");
+        assert!(crashed(None).starts_with("ABSTURZ in ?"));
     }
 
     #[test]
