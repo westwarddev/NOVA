@@ -189,10 +189,10 @@ async fn fetch(file: &Download, progress: &(dyn Fn(u64) + Sync)) -> Result<Vec<u
     Ok(body)
 }
 
-/// Runs a program without a console window and waits for it.
-fn run_hidden(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
+/// Runs a program in `dir` without a console window and waits for it.
+fn run_hidden(program: &Path, dir: &Path, args: &[&str]) -> Result<(), String> {
     let mut command = std::process::Command::new(program);
-    command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command.current_dir(dir).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -226,9 +226,9 @@ async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let zip = staging.join("piper.zip");
     std::fs::write(&zip, &engine).map_err(|e| e.to_string())?;
     drop(engine);
-    // Windows' own tar unpacks zip archives.
+    // Windows' own tar unpacks zip archives. It is another one that can't read every folder's name.
     let tar = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("tar.exe");
-    run_hidden(&tar, &["-xf".as_ref(), zip.as_os_str(), "-C".as_ref(), staging.as_os_str()])?;
+    run_hidden(&tar, &staging, &["-xf", "piper.zip"])?;
     if !staging.join("piper").join("piper.exe").is_file() {
         return Err("Im Archiv der Stimme fehlt piper.exe".into());
     }
@@ -289,15 +289,26 @@ pub struct ExeVoice {
     pub speaker: Option<i64>,
 }
 
+/// `path` for a program started in `dir`. piper.exe reads names in Windows' old character set:
+/// with an umlaut in the user's folder it found neither the voice nor where to put the sound.
+fn seen_from(dir: &Path, path: &Path) -> PathBuf {
+    if let Ok(inside) = path.strip_prefix(dir) {
+        return inside.to_path_buf();
+    }
+    let beside = dir.parent().and_then(|above| path.strip_prefix(above).ok());
+    beside.map_or_else(|| path.to_path_buf(), |beside| Path::new("..").join(beside))
+}
+
 fn start_engine(dir: &Path, voice: &ExeVoice, length: u32) -> Result<Engine, String> {
     use std::io::BufRead;
     let f = files(dir);
     let mut command = std::process::Command::new(&f.exe);
     command
         .arg("--model")
-        .arg(&voice.model)
+        .arg(seen_from(dir, &voice.model))
         .arg("--config")
-        .arg(&voice.config)
+        .arg(seen_from(dir, &voice.config))
+        .args(["--espeak_data", "piper\\espeak-ng-data"])
         .args(["--json-input", "--quiet", "--sentence_silence", "0.25", "--length_scale"])
         .arg(format!("{:.2}", length as f32 / 100.0));
     if let Some(speaker) = voice.speaker {
@@ -360,7 +371,7 @@ fn synthesize(state: &TtsState, dir: &Path, voice: &ExeVoice, text: &str, rate: 
     let out = files(dir).out;
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let file = out.join(format!("{}.wav", state.next_file.fetch_add(1, Ordering::Relaxed)));
-    let line = serde_json::json!({ "text": text, "output_file": file }).to_string();
+    let line = serde_json::json!({ "text": text, "output_file": seen_from(dir, &file) }).to_string();
     let sent = writeln!(engine.stdin, "{line}").and_then(|()| engine.stdin.flush());
     let written = sent.map_err(|e| e.to_string()).and_then(|()| engine.written.recv_timeout(SENTENCE_LIMIT).map_err(|_| "NOVAs Stimme antwortet nicht".to_string()));
     engine.last_used = Instant::now();
@@ -548,6 +559,16 @@ mod tests {
     #[test]
     fn hashes_like_sha256() {
         assert_eq!(sha256(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn piper_is_told_no_name_with_the_users_folder_in_it() {
+        let nova = Path::new("C:/Users/Jürgen Müller/AppData/Local/nova");
+        let dir = nova.join("voice");
+        assert_eq!(seen_from(&dir, &files(&dir).model), Path::new("thorsten.onnx"));
+        assert_eq!(seen_from(&dir, &files(&dir).out.join("3.wav")), Path::new("out/3.wav"));
+        assert_eq!(seen_from(&dir, &nova.join("speech/kerstin/model.onnx")), Path::new("../speech/kerstin/model.onnx"));
+        assert_eq!(seen_from(&dir, Path::new("D:/x.onnx")), Path::new("D:/x.onnx"));
     }
 
     #[test]
