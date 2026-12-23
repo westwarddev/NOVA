@@ -167,7 +167,9 @@ fn search_page(query: &str) -> Result<Value, String> {
 
 /// The videos YouTube finds for `query`, best first.
 pub fn search(query: &str) -> Result<Vec<Video>, String> {
-    let mut videos = videos_in(&search_page(query)?);
+    // Then only the page with the results opens and nothing plays: the log says why.
+    let page = search_page(query).inspect_err(|why| crate::faultlog::note("YouTube", || why.clone()))?;
+    let mut videos = videos_in(&page);
     videos.truncate(MOST_LISTED);
     Ok(videos)
 }

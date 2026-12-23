@@ -2216,7 +2216,7 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             let runs = types_commands(&action);
             Ok(Prepared { title, detail: detail.map(|d| if runs { format!("{d} · Was hier getippt wird, läuft als Befehl.") } else { d }), action, risk: if runs { Risk::High } else { Risk::Confirm } })
         }
-        "spotify_play" | "spotify_library" | "spotify_control" if crate::assistant::in_game(app) => {
+        "spotify_play" | "spotify_library" | "spotify_control" if super::play::in_a_game(app) => {
             Err("Nicht während eines Spiels im Vollbild: Spotify käme nach vorn und könnte dich die Runde kosten. Pause, vor, zurück und die Lautstärke gehen weiter (media_control).".into())
         }
         "spotify_play" => {
@@ -2524,7 +2524,7 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
         },
         "youtube" => {
             let action = str_arg(input, "action")?;
-            if matches!(action, "play" | "fullscreen" | "captions") && crate::assistant::in_game(app) {
+            if matches!(action, "play" | "fullscreen" | "captions") && super::play::in_a_game(app) {
                 return Err("Nicht während eines Spiels im Vollbild: Der Browser käme nach vorn und könnte dich die Runde kosten. Was schon läuft, lässt sich weiter steuern (media_control).".into());
             }
             let query = || optional_str(input, "query").map(|q| q.chars().take(200).collect::<String>());
@@ -2733,7 +2733,7 @@ Läuft mit deinen Rechten (nicht als Administrator), unsichtbar und höchstens e
                 risk: Risk::Confirm,
             })
         }
-        "browser_read" | "browser_use" if crate::assistant::in_game(app) => Err("Nicht während eines Spiels im Vollbild: Der Browser müsste nach vorn kommen.".into()),
+        "browser_read" | "browser_use" if super::play::in_a_game(app) => Err("Nicht während eines Spiels im Vollbild: Der Browser müsste nach vorn kommen.".into()),
         "browser_read" => Ok(Prepared {
             title: "Deinen Browser für diese Bitte benutzen".into(),
             detail: Some(BROWSER_DETAIL.into()),
@@ -2978,7 +2978,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: "NOVA Live is on and listening. Say at most \"Live ist an.\"".into(), summary: "NOVA Live gestartet".into(), ..Outcome::default() })
         }
         Action::OpenUrl(url) => {
-            crate::shell::open_url(url)?;
+            pc::open_page(url)?;
             Ok(Outcome { for_model: format!("Opened {url}"), summary: format!("{url} geöffnet"), ..Outcome::default() })
         }
         Action::SystemInfo => {
@@ -3044,8 +3044,8 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             Ok(Outcome { for_model: format!("Moved {} to the Recycle Bin", path.display()), summary: format!("{} in den Papierkorb gelegt", display_name(path)), ..Outcome::default() })
         }
         Action::SearchWeb(query) => {
-            crate::shell::open_url(&format!("https://www.google.com/search?q={}", crate::shell::encode_query(query)))?;
-            Ok(Outcome { for_model: format!("Opened a web search for “{query}” in the default browser. You can't see its results."), summary: "In deinem Browser geöffnet".into(), ..Outcome::default() })
+            pc::open_page(&format!("https://www.google.com/search?q={}", crate::shell::encode_query(query)))?;
+            Ok(Outcome { for_model: format!("Opened a web search for “{query}” in the browser. You can't see its results."), summary: "In deinem Browser geöffnet".into(), ..Outcome::default() })
         }
         Action::ReadWebpage(url) => {
             let page = super::web::read(url)?;

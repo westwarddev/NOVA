@@ -1144,15 +1144,8 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     let commands: Vec<Command> = parsed.into_iter().filter_map(|p| if let Parsed::Fast(c) = p { Some(c) } else { None }).collect();
     if commands.is_empty() {
         // "Spiel Lofi auf YouTube", "Spiel Entspannungsmusik": what NOVA knows without the AI too.
-        match play(app, memory, text) {
-            Some(Ok(Done::Did(did))) => {
-                // "Nochmal" is this one, and not what was done before it.
-                memory.last = Some(deeds::Last::Asked(text.trim().to_string()));
-                return show(app, Some(did), None);
-            }
-            Some(Ok(Done::No(why))) => return show(app, None, Some(why)),
-            Some(Err(problem)) => return over_to_ai(app, memory, text, &[], Some(problem)),
-            Some(Ok(Done::Ai)) | None => {}
+        if played(app, memory, text) {
+            return;
         }
         let mut did = Vec::new();
         if let Some(Ahead { did: Some(opened), front }) = ahead.or_else(|| opens(app, memory, text)) {
@@ -1161,10 +1154,13 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         }
         return over_to_ai(app, memory, text, &did, None);
     }
-    // "Nochmal" after something the AI did.
+    // "Nochmal" after something the AI did, or a song.
     if let ([Command::Again(None)], Some(deeds::Last::Asked(wish))) = (commands.as_slice(), memory.last.as_ref()) {
         let wish = wish.clone();
-        return ask_ai(app, memory, &wish);
+        if !played(app, memory, &wish) {
+            ask_ai(app, memory, &wish);
+        }
+        return;
     }
     if about_the_ais_work(memory, text, &commands) {
         return over_to_ai(app, memory, text, &[], None);
@@ -1428,6 +1424,21 @@ fn wanted(text: &str) -> Option<Wanted> {
     }
     let query = command::corrected(query);
     Some(if video { Wanted::Video(query) } else { Wanted::Music(query, kind) })
+}
+
+/// Sees to "Spiel …", if it is one that can be done without the AI, or hands it on when it failed.
+fn played<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> bool {
+    match play(app, memory, text) {
+        Some(Ok(Done::Did(did))) => {
+            // "Nochmal" is this one, and not what was done before it.
+            memory.last = Some(deeds::Last::Asked(text.trim().to_string()));
+            show(app, Some(did), None);
+        }
+        Some(Ok(Done::No(why))) => show(app, None, Some(why)),
+        Some(Err(problem)) => over_to_ai(app, memory, text, &[], Some(problem)),
+        Some(Ok(Done::Ai)) | None => return false,
+    }
+    true
 }
 
 /// Without Spotify "Spiel Daft Punk" plays on YouTube: Spotify's website would only show the song.
