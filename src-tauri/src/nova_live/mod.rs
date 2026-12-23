@@ -161,6 +161,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<LiveState, String> {
         return Err("NOVA Live gibt es nur unter Windows.".into());
     }
     if !stt::ready(app) {
+        if let Some(percent) = crate::speech::setup::hearing_loads(app) {
+            return Err(format!("Ich lade mein Gehör noch, {percent} %. Danach geht NOVA Live."));
+        }
         return Err("Für NOVA Live braucht NOVA die Offline-Spracherkennung. Du lädst sie in den Einstellungen bei „Sprache auf diesem PC“.".into());
     }
     // One that is still winding down lets go of the microphone and recognizer first.
@@ -265,7 +268,7 @@ fn with_held(text: String) -> String {
 }
 
 fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let mut recognizer = stt::take(app).map_err(|e| format!("Die Offline-Erkennung startet nicht: {e}"))?;
+    let mut recognizer = stt::take(app).map_err(|e| deaf("startet nicht", &e))?;
     if stop.load(Ordering::SeqCst) {
         stt::give_back(app, recognizer);
         return Ok(());
@@ -382,7 +385,7 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 broke_down = Some(Instant::now());
                 update(app, |state| state.phase = Phase::Starting);
                 stt::discard(app, recognizer);
-                recognizer = stt::take(app).map_err(|e| format!("Die Offline-Erkennung ist ausgefallen: {e}"))?;
+                recognizer = stt::take(app).map_err(|e| deaf("ausgefallen", &e))?;
             }
             outcome => break outcome,
         }
@@ -398,10 +401,16 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
             stt::discard(app, recognizer);
             Err(match failure {
                 stt::dictation::Failure::Microphone(error) => microphone_problem(&error),
-                stt::dictation::Failure::Recognizer(error) => format!("Die Offline-Erkennung ist ausgefallen: {error}"),
+                stt::dictation::Failure::Recognizer(error) => deaf("ausgefallen", &error),
             })
         }
     }
+}
+
+/// The recognizer doesn't start or broke down. Why is English with codes in it: for the log.
+fn deaf(how: &str, why: &str) -> String {
+    faultlog::note("Live", || format!("Spracherkennung {how}: {why}"));
+    crate::voice::VoiceError::new(crate::voice::Trouble::OfflineFailed, "").message
 }
 
 fn silent_microphone() -> String {
@@ -470,7 +479,10 @@ fn microphone_problem(error: &crate::wake::mic::MicError) -> String {
         MicError::Denied => "Windows lässt NOVA nicht ans Mikrofon. Erlaube es unter Einstellungen › Datenschutz › Mikrofon.".into(),
         MicError::Missing => "Es ist kein Mikrofon angeschlossen.".into(),
         MicError::Lost => "Das Mikrofon ist nicht mehr da.".into(),
-        MicError::Other(code) => format!("Das Mikrofon macht Probleme ({code})."),
+        MicError::Other(code) => {
+            faultlog::note("Live", || format!("Mikrofon: {code}"));
+            "Das Mikrofon lässt sich gerade nicht öffnen. Vielleicht hat es ein anderes Programm. Versuch es gleich noch mal.".into()
+        }
     }
 }
 
@@ -978,6 +990,19 @@ pub fn work_done() {
     *lock(&ENDED) = Some(Instant::now());
     if !on() || input::stopped() {
         lock(&NEXT).clear();
+    }
+}
+
+/// The user took mouse or keyboard back, and the work has stopped. Whoever only clicked beside it
+/// would wait for the rest otherwise.
+pub fn taken_back<R: Runtime>(app: &AppHandle<R>) {
+    update(app, says_why_it_stopped);
+}
+
+fn says_why_it_stopped(state: &mut LiveState) {
+    if state.on {
+        state.did = Some("Angehalten, weil du Maus oder Tastatur benutzt hast.".into());
+        state.problem = None;
     }
 }
 
@@ -1584,14 +1609,14 @@ fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
                 return Ok(Done::Did(format!("{what} geschlossen")));
             }
         }
-        return Ok(Done::Did(format!("{what} ist noch offen, vielleicht fragt der Browser nach")));
+        return Ok(Done::Did(format!("{what} ist noch offen, vielleicht fragt der Browser nach.")));
     }
     let Ok(prepared) = tools::prepare(app, "window_action", &json!({ "window": window.to_string(), "action": "close" })) else { return Ok(Done::Ai) };
     tools::execute(app, &prepared.action)?;
     if !pc::windows().iter().any(|w| w.hwnd == window) {
         return Ok(Done::Did(format!("{what} geschlossen")));
     }
-    Ok(Done::Did(format!("{what} ist noch offen und fragt vielleicht, ob etwas gespeichert werden soll")))
+    Ok(Done::Did(format!("{what} ist noch offen und fragt vielleicht, ob etwas gespeichert werden soll.")))
 }
 
 fn capitalized(name: &str) -> String {
@@ -2094,6 +2119,26 @@ mod tests {
         assert!(late.pending(false));
         assert!(late.pending(true));
         assert!(!Handed { text: String::new(), since: long_ago, at: long_ago }.pending(true));
+    }
+
+    #[test]
+    fn whoever_takes_the_mouse_back_is_told_that_the_work_stopped() {
+        // The user speaks already: the island goes on showing their words.
+        let mut live = LiveState { on: true, phase: Phase::Hearing, problem: Some("Alt".into()), ..OFF };
+        says_why_it_stopped(&mut live);
+        assert!(live.did.as_deref().is_some_and(|did| did.ends_with('.')) && live.problem.is_none() && live.phase == Phase::Hearing);
+        // Off, `did` would say why Live ended.
+        let mut off = OFF;
+        says_why_it_stopped(&mut off);
+        assert_eq!(off.did, None);
+    }
+
+    #[test]
+    fn what_goes_wrong_with_the_ear_is_said_without_codes() {
+        use crate::wake::mic::MicError;
+        for said in [microphone_problem(&MicError::Other("0x8889000A".into())), deaf("ausgefallen", "ort: session.run failed (0x80004005)")] {
+            assert!(!said.contains("0x") && !said.contains("ort") && said.ends_with('.'), "{said}");
+        }
     }
 
     #[test]

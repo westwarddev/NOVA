@@ -475,11 +475,11 @@ describe("WakeSettings", () => {
     expect(screen.getByRole("radio", { name: "Sehr genau" })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("offers to resume listening paused from the dot's menu", async () => {
+  it("offers to resume listening paused from the island's menu", async () => {
     status = { ...status, prefs: { ...status.prefs, clap: true, muted: true }, clap: { state: "paused", reason: "muted" } };
     const user = userEvent.setup();
     renderWithQuery(<WakeSettings />);
-    expect(await screen.findByText(/Pausiert über das Menü des Punkts/)).toBeInTheDocument();
+    expect(await screen.findByText(/Pausiert über das Menü der Island/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Fortsetzen" }));
     expect(call).toHaveBeenCalledWith("wake_configure", { prefs: expect.objectContaining({ clap: true, muted: false }) });
   });
@@ -506,6 +506,13 @@ describe("WakeSettings", () => {
     expect(stage.querySelector(".nova-dot")).toHaveAttribute("data-state", "listening");
     await user.click(screen.getByRole("button", { name: "Stopp" }));
     expect(call).toHaveBeenLastCalledWith("wake_test", { on: false });
+  });
+
+  it("says that a test hears nothing while NOVA Live has the microphone", async () => {
+    status = { ...status, phrase: { state: "paused", reason: "dictation" }, testing: true };
+    renderWithQuery(<WakeSettings />);
+    expect(screen.getByRole("group", { name: "Probelauf: was NOVA hört" })).toContainElement(await screen.findByText("Pausiert, solange NOVA dir schon zuhört"));
+    expect(screen.queryByText(/^Sag „Hey NOVA“ oder klatsch zweimal\./)).toBeNull();
   });
 
   it("logs what the test heard with times and clears the log", async () => {
@@ -539,7 +546,7 @@ describe("WakeSettings", () => {
     expect(describeHeard({ kind: "notAClap", levelDb: -20, reason: "tonal" })?.text).toMatch(/Ton oder ein Glas/);
     expect(describeHeard({ kind: "phrase", text: "hey noah", confidence: "high", accepted: false })?.text).toBe("„hey noah“ gehört (sicher): ignoriert");
     expect(describeHeard({ kind: "level", value: 0.4 })).toBeNull();
-    expect(listenerLabel({ state: "paused", reason: "dictation" })).toBe("Pausiert, solange du diktierst");
+    expect(listenerLabel({ state: "paused", reason: "dictation" })).toBe("Pausiert, solange NOVA dir schon zuhört");
     expect(listenerLabel({ state: "unavailable", message: "No microphone was found.", settings: null })).toBe("No microphone was found.");
   });
 });

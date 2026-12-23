@@ -7,6 +7,7 @@ import phrases from "./live-phrases.json";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}), emit: vi.fn(async () => {}), emitTo: vi.fn(async () => {}) }));
 vi.mock("@/features/nova-live/live", () => ({ startLive: vi.fn(async () => ({ on: true })) }));
+vi.mock("./speech/api", async (original) => ({ ...(await original<typeof import("./speech/api")>()), speechSetup: vi.fn(async () => ({ hearingBytes: 680 * 1024 ** 2 })) }));
 vi.mock("./api", () => ({ prewarmAssistant: vi.fn(async () => {}) }));
 vi.mock("./voice", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./voice")>();
@@ -75,6 +76,8 @@ describe("starting NOVA Live by voice", () => {
     vi.mocked(startLive).mockRejectedValueOnce(new Error("Für NOVA Live fehlt das Offline-Gehör."));
     await wakeUp({ source: "phrase", listen: true, hears: true, chime: false, request: "Hey Nova, live" }, { agent: null });
     await settle();
+    // With the button that loads it.
+    expect(voice.useVoice.getState().offlineBytes).toBe(680 * 1024 ** 2);
     expect(voice.useVoice.getState().error).toBe("Für NOVA Live fehlt das Offline-Gehör.");
     expect(voice.speak).toHaveBeenCalledWith("Für NOVA Live fehlt das Offline-Gehör.", expect.anything(), "problem", true);
     expect(send).not.toHaveBeenCalled();
