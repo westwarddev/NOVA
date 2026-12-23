@@ -43,6 +43,15 @@ describe("a panel that ends to give its memory back", () => {
     expect(ids.slice(2).every((id) => Number(id.slice(1)) > 41)).toBe(true);
   });
 
+  it("keeps the words of earlier replies and lets go of their pictures", async () => {
+    const look = { id: "t2", name: "look_at_screen", title: "Bildschirm ansehen", risk: "safe", state: "done", detail: null, summary: "Bildschirm angesehen" } as const;
+    const seen: Item = { ...(TALK[1] as Extract<Item, { kind: "assistant" }>), segments: [{ type: "text", text: "Fertig." }, { type: "tool", tool: { ...look, card: { kind: "screenshot", label: "Bildschirm", dataUrl: `data:image/jpeg;base64,${"A".repeat(300_000)}` } } }] };
+    useConversation.setState({ items: [TALK[0]!, seen] });
+    await useConversation.getState().send("Mach das Dach blau");
+    expect(useConversation.getState().items[1]).toEqual({ ...seen, segments: [{ type: "text", text: "Fertig." }, { type: "tool", tool: { ...look, card: null } }] });
+    expect(snapshotConversation()!.length).toBeLessThan(5_000);
+  });
+
   it("stays while something is under way that would be lost", () => {
     useConversation.setState({ items: TALK, busy: true });
     expect(snapshotConversation()).toBeNull();
