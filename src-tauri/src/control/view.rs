@@ -151,9 +151,9 @@ fn whose_front() -> Option<String> {
     Some(if above { String::new() } else { pc::app_of_window(window) })
 }
 
-/// The window the user sees in front. Where the desktop or the taskbar has the keyboard, or a
-/// dialog of a program (none of them is in the list), that is the topmost one. `app` says whose
-/// window really is in front.
+/// The window the user sees in front. Where the desktop or the taskbar has the keyboard, or
+/// something of a program that isn't in the list (a menu, a window without a title), that is the
+/// topmost one. `app` says whose window really is in front.
 fn in_front(windows: Vec<pc::WindowInfo>, app: impl FnOnce() -> Option<String>) -> Option<pc::WindowInfo> {
     if let Some(at) = windows.iter().position(|w| w.foreground) {
         return windows.into_iter().nth(at).filter(|front| !front.minimized);
@@ -528,10 +528,10 @@ mod tests {
     }
 
     #[test]
-    fn a_dialog_the_desktop_or_the_dock_in_front_still_bring_the_controls_below() {
+    fn a_menu_the_desktop_or_the_dock_in_front_still_bring_the_controls_below() {
         let open = || vec![window(1, "chrome", false, true), window(2, "mspaint", false, false), window(3, "winword", false, false)];
         let front = |app: Option<&str>| in_front(open(), || app.map(str::to_string)).map(|w| w.hwnd);
-        assert_eq!(front(Some("mspaint")), Some(2), "Paint's own \"Speichern unter\"");
+        assert_eq!(front(Some("mspaint")), Some(2), "a menu of Paint's own");
         assert_eq!((front(Some("explorer")), front(Some("")), front(None)), (Some(2), Some(2), Some(2)));
         assert_eq!(front(Some("nova")), None, "NOVA's own window hides what is under it");
         let mut all = open();
