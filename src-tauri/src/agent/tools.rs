@@ -1330,8 +1330,8 @@ const NO_INPUT_HERE: &str = "NOVA AI tippt und klickt nicht im Registrierungs-Ed
 /// what NOVA types there runs as a command (1.13.4).
 pub fn types_commands(action: &Action) -> bool {
     match action {
-        Action::SendInput { target, text, .. } => pc::is_terminal(&target.label) || (text.is_some() && pc::is_explorer(&target.label)),
-        Action::UseElement { target, text: Some(_), .. } => pc::is_terminal(&target.label) || pc::is_explorer(&target.label),
+        Action::SendInput { target, text, .. } => pc::is_terminal(&target.label) || pc::is_console(target.hwnd) || (text.is_some() && pc::is_explorer(&target.label)),
+        Action::UseElement { target, text: Some(_), .. } => pc::is_terminal(&target.label) || pc::is_console(target.hwnd) || pc::is_explorer(&target.label),
         _ => false,
     }
 }

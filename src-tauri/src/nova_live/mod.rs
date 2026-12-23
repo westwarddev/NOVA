@@ -98,7 +98,7 @@ fn kept(text: &str, writes: bool) -> String {
     if writes {
         return format!("beim Diktieren ({} Zeichen)", text.chars().count());
     }
-    const WRITES: &[&str] = &["schreib", "schrieb", "geschrieben", "tipp", "diktier", "diktat", "notier", "notiz", "mail", "nachricht", "antworte", "sende", "schick", "passwort", "kennwort", "pin", "iban", "ergänz", "eingeben", "gib"];
+    const WRITES: &[&str] = &["schreib", "schrieb", "geschrieben", "tipp", "diktier", "diktat", "notier", "notiz", "mail", "nachricht", "antworte", "sende", "schick", "passwort", "kennwort", "pin", "iban", "ergänz", "eingeben", "gib", "type", "write", "text", "trag", "füll", "setz", "buchstab", "merk", "frag", "sag", "dass"];
     let mut shown = 0;
     for word in text.split_inclusive(char::is_whitespace) {
         shown += word.len();
@@ -129,7 +129,7 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
             faultlog::note("Live", || if state.on { "an" } else { "aus" }.into());
         }
         if let Some(now) = state.problem.as_ref().filter(|now| Some(*now) != problem.as_ref()) {
-            faultlog::note("Live", || format!("Meldung: {now}"));
+            faultlog::note("Live", || format!("Meldung: {}", faultlog::nameless(now)));
         }
         // Hands that still finish something after the end don't make it look alive.
         if !state.on {
@@ -1188,7 +1188,10 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         return match clicks::number(app, number, hand) {
             Ok(clicks::Picked::Done(Done::Did(did))) => show(app, Some(did), None),
             Ok(clicks::Picked::Done(Done::No(why))) => show(app, None, Some(why)),
-            Ok(clicks::Picked::Ask(wish)) => ask_ai(app, memory, &wish),
+            Ok(clicks::Picked::Ask(wish, note)) => {
+                leave_note(&wish, &note);
+                ask_ai(app, memory, &wish);
+            }
             Ok(clicks::Picked::Done(Done::Ai)) => ask_ai(app, memory, text),
             Err(problem) => show(app, None, Some(problem)),
         };
@@ -1343,7 +1346,7 @@ fn about_the_ais_work(memory: &Hands, text: &str, commands: &[Command]) -> bool 
 /// The AI finds another way, or works out what was meant. It is told what is done already, and
 /// what didn't work, so it does neither again.
 fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, did: &[String], failed: Option<String>) {
-    faultlog::note("Live", || failed.as_ref().map_or_else(|| "geht an die KI".to_string(), |why| format!("geht an die KI, weil: {why}")));
+    faultlog::note("Live", || failed.as_ref().map_or_else(|| "geht an die KI".to_string(), |why| format!("geht an die KI, weil: {}", faultlog::nameless(why))));
     if let Some(problem) = failed.as_ref().filter(|_| !crate::agent::has_ai(app)) {
         return show(app, None, Some(problem.clone()));
     }
@@ -1355,9 +1358,15 @@ fn over_to_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str, di
         notes.push(format!("NOVA tried it directly just now and that didn't work: {}. Do it another way.", problem.trim_end_matches('.')));
     }
     if !notes.is_empty() {
-        *lock(&AHEAD) = Some((text.trim().to_string(), notes.join(" ")));
+        leave_note(text, &notes.join(" "));
     }
     ask_ai(app, memory, text);
+}
+
+/// Goes to the AI along with that request. What buttons and windows are called stands in it too: it
+/// comes in brackets there, and no name may end them.
+fn leave_note(request: &str, note: &str) {
+    *lock(&AHEAD) = Some((request.trim().to_string(), note.replace('[', "(").replace(']', ")").replace(char::is_control, " ")));
 }
 
 /// What NOVA did or tried already of a request that then went to the AI: the request, and a note.
@@ -1638,10 +1647,10 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
     faultlog::note("Sofort", || {
         let how = match &done {
             Ok(Done::Did(_)) if private => "ok".into(),
-            Ok(Done::Did(did)) => format!("ok, „{did}“"),
-            Ok(Done::No(why)) => format!("abgelehnt: {why}"),
+            Ok(Done::Did(did)) => format!("ok, {}", faultlog::nameless(did)),
+            Ok(Done::No(why)) => format!("abgelehnt: {}", faultlog::nameless(why)),
             Ok(Done::Ai) => "lieber die KI".into(),
-            Err(problem) => format!("FEHLER: {problem}"),
+            Err(problem) => format!("FEHLER: {}", faultlog::nameless(problem)),
         };
         format!("{what} nach {} ms: {how}", started.elapsed().as_millis())
     });
@@ -1991,7 +2000,9 @@ fn grave(window: &pc::Target) -> bool {
 /// By what a dialog says and what its buttons are called, not by the files it lists: a "Rechnung
 /// bezahlt.pdf" in "Speichern unter" asks nothing.
 fn asks_gravely<'a>(mut controls: impl Iterator<Item = (&'static str, &'a str)>) -> bool {
-    controls.any(|(kind, name)| matches!(kind, "text" | "button") && command::careful(name))
+    // Windows asks about a downloaded program by its publisher: its "Ausführen" installs it.
+    let runs = |name: &str| ["herausgeber", "publisher"].iter().any(|word| name.to_lowercase().contains(word));
+    controls.any(|(kind, name)| matches!(kind, "text" | "button") && (command::careful(name) || runs(name)))
 }
 
 /// Windows' own questions for a password, for more rights and about unknown programs are the
@@ -2069,6 +2080,11 @@ mod tests {
         assert_eq!(kept("Meine PIN: 1234", false), "Meine PIN: … (4 Zeichen)");
         assert_eq!(kept("Gib mir einen Tipp für Minecraft", false), "Gib … (28 Zeichen)");
         assert_eq!(kept("Spiel Pinguin-Musik", false), "Spiel Pinguin-Musik");
+        assert_eq!(kept("Type Hello", false), "Type … (5 Zeichen)");
+        assert_eq!(kept("Trag Max Mustermann ein", false), "Trag … (18 Zeichen)");
+        assert_eq!(kept("Merk dir, dass ich krank bin", false), "Merk … (23 Zeichen)");
+        assert_eq!(kept("Sag Max, ich bin krank", false), "Sag … (18 Zeichen)");
+        assert_eq!(kept("Richte Max aus, dass ich krank bin", false), "Richte Max aus, dass … (13 Zeichen)");
         // What a video drowns, or NOVA's own voice, is written down there as "nicht beachtet": in a
         // dictation it is the user's text.
         assert_eq!(kept("Liebe Oma, ich bin krank", true), "beim Diktieren (24 Zeichen)");
@@ -2146,6 +2162,7 @@ mod tests {
     fn the_yes_of_a_dialog_is_as_careful_as_its_question() {
         assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
         assert!(asks_gravely([("text", "Bist du sicher?"), ("button", "Senden"), ("button", "Abbrechen")].into_iter()));
+        assert!(asks_gravely([("text", "Der Herausgeber konnte nicht verifiziert werden. Möchten Sie diese Software ausführen?"), ("button", "Ausführen"), ("button", "Abbrechen")].into_iter()));
         assert!(!asks_gravely([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
         assert!(!asks_gravely([("item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
     }

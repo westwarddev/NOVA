@@ -356,7 +356,7 @@ pub fn is_terminal(process_label: &str) -> bool {
 
 /// A terminal, or Windows' "Ausführen" box: whatever is typed there is a command.
 pub fn runs_what_is_typed(window: &Target) -> bool {
-    is_terminal(&window.label) || (is_explorer(&window.label) && is_dialog(window.hwnd))
+    is_terminal(&window.label) || is_console(window.hwnd) || (is_explorer(&window.label) && is_dialog(window.hwnd))
 }
 
 /// File Explorer, whose address bar runs what is typed into it.
@@ -774,6 +774,8 @@ pub struct Focused {
     /// Text can be written there.
     pub writes: bool,
     pub secret: bool,
+    /// Enter presses it: a button, a link.
+    pub pressed: bool,
     pub name: String,
 }
 
@@ -789,7 +791,7 @@ pub enum PageScroll {
 }
 
 pub use win::before_cursor;
-pub use win::{comes_up, erase, fills_display, focused, half_of_screen, has_tabs, is_dialog, main_window, out_of_reach, own_in_front, scaling_of, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+pub use win::{comes_up, erase, is_console, fills_display, focused, half_of_screen, has_tabs, is_dialog, main_window, out_of_reach, own_in_front, scaling_of, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// What starts with Windows, by the names Windows lists it under: not what the user switched off.
 pub fn startup_programs() -> Vec<String> {
@@ -954,6 +956,11 @@ mod win {
     /// may be its buttons there ("n": Nicht speichern).
     pub fn is_dialog(window: isize) -> bool {
         seen_owner(handle(window)).is_some() || class_of(handle(window)) == "#32770"
+    }
+
+    /// Windows' own console, whatever program runs in it: a Linux, a game's server.
+    pub fn is_console(window: isize) -> bool {
+        class_of(handle(window)) == "ConsoleWindowClass"
     }
 
     /// Whether a part of a program is a window of its own to a person: a question that locks the
@@ -2250,9 +2257,7 @@ mod win {
             fill_in(&element, &name_found, text).map_err(or_type_it)?;
             if submit {
                 bring_to_front(check(target)?)?;
-                // SAFETY: a COM call on an interface owned here.
-                let _ = unsafe { element.SetFocus() };
-                touched();
+                give_the_keyboard(&element, &name_found)?;
                 send_input(target, &[super::parse_combo("enter")?], 1, None)?;
                 return Ok(format!("„{name_found}“ ausgefüllt und abgeschickt"));
             }
@@ -2332,12 +2337,40 @@ mod win {
             if submit {
                 // Coming to the front, a window gives the keyboard to whatever had it before.
                 bring_to_front(window)?;
-                // SAFETY: a COM call on an interface owned here.
-                let _ = unsafe { self.element.SetFocus() };
-                touched();
+                give_the_keyboard(&self.element, &self.name)?;
                 send_input(target, &[super::parse_combo("enter")?], 1, None)?;
             }
             Ok(())
+        }
+    }
+
+    /// Puts the keyboard into a field before Enter is pressed for it. Programs take a moment for
+    /// that and some don't do it at all: Enter would then send the message that is half written
+    /// somewhere else.
+    fn give_the_keyboard(field: &IUIAutomationElement, name: &str) -> Result<(), String> {
+        // SAFETY: a COM call on an interface owned by the caller.
+        let _ = unsafe { field.SetFocus() };
+        touched();
+        let until = Instant::now() + Duration::from_millis(400);
+        while !has_the_keyboard(field) {
+            if Instant::now() > until {
+                return Err(format!("„{name}“ nimmt gerade keine Tasten an."));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    /// It, or something in it: some programs have the real field inside the one they name.
+    fn has_the_keyboard(field: &IUIAutomationElement) -> bool {
+        // SAFETY: COM calls on interfaces owned by the caller or here.
+        unsafe {
+            if field.CurrentHasKeyboardFocus().is_ok_and(|has| has.as_bool()) {
+                return true;
+            }
+            let on = patient(Duration::from_millis(300)).ok().and_then(|automation| automation.GetFocusedElement().ok()).and_then(|on| on.CurrentBoundingRectangle().ok());
+            let (Some(on), Ok(field)) = (on, field.CurrentBoundingRectangle()) else { return false };
+            on.right > on.left && on.left >= field.left - 2 && on.right <= field.right + 2 && on.top >= field.top - 2 && on.bottom <= field.bottom + 2
         }
     }
 
@@ -2393,7 +2426,7 @@ mod win {
         }
         // SAFETY: a plain query.
         let style = unsafe { GetWindowLongPtrW(info.hwndFocus, GWL_STYLE) } as u32;
-        Some(Focused { writes: style & ES_READONLY as u32 == 0, secret: style & ES_PASSWORD as u32 != 0, name: String::new() })
+        Some(Focused { writes: style & ES_READONLY as u32 == 0, secret: style & ES_PASSWORD as u32 != 0, pressed: false, name: String::new() })
     }
 
     /// The text in front of the cursor of such a field.
@@ -2444,7 +2477,7 @@ mod win {
                 "dropdown" | "document" | "" => locked == Some(false),
                 _ => false,
             };
-            Some(Focused { writes, secret, name })
+            Some(Focused { writes, secret, pressed: matches!(kind, "button" | "link" | "menu"), name })
         }
     }
 
@@ -2795,6 +2828,7 @@ mod win {
     pub fn windows() -> Vec<WindowInfo> { Vec::new() }
     pub fn main_windows() -> Vec<WindowInfo> { Vec::new() }
     pub fn is_dialog(_: isize) -> bool { false }
+    pub fn is_console(_: isize) -> bool { false }
     pub fn program_file(_: u32) -> String { String::new() }
     pub fn main_window(window: isize) -> isize { window }
     pub fn key_of(_: char) -> Option<((u16, bool), Vec<u16>)> { None }
