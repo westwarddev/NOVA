@@ -208,7 +208,7 @@ pub fn normalize(text: &str) -> String {
         }
     }
     // "Öffne bitte den Store", "Such mal schnell nach …": politeness inside a command too.
-    words.retain(|w| *w != "bitte");
+    words.retain(|w| !matches!(*w, "bitte" | "bidde"));
     // "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?"
     if let Some(at) = words.iter().position(|w| *w == "und").filter(|at| *at + 2 < words.len() && matches!(&words[..*at], ["sei" | "wärst" | "bist", .., "so", "lieb" | "nett" | "gut"])) {
         words.drain(..=at);
@@ -252,6 +252,15 @@ pub fn normalize(text: &str) -> String {
         } else {
             words[0] = "mach";
         }
+    }
+    // "Suchen nach Katzen", "Klicken auf Weiter", "Geht auf YouTube": an ending too many, as it is heard.
+    if words.len() > 2 && matches!(words[1], "nach" | "auf") {
+        words[0] = match words[0] {
+            "suchen" => "such",
+            "klicken" => "klick",
+            "geht" | "gehen" => "geh",
+            verb => verb,
+        };
     }
     if let Some((_, verb)) = words.first().and_then(|first| VERBS_AS_ONE.iter().find(|(said, _)| said == first)) {
         words[0] = verb;
@@ -1352,7 +1361,7 @@ fn keys(said: &str) -> Option<Command> {
     let asked = matches!(words[0], "drück" | "press") || (words.len() == 2 && words[1] == "taste") || (matches!(words[0], "pfeiltaste" | "entertaste") && words.len() <= 3);
     // "Strg Plus" is the key; "Strg plus S" is only how it is said.
     let last = words.len() - 1;
-    let rest: Vec<&str> = words.iter().enumerate().skip(usize::from(matches!(words[0], "drück" | "press"))).filter(|(i, w)| **w != "plus" || (*i == last && last > 0)).map(|(_, w)| w).filter(|w| !matches!(**w, "die" | "taste" | "auf" | "mal" | "und" | "den" | "tasten" | "drücken" | "nach")).copied().collect();
+    let rest: Vec<&str> = words.iter().enumerate().skip(usize::from(matches!(words[0], "drück" | "press"))).filter(|(i, w)| **w != "plus" || (*i == last && last > 0)).map(|(_, w)| w).filter(|w| !matches!(**w, "die" | "taste" | "auf" | "mal" | "und" | "den" | "ein" | "einmal" | "tasten" | "drücken" | "nach")).copied().collect();
     if rest.is_empty() || rest.len() > 5 {
         return None;
     }
@@ -1530,6 +1539,10 @@ fn window_name(said: &str) -> Option<String> {
     let said = said.trim();
     if in_front(said) {
         return Some(String::new());
+    }
+    // "Schließ die Fenster": more than the one in front.
+    if matches!(said, "die fenster" | "diese fenster" | "die programme" | "die apps") {
+        return None;
     }
     let said = said.strip_suffix(" wieder").unwrap_or(said);
     let whole = ARTICLES.iter().find_map(|a| said.strip_prefix(a)?.strip_prefix(' ')).unwrap_or(said);
@@ -1932,6 +1945,10 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         }
         rest = after.to_string();
     }
+    // "Such auf YouTube noch Lofi": that was "nach".
+    if site_named.is_some() {
+        rest = rest.strip_prefix("noch ").map(|after| format!("nach {after}")).unwrap_or(rest);
+    }
     let after_nach = rest.starts_with("nach ");
     if matches!(rest.as_str(), "auf" | "bei" | "in" | "im" | "mit") {
         return None;
@@ -2297,6 +2314,12 @@ mod tests {
         assert_eq!(parse("Drück Tab, Tab, Enter"), Parsed::Ai);
         assert_eq!(all_fast("Minimier Discord und Spotify"), [Command::Window { name: "discord".into(), how: WindowMove::Minimize }, Command::Window { name: "spotify".into(), how: WindowMove::Minimize }]);
         assert_eq!(parse_all("Such auf YouTube nach Lofi und auf Google nach Wetter"), [Parsed::Ai]);
+        for said in ["Suchen nach Katzen", "Such nach Katzen bidde"] {
+            assert_eq!(fast(said), search_for("katzen", None), "{said}");
+        }
+        assert_eq!(fast("Such auf YouTube noch Lofi"), search_for("lofi", Some("youtube")));
+        assert_eq!(fast("Drück ein Enter"), fast("Drück Enter"));
+        assert_eq!(parse("Schließ die Fenster"), Parsed::Ai);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
