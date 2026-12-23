@@ -83,7 +83,11 @@ pub fn forget() {
 /// NOVA is about to do something that should show on the screen.
 pub fn acting<R: Runtime>(app: &AppHandle<R>) {
     let place = lock(&BEFORE).as_ref().map(|before| before.geometry);
-    *lock(&AT_ACT) = place.and_then(|place| look(app, &place)).map(Arc::new);
+    *lock(&AT_ACT) = place.and_then(|place| {
+        // In every look alike, or the glow around the island would be a change when it is gone.
+        let _left_out = crate::capture::leave_out_nova(app);
+        look(app, &place)
+    }).map(Arc::new);
     *lock(&ACTED) = Some(Instant::now());
 }
 
@@ -139,12 +143,12 @@ fn remember(process: &str, answered: bool, took: Duration) {
     }
 }
 
-/// The program of the window that really is in front; empty for NOVA's island and dock, which lie
-/// over the others but hide nothing.
+/// The program of the window that really is in front; empty for NOVA's island, dock and panel,
+/// which lie over the others and aren't in the AI's picture or hide nothing.
 fn whose_front() -> Option<String> {
     let window = super::input::foreground()?;
-    let small = crate::capture::title_of(window).is_some_and(|title| title == crate::island::TITLE || title == crate::dock::TITLE);
-    Some(if small { String::new() } else { pc::app_of_window(window) })
+    let above = crate::capture::title_of(window).is_some_and(|title| [crate::island::TITLE, crate::dock::TITLE, crate::assistant::PANEL_TITLE].contains(&title.as_str()));
+    Some(if above { String::new() } else { pc::app_of_window(window) })
 }
 
 /// The window the user sees in front. Where the desktop or the taskbar has the keyboard, or a
@@ -288,9 +292,9 @@ fn look<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<Look> {
 
 /// What of the screen is NOVA itself and moves while it works. Not the windows these are in: the
 /// island's reaches far down into the screen and the dock's over half of it, both see-through,
-/// and nearly everything the user looks at lies under them.
+/// and nearly everything the user looks at lies under them. (The panel is in no look at all.)
 fn own_places<R: Runtime>(app: &AppHandle<R>) -> Vec<Rect> {
-    [crate::island::on_screen(app), crate::dock::on_screen(app), crate::capture::panel_on_screen(app)].into_iter().flatten().collect()
+    [crate::island::on_screen(app), crate::dock::on_screen(app)].into_iter().flatten().collect()
 }
 
 /// After a click: waits until menus have opened and windows have come up, but not for a video.
@@ -306,6 +310,7 @@ pub fn settle<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     let last = lock(&AT_ACT).clone().or(last);
+    let _left_out = crate::capture::leave_out_nova(app);
     std::thread::sleep(FIRST);
     let Some(geometry) = last.as_ref().map(|last| last.geometry).or_else(crate::capture::last_geometry) else { return std::thread::sleep(FIRST) };
     let mut before = look(app, &geometry);
@@ -372,6 +377,7 @@ fn busy() -> bool {
 /// Whether what was done since the last picture of this screen shows on it. None: there is no
 /// such picture, or nothing was done.
 pub fn changed<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<bool> {
+    let _left_out = crate::capture::leave_out_nova(app);
     let now = Arc::new(look(app, geometry)?);
     let before = lock(&BEFORE).replace(now.clone())?;
     let place = |look: &Look| (look.geometry.x, look.geometry.y, look.geometry.width, look.geometry.height);
@@ -383,6 +389,7 @@ pub fn changed<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<bo
 /// nothing came of it.
 pub fn looked<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) {
     if !acted_since(lock(&BEFORE).as_deref(), *lock(&ACTED)) {
+        let _left_out = crate::capture::leave_out_nova(app);
         if let Some(now) = look(app, geometry) {
             *lock(&BEFORE) = Some(Arc::new(now));
         }

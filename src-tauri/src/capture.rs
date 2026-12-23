@@ -739,7 +739,8 @@ fn leaves_out() -> bool {
 /// NOVA's own face, which lies over everything: its island and its panel. The AI has to see what
 /// is under them.
 pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
-    let labels: &[&str] = if leaves_out() { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[] };
+    // Black in place of the panel will do.
+    let labels: &[&str] = if leaves_out() { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[crate::assistant::PANEL_LABEL] };
     LeftOut::new(own_windows(app, labels))
 }
 
@@ -751,17 +752,6 @@ pub fn leave_out_all_of_nova() -> LeftOut {
     #[cfg(not(windows))]
     let all = Vec::new();
     LeftOut::new(all)
-}
-
-/// Where NOVA's panel is while it is open (left, top, width, height).
-pub fn panel_on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<(i32, i32, i32, i32)> {
-    #[cfg(windows)]
-    return own_windows(app, &[crate::assistant::PANEL_LABEL]).into_iter().find_map(win::visible_rect);
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        None
-    }
 }
 
 /// Takes the screenshot. Blocking (a few hundred milliseconds); call off the UI thread.
