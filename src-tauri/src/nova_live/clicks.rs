@@ -2,6 +2,7 @@
 //! everything that can be clicked ("Zeig Nummern", then "zwölf"). The names come from the
 //! program itself, so nothing is guessed from a picture.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use tauri::{AppHandle, Runtime};
 use super::command::{self, Hand};
 use super::deeds::hands_off;
 use super::{asks_gravely, aside, com, count, for_the_user, front_window, is_browser, labelled, names, Done, Phase};
+use crate::agent::guard::names_a_program;
 use crate::agent::pc;
 use crate::control::{self, input, overlay, MouseAction};
 
@@ -78,8 +80,9 @@ pub fn here(hand: Hand) -> Result<Done, String> {
         if window.label.ends_with("(smartscreen)") {
             return Ok(Done::No("Diese Frage von Windows beantwortest du lieber selbst.".into()));
         }
-        let there = pc::control_at(x, y, Duration::from_millis(400)).filter(|there| !matches!(there.kind, "item" | "tree" | "cell" | "input"));
-        if let Some(there) = there.filter(|there| for_the_ai(&window, &there.name)) {
+        let there = pc::control_at(x, y, Duration::from_millis(400));
+        let is_file = |kind: &str| matches!(kind, "item" | "tree" | "cell" | "input");
+        if let Some(there) = there.filter(|there| if is_file(there.kind) { starts_a_program(&window.label, &there.name, hand) } else { for_the_ai(&window, &there.name, hand) }) {
             return Err(format!("Unter dem Mauszeiger liegt „{}“, und das klicke ich nicht einfach so an.", short(&there.name)));
         }
         if pc::is_dialog(hwnd) && super::grave(&window) {
@@ -92,9 +95,32 @@ pub fn here(hand: Hand) -> Result<Done, String> {
     }
 }
 
-/// Buying, sending, deleting, logging in: by its name on the button, however it was picked.
-pub(super) fn for_the_ai(window: &pc::Target, name: &str) -> bool {
-    command::careful(name) || (is_browser(window) && pc::refused_on_page(name, false).is_some())
+/// Buying, sending, deleting, logging in, installing: by its name on the button, however it was picked.
+pub(super) fn for_the_ai(window: &pc::Target, name: &str, hand: Hand) -> bool {
+    command::careful(name) || (is_browser(window) && pc::refused_on_page(name, false).is_some()) || starts_a_program(&window.label, name, hand)
+}
+
+/// "Doppelklick auf Setup": an installer or another program that lies there as a file. Two clicks
+/// start it, and in a browser's list of downloads or in Windows' search a single one does.
+pub(super) fn starts_a_program(window: &str, name: &str, hand: Hand) -> bool {
+    let lower = name.to_lowercase();
+    let browser = pc::BROWSERS.iter().any(|browser| window.ends_with(&format!("({browser})")));
+    match hand {
+        Hand::Right => false,
+        Hand::Double => ["setup", "install"].iter().any(|word| lower.contains(word)) || lower.split_whitespace().any(names_a_program) || (pc::opens_files(window) && lies_there_as_a_program(name, &downloads())),
+        // (A "build.bat" on a page about programming only opens the next page.)
+        Hand::Left => (browser || pc::opens_files(window)) && lower.split_whitespace().any(|word| [".exe", ".msi"].iter().any(|ending| word.ends_with(ending))) || (browser && ["datei öffnen", "open file"].iter().any(|says| lower.starts_with(says))),
+    }
+}
+
+/// Windows hides what a file's name ends with: "vlc-3.0.20-win64" says nothing of a program.
+fn lies_there_as_a_program(name: &str, folders: &[PathBuf]) -> bool {
+    !name.contains(['\\', '/', ':']) && folders.iter().any(|folder| [".exe", ".msi", ".bat", ".cmd", ".vbs", ".js", ".reg"].iter().any(|ending| folder.join(format!("{name}{ending}")).is_file()))
+}
+
+/// Where what was downloaded ends up.
+fn downloads() -> Vec<PathBuf> {
+    crate::files::known_folders().into_iter().filter(|folder| matches!(folder.id, "downloads" | "desktop")).map(|folder| PathBuf::from(folder.path)).collect()
 }
 
 /// The window that is clicked in: the one in front, also when that is an open menu, the Start menu
@@ -139,7 +165,7 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
     let view = View::read(&front, Some(name))?;
     let found = view.named(name);
     let Some(&(mut first)) = found.first() else { return Ok(Done::Ai) };
-    if for_the_ai(&front, &view.controls[first].name) || view.asks_gravely(&front) {
+    if for_the_ai(&front, &view.controls[first].name, hand) || view.asks_gravely(&front) {
         return Ok(Done::Ai);
     }
     if found.len() > 1 && !above_the_numbers(&front) {
@@ -155,7 +181,7 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
         }
         // The others lie under something. This one can be the "Weiter zur Kasse" of two "Weiter".
         first = spots.first().map_or(first, |spot| spot.at);
-        if for_the_ai(&front, &view.controls[first].name) {
+        if for_the_ai(&front, &view.controls[first].name, hand) {
             return Ok(Done::Ai);
         }
     }
@@ -193,7 +219,7 @@ fn click_on(window: &pc::Target, control: &pc::Control, seen: Rect, hand: Hand) 
         return Err("Das liegt gerade unter einem anderen Fenster.".into());
     }
     // The middle of a card is now and then its button "Kaufen".
-    if pc::control_at(x, y, Duration::from_millis(400)).is_some_and(|there| for_the_ai(window, &there.name)) {
+    if pc::control_at(x, y, Duration::from_millis(400)).is_some_and(|there| for_the_ai(window, &there.name, hand)) {
         return Err("Dort liegt auch ein Knopf, den ich nicht einfach so anklicke.".into());
     }
     control::click_now(x, y, action(hand)).map(|_| ())
@@ -891,7 +917,7 @@ pub fn number<R: Runtime>(app: &AppHandle<R>, number: u32, hand: Hand) -> Result
     let spot = &shown.spots[at];
     let hand = if hand == Hand::Left { shown.hand } else { hand };
     let Some(frame) = overlay::rect_of(shown.window.hwnd) else { return Ok(Picked::Done(Done::No("Das Fenster ist nicht mehr da.".into()))) };
-    if for_the_ai(&shown.window, &spot.all_names) || shown.view.asks_gravely(&shown.window) {
+    if for_the_ai(&shown.window, &spot.all_names, hand) || starts_a_program(&shown.window.label, &shown.view.controls[spot.at].name, hand) || shown.view.asks_gravely(&shown.window) {
         if spot.name.is_empty() {
             return Ok(Picked::Done(Done::No("Dieser Knopf verrät mir nicht, was er tut. Klick ihn hier lieber selbst.".into())));
         }
@@ -924,7 +950,7 @@ fn place_now(shown: &Shown, at: usize, frame: Rect) -> Option<Rect> {
         let stayed = (rect.0 - control.rect.0 - by.0).abs() <= 6 && (rect.1 - control.rect.1 - by.1).abs() <= 6;
         // Long lists use the same entry again for another line. And a button can stay where it is and
         // be another: "Weiter" is "Jetzt kaufen" one step on.
-        let same = name == control.name || (stayed && !for_the_ai(&shown.window, &name));
+        let same = name == control.name || (stayed && !for_the_ai(&shown.window, &name, shown.hand));
         Some((same, common(rect, within).filter(|part| !away && part.2 >= LEAST && part.3 >= LEAST)))
     };
     let (same, place) = look()?;
@@ -1249,6 +1275,39 @@ mod tests {
         let (asked, note) = wish(&spots, 2, Hand::Right);
         assert!(asked == "Rechtsklick auf Nummer 13" && note.contains("„Teilen“ there, number 2 of 2 with that name, counted from the top."), "{asked}: {note}");
         assert_eq!(wish(&spots, 1, Hand::Double).0, "Doppelklick auf Nummer 12");
+    }
+
+    #[test]
+    fn an_installer_or_another_program_that_was_downloaded_is_never_started_just_so() {
+        let (explorer, opera, code) = ("Downloads (explorer)", "Downloads - Opera (opera)", "main.js - Projekt (code)");
+        for (window, name, hand) in [
+            (explorer, "Setup", Hand::Double), (pc::DESKTOP, "Discord Setup 1.0.9", Hand::Double), (explorer, "jdk-21_windows-x64_bin.exe", Hand::Double), (explorer, "7z2409-x64.msi", Hand::Double),
+            (explorer, "start.bat", Hand::Double), ("Archiv.zip (7zfm)", "Mein Spiel.exe 12 MB", Hand::Double), (code, "OpenRGB_Setup", Hand::Double),
+            // One click is enough there.
+            (opera, "obs-studio.exe Fertig", Hand::Left), ("Suche (searchhost)", "vlc-3.0.20-win64.exe", Hand::Left), (opera, "Datei öffnen", Hand::Left),
+        ] {
+            assert!(starts_a_program(window, name, hand), "{name} in {window}");
+        }
+        for (window, name, hand) in [
+            (explorer, "Rechnung bezahlt.pdf", Hand::Double), (explorer, "Urlaub", Hand::Double), (pc::DESKTOP, "Discord", Hand::Double), (code, "app.js", Hand::Left), ("Projekt - Opera (opera)", "build.bat", Hand::Left),
+            (explorer, "obs-studio.exe", Hand::Right), ("Task-Manager (taskmgr)", "chrome.exe", Hand::Left), (opera, "Öffnen", Hand::Left),
+        ] {
+            assert!(!starts_a_program(window, name, hand), "{name} in {window}");
+        }
+        assert!(command::careful("DiscordSetup.exe") && command::careful("Setup"));
+    }
+
+    #[test]
+    fn a_program_is_known_where_windows_hides_what_its_name_ends_with() {
+        let folder = std::env::temp_dir().join(format!("nova-hidden-ending-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for file in ["vlc-3.0.20-win64.exe", "Rechnung.pdf"] {
+            std::fs::write(folder.join(file), "").unwrap();
+        }
+        let there = [folder.clone()];
+        let known = ["vlc-3.0.20-win64", "Rechnung", "Urlaub", "..\\vlc-3.0.20-win64"].map(|name| lies_there_as_a_program(name, &there));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(known, [true, false, false, false]);
     }
 
     #[test]

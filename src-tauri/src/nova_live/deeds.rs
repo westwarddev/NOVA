@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Runtime};
 
-use super::command::{self, BrowserMove, Command, Fact, Level, Scroll, WindowMove};
+use super::command::{self, BrowserMove, Command, Fact, Hand, Level, Scroll, WindowMove};
 use super::{capitalized, front_browser, front_main_window, front_window, grave, is_browser, labelled, lock, names, window_to_use, Done};
 use crate::agent::{everyday, local, pc};
 use crate::control::{self, input, overlay};
@@ -518,7 +518,9 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
         return Ok(Done::Ai);
     }
     // After "Drück Tab" the keyboard is on a button, and Enter or the space bar is the click on it.
-    if matches!(keys, "enter" | "space") && pc::focused(Duration::from_millis(300)).is_some_and(|on| on.pressed && super::clicks::for_the_ai(&front, &on.name)) {
+    // On a file in Explorer it is the double click.
+    let starts = |name: &str| keys == "enter" && pc::opens_files(&front.label) && super::clicks::starts_a_program(&front.label, name, Hand::Double);
+    if matches!(keys, "enter" | "space") && pc::focused(Duration::from_millis(300)).is_some_and(|on| on.pressed && super::clicks::for_the_ai(&front, &on.name, Hand::Left) || starts(&on.name)) {
         return Ok(Done::Ai);
     }
     // "Tippe …", "Drück Enter": in Explorer's address bar that is a command in two sentences.

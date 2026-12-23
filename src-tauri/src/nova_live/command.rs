@@ -177,7 +177,7 @@ pub enum Parsed {
 /// Words that never take the fast path: they send, delete, buy or command.
 const CAREFUL: &[&str] = &[
     "schick", "send", "senden", "sende", "verschick", "post", "teil", "lösch", "loesch", "entfern", "delete", "remove", "kauf", "bestell", "bezahl", "zahl", "überweis", "buy", "order",
-    "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "deinstall", "formatier", "herunterfahren", "neustart", "restart", "abmelden",
+    "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "setup", "deinstall", "formatier", "herunterfahren", "neustart", "restart", "abmelden",
     // The same on other buttons: "Absenden", "Einreichen", "Zur Kasse".
     "absend", "abschick", "versend", "weiterleit", "einreich", "submit", "veröffentlich", "publish", "buchen", "kasse", "checkout", "kostenpflichtig", "kündig", "spende", "leeren", "uninstall",
     // What costs money by other names: a bid counts at once, and so does a rented film.
@@ -2065,8 +2065,9 @@ pub fn unfinished(text: &str) -> bool {
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
 pub fn careful(name: &str) -> bool {
     let name = normalize(name);
-    let moves_away = ["neu starten", "in den papierkorb", "to trash", "to recycle bin"].iter().any(|words| name.contains(words));
-    moves_away || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
+    // "DiscordSetup.exe" is one word.
+    let anywhere = ["neu starten", "in den papierkorb", "to trash", "to recycle bin", "setup", "install"].iter().any(|words| name.contains(words));
+    anywhere || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
 }
 
 /// After the beginning of a sentence ("Such nach …") something whole of its own: "Öffne YouTube"
@@ -3603,9 +3604,13 @@ mod tests {
 
     #[test]
     fn a_button_that_sends_or_deletes_is_never_clicked_just_so() {
-        for name in ["Nachricht senden", "Endgültig löschen", "Jetzt kaufen", "Installieren", "PowerShell öffnen", "Vorbestellen", "Purchase for myself", "Gebot bestätigen", "Film leihen", "In den Papierkorb verschieben", "Jetzt neu starten"] {
+        for name in ["Nachricht senden", "Endgültig löschen", "Jetzt kaufen", "Installieren", "PowerShell öffnen", "Vorbestellen", "Purchase for myself", "Gebot bestätigen", "Film leihen", "In den Papierkorb verschieben", "Jetzt neu starten", "Setup", "DiscordSetup.exe", "Reinstall"] {
             assert!(careful(name), "{name}");
         }
+        for said in ["Doppelklick auf Setup", "Öffne Setup", "Starte das Setup", "Klick auf Discord Setup", "Doppelklick auf Setup.exe"] {
+            assert_eq!(parse_all(said), [Parsed::Ai], "{said}");
+        }
+        assert!(matches!(parse("Such nach einem Gaming Setup"), Parsed::Fast(Command::Search { .. })), "nothing is installed there");
         for name in ["Speichern", "Weiter", "Einstellungen", "Datei", "", "Papierkorb", "Angebote", "Vermieten und verpachten"] {
             assert!(!careful(name), "{name}");
         }
