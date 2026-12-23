@@ -582,6 +582,8 @@ struct Hands {
     held: Option<Held>,
     /// What was done last, for "nochmal" and "noch mehr".
     last: Option<deeds::Last>,
+    /// That and `ENDED` as they were before the AI got its last request (`forget_talk`).
+    before_that: (Option<deeds::Last>, Option<Instant>),
     /// The phrase before this one.
     before: Option<Before>,
     /// The AI got a request, and hasn't begun with it yet.
@@ -799,7 +801,8 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         if crate::wake::nova_speaks(app) {
             crate::assistant::be_quiet(app);
         }
-        return show(app, Some("Okay".into()), None);
+        let did = stops_the_video(memory, held.as_ref().map(|held| held.text.as_str()), text);
+        return show(app, Some(did.unwrap_or_else(|| "Okay".into())), None);
     }
     // "Nein, mal eine Katze" turns the work round, whatever else is waiting.
     let turns_round = working(app) && matches!(command::meanwhile(text), command::Meanwhile::Instead(_) | command::Meanwhile::End);
@@ -987,6 +990,8 @@ static HANDED: Mutex<Option<Handed>> = Mutex::new(None);
 static CALLED_OFF: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 /// When the AI's last work ended.
 static ENDED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The AI's last request turned out to be none (`not_meant`).
+static NOT_MEANT: AtomicBool = AtomicBool::new(false);
 /// Wishes said while NOVA works: they come after, one by one.
 static NEXT: Mutex<VecDeque<(String, Instant)>> = Mutex::new(VecDeque::new());
 const MOST_WISHES: usize = 8;
@@ -1099,6 +1104,29 @@ pub fn not_taken_up() {
     *lock(&HANDED) = None;
 }
 
+/// The AI answered a request with nothing at all: talk in the room, a sentence of a video.
+pub fn not_meant() {
+    NOT_MEANT.store(true, Ordering::SeqCst);
+}
+
+/// "Weiter", "Nochmal" and "Stopp" after such talk are about what was before it.
+fn forget_talk(memory: &mut Hands) {
+    if NOT_MEANT.swap(false, Ordering::SeqCst) {
+        (memory.last, *lock(&ENDED)) = std::mem::take(&mut memory.before_that);
+    }
+}
+
+/// "Stopp" while NOVA only puzzles over a sentence of the video: it is for the video. With a wish
+/// ("Mal ein Haus") it is for NOVA, and the music goes on.
+fn stops_the_video(memory: &mut Hands, heard: Option<&str>, stopp: &str) -> Option<String> {
+    heard.filter(|heard| command::may_be_talk(heard))?;
+    let Done::Did(what) = deeds::halt(stopp, None) else { return None };
+    (what == "Pause").then(|| {
+        memory.last = Some(deeds::Last::Command(Command::Media("pause"), Instant::now()));
+        what
+    })
+}
+
 /// A request is over: what was said meanwhile comes now (`next_wish`), unless the user took over.
 pub fn work_done() {
     *lock(&ENDED) = Some(Instant::now());
@@ -1147,9 +1175,13 @@ fn next_wish<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Han
 /// Heard while NOVA works on something. What is left to do now, if anything.
 fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<String> {
     use command::Meanwhile;
-    let did = if command::is_halt(text) {
+    let stops = |memory: &mut Hands| {
+        let heard = works_on(app);
         halt(app);
-        Some("Angehalten".to_string())
+        stops_the_video(memory, heard.as_deref(), text).or_else(|| Some("Angehalten".to_string()))
+    };
+    let did = if command::is_halt(text) {
+        stops(memory)
     } else if let Some(yes) = command::answers(text).filter(|_| crate::agent::asks(app)) {
         // SECURITY: a no counts, a yes has to be clicked: the microphone hears videos and visitors too.
         (!yes && crate::agent::answer_pending(app, false)).then(|| "Okay, dann nicht.".to_string())
@@ -1162,10 +1194,7 @@ fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str)
     } else {
         match command::meanwhile(text) {
             Meanwhile::End => return Some(text.to_string()),
-            Meanwhile::Nothing if command::says_stop(text) => {
-                halt(app);
-                Some("Angehalten".to_string())
-            }
+            Meanwhile::Nothing if command::says_stop(text) => stops(memory),
             Meanwhile::Nothing => None,
             // On NOVA's own "Erlauben", too: that takes the user's hand. Later it would be some other button.
             Meanwhile::After if crate::agent::asks(app) && matches!(command::parse(text), Parsed::Fast(Command::Click { .. })) => None,
@@ -1264,6 +1293,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
 }
 
 fn do_it<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str, ahead: Option<Ahead>) {
+    forget_talk(memory);
     if clicks::numbers_shown() && clicks::not_wanted(text) {
         clicks::hide_numbers(app);
         return show(app, Some("Nummern weg".into()), None);
@@ -1342,6 +1372,7 @@ fn do_it<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, 
             // "Wechsel zu Word und mach es groß" while Word isn't open starts it: what comes next waits
             // for its window, or it would be done to the one in front now.
             Command::SwitchTo(name) if !deeds::is_open(&name) => Command::Open(name),
+            Command::Close(name) if name.is_empty() && command::closes_only_that(text) && front_browser().is_some() => Command::Browser(command::BrowserMove::CloseTab),
             Command::Window { .. } if deeds::ends_zoom(text, memory.last.as_ref()) => Command::Press { keys: "ctrl+0".into(), did: "Normale Größe".into() },
             command => command,
         };
@@ -1724,7 +1755,8 @@ fn search_spotify<R: Runtime>(app: &AppHandle<R>, query: &str) -> Result<String,
 fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
     clicks::hide_numbers(app);
     let request = text.trim().to_string();
-    memory.last = Some(deeds::Last::Asked(request.clone()));
+    memory.before_that = (memory.last.replace(deeds::Last::Asked(request.clone())), *lock(&ENDED));
+    NOT_MEANT.store(false, Ordering::SeqCst);
     // What this one asks is new.
     memory.moved_on = false;
     update(app, |state| {
@@ -2472,6 +2504,22 @@ mod tests {
         for said in [microphone_problem(&MicError::Other("0x8889000A".into())), deaf("ausgefallen", "ort: session.run failed (0x80004005)")] {
             assert!(!said.contains("0x") && !said.contains("ort") && said.ends_with('.'), "{said}");
         }
+    }
+
+    #[test]
+    fn talk_that_was_answered_with_nothing_is_not_what_weiter_and_nochmal_are_about() {
+        let scrolled = || Some(deeds::Last::Command(Command::Scroll(command::Scroll::Down), Instant::now()));
+        let asked = || Some(deeds::Last::Asked("Hast du das gesehen?".into()));
+        let mut memory = Hands { last: asked(), before_that: (scrolled(), None), ..Hands::default() };
+        forget_talk(&mut memory);
+        assert!(matches!(memory.last, Some(deeds::Last::Asked(_))), "it was a wish");
+        work_done();
+        not_meant();
+        forget_talk(&mut memory);
+        assert!(matches!(memory.last, Some(deeds::Last::Command(Command::Scroll(_), _))));
+        assert!(lock(&ENDED).is_none(), "\"Stopp\" after it is no \"Ist schon fertig\"");
+        forget_talk(&mut memory);
+        assert!(memory.last.is_some(), "once");
     }
 
     #[test]

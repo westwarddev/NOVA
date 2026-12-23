@@ -6,11 +6,12 @@
 //! as that does, in low and in high tones, a moment later, is the PC's; and once it is known how
 //! much softer it arrives, one with nothing louder in it is, too.
 //!
-//! Tried with recordings of people in simulated rooms, never on a real PC: about every tenth sentence
-//! of a talking "video" still got through, and up to every seventh where the microphone evens out the
-//! loudness. Of 40 commands of several words none was lost that was 10 dB louder than the video, and 3
-//! that were as loud as it; of 128 requests of one or two words 2, and 16. In headphones none was. So a
-//! short phrase is read all the same, and "Stopp", "Leiser" and "Pause" count (`said_to_a_video`).
+//! Tried with recordings of people in simulated rooms, never on a real PC: about every fifteenth
+//! sentence of a talking "video" still got through, and every twelfth where the microphone evens out
+//! the loudness. Of 40 commands of several words none was lost that was 10 dB louder than the video,
+//! and 4 that were as loud as it; of 640 requests of one or two words in five such rooms 49. In
+//! headphones none was. So a short phrase is read all the same, and "Stopp", "Leiser" and "Pause"
+//! count (`said_to_a_video`).
 
 use std::collections::VecDeque;
 

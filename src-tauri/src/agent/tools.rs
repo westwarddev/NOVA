@@ -343,7 +343,8 @@ pub fn definitions() -> Vec<ToolSpec> {
                     "window": string("Window id from list_windows, program name, or part of the title."),
                     "keys": { "type": "array", "items": { "type": "string" }, "description": "Key combinations in order, e.g. ['ctrl+w'], ['ctrl+l'], ['alt+f4'], ['enter']. A German Word has its own: bold is ctrl+shift+f, italic ctrl+shift+k, underlined ctrl+shift+u (ctrl+b justifies the paragraph there)." },
                     "repeat": { "type": "integer", "description": "How often to send the keys, e.g. the number of tabs to close. 1 if left out, at most 200." },
-                    "text": string("Text to type after the keys."),
+                    // Said beforehand: what is too long is refused, and the AI would write an essay twice.
+                    "text": string(&format!("Text to type after the keys, at most {} characters. A longer one goes into several calls in one round, cut at a space between two words, never at a line break.", pc::MAX_TEXT)),
                     "submit": { "type": "boolean", "description": "Press Enter after the text, to send a message or run a command. false if left out." },
                 },
                 "required": ["window"],
@@ -3150,6 +3151,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         Action::Media { action, level } => {
             use crate::media::platform;
             let said = match action {
+                MediaAction::Play if spotify::in_front() => spotify::go_on()?.to_string(),
                 MediaAction::Play if platform::playing()? => "Läuft schon".to_string(),
                 MediaAction::Pause if !platform::playing()? => "Es läuft nichts".to_string(),
                 // Not a toggle: a browser reports its state late, and that would do the opposite.
@@ -4075,6 +4077,13 @@ mod tests {
             assert!(!tool.schema.to_string().contains("additionalProperties"));
             assert!(tool.description.len() > 20);
         }
+    }
+
+    #[test]
+    fn the_ai_knows_before_it_writes_how_much_it_can_type_at_once() {
+        let tools = definitions();
+        let text = &tools.iter().find(|t| t.name == "send_input").unwrap().schema["properties"]["text"]["description"];
+        assert!(text.as_str().unwrap().contains(&format!("at most {} characters", pc::MAX_TEXT)), "{text}");
     }
 
     #[test]
