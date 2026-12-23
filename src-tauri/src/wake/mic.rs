@@ -421,7 +421,7 @@ pub fn pc_locked() -> bool {
     session_locked() && lock_flag() != Some(false)
 }
 
-/// Whether Windows says of this session that it is locked. None: it doesn't say.
+/// Whether Windows says of this session that it is locked or behind another one. None: it doesn't say.
 fn lock_flag() -> Option<bool> {
     /// WTS_CURRENT_SESSION and WTSSessionInfoEx.
     const SESSION: u32 = u32::MAX;
@@ -429,16 +429,16 @@ fn lock_flag() -> Option<bool> {
     let (mut info, mut bytes) = (std::ptr::null_mut::<u32>(), 0u32);
     // SAFETY: Windows allocates a WTSINFOEXW and says how big it is; it is only read as far as that
     // and freed once. In it stand the level (1), then from 8 bytes on, because of the 64-bit times
-    // behind them: session, state, flags (0 locked, 1 unlocked, all ones unknown).
+    // behind them: session, state (0 active), flags (0 locked, 1 unlocked, all ones unknown).
     unsafe {
         if WTSQuerySessionInformationW(std::ptr::null_mut(), SESSION, INFO, &mut info, &mut bytes) == 0 || info.is_null() {
             return None;
         }
-        let flags = (bytes >= 20 && info.read_unaligned() == 1).then(|| info.add(4).read_unaligned());
+        let said = (bytes >= 20 && info.read_unaligned() == 1).then(|| (info.add(3).read_unaligned(), info.add(4).read_unaligned()));
         WTSFreeMemory(info.cast());
-        match flags? {
-            0 => Some(true),
-            1 => Some(false),
+        match said? {
+            (1.., _) | (_, 0) => Some(true),
+            (_, 1) => Some(false),
             _ => None,
         }
     }
