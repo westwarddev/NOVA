@@ -560,6 +560,8 @@ fn next_turn(inbox: &Receiver<Heard>, held: Option<&Held>, look: bool, talking: 
 fn hands<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, inbox: Receiver<Heard>) {
     com();
     let mut memory = Hands::default();
+    // Live was ended in the middle of a dictation and started anew: commands don't wait that long.
+    stt::live::PATIENT.store(false, Ordering::SeqCst);
     let talking = || stt::live::UNDER_WAY.load(Ordering::SeqCst);
     while !stop.load(Ordering::SeqCst) {
         let look = memory.handed || !lock(&NEXT).is_empty();
@@ -632,7 +634,7 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, inbox: Receiver
 /// A finished phrase: part of a dictation, the rest of a sentence, half of one, or a wish.
 fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str, when: When) {
     // A cough, a chair: nothing was said, and a sentence that waits goes on waiting.
-    if command::normalize(text).is_empty() && !command::unfinished(text) {
+    if memory.writing.is_none() && command::normalize(text).is_empty() && !command::unfinished(text) {
         update(app, |state| state.phase = Phase::Listening);
         return;
     }
@@ -720,7 +722,8 @@ fn goes_with(held: &Held, text: &str) -> bool {
     match held.why {
         // Whole as it is: any command after it stands for itself.
         Waiting::More => !command::stands_alone(text),
-        Waiting::Asked if text.split_whitespace().count() > 10 => false,
+        // The answer to "Was soll ich schreiben?" can be as long as it likes.
+        Waiting::Asked if text.split_whitespace().count() > 10 && !dictate::waits(&held.text) => false,
         Waiting::Half | Waiting::Asked => !command::starts_anew(&held.text, text),
     }
 }

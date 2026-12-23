@@ -733,6 +733,7 @@ pub enum PageScroll {
     Ask,
 }
 
+pub use win::before_cursor;
 pub use win::{erase, is_dialog, main_window, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// What starts with Windows, by the names Windows lists it under: not what the user switched off.
@@ -1080,11 +1081,28 @@ mod win {
         Err("Windows hat NOVA das Fenster nicht nach vorn holen lassen, darum wurde nichts getippt. Klick es einmal an.".into())
     }
 
+    /// When NOVA last pressed keys in another window.
+    static PRESSED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+    fn pressed() {
+        *crate::agent::lock(&PRESSED) = Some(Instant::now());
+    }
+
+    /// Whether a slow program may still have some of these keys ahead of it.
+    fn just_pressed() -> bool {
+        crate::agent::lock(&PRESSED).is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+    }
+
     /// Puts text where the cursor is in one piece, if that is one of Windows' own text fields (its
     /// editor, forms of older programs). They take it as one step to undo, and no character gets
     /// lost on the way as with keys. False: it isn't one, or it didn't take it.
     fn insert(window: HWND, text: &str) -> Result<bool, String> {
         const EM_REPLACESEL: u32 = 0x00C2;
+        // It overtakes keys that a slow program has yet to get to: a new line would come behind the
+        // text, and what was to be taken back would go from its end. Typed, it waits its turn.
+        if just_pressed() {
+            return Ok(false);
+        }
         let wide: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
         let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         let mut class = [0u16; 64];
@@ -1416,6 +1434,7 @@ mod win {
                     return Err(format!("Nach {sent} Tasten angehalten: In {} kam ein anderer Tab nach vorn", target.label));
                 }
                 send(&combo_events(combo))?;
+                pressed();
                 sent += 1;
                 std::thread::sleep(Duration::from_millis(70));
                 settle(window);
@@ -1477,6 +1496,7 @@ mod win {
                         send(&typed(c.encode_utf8(&mut [0; 4])))?;
                         std::thread::sleep(Duration::from_millis(8));
                     }
+                    pressed();
                 }
             }
             // Whatever comes next (reading it back, more keys) comes after the app has taken this in.
@@ -1512,6 +1532,7 @@ mod win {
             let now = left.min(10);
             let events: Vec<INPUT> = (0..now).flat_map(|_| [key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)), key(VK_BACK, 0, KEYEVENTF_KEYUP)]).collect();
             send(&events)?;
+            pressed();
             left -= now;
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -2224,6 +2245,27 @@ mod win {
         Some(Focused { writes: style & ES_READONLY as u32 == 0, secret: style & ES_PASSWORD as u32 != 0, name: String::new() })
     }
 
+    /// The text in front of the cursor of such a field.
+    fn plain_text(most: usize) -> Option<String> {
+        const EM_GETSEL: u32 = 0x00B0;
+        const WM_GETTEXT: u32 = 0x000D;
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        // SAFETY: queries into buffers of the right size, which outlive the calls; Windows itself
+        // copies the text over from the other program.
+        unsafe {
+            GetGUIThreadInfo(0, &mut info).ok()?;
+            let ask = |message, w, l| {
+                let mut copied = 0;
+                (SendMessageTimeoutW(info.hwndFocus, message, WPARAM(w), LPARAM(l), SMTO_ABORTIFHUNG, 500, Some(&mut copied)).0 != 0).then_some(copied)
+            };
+            // Where it begins and ends, in 16 bits each; in a longer text there is no answer.
+            let from = ask(EM_GETSEL, 0, 0).map(|both| both as u32).filter(|both| *both != u32::MAX)? as usize & 0xFFFF;
+            let mut text = vec![0u16; from + 1];
+            let copied = ask(WM_GETTEXT, text.len(), text.as_mut_ptr() as isize)?.min(from);
+            Some(String::from_utf16_lossy(&text[copied.saturating_sub(most)..copied]))
+        }
+    }
+
     /// What has the keyboard: whether text can be written there, and whether it is a password.
     pub fn focused(patience: Duration) -> Option<Focused> {
         if let Some(field) = plain_field() {
@@ -2252,6 +2294,51 @@ mod win {
                 _ => false,
             };
             Some(Focused { writes, secret, name })
+        }
+    }
+
+    /// The text right in front of the cursor, so many characters at most; less where the text begins.
+    /// None: the app doesn't tell, or it is a password.
+    pub fn before_cursor(most: usize, patience: Duration) -> Option<String> {
+        let mut seen = seen_before_cursor(most, patience)?;
+        // In the middle of what is being taken back stands half a sentence: only what stays counts.
+        for _ in 0..10 {
+            if !just_pressed() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            let now = seen_before_cursor(most, patience)?;
+            if now == seen {
+                break;
+            }
+            seen = now;
+        }
+        Some(seen)
+    }
+
+    fn seen_before_cursor(most: usize, patience: Duration) -> Option<String> {
+        use windows::Win32::UI::Accessibility::{TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character};
+        if let Some(field) = plain_field() {
+            return if field.secret { None } else { plain_text(most) };
+        }
+        let automation = patient(patience).ok()?;
+        // SAFETY: COM calls on interfaces owned here.
+        unsafe {
+            let element = automation.GetFocusedElement().ok()?;
+            if element.CurrentIsPassword().is_ok_and(|secret| secret.as_bool()) {
+                return None;
+            }
+            let selected = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?.GetSelection().ok()?;
+            if selected.Length().ok()? < 1 {
+                return None;
+            }
+            // What is selected goes when something is typed, so only what stands before it counts.
+            let range = selected.GetElement(0).ok()?;
+            range.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range.Clone().ok()?, TextPatternRangeEndpoint_Start).ok()?;
+            let moved = range.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -(most as i32)).ok()?;
+            let text = range.GetText(most as i32 * 2).ok()?.to_string();
+            // Something is there, but not as text.
+            (moved == 0 || !text.is_empty()).then_some(text)
         }
     }
 
@@ -2540,6 +2627,7 @@ mod win {
     pub fn scroll_page(_: &Target, _: PageScroll) -> Result<(), String> { Err(NO.into()) }
     pub fn focused(_: std::time::Duration) -> Option<Focused> { None }
     pub fn erase(_: &Target, _: u32) -> Result<(), String> { Err(NO.into()) }
+    pub fn before_cursor(_: usize, _: std::time::Duration) -> Option<String> { None }
     pub fn half_of_screen(_: &Target, _: bool) -> Option<(i32, i32, i32, i32)> { None }
     #[derive(Clone)]
     pub struct Control {

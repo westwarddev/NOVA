@@ -276,6 +276,10 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
     if (pc::runs_what_is_typed(&front) || pc::is_dialog(front.hwnd)) && !TERMINAL_KEYS.contains(&keys) {
         return Ok(Done::Ai);
     }
+    // "Tippe …", "Drück Enter": in Explorer's address bar that is a command in two sentences.
+    if keys == "enter" && super::writing::enter_runs_it(&front) {
+        return Ok(Done::Ai);
+    }
     pc::send_input(&front, &[pc::parse_combo(keys)?], 1, None)?;
     Ok(Done::Did(did.into()))
 }

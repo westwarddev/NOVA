@@ -586,6 +586,10 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     // stops and commas first, they are gone in `said`.
     let written: Vec<String> = sentences(text).iter().map(|part| normalize(part)).filter(|part| !part.is_empty()).flat_map(|part| by_words(&part)).collect();
     let Some(parts) = all_known(&written).or_else(|| all_known(&by_words(&said))).or_else(|| all_known(&run_together(&said))) else {
+        // "Öffne den Editor. Schreib Hallo Welt.": no program is called all that.
+        if parse(text) != Parsed::Fast(Command::Dictation) && sentences(text).iter().skip(1).any(|part| dictate::typed(part).is_some() || dictate::begins(part)) {
+            return vec![Parsed::Ai];
+        }
         // "Mach leiser, ich verstehe nichts": why, and nothing more to do.
         let reason = |rest: &str| ["ich ", "das ", "es ", "die ", "der ", "weil ", "sonst ", "denn "].iter().any(|w| rest.starts_with(w)) && !["ich will", "ich möchte", "ich brauch"].iter().any(|w| rest.starts_with(w));
         // Or first why: "Das ist zu laut, mach leiser".
@@ -833,6 +837,9 @@ fn understood(text: &str) -> Parsed {
     }
     if dictate::begins(&said) {
         return Parsed::Fast(Command::Dictation);
+    }
+    if dictate::is_over(&said) {
+        return Parsed::Nothing;
     }
     if NOISE.contains(&said.as_str()) {
         return Parsed::Nothing;
@@ -1961,8 +1968,12 @@ pub fn unfinished(text: &str) -> bool {
     if words.len() <= 14 && matches!(part.as_str(), "mal" | "mal mir" | "male" | "male mir" | "zeichne" | "zeichne mir") {
         return true;
     }
-    if said.is_empty() || is_halt(text) || is_stop(&said) {
+    if said.is_empty() || is_halt(text) || is_stop(&said) || dictate::is_whole(text) {
         return false;
+    }
+    // "Schreib hier rein": and what?
+    if dictate::waits(text) {
+        return true;
     }
     // "Schreib mit" begins a dictation, and what is said next belongs into it. "Gib Berlin ein",
     // "Blend die Nummern ein": the verb's other half.
@@ -1995,7 +2006,7 @@ pub fn starts_anew(start: &str, text: &str) -> bool {
     let said = normalize(text);
     let first = said.split(' ').next().unwrap_or_default();
     // What is written down can begin with any word.
-    let writes = ["schreib", "tipp"].iter().any(|w| normalize(start).starts_with(w));
+    let writes = dictate::waits(start) || ["schreib", "tipp"].iter().any(|w| normalize(start).starts_with(w));
     // "Öffne YouTube und …" – "such nach Katzen": that is how it goes on, and both are wanted.
     if without_dangling(start).len() < start.trim().trim_end_matches(['.', ',', '!', '?', '…', ' ']).len() && parse_all(without_dangling(start)).iter().any(|p| matches!(p, Parsed::Fast(_))) {
         return false;
@@ -2007,13 +2018,18 @@ pub fn starts_anew(start: &str, text: &str) -> bool {
 
 /// The rest of a sentence, put behind its beginning.
 pub fn joined(start: &str, rest: &str) -> String {
-    format!("{} {}", start.trim().trim_end_matches(['.', ',', '!', '?', '…', ':']), rest.trim())
+    let start = start.trim().trim_end_matches(['.', ',', '!', '?', '…', ':']);
+    // "Schreib hier rein" – "Ein Bier bitte": those are the words themselves.
+    format!("{start}{} {}", if dictate::words_follow(start) { ":" } else { "" }, rest.trim())
 }
 
 /// What to ask when nothing came after such a beginning; none: it goes on its way as it is.
 pub fn asks_back(text: &str) -> Option<&'static str> {
     let said = normalize(text);
     let first = said.split(' ').next()?;
+    if dictate::waits(text) {
+        return Some("Was soll ich schreiben?");
+    }
     let few = said.split(' ').count() <= 5;
     if !few {
         return None;
@@ -3024,6 +3040,20 @@ mod tests {
             assert!(!unfinished(said), "{said}");
         }
         assert_eq!(fast(&joined("Such auf YouTube nach.", "Lofi Musik.")), Command::Search { query: "lofi musik".into(), site: site("youtube") });
+        // "Schreib hier rein" went to the AI after a breath, without the words.
+        for said in ["Schreib hier rein.", "Schreib ins Textfeld", "Gib ein", "Schreibt hier rein"] {
+            assert!(unfinished(said), "{said}");
+            assert_eq!(asks_back(said), Some("Was soll ich schreiben?"), "{said}");
+            assert!(matches!(fast(&joined(said, "Ein Bier bitte.")), Command::Type(typed) if typed.text == "Ein Bier bitte"), "{said}");
+        }
+        for said in ["Gib Berlin ein", "Schreib mit.", "Tippe Hallo Welt ein", "Diktat beenden", "Schreib nicht mehr mit", "Schreib bis dann", "Schreib ich bringe Kuchen mit.", "Öffne Word und schreib mit"] {
+            assert!(!unfinished(said), "{said}");
+        }
+        assert_eq!(parse("Diktat beenden"), Parsed::Nothing);
+        assert!(unfinished("Schreib Hallo und dann"));
+        assert_eq!(parse_all("Öffne den Editor. Schreib Hallo Welt."), [Parsed::Ai]);
+        assert_eq!(parse_all("Hey NOVA, schreib mit!"), [Parsed::Fast(Command::Dictation)]);
+        assert_eq!(lead("Öffne den Editor. Schreib Hallo Welt."), Some(Command::Open("editor".into())));
         assert_eq!(fast(without_dangling("Öffne Paint und.")), Command::Open("paint".into()));
         assert_eq!(fast(without_dangling("Öffne Paint und mal …")), Command::Open("paint".into()));
         assert!(!unfinished(&joined("Öffne Paint und mal", "ein Haus.")) && !unfinished("Mal ein Haus") && !unfinished("Schau mal"));

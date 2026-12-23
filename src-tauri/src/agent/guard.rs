@@ -235,7 +235,7 @@ pub fn opens_or_saves(element: &str) -> bool {
 }
 
 /// A file name that runs: typed into a "save as" window, any text becomes a program.
-fn names_a_program(text: &str) -> bool {
+pub fn names_a_program(text: &str) -> bool {
     const RUNS: &[&str] = &[".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".lnk", ".url", ".reg", ".scr", ".pif", ".exe", ".msi"];
     let text = text.trim().trim_matches('"').to_lowercase();
     // Windows drops a dot at the end and "::$DATA".
