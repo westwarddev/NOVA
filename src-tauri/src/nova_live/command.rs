@@ -663,6 +663,11 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
             Parsed::Ai if is_program(part) && !careful(part) => match known.last()? {
                 Command::Open(_) => known.push(Command::Open(part.clone())),
                 Command::Close(name) if !name.is_empty() => known.push(Command::Close(part.clone())),
+                // "Minimier Discord und Spotify."
+                Command::Window { name, how: how @ (WindowMove::Minimize | WindowMove::Maximize) } if !name.is_empty() => {
+                    let how = *how;
+                    known.push(Command::Window { name: part.clone(), how });
+                }
                 _ => return None,
             },
             // "Stopp, öffne Paint" stops first; "Öffne Paint und warte" stops nothing.
@@ -1609,6 +1614,10 @@ const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "
 
 /// "Klick auf Anmelden", "Doppelklick auf Bilder", "Drück auf den Knopf Weiter", "Klick".
 fn click(said: &str) -> Option<Command> {
+    // "Drück Tab, Tab, Enter": several keys, and no button "Enter".
+    if said.starts_with("drück ") && said.split(' ').filter(|w| matches!(*w, "enter" | "tab" | "escape" | "leertaste" | "strg" | "backspace")).count() > 1 {
+        return None;
+    }
     let here = match said {
         "klick" | "klicken" | "klick hier" | "hier klicken" | "linksklick" | "klick da" | "draufklicken" | "klick drauf" | "klick da drauf" | "klick hier drauf" | "hier drauf klicken" | "da drauf klicken" | "klick darauf" | "klick einmal" | "drück drauf" | "drück da drauf" => Some(Hand::Left),
         "doppelklick" | "doppelklicken" | "doppelt klicken" | "klick doppelt" | "klick zweimal" | "zweimal klicken" | "doppelklick hier" | "doppelklick da" | "doppelklick drauf" | "doppelklick hier drauf" | "doppelklick da drauf" | "mach einen doppelklick" => Some(Hand::Double),
@@ -1808,7 +1817,9 @@ fn not_on_the_web(query: &str) -> bool {
 /// "nach katzen und klick auf das erste": what follows the "und" is something else to do.
 fn goes_on_with_more(query: &str) -> bool {
     const THEN: &[&str] = &["klick", "klicke", "öffne", "spiel", "spiele", "mach", "mache", "scroll", "scrolle", "geh", "gehe", "zeig", "zeige", "schreib", "schreibe", "lies", "speicher", "speichere", "sortier", "sortiere", "kopier", "kopiere", "drück", "drücke", "wähl", "wähle", "nimm", "sag", "lad", "lade", "starte", "stell", "leg", "füg", "füge", "fass", "filter", "filtere", "such", "suche", "schließ", "schließe", "schau", "guck", "erklär", "vergleich", "vergleiche", "übersetz", "buch", "buche", "ruf", "druck", "drucke", "merk", "notier", "trag", "setz", "lass"];
-    query.contains(" und dann ") || query.split(" und ").skip(1).any(|rest| rest.split(' ').next().is_some_and(|w| THEN.contains(&w)))
+    // "Lofi und auf Google nach Wetter": two searches.
+    let elsewhere = [" und auf ", " und bei "].iter().any(|and| query.split_once(and).is_some_and(|(_, rest)| rest.contains(" nach ")));
+    elsewhere || query.contains(" und dann ") || query.split(" und ").skip(1).any(|rest| rest.split(' ').next().is_some_and(|w| THEN.contains(&w)))
 }
 
 /// "such nach X", "such auf YouTube nach X", "such X auf Pinterest", "google X":
@@ -2283,6 +2294,9 @@ mod tests {
         assert_eq!(fast("Klick noch einmal auf Weiter"), fast("Klick auf Weiter"));
         assert_eq!(fast("Drück Enter noch einmal"), fast("Drück Enter"));
         assert_eq!(fast("Klick nochmal"), Command::Again(None));
+        assert_eq!(parse("Drück Tab, Tab, Enter"), Parsed::Ai);
+        assert_eq!(all_fast("Minimier Discord und Spotify"), [Command::Window { name: "discord".into(), how: WindowMove::Minimize }, Command::Window { name: "spotify".into(), how: WindowMove::Minimize }]);
+        assert_eq!(parse_all("Such auf YouTube nach Lofi und auf Google nach Wetter"), [Parsed::Ai]);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
