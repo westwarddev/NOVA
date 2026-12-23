@@ -1461,8 +1461,15 @@ fn place(input: &Value) -> Result<Place, String> {
 /// Whether a new picture has to go to another sheet: on this one is something that isn't NOVA's.
 /// "Mal eine Katze" with a photo open in Paint, and the photo was gone. An empty sheet that is asked
 /// for as such (no shape follows) is another matter.
-fn is_the_users(job: &Job, seen: &Picture, drawn: &Drawn) -> bool {
-    job.clear && matches!(job.place, Place::Paint(_)) && seen.blank().is_none() && !drawn.own
+fn is_the_users(job: &Job, seen: &Picture, drawn: Option<&Drawn>) -> bool {
+    job.clear && matches!(job.place, Place::Paint(_)) && seen.blank().is_none() && !drawn.is_some_and(|drawn| drawn.own && seen.small().same_as(&drawn.after))
+}
+
+/// The sheet once it is empty or NOVA's, or once it stays as it is: a Paint that has only just come up
+/// isn't all there yet, and looks like somebody's picture.
+fn all_there(hands: &mut dyn Hands, job: &Job, last: Option<&Drawn>) -> Result<Picture, String> {
+    hands.aside()?;
+    watch::until(hands, &|now| !is_the_users(job, now, last))
 }
 
 /// Draws it, shape by shape as they come, and shows how it turned out. `all`: the AI has written the
@@ -1503,10 +1510,14 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
                 }
             }
         }
+        if is_the_users(job, &seen, last.as_ref()) {
+            seen = all_there(&mut *hands, job, last.as_ref())?;
+            empty = seen.blank().is_some();
+        }
         let mut drawn = Drawn::on(last, window, &seen);
         let mut shapes = shapes.peekable();
         let mut moved = None;
-        if is_the_users(job, &seen, &drawn) && (shapes.peek().is_some() || !all) {
+        if is_the_users(job, &seen, Some(&drawn)) && (shapes.peek().is_some() || !all) {
             // Put back: taking back what NOVA drew here before still works that way.
             *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(drawn);
             if shapes.peek().is_none() {
@@ -1517,11 +1528,11 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
             hands = Box::new(paint::Paint::open(new.clone())?);
             let (window, canvas) = hands.canvas();
             *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = canvas;
-            (sheet, seen, moved) = (Sheet::on(canvas), hands.look()?, Some(new));
+            (sheet, seen, moved) = (Sheet::on(canvas), all_there(&mut *hands, job, None)?, Some(new));
             (empty, drawn) = (seen.blank().is_some(), Drawn::on(None, window, &seen));
             said.push("There is a picture in Paint that isn't NOVA's. It was left as it is, and this one is in a new Paint window: tell the user that in a few words.".into());
             // SECURITY: never on something of the user's, also where Paint showed that once more.
-            if is_the_users(job, &seen, &drawn) {
+            if is_the_users(job, &seen, Some(&drawn)) {
                 return Err(paint::TAKEN.into());
             }
         }
@@ -1544,6 +1555,10 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
             }
             drawn.own |= seen.blank().is_some();
         }
+        faultlog::note("Paint", || {
+            let sheet = if empty { "leer" } else if drawn.own { "von NOVA" } else { "nicht nur von NOVA" };
+            format!("Bereit nach {} ms, das Blatt war {sheet}; zurück {}, leeren {}. {}", since.elapsed().as_millis(), job.undo, job.clear, said.join(" "))
+        });
         let How { done, entry, problems, mut stopped, begun } = one_by_one(&mut *hands, &sheet, &mut shapes, &mut seen, &mut drawn);
         if stopped.is_none() {
             match hands.aside().and_then(|()| watch::still(&mut *hands)) {
@@ -2623,25 +2638,30 @@ mod tests {
         // An empty sheet is anybody's, and what NOVA drew on it is NOVA's.
         let seen = fake.look().unwrap();
         let mut drawn = Drawn::on(None, 1, &seen);
-        assert!(!is_the_users(&cat, &seen, &drawn));
+        assert!(!is_the_users(&cat, &seen, Some(&drawn)));
         fake.draw(json!([{ "rect": [100, 100, 300, 200], "fill": "red" }]));
         let mut seen = fake.look().unwrap();
         drawn.after = seen.small();
         drawn = Drawn::on(Some(drawn), 1, &seen);
-        assert!(!is_the_users(&cat, &seen, &drawn));
+        assert!(!is_the_users(&cat, &seen, Some(&drawn)));
         // The user went on with it: theirs now, also once NOVA has drawn on it again.
         fake.stroke(&[(AT.0 + 500, AT.1 + 300), (AT.0 + 900, AT.1 + 500)], named("blue"), 6.0, false).unwrap();
         seen = fake.look().unwrap();
         drawn = Drawn::on(Some(drawn), 1, &seen);
-        assert!(is_the_users(&cat, &seen, &drawn));
+        assert!(is_the_users(&cat, &seen, Some(&drawn)));
         drawn.after = seen.small();
-        assert!(is_the_users(&cat, &seen, &Drawn::on(Some(drawn), 1, &seen)));
+        assert!(is_the_users(&cat, &seen, Some(&Drawn::on(Some(drawn), 1, &seen))));
         // A photo that was open in Paint, and a picture in another window of it.
-        assert!(is_the_users(&cat, &seen, &Drawn::on(None, 1, &seen)));
+        assert!(is_the_users(&cat, &seen, Some(&Drawn::on(None, 1, &seen))));
         let elsewhere = Drawn { window: 2, shapes: Vec::new(), after: seen.small(), own: true };
-        assert!(is_the_users(&cat, &seen, &Drawn::on(Some(elsewhere), 1, &seen)));
+        assert!(is_the_users(&cat, &seen, Some(&Drawn::on(Some(elsewhere), 1, &seen))));
+        // Paint has just come up, and its window is still being drawn: no reason to open another.
+        let mut opening = Fake::new(1000, 600);
+        (opening.late, opening.shown) = (3, vec![seen.clone(); 3].into());
+        assert!(all_there(&mut opening, &cat, None).unwrap().blank().is_some());
+        assert!(all_there(&mut fake, &cat, None).unwrap().blank().is_none());
         // Something added to it stays on it.
-        assert!(!is_the_users(&Job { clear: false, ..cat }, &seen, &Drawn::on(None, 1, &seen)));
+        assert!(!is_the_users(&Job { clear: false, ..cat }, &seen, Some(&Drawn::on(None, 1, &seen))));
     }
 
     #[test]

@@ -401,7 +401,8 @@ impl Paint {
         let named = |at: Option<usize>| at.map_or("fehlt".to_string(), |i| format!("„{}“", self.controls[i].name));
         faultlog::note("Paint", || {
             format!(
-                "{when}: Zeichenfläche {:?} von {:?} in {:?}, eigene Größe {:?}, {}Pinsel {}, Stift {}, Eimer {}, Größe {}, Deckkraft {}, Rückgängig {}, Einpassen {}, Farbe 1 {}, {} Farben",
+                "{when} ({}): Zeichenfläche {:?} von {:?} in {:?}, eigene Größe {:?}, {}Pinsel {}, Stift {}, Eimer {}, Größe {}, Deckkraft {}, Rückgängig {}, Einpassen {}, Farbe 1 {}, {} Farben",
+                win::about(self.target.hwnd, self.target.pid),
                 self.canvas,
                 found.canvas,
                 found.view,
@@ -887,8 +888,6 @@ fn unasked(target: &Target) -> Result<(), String> {
     Ok(())
 }
 
-/// Paint's controls and what they are. A window that just opened isn't ready at once, and one that
-/// is busy answers a little later.
 /// All that Paint says about itself, for the log, in lines that fit there.
 fn list(controls: &[Control]) {
     if !faultlog::on() {
@@ -899,6 +898,8 @@ fn list(controls: &[Control]) {
     }
 }
 
+/// Paint's controls and what they are. A window that just opened isn't ready at once, and one that
+/// is busy answers a little later.
 fn look_around(target: &Target, patience: Duration) -> Result<(Vec<Control>, Found), String> {
     let until = Instant::now() + patience;
     loop {
@@ -1129,8 +1130,9 @@ fn launch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 /// What Windows itself knows about Paint's window.
 #[cfg(windows)]
 mod win {
-    use windows::core::BOOL;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::core::{BOOL, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, GetParent, GetTopWindow, GetWindow, GetWindowRect, GetWindowTextW, IsWindow, IsWindowVisible, IsZoomed, GW_HWNDNEXT, GW_OWNER};
 
@@ -1172,6 +1174,21 @@ mod win {
         }
     }
 
+    /// Which Paint it is, for the log: the folder of the new one has its version in its name.
+    pub fn about(hwnd: isize, pid: u32) -> String {
+        let (mut buffer, mut length) = ([0u16; 1024], 1024);
+        // SAFETY: the buffer is as long as `length` says, and the handle is closed right after.
+        let path = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().and_then(|process| {
+                let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
+                let _ = CloseHandle(process);
+                named.ok()
+            })
+        }.map(|()| String::from_utf16_lossy(&buffer[..length as usize])).unwrap_or_default();
+        let folder = path.split('\\').find(|part| part.contains("Paint_")).or(path.rsplit('\\').nth(1)).unwrap_or("unbekannt");
+        format!("{folder}, Fenster {:?}{}", rect(handle(hwnd)), if maximized(hwnd) { " maximiert" } else { "" })
+    }
+
     fn rect(window: HWND) -> Rect {
         let mut rect = RECT::default();
         // SAFETY: a valid out pointer; a window that has gone away leaves it empty.
@@ -1210,6 +1227,7 @@ mod win {
     pub fn alive(_: isize) -> bool { false }
     pub fn maximized(_: isize) -> bool { false }
     pub fn asks(_: isize) -> Option<String> { None }
+    pub fn about(_: isize, _: u32) -> String { String::new() }
     pub fn classic(_: isize) -> Option<(super::Rect, super::Rect)> { None }
 }
 
