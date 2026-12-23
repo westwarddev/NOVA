@@ -1123,10 +1123,13 @@ const WISHES: &[&str] = &[
 pub fn meanwhile(text: &str) -> Meanwhile {
     let said = text.to_lowercase();
     let mut words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let is_live = live_words(&said).iter().any(|w| LIVE_WORDS.contains(w) || matches!(*w, "mikrofon" | "mikrophon" | "mikro"));
+    // "Tschüss" is said to people as well; Live and the microphone are NOVA's own.
+    let is_live = live_words(&said).iter().any(|w| LIVE_WORDS.contains(w) || matches!(*w, "mikrofon" | "mikrophon" | "mikro" | "zuhören" | "zuzuhören"));
     if is_live && is_stop(&normalize(text)) {
         return Meanwhile::End;
     }
+    let more = more_of_it(&words);
+    let all = words.len();
     let fillers = |w: &str| matches!(w, "hey" | "nova" | "ok" | "okay" | "und" | "dann" | "danach" | "jetzt" | "bitte" | "ja" | "aber" | "also" | "ach" | "äh" | "ähm" | "noch" | "auch" | "gleich" | "lieber" | "sondern");
     let mut no = false;
     while let Some(first) = words.first().copied() {
@@ -1143,9 +1146,12 @@ pub fn meanwhile(text: &str) -> Meanwhile {
         return Meanwhile::Nothing;
     }
     let wish = WISHES.iter().any(|w| words[0].starts_with(w)) || ["kannst du ", "könntest du ", "kannste ", "ich will ", "ich möchte ", "ich hätte gern", "mit einem ", "mit einer ", "ohne "].iter().any(|w| rest.starts_with(w));
-    match (wish, no) {
-        (true, true) => Meanwhile::Instead(rest),
+    // "Nächster Tab", "YouTube öffnen": a command whatever it begins with.
+    match (wish || is_command(&rest), no) {
+        // As it was said: "Nein, schreib Hallo Max", "Nein, öffne example.com".
+        (true, true) => Meanwhile::Instead(from_word(text, all - words.len()).to_string()),
         (true, false) => Meanwhile::After,
+        (false, false) if more => Meanwhile::After,
         (false, _) => Meanwhile::Nothing,
     }
 }
@@ -1170,6 +1176,113 @@ pub fn answers(text: &str) -> Option<bool> {
         }
     }
     if no { Some(false) } else { yes.then_some(true) }
+}
+
+/// What was said, from its word number `skip` on.
+fn from_word(text: &str, skip: usize) -> &str {
+    let mut inside = false;
+    let mut starts = text.char_indices().filter(|(_, c)| {
+        let begins = c.is_alphanumeric() && !inside;
+        inside = c.is_alphanumeric();
+        begins
+    });
+    let at = starts.nth(skip).map_or(text.len(), |(at, _)| at);
+    text[at..].trim()
+}
+
+/// "Danach öffne YouTube": the command alone, so it needs no AI when its turn comes.
+pub fn afterwards(text: &str) -> &str {
+    let lower = text.to_lowercase();
+    let skip = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take_while(|w| matches!(*w, "hey" | "nova" | "ok" | "okay" | "ja" | "und" | "dann" | "danach" | "nachher" | "später" | "gleich" | "jetzt" | "bitte")).count();
+    let rest = from_word(text, skip);
+    if skip > 0 && is_command(rest) { rest } else { text.trim() }
+}
+
+/// "Und daneben noch ein Baum", "Das Dach soll rot sein": the picture or the task goes on. Short
+/// ones only, a sentence from a video is rarely one.
+fn more_of_it(words: &[&str]) -> bool {
+    const ADDS: &[&str] = &["und", "dann", "danach", "daneben", "dazu", "noch", "auch", "außerdem", "dahinter", "davor", "darunter", "darüber", "drumherum", "nova"];
+    const SOMETHING: &[&str] = &["ein", "eine", "einen", "zwei", "drei", "vier", "fünf", "paar", "viele"];
+    if words.len() < 2 || words.len() > 9 {
+        return false;
+    }
+    let lead = words.iter().take_while(|w| ADDS.contains(w)).count();
+    let adds = lead > 0 && words.get(lead).is_some_and(|w| SOMETHING.contains(w)) && !words.iter().any(|w| matches!(*w, "ist" | "war" | "sind" | "waren" | "hat" | "habe" | "haben"));
+    let should = words.iter().any(|w| matches!(*w, "soll" | "sollen")) && matches!(words.last(), Some(&("sein" | "werden" | "haben")));
+    adds || should
+}
+
+/// For the AI, or words to write down: whoever says so much may only be taking a breath. Anything
+/// else NOVA does the moment it is said.
+pub fn may_have_more(text: &str) -> bool {
+    match parse_all(text).as_slice() {
+        [Parsed::Ai] => true,
+        [Parsed::Fast(Command::Type(typed))] => !typed.enter,
+        _ => false,
+    }
+}
+
+pub fn is_writing(text: &str) -> bool {
+    matches!(parse(text), Parsed::Fast(Command::Type(_)))
+}
+
+/// After a whole wish: a command of its own, not more about the wish ("Mal ein Haus" – "Lauter").
+pub fn stands_alone(text: &str) -> bool {
+    is_command(text) || beside_work(text).is_some() || starts_anew("", text) || parse(text) == Parsed::Fast(Command::Stop)
+}
+
+/// Said twice because the first time took a while, it is meant once. "Runter, runter" is twice.
+pub fn once_is_enough(parsed: &Parsed) -> bool {
+    match parsed {
+        Parsed::Fast(Command::Click { name, .. }) => !name.is_empty(),
+        Parsed::Fast(command) => matches!(command, Command::Open(_) | Command::Search { .. } | Command::SwitchTo(_) | Command::Close(_) | Command::Window { .. } | Command::Numbers(_) | Command::Dictation | Command::Timer(_) | Command::Screenshot),
+        Parsed::Ai | Parsed::Nothing => true,
+    }
+}
+
+/// One or more of the commands NOVA Live knows, but for those that are also said into the room
+/// ("noch mehr", "ganz oben").
+fn is_command(said: &str) -> bool {
+    parse_all(said).iter().all(|p| matches!(p, Parsed::Fast(command) if !matches!(command, Command::Scroll(_) | Command::Again(_) | Command::Halt | Command::Stop | Command::Media(_) | Command::Volume(_) | Command::Brightness(_) | Command::Tell(_) | Command::Timer(_))))
+}
+
+/// "Stopp, das ist falsch!", "Hör auf zu malen": said while NOVA works, that stops it, whatever
+/// else is in it (`is_halt` only knows the bare word).
+pub fn says_stop(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).skip_while(|w| matches!(*w, "hey" | "nova" | "nein" | "nee" | "oh" | "äh" | "ok" | "okay" | "bitte" | "ach")).collect();
+    words.len() <= 7 && matches!(words.as_slice(), ["stopp" | "stop" | "stoppt" | "stoppe", ..] | ["hör" | "hört" | "höre", "auf", ..] | ["hör", "bitte" | "sofort" | "jetzt" | "mal", "auf", ..] | ["halt", "stopp" | "stop" | "nein" | "warte", ..])
+}
+
+/// "Sei still": NOVA's voice, while it reads something aloud. What it works on goes on.
+pub fn hushes(text: &str) -> bool {
+    let said = normalize(text);
+    let words: Vec<&str> = said.split(' ').filter(|w| !matches!(*w, "nova" | "hey" | "bitte" | "mal" | "jetzt" | "ok" | "okay")).collect();
+    matches!(words.join(" ").as_str(), "sei still" | "sei ruhig" | "sei leise" | "still" | "ruhe" | "halt den mund" | "halt die klappe" | "nicht vorlesen" | "lies nicht vor" | "hör auf zu reden" | "hör auf zu sprechen" | "hör auf vorzulesen" | "hör auf zu lesen")
+}
+
+/// Said while a question of NOVA's waits, and no answer (`answers`): may this wish still be about
+/// it? "Ja, und danach mal einen Baum", "Schick Max die Mail", "Klick auf Erlauben": then it takes
+/// nothing back.
+pub fn about_the_question(text: &str) -> bool {
+    let said = normalize(text);
+    let first = said.split(' ').find(|w| !matches!(*w, "nova" | "hey" | "bitte" | "dann")).unwrap_or_default();
+    matches!(first, "ja" | "jo" | "klar" | "okay" | "ok" | "genau" | "gern" | "gerne") || ["schick", "send", "erlaub", "bestätig"].iter().any(|w| first.starts_with(w)) || matches!(parse(text), Parsed::Fast(Command::Click { .. }))
+}
+
+/// "Auf YouTube": where, said a moment after what to search for.
+pub fn elsewhere(text: &str) -> bool {
+    let said = normalize(text);
+    ["auf ", "bei ", "in "].iter().find_map(|w| said.strip_prefix(w)).is_some_and(|name| site(name).is_some_and(|site| site.search.is_some()))
+}
+
+/// "Schuhen in Größe 40", said in one breath with "Such nach roten": more of what to search for,
+/// not a question or a wish.
+pub fn more_to_look_for(text: &str) -> bool {
+    const OTHERWISE: &[&str] = &["was", "wie", "wer", "wo", "wann", "warum", "wieso", "welche", "welcher", "welches", "ich", "du", "er", "sie", "wir", "ihr", "das", "es", "ist", "sind", "hat", "ja", "nein", "ok", "okay", "gut", "danke", "bitte", "also", "aber", "ähm", "genau", "nova", "kannst", "könntest", "mach", "mal", "zeig", "schreib", "lies", "erklär", "sag"];
+    let said = normalize(text);
+    let first = said.split(' ').next().unwrap_or_default();
+    !OTHERWISE.contains(&first) && said.split(' ').count() <= 5 && !stands_alone(text) && parse_all(text) == [Parsed::Ai] && meanwhile(text) == Meanwhile::Nothing
 }
 
 /// Ends NOVA Live: by its name, the microphone's, or a goodbye. A bare "Stopp" is about what
@@ -1800,6 +1913,12 @@ fn click(said: &str) -> Option<Command> {
     clear.then_some(Command::Click { name, how })
 }
 
+/// Only the beginning of a command: nothing in it to do yet.
+const BARE: &[&str] = &[
+    "öffne", "öffne mir", "starte", "start", "such", "suche", "such nach", "suche nach", "such mir", "such im", "mach", "schreib", "schreibe", "tippe", "tipp", "tipp auf", "klick auf", "drück", "drück auf", "wähl", "schließ", "schließe", "spiel", "spiele", "spiel mir", "zeig mir", "zeig", "wechsel zu", "wechsel", "geh auf", "geh zu", "geh", "stell", "stell einen timer",
+    "stell einen timer auf", "stell den timer auf", "timer auf", "timer für", "lautstärke auf", "lautstärke", "stell die lautstärke auf", "mach die lautstärke auf", "ich will", "ich möchte", "kannst du", "könntest du", "kannst du mir", "doppelklick auf", "rechtsklick auf", "minimier", "hol", "bring", "schreib hier", "zeichne", "zeichne mir", "lies",
+];
+
 /// "Such auf YouTube …", "Mach die Musik …", "Öffne die …": a verb and what it is about, but not
 /// yet what to do with it.
 fn lacks_the_rest(said: &str) -> bool {
@@ -1827,11 +1946,8 @@ fn lacks_the_rest(said: &str) -> bool {
 
 /// Half a sentence: whoever says "Such auf YouTube nach …" and takes a breath goes on.
 pub fn unfinished(text: &str) -> bool {
-    const BARE: &[&str] = &[
-        "öffne", "öffne mir", "starte", "start", "such", "suche", "such nach", "suche nach", "such mir", "such im", "mach", "schreib", "schreibe", "tippe", "tipp", "tipp auf", "klick auf", "drück", "drück auf", "wähl", "schließ", "schließe", "spiel", "spiele", "spiel mir", "zeig mir", "zeig", "wechsel zu", "wechsel", "geh auf", "geh zu", "geh", "stell", "stell einen timer",
-        "stell einen timer auf", "stell den timer auf", "timer auf", "timer für", "lautstärke auf", "lautstärke", "stell die lautstärke auf", "mach die lautstärke auf", "ich will", "ich möchte", "kannst du", "könntest du", "kannst du mir", "doppelklick auf", "rechtsklick auf", "minimier", "hol", "bring", "schreib hier", "zeichne", "zeichne mir", "lies",
-        "neuer", "nächster", "nächstes", "nächste", "vorheriger", "vorheriges", "timer", "einen timer", "zeig mir bilder",
-    ];
+    /// These go on their way as they are when nothing follows, without a question.
+    const HALF: &[&str] = &["neuer", "nächster", "nächstes", "nächste", "vorheriger", "vorheriges", "timer", "einen timer", "zeig mir bilder"];
     /// No sentence ends with one of these. ("Mach das zu", "Ton an" do end so, and stay out.)
     const GO_ON: &[&str] = &["und", "oder", "dann", "nach", "bei", "mit", "für", "von", "vom", "beim", "zum", "zur", "im", "am", "einem", "einen", "einer", "ein", "eine", "dem", "den", "des", "dass", "wenn", "weil", "mein", "meine", "meinen", "meinem", "sowie"];
     let lower = text.to_lowercase();
@@ -1856,7 +1972,7 @@ pub fn unfinished(text: &str) -> bool {
         return true;
     }
     // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all.
-    if BARE.contains(&said.as_str()) {
+    if BARE.contains(&said.as_str()) || HALF.contains(&said.as_str()) {
         return fixed(&said).is_none();
     }
     // A question ends in "von"? ("Was hältst du davon" doesn't.) Short ones only: a sentence
@@ -1914,7 +2030,12 @@ pub fn asks_back(text: &str) -> Option<&'static str> {
         "lautstärke" => "Wie laut soll es sein?",
         "stell" if said.contains("timer") => "Wie lange soll der Timer laufen?",
         "stell" | "mach" if said.contains("lautstärke") => "Wie laut soll es sein?",
-        _ => return None,
+        // "Kannst du …" and then nothing: the AI could only ask as well, and would be busy with it
+        // when the rest comes.
+        _ if !BARE.contains(&said.as_str()) => return None,
+        "zeichne" => "Was soll ich zeichnen?",
+        "zeig" => "Was soll ich zeigen?",
+        _ => "Was soll ich machen?",
     })
 }
 
@@ -2905,7 +3026,10 @@ mod tests {
         assert_eq!(fast(without_dangling("Öffne Paint und mal …")), Command::Open("paint".into()));
         assert!(!unfinished(&joined("Öffne Paint und mal", "ein Haus.")) && !unfinished("Mal ein Haus") && !unfinished("Schau mal"));
         assert_eq!(asks_back("Öffne"), Some("Was soll ich öffnen?"));
-        assert_eq!(asks_back("Kannst du"), None);
+        // The AI could only ask as well, and would be busy with it when the rest comes.
+        assert_eq!(asks_back("Kannst du"), Some("Was soll ich machen?"));
+        assert_eq!(asks_back("Zeichne"), Some("Was soll ich zeichnen?"));
+        assert_eq!(asks_back("Wie wird das Wetter?"), None);
     }
 
     #[test]
@@ -3189,12 +3313,100 @@ mod tests {
         for said in ["Mach das Dach blau.", "Und mal noch einen Baum daneben.", "Danach öffne YouTube.", "Kannst du noch eine Sonne malen?", "Mit einem roten Dach.", "Okay Nova, schreib Luca darunter."] {
             assert_eq!(meanwhile(said), Meanwhile::After, "{said}");
         }
-        assert_eq!(meanwhile("Nein, mal lieber eine Katze!"), Meanwhile::Instead("mal lieber eine katze".into()));
-        assert_eq!(meanwhile("Stopp, mach das Dach blau."), Meanwhile::Instead("mach das dach blau".into()));
+        // Said as it was said: names keep their capitals, addresses their dots.
+        assert_eq!(meanwhile("Nein, mal lieber eine Katze!"), Meanwhile::Instead("mal lieber eine Katze!".into()));
+        assert_eq!(meanwhile("Stopp, mach das Dach blau."), Meanwhile::Instead("mach das Dach blau.".into()));
+        assert_eq!(meanwhile("Nein, öffne example.com"), Meanwhile::Instead("öffne example.com".into()));
         for said in ["Mach Nova Live aus.", "Novalive beenden", "Schalt das Mikrofon aus"] {
             assert_eq!(meanwhile(said), Meanwhile::End, "{said}");
         }
         assert_eq!(meanwhile("Live beenden"), Meanwhile::End);
+        assert_eq!(meanwhile("Mikrofon aus"), Meanwhile::End);
+        assert_eq!(meanwhile("Tschüss!"), Meanwhile::Nothing, "to somebody else, perhaps");
+    }
+
+    #[test]
+    fn what_goes_on_with_the_work_is_a_wish_too() {
+        for said in ["Und daneben noch ein Baum.", "Und eine Sonne.", "Noch einen Baum dazu", "Das Dach soll rot sein.", "Nächster Tab", "YouTube öffnen", "Zeig Nummern"] {
+            assert_eq!(meanwhile(said), Meanwhile::After, "{said}");
+        }
+        for said in ["Und ein weiterer Punkt ist die Kälte.", "Das sieht aber toll aus.", "Ganz oben", "Noch mehr", "Und eine Frage habe ich noch an euch da draußen vor den Bildschirmen."] {
+            assert_eq!(meanwhile(said), Meanwhile::Nothing, "{said}");
+        }
+        assert_eq!(meanwhile("Nein, nächster Tab"), Meanwhile::Instead("nächster Tab".into()));
+        assert_eq!(afterwards("Danach öffne YouTube."), "öffne YouTube.");
+        assert_eq!(afterwards("Und mal noch einen Baum daneben."), "Und mal noch einen Baum daneben.");
+        assert_eq!(afterwards("Öffne YouTube"), "Öffne YouTube");
+    }
+
+    #[test]
+    fn stopp_stops_the_work_whatever_else_is_said_with_it() {
+        for said in ["Stopp, das ist falsch!", "Nein, stopp, nicht so!", "Hör auf zu malen", "Hör bitte auf damit", "Halt, stopp!", "NOVA, stopp jetzt mal"] {
+            assert!(says_stop(said), "{said}");
+        }
+        for said in ["Halt die Tür auf", "Das hört ja nie auf", "Und dann hat er gesagt, stopp, so geht das nicht weiter", "Mach das Dach rot", ""] {
+            assert!(!says_stop(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_may_go_on_waits_a_moment_and_a_command_doesnt() {
+        for said in ["Mal ein Haus", "Wie wird das Wetter?", "Öffne Paint und mal ein Haus", "Schreib Hallo Max", "Fass die Seite zusammen"] {
+            assert!(may_have_more(said), "{said}");
+        }
+        for said in ["Öffne YouTube", "Lauter", "Scroll runter", "Such nach Lofi", "Schreib Hallo und drück Enter", "Live beenden", "Stopp"] {
+            assert!(!may_have_more(said), "{said}");
+        }
+        // More of the same wish, or something of its own.
+        for said in ["mit einem roten Dach", "und daneben ein Baum", "an der Ostsee am Wochenende", "Mal noch eine Sonne dazu"] {
+            assert!(!stands_alone(said), "{said}");
+        }
+        for said in ["Öffne YouTube", "Lauter", "Nächster Tab", "Live beenden", "Drück Enter"] {
+            assert!(stands_alone(said), "{said}");
+        }
+        assert!(is_writing("Schreib Hallo Max") && !is_writing("Mal ein Haus"));
+    }
+
+    #[test]
+    fn a_search_goes_on_with_what_belongs_to_it() {
+        for said in ["Schuhen in Größe 40", "Turnschuhen", "für Damen", "aus Leder"] {
+            assert!(more_to_look_for(said), "{said}");
+        }
+        for said in ["Wie wird das Wetter?", "Ja genau", "Öffne YouTube", "Runter", "Mal ein Haus", "Ich glaube, das passt so ganz gut", "Stopp"] {
+            assert!(!more_to_look_for(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn said_twice_in_a_hurry_is_meant_once_but_scrolling_twice_is_twice() {
+        let once = |said: &str| parse_all(said).iter().all(once_is_enough);
+        for said in ["Öffne YouTube", "Such nach Lofi", "Screenshot", "Klick auf Anmelden", "Mal ein Haus", "Zeig Nummern"] {
+            assert!(once(said), "{said}");
+        }
+        for said in ["Runter", "Lauter", "Nächster Tab", "Klick", "Zurück", "Nächstes Lied", "Drück Enter"] {
+            assert!(!once(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn sei_still_is_for_the_voice() {
+        assert!(hushes("Sei still!") && hushes("NOVA, sei bitte ruhig.") && hushes("Hör auf zu reden"));
+        assert!(!hushes("Leiser") && !hushes("Stopp") && !hushes("Spiel Ruhe vor dem Sturm"));
+    }
+
+    #[test]
+    fn what_may_be_about_the_question_takes_nothing_back() {
+        for said in ["Ja, und danach mal einen Baum", "Schick Max die Mail", "Klick auf Erlauben", "Klick auf Ja", "Erlaube das"] {
+            assert!(about_the_question(said), "{said}");
+        }
+        for said in ["Mal eine Blume", "Öffne YouTube", "Mach das Dach rot", "Nein, mal lieber eine Katze"] {
+            assert!(!about_the_question(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_site_is_where() {
+        assert!(elsewhere("Auf YouTube.") && elsewhere("bei Amazon") && !elsewhere("auf dem Tisch") && !elsewhere("YouTube"));
     }
 
     #[test]

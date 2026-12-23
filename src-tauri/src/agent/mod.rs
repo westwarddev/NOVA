@@ -304,6 +304,11 @@ pub fn busy<R: Runtime>(app: &AppHandle<R>) -> bool {
     lock(&state(app).run).is_some()
 }
 
+/// What it was asked, while NOVA is answering.
+pub fn working_on<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    lock(&state(app).run).as_ref().map(|run| run.said.clone())
+}
+
 /// The phone behind the running request, if a phone asked.
 pub fn phone<R: Runtime>(app: &AppHandle<R>) -> Option<Phone> {
     match lock(&state(app).run).as_ref().map(|run| &run.origin) {
@@ -500,6 +505,27 @@ impl<R: Runtime> Drop for RunGuard<'_, R> {
     }
 }
 
+/// A request as if the AI worked on it for `long`, for tests of what goes on around it (without
+/// the end of the mouse work, which needs a desktop). How it ended: None if it never began.
+#[cfg(all(test, feature = "companion-e2e"))]
+pub(crate) fn pretend_to_work<R: Runtime>(app: &AppHandle<R>, said: &str, long: Duration) -> Option<&'static str> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    *lock(&state(app).run) = Some(Run { cancelled: cancelled.clone(), cancel: Arc::new(Notify::new()), confirmations: HashMap::new(), read_outside: false, read_strangers: false, wish_used: false, read_mail: false, said: said.into(), origin: Origin::Desktop });
+    crate::control::turn_started();
+    let started = Instant::now();
+    let ended = if crate::nova_live::taken_up(said) == crate::nova_live::From::CalledOff {
+        None
+    } else {
+        while started.elapsed() < long && !cancelled.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Some(if cancelled.load(Ordering::SeqCst) { "stopped" } else { "done" })
+    };
+    *lock(&state(app).run) = None;
+    crate::nova_live::work_done();
+    ended
+}
+
 /// Answers the question NOVA is waiting on (F9/F10 in a game); false if none is open.
 pub fn answer_pending<R: Runtime>(app: &AppHandle<R>, approved: bool) -> bool {
     let sender = {
@@ -514,6 +540,14 @@ pub fn answer_pending<R: Runtime>(app: &AppHandle<R>, approved: bool) -> bool {
 /// A question of NOVA's waits for the user's yes or no.
 pub fn asks<R: Runtime>(app: &AppHandle<R>) -> bool {
     lock(&state(app).run).as_ref().is_some_and(|run| !run.confirmations.is_empty())
+}
+
+/// Opens a question in the request that runs, for tests: the answer to it.
+#[cfg(all(test, feature = "companion-e2e"))]
+pub(crate) fn pretend_to_ask<R: Runtime>(app: &AppHandle<R>) -> oneshot::Receiver<bool> {
+    let (sender, answer) = oneshot::channel();
+    lock(&state(app).run).as_mut().expect("nothing runs").confirmations.insert("question".into(), sender);
+    answer
 }
 
 /// Stops the request NOVA is working on (panel, voice, or the user taking back the mouse).
@@ -701,15 +735,16 @@ fn effort_change(session: &Session, prefs: &AgentPrefs, provider: Provider, mode
 }
 
 async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, channel: &Channel<AgentEvent>) -> Result<(), String> {
+    use crate::nova_live::From;
+    let from = if phone(app).is_some() { From::Elsewhere } else { crate::nova_live::taken_up(&text) };
+    if from == From::CalledOff {
+        return Err("Stopped".into());
+    }
     let prefs = prefs(app);
     let attachments = std::mem::take(&mut lock(session_of(app)).attachments);
     let has_image = attachments.iter().any(|a| matches!(a.part, Part::Image { .. }));
 
     crate::telemetry::note_activity(app);
-    let from_live = if phone(app).is_none() { crate::nova_live::handed_on(&text) } else { None };
-    if from_live == Some(true) {
-        return Err("Stopped".into());
-    }
     // "Live", "Starte den Live-Modus": NOVA Live, also where the page's own check missed it.
     // Not from the phone: it opens the PC's microphone.
     if phone(app).is_none() && crate::nova_live::command::is_live_start(&text) {
@@ -724,7 +759,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     // "Öffne Pinterest": done at once, without the AI's round trip (seconds). Not what NOVA Live
     // hands on: it tried just that a moment ago, and the AI is to find the other way. Tried
     // again here, the same failure was the answer, and what had worked opened twice.
-    if from_live.is_none() && attachments.is_empty() && phone(app).is_none() {
+    if from != From::Live && attachments.is_empty() && phone(app).is_none() {
         let (opening, words) = (app.clone(), text.clone());
         if let Some(opened) = tauri::async_runtime::spawn_blocking(move || crate::nova_live::open_only(&opening, &words)).await.map_err(|e| e.to_string())? {
             let reply = match opened {
@@ -2161,6 +2196,7 @@ pub async fn assistant_reset<R: Runtime>(app: AppHandle<R>) -> CommandResult<()>
         return Err("NOVA arbeitet noch. Halte es zuerst an.".into());
     }
     *lock(&state(&app).session) = Session::default();
+    crate::nova_live::not_taken_up();
     Ok(())
 }
 

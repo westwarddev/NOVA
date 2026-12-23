@@ -131,6 +131,11 @@ pub fn output_device() -> Option<OutputDevice> {
     None
 }
 
+/// NOVA's voice goes into headphones: what a microphone hears meanwhile is the user.
+pub fn only_the_user_hears<R: Runtime>(app: &AppHandle<R>) -> bool {
+    output_device().is_some_and(|device| device.headphones || crate::agent::prefs(app).worn_outputs.contains(&device.name))
+}
+
 /// The one listener at a time, and whether NOVA is speaking right now.
 #[derive(Default)]
 pub struct BargeState {
