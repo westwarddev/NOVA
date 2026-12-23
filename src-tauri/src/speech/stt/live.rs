@@ -103,6 +103,8 @@ struct Phrase {
     from: usize,
     audio: Vec<f32>,
     frames: u32,
+    /// Those of them with a voice in them.
+    said: u32,
     /// The look taken in the quiet it may be ending with, and what came of it.
     early: Option<u64>,
     words: Option<String>,
@@ -112,7 +114,7 @@ struct Phrase {
 
 impl Phrase {
     fn new(first: u64, from: usize, audio: Vec<f32>) -> Self {
-        Self { first, began: Instant::now(), from, audio, frames: 0, early: None, words: None, somebody: false }
+        Self { first, began: Instant::now(), from, audio, frames: 0, said: 0, early: None, words: None, somebody: false }
     }
 }
 
@@ -333,6 +335,7 @@ pub fn listen_to(
                             phrase.frames += 1;
                             let quiet = segmenter.quiet();
                             if quiet == 0 {
+                                phrase.said += 1;
                                 // It goes on: what was read in the quiet wasn't all of it.
                                 (phrase.early, phrase.words) = (None, None);
                             }
@@ -342,14 +345,21 @@ pub fn listen_to(
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
                                 /// A fifth of a second more on both sides: of a short word too little may be in
-                                /// what is looked at. (In simulated rooms 54 instead of 83 of 240 single words
-                                /// were lost so, and a few more sentences of the video got through.)
+                                /// what is looked at. (In simulated rooms 78 instead of 123 of 560 single words
+                                /// were lost so, and 234 instead of 151 of 2,355 sentences of the video got
+                                /// through. For phrases of any length it was 75 and 262. Those were synthetic
+                                /// voices; of 640 requests of one or two words by real people it was 40 instead
+                                /// of 49, and 230 instead of 157 of 2,690 sentences.)
                                 const AROUND: usize = 12;
+                                /// That is for a word or two: so much was said before what is looked at.
+                                const SHORT_MS: u32 = 1_200;
+                                let spoken = phrase.said.saturating_sub(ms_of(pause) / FRAME_MS) * FRAME_MS;
+                                let around = if spoken <= SHORT_MS { AROUND } else { 0 };
                                 if !echo.is_the_pc(now - pause, now) {
                                     phrase.somebody = true;
-                                } else if phrase.somebody || !echo.is_the_pc(now.saturating_sub(pause + AROUND), now) {
+                                } else if phrase.somebody || around > 0 && !echo.is_the_pc(now.saturating_sub(pause + around), now) {
                                     pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS));
-                                    let the_pc = echo.is_the_pc(phrase.from.saturating_sub(AROUND), now - pause + AROUND);
+                                    let the_pc = echo.is_the_pc(phrase.from.saturating_sub(around), now - pause + around);
                                     // The last sound may reach a little into what was looked at.
                                     phrase.audio.truncate(phrase.audio.len().saturating_sub(samples(ms_of(pause) - 150)));
                                     (phrase.early, phrase.words) = (None, None);
