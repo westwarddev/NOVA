@@ -80,7 +80,9 @@ pub fn here(hand: Hand) -> Result<Done, String> {
         if window.label.ends_with("(smartscreen)") {
             return Ok(Done::No("Diese Frage von Windows beantwortest du lieber selbst.".into()));
         }
-        if let Some(there) = pc::control_at(x, y, Duration::from_millis(400)).filter(|there| for_the_ai_there(&window, there.kind, &there.name, hand)) {
+        let there = pc::control_at(x, y, Duration::from_millis(400));
+        let is_file = |kind: &str| matches!(kind, "item" | "tree" | "cell" | "input");
+        if let Some(there) = there.filter(|there| if is_file(there.kind) { starts_a_program(&window.label, &there.name, hand) } else { for_the_ai(&window, &there.name, hand) }) {
             return Err(format!("Unter dem Mauszeiger liegt „{}“, und das klicke ich nicht einfach so an.", short(&there.name)));
         }
         if pc::is_dialog(hwnd) && super::grave(&window) {
@@ -90,19 +92,6 @@ pub fn here(hand: Hand) -> Result<Done, String> {
     match control::click_now(x, y, action(hand)) {
         Ok(_) => Ok(Done::Did(match hand { Hand::Left => "Geklickt", Hand::Double => "Doppelt geklickt", Hand::Right => "Rechts geklickt" }.into())),
         Err(why) => Ok(Done::No(why)),
-    }
-}
-
-/// Whether a click on what lies under the pointer is one for the AI, by its kind and name.
-fn for_the_ai_there(window: &pc::Target, kind: &str, name: &str, hand: Hand) -> bool {
-    /// A link that says more is a headline or the title of a video, and only leads there: "Let's Play
-    /// Teil 3", "Diese Handys solltest du nicht kaufen". Then only its beginning says what it does.
-    const SAYS_WHAT_IT_DOES: usize = 5;
-    let said: Vec<&str> = name.split_whitespace().collect();
-    match kind {
-        "item" | "tree" | "cell" | "input" => starts_a_program(&window.label, name, hand),
-        "link" if said.len() > SAYS_WHAT_IT_DOES => starts_a_program(&window.label, name, hand) || for_the_ai(window, &said[..3].join(" "), hand),
-        _ => for_the_ai(window, name, hand),
     }
 }
 
@@ -1286,21 +1275,6 @@ mod tests {
         let (asked, note) = wish(&spots, 2, Hand::Right);
         assert!(asked == "Rechtsklick auf Nummer 13" && note.contains("„Teilen“ there, number 2 of 2 with that name, counted from the top."), "{asked}: {note}");
         assert_eq!(wish(&spots, 1, Hand::Double).0, "Doppelklick auf Nummer 12");
-    }
-
-    #[test]
-    fn klick_on_a_video_or_a_headline_opens_it_whatever_its_title_says() {
-        let chrome = pc::Target { hwnd: 1, pid: 1, label: "YouTube - Google Chrome (chrome)".into() };
-        for title in ["Minecraft Let's Play Teil 3 von Gronkh 20 Minuten", "Diese 5 Handys solltest du NICHT kaufen 9 Minuten", "Mein neues Gaming Setup 2026 14 Minuten", "Wer wird Millionär? Die ganze Sendung 1 Stunde"] {
-            assert!(!for_the_ai_there(&chrome, "link", title, Hand::Left), "{title}");
-        }
-        for (kind, name) in [
-            ("link", "Sofort-Kaufen"), ("link", "Jetzt kaufen"), ("link", "Konto löschen"), ("link", "In den Warenkorb legen: Sony Kopfhörer schwarz"), ("link", "Jetzt kaufen: Sony Kopfhörer in schwarz"), ("link", "obs-studio.exe wurde fertig heruntergeladen, 130 MB, heute"),
-            ("button", "Jetzt für 3,99 € in HD kaufen"), ("button", "Senden"),
-        ] {
-            assert!(for_the_ai_there(&chrome, kind, name, Hand::Left), "{name}");
-        }
-        assert!(!for_the_ai_there(&chrome, "item", "Rechnung bezahlt.pdf", Hand::Left), "a file is only marked");
     }
 
     #[test]
