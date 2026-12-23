@@ -259,17 +259,6 @@ impl When {
     }
 }
 
-/// When NOVA Live last heard something it does without the AI.
-static COMMANDED: Mutex<Option<Instant>> = Mutex::new(None);
-
-/// For what the hands only wait for to see whether it worked: the next command came after `since`
-/// ("Spiel Lofi auf YouTube" – "Leiser"), and would wait with them.
-pub fn goes_on(since: Instant) -> bool {
-    std::thread::current().name() == Some(HANDS) && lock(&COMMANDED).is_some_and(|at| at > since)
-}
-
-const HANDS: &str = "nova-live-hands";
-
 /// The beginning of a sentence that waits for its rest: shown together with what comes.
 static HELD: Mutex<String> = Mutex::new(String::new());
 
@@ -293,7 +282,7 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
     stt::live::PATIENT.store(false, Ordering::SeqCst);
     {
         let (app, stop) = (app.clone(), stop.clone());
-        std::thread::Builder::new().name(HANDS.into()).spawn(move || hands(&app, &stop, inbox)).map_err(|e| e.to_string())?;
+        std::thread::Builder::new().name("nova-live-hands".into()).spawn(move || hands(&app, &stop, inbox)).map_err(|e| e.to_string())?;
     }
     #[cfg(debug_assertions)]
     say_from_file(app, stop, to_hands.clone());
@@ -384,9 +373,6 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
             }
             // "Hey Nuba, öffne Paint": called by name all the same. Not in the middle of a sentence.
             let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
-            if command::parse_all(&text).iter().any(|parsed| matches!(parsed, Parsed::Fast(_))) {
-                *lock(&COMMANDED) = Some(Instant::now());
-            }
             let _ = to_hands.send(Heard::Final(text, When::just_now()));
         }
     };
@@ -2125,15 +2111,6 @@ mod tests {
         // The hands opened Paint meanwhile, or did what was said before: that much less to wait.
         let Some(heard) = Instant::now().checked_sub(Duration::from_millis(300)) else { return };
         assert!(more_until(When { began: None, heard }) <= Instant::now() + MORE - Duration::from_millis(300));
-    }
-
-    #[test]
-    fn whoever_goes_on_does_not_wait_for_a_video_to_begin() {
-        let Some(since) = Instant::now().checked_sub(Duration::from_secs(1)) else { return };
-        *lock(&COMMANDED) = Some(Instant::now());
-        let on = |name: &str| std::thread::Builder::new().name(name.into()).spawn(move || (goes_on(since), goes_on(Instant::now() + Duration::from_secs(1)))).unwrap().join().unwrap();
-        assert_eq!(on(HANDS), (true, false), "said since, and said before");
-        assert_eq!(on("the AI's"), (false, false), "it goes on by itself");
     }
 
     #[test]
