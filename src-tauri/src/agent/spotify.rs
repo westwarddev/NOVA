@@ -173,10 +173,13 @@ fn with_spotify<T>(work: impl FnOnce(&Target) -> Result<T, String>) -> Result<T,
     let windows = pc::windows();
     let previous = windows.iter().find(|window| window.foreground && window.process != "spotify").map(|window| window.hwnd.to_string());
     let minimized = windows.iter().any(|window| window.process == "spotify" && window.minimized);
+    let there = windows.iter().any(|window| window.process == "spotify" && !window.minimized);
     let target = open_spotify()?;
-    // Spotify ignores clicks from outside while it's minimized.
-    pc::show_quietly(&target, true)?;
-    std::thread::sleep(Duration::from_millis(500));
+    if !there {
+        // Spotify ignores clicks from outside while it's minimized.
+        pc::show_quietly(&target, true)?;
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let result = work(&target);
     // Twice: Spotify can come forward again a moment after the press.
     for _ in 0..2 {
