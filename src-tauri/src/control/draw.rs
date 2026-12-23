@@ -1540,7 +1540,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
             *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = canvas;
             (sheet, seen, moved) = (Sheet::on(canvas), all_there(&mut *hands, job, None)?, Some(new));
             (empty, drawn) = (seen.blank().is_some(), Drawn::on(None, window, &seen));
-            said.push("There is a picture in Paint that isn't NOVA's. It was left as it is, and this one is in a new Paint window: tell the user that in a few words.".into());
+            said.push("There is a picture in Paint that isn't NOVA's, or was changed since. It was left as it is, and this one is in a new Paint window: tell the user that in a few words.".into());
             // SECURITY: never on something of the user's, also where Paint showed that once more.
             if is_the_users(job, &seen, Some(&drawn)) {
                 return Err(paint::TAKEN.into());
