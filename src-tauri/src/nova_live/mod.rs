@@ -323,11 +323,19 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 }
             }
         }
+        // The PC is locked, or another account is in front: whoever talks in the room now is not
+        // to use what belongs to somebody else, and on a screen that takes no input nothing works
+        // anyway. It is no talk that keeps Live on either.
+        stt::live::LiveEvent::Partial(_) if crate::wake::mic::pc_locked() => {}
+        stt::live::LiveEvent::Final(ref text) if !stops_at_least(text) && crate::wake::mic::pc_locked() => {
+            faultlog::note("Live", || "nicht beachtet, der PC ist gesperrt".into());
+            quiet_again(app);
+        }
         // NOVA's own voice (a reply read aloud) is not the user's. "Stopp" and "Live beenden"
         // count all the same: they are what someone says who has heard enough. And in headphones
         // the microphone doesn't hear NOVA at all.
         stt::live::LiveEvent::Partial(_) if crate::wake::hears_nova(app, stt::live::began()) => {}
-        stt::live::LiveEvent::Final(ref text) if crate::wake::hears_nova(app, stt::live::began()) && !command::enough(text) && !command::hushes(text) && !crate::wake::barge::only_the_user_hears(app) => {
+        stt::live::LiveEvent::Final(ref text) if crate::wake::hears_nova(app, stt::live::began()) && !stops_at_least(text) && !crate::wake::barge::only_the_user_hears(app) => {
             faultlog::note("Live", || format!("nicht beachtet, NOVA spricht gerade selbst: {}", for_the_log(text)));
             quiet_again(app);
         }
@@ -381,8 +389,9 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         match stt::live::listen(&mut recognizer, stop, &mut hear) {
             // Its process ended, as a graphics driver does to it now and then: a new one goes on.
             // Not when that one breaks down right away as well.
-            Err(stt::dictation::Failure::Recognizer(_)) if !stop.load(Ordering::SeqCst) && broke_down.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) => {
+            Err(stt::dictation::Failure::Recognizer(why)) if !stop.load(Ordering::SeqCst) && broke_down.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) => {
                 broke_down = Some(Instant::now());
+                faultlog::note("Live", || format!("Erkennung ausgefallen, sie startet neu: {why}"));
                 update(app, |state| state.phase = Phase::Starting);
                 stt::discard(app, recognizer);
                 recognizer = stt::take(app).map_err(|e| deaf("ausgefallen", &e))?;
@@ -405,6 +414,11 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
             })
         }
     }
+}
+
+/// "Stopp", "Live beenden", "Sei still": counts whoever says it, and whenever.
+fn stops_at_least(text: &str) -> bool {
+    command::enough(text) || command::hushes(text)
 }
 
 /// The recognizer doesn't start or broke down. Why is English with codes in it: for the log.
@@ -928,6 +942,7 @@ fn has_begun<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) {
     if let Some(stuck) = stuck {
         // The user is about to say it again. Should the page still come to it, that would be twice.
         *lock(&CALLED_OFF) = Some((stuck.text, Instant::now()));
+        crate::assistant::load_page_again(app);
         show(app, None, Some("Das ist bei mir hängen geblieben. Sag es bitte noch einmal.".into()));
     } else {
         update(app, |state| {
@@ -1950,6 +1965,16 @@ mod tests {
         let mut sound = Sound::NoneYet(Instant::now().checked_sub(Sound::TOLD_AFTER).unwrap());
         assert_eq!((sound.next(0.0), sound.next(0.0)), (Some(true), None));
         assert_eq!((sound.next(0.2), sound.next(0.0)), (Some(false), None));
+    }
+
+    #[test]
+    fn a_locked_pc_does_nothing_but_stop() {
+        for stops in ["Stopp", "Nova, stopp!", "Live beenden", "Hör auf", "Sei still"] {
+            assert!(stops_at_least(stops), "{stops}");
+        }
+        for wish in ["Lies mir meine Mails vor", "Öffne Paint", "Schick Max eine Nachricht", "Mal ein Haus", "Klick auf Stopp", "Mach das Licht aus"] {
+            assert!(!stops_at_least(wish), "{wish}");
+        }
     }
 
     #[test]

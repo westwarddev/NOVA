@@ -207,29 +207,40 @@ pub fn capture_following(stop: &AtomicBool, sink: &mut dyn FnMut(&[f32], u32)) -
 const REOPENS_WITHIN: Duration = Duration::from_secs(15);
 /// Windows needs a moment after a change; until then the old one may still be the default.
 const BEFORE_REOPENING: Duration = Duration::from_millis(300);
+/// No try to open one takes so long: the PC was asleep.
+const ASLEEP: Duration = Duration::from_secs(10);
+
+/// How long the microphone has been gone, `step` after it was `so_far`. A PC that wakes up counts
+/// from there: its microphone is back a moment later, and the night before was no waiting.
+fn gone_for(so_far: Duration, step: Duration) -> Duration {
+    if step > ASLEEP { Duration::ZERO } else { so_far + step }
+}
 
 type Open<'a> = &'a mut dyn FnMut(&AtomicBool, &mut dyn FnMut(&[f32], u32)) -> Result<(), MicError>;
 
 fn following(stop: &AtomicBool, open: Open, sink: &mut dyn FnMut(&[f32], u32), within: Duration) -> Result<(), MicError> {
     let mut heard_at = None;
-    let mut gone_since: Option<Instant> = None;
+    // For how long there has been none, and when that was looked at.
+    let mut gone: Option<(Duration, Instant)> = None;
     loop {
         let outcome = open(stop, &mut |samples, rate| {
             heard_at = Some(rate);
             if !samples.is_empty() {
-                gone_since = None;
+                gone = None;
             }
             sink(samples, rate);
         });
         let Err(error) = outcome else { return Ok(()) };
         // One that never opened: whoever asked says what is wrong with it.
         let Some(rate) = heard_at.filter(|_| error != MicError::Denied) else { return Err(error) };
-        if gone_since.is_none() {
+        if gone.is_none() {
             sink(&vec![0.0; rate as usize], rate);
         }
-        if gone_since.get_or_insert_with(Instant::now).elapsed() >= within {
+        let so_long = gone.map_or(Duration::ZERO, |(so_far, at)| gone_for(so_far, at.elapsed()));
+        if so_long >= within {
             return Err(error);
         }
+        gone = Some((so_long, Instant::now()));
         let again = Instant::now() + BEFORE_REOPENING;
         while Instant::now() < again {
             if stop.load(Ordering::Relaxed) {
@@ -398,6 +409,41 @@ pub fn session_locked() -> bool {
     }
 }
 
+#[link(name = "wtsapi32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn WTSQuerySessionInformationW(server: *mut core::ffi::c_void, session: u32, class: i32, buffer: *mut *mut u32, bytes: *mut u32) -> i32;
+    fn WTSFreeMemory(memory: *mut core::ffi::c_void);
+}
+
+/// The PC is locked, or another account is in front. Unlike `session_locked` not while Windows
+/// asks for an administrator: whoever has to answer that is there.
+pub fn pc_locked() -> bool {
+    session_locked() && lock_flag() != Some(false)
+}
+
+/// Whether Windows says of this session that it is locked or behind another one. None: it doesn't say.
+fn lock_flag() -> Option<bool> {
+    /// WTS_CURRENT_SESSION and WTSSessionInfoEx.
+    const SESSION: u32 = u32::MAX;
+    const INFO: i32 = 25;
+    let (mut info, mut bytes) = (std::ptr::null_mut::<u32>(), 0u32);
+    // SAFETY: Windows allocates a WTSINFOEXW and says how big it is; it is only read as far as that
+    // and freed once. In it stand the level (1), then from 8 bytes on, because of the 64-bit times
+    // behind them: session, state (0 active), flags (0 locked, 1 unlocked, all ones unknown).
+    unsafe {
+        if WTSQuerySessionInformationW(std::ptr::null_mut(), SESSION, INFO, &mut info, &mut bytes) == 0 || info.is_null() {
+            return None;
+        }
+        let said = (bytes >= 20 && info.read_unaligned() == 1).then(|| (info.add(3).read_unaligned(), info.add(4).read_unaligned()));
+        WTSFreeMemory(info.cast());
+        match said? {
+            (1.., _) | (_, 0) => Some(true),
+            (_, 1) => Some(false),
+            _ => None,
+        }
+    }
+}
+
 /// Whether "Online speech recognition" is on, which dictation needs.
 pub fn dictation_allowed() -> bool {
     use windows::core::w;
@@ -500,6 +546,22 @@ mod tests {
         // None from the beginning, or not allowed any more: at once.
         assert_eq!(follow(&[(0, 0, MicError::Missing)], REOPENS_WITHIN), (Err(MicError::Missing), vec![]));
         assert_eq!(follow(&[(1, 48_000, MicError::Denied)], REOPENS_WITHIN).0, Err(MicError::Denied));
+    }
+
+    #[test]
+    fn a_night_asleep_is_no_time_without_a_microphone() {
+        let second = Duration::from_secs(1);
+        assert_eq!(gone_for(second * 3, Duration::from_millis(400)), Duration::from_millis(3_400));
+        assert!(gone_for(second * 14, second * 2) >= REOPENS_WITHIN);
+        // The lid was closed in between: it gets its fifteen seconds after waking up.
+        assert_eq!(gone_for(second * 14, second * 3600), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_locked_pc_is_one_whose_desktop_takes_no_input() {
+        // What Windows says about the lock is read from its memory: here also on the PC the tests run on.
+        let said = lock_flag();
+        assert_eq!(pc_locked(), session_locked() && said != Some(false), "{said:?}");
     }
 
     #[test]
