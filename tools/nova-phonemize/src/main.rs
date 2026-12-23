@@ -134,9 +134,12 @@ mod espeak {
                     std::mem::transmute::<unsafe extern "system" fn() -> isize, TextToPhonemes>(symbol(c"espeak_TextToPhonemesWithTerminator")?),
                 )
             };
-            let data = CString::new(folder.join("espeak-ng-data").to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+            // eSpeak opens its files by names in Windows' old character set: with an umlaut in the
+            // user's folder it found none of them and ended the program. From inside the folder
+            // there is only its own plain name.
+            std::env::set_current_dir(folder).map_err(|e| format!("couldn't open {}: {e}", folder.display()))?;
             // SAFETY: a NUL-terminated path, synchronous mode (no audio output).
-            let rate = unsafe { initialize(AUDIO_OUTPUT_SYNCHRONOUS, 0, data.as_ptr(), 0) };
+            let rate = unsafe { initialize(AUDIO_OUTPUT_SYNCHRONOUS, 0, c"espeak-ng-data".as_ptr(), 0) };
             if rate < 0 {
                 return Err("eSpeak NG couldn't start (espeak-ng-data missing?)".into());
             }
