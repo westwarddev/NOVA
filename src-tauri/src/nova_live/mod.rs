@@ -560,6 +560,8 @@ fn next_turn(inbox: &Receiver<Heard>, held: Option<&Held>, look: bool, talking: 
 fn hands<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>, inbox: Receiver<Heard>) {
     com();
     let mut memory = Hands::default();
+    // Live was ended in the middle of a dictation and started anew: commands don't wait that long.
+    stt::live::PATIENT.store(false, Ordering::SeqCst);
     let talking = || stt::live::UNDER_WAY.load(Ordering::SeqCst);
     while !stop.load(Ordering::SeqCst) {
         let look = memory.handed || !lock(&NEXT).is_empty();
