@@ -1669,6 +1669,16 @@ fn bar_on_screen((bx, by, bw, bh): (f64, f64, f64, f64), place: Place) -> (i32, 
     (place.x + (bx * s).round() as i32, place.y + (by * s).round() as i32, (bw * s).round() as i32, (bh * s).round() as i32)
 }
 
+/// Where the dock's bar is on the screen right now (physical px), not its window, which reaches far
+/// up the display for menus and names. None: it isn't there, or it made way.
+pub fn on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<(i32, i32, i32, i32)> {
+    let inner = state(app).lock();
+    if inner.mode == DockMode::Off || inner.tucked || inner.asleep {
+        return None;
+    }
+    Some(bar_on_screen(inner.pill?, inner.place?))
+}
+
 /// Whether two rectangles (x, y, width, height) share any pixel.
 fn overlaps(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3

@@ -281,6 +281,15 @@ fn pill_now<R: Runtime>(app: &AppHandle<R>) -> Option<Rect> {
     Some(pill_in(window, dpi, inner.prefs.anchor, (inner.size.0 * scale, inner.size.1 * scale)))
 }
 
+/// Where the island is on the screen right now (physical px: x, y, width, height): its pill, not
+/// the window, which is many times larger and lets everything through. None: it isn't up.
+pub fn on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<(i32, i32, i32, i32)> {
+    if !state(app).lock().up {
+        return None;
+    }
+    pill_now(app).map(|pill| (pill.x, pill.y, pill.w, pill.h))
+}
+
 /// Room for the largest pill; the window keeps this size whatever the pill does.
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
     let prefs = state(app).lock().prefs.clone();
