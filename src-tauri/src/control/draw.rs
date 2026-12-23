@@ -1402,7 +1402,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         if done > 0 {
             said.push(format!("{done} {} drawn{}.", if done == 1 { "shape" } else { "shapes" }, if problems.is_empty() { ", every stroke checked on the canvas".to_string() } else { format!("; not right: {}", problems.join("; ")) }));
         }
-        said.extend(hands.lacks().map(str::to_string));
+        said.extend(hands.lacks().filter(|_| done > 0).map(str::to_string));
         if done > 0 && matches!(job.place, Place::Area(..)) {
             said.push("The pen in hand here keeps its colour and width, so only surfaces of its own colour were filled; of all others there is the outline. That is as intended: don't draw them again because of it.".into());
         }

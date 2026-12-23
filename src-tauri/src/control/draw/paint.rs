@@ -326,6 +326,11 @@ impl Paint {
                 (Vec::new(), by_eye(&target).ok_or(problem)?)
             }
         };
+        if !blind && corners(&found).into_iter().any(|spot| menu_at(&target, spot)) {
+            // Its controls came first in the list, too.
+            shut(&target)?;
+            (controls, found) = look_around(&target, LOADED)?;
+        }
         let narrow = |found: &Found| found.view.unwrap_or(found.canvas).2 < WIDE;
         if found.lacking() && !narrow(&found) && !blind {
             // It just opened and isn't done yet, or the tools hide until they are asked for.
@@ -458,7 +463,7 @@ impl Paint {
         let (x, y, w, h) = self.controls[at].place().unwrap_or(self.controls[at].rect);
         let spot = (x + w / 2, y + h * 2 / 5);
         // Not for long: over the buttons it is rather something that stays.
-        on_top(&self.target, spot, Duration::from_millis(600))?;
+        self.mine(spot, Duration::from_millis(600))?;
         input::trace(&[spot], QUICK)
     }
 
@@ -549,8 +554,11 @@ impl Paint {
     }
 
     /// The mouse goes where Paint is, or nowhere.
-    fn mine(&self, spot: Spot) -> Result<(), String> {
-        on_top(&self.target, spot, NOTIFIED)
+    fn mine(&self, spot: Spot, patience: Duration) -> Result<(), String> {
+        if menu_at(&self.target, spot) {
+            shut(&self.target)?;
+        }
+        on_top(&self.target, spot, patience)
     }
 }
 
@@ -577,7 +585,7 @@ impl Hands for Paint {
         // The colour last: looking for a new slider forgets which one was chosen.
         self.thick(width)?;
         self.pick(colour)?;
-        self.mine(*from)?;
+        self.mine(*from, NOTIFIED)?;
         let calm = calm && !std::mem::take(&mut self.soon);
         if calm {
             // Not quite as fast any more from now on: a stroke that gets lost takes longer than ten.
@@ -598,7 +606,7 @@ impl Hands for Paint {
     fn pour(&mut self, at: Spot, colour: Rgb) -> Result<(), String> {
         self.take(Tool::Bucket)?;
         self.pick(colour)?;
-        self.mine(at)?;
+        self.mine(at, NOTIFIED)?;
         input::trace(&[at], QUICK)
     }
 
@@ -786,6 +794,17 @@ fn on_top(target: &Target, (x, y): Spot, patience: Duration) -> Result<(), Strin
     Err(format!("Über der Zeichenfläche von {} liegt ein anderes Fenster.", target.label))
 }
 
+/// Whether an open menu or a hint of the program itself lies there: a small window of its own.
+fn menu_at(target: &Target, (x, y): Spot) -> bool {
+    input::window_at(x, y).is_some_and(|(window, pid)| pid == target.pid && window != target.hwnd)
+}
+
+/// Closes an open menu.
+fn shut(target: &Target) -> Result<(), String> {
+    press(target, "esc")?;
+    input::pause(Duration::from_millis(120))
+}
+
 fn seen(controls: &[Control]) -> Vec<Seen<'_>> {
     controls.iter().map(|c| Seen { kind: c.kind, name: &c.name, id: &c.id, rect: c.rect }).collect()
 }
@@ -921,8 +940,14 @@ fn white(picture: &Picture) -> Option<(i32, i32, i32, i32)> {
 /// Whether the canvas can be reached with the mouse: nothing over its corners, and none of it
 /// beyond the edge of the screen. (NOVA's own windows stay where they are, however big Paint is.)
 fn uncovered(target: &Target, found: &Found) -> bool {
+    corners(found).into_iter().all(|(x, y)| input::window_at(x, y).is_some_and(|(window, pid)| window == target.hwnd || pid == std::process::id()))
+}
+
+/// The corners of what is to be seen of the canvas, and the middle of its upper edge, where menus
+/// hang down.
+fn corners(found: &Found) -> [Spot; 5] {
     let (left, top, right, bottom) = free(found.canvas, found.view, &[]);
-    [(left + 6, top + 6), (right - 6, top + 6), (left + 6, bottom - 6), (right - 6, bottom - 6)].into_iter().all(|(x, y)| input::window_at(x, y).is_some_and(|(window, pid)| window == target.hwnd || pid == std::process::id()))
+    [(left + 6, top + 6), (right - 6, top + 6), (left + 6, bottom - 6), (right - 6, bottom - 6), ((left + right) / 2, top + 6)]
 }
 
 /// How the colours of the palette look, read off the screen: whatever theme or version it is.
@@ -992,7 +1017,7 @@ mod win {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, GetParent, GetWindow, GetWindowRect, GetWindowTextW, IsWindow, IsWindowVisible, IsZoomed, GW_ENABLEDPOPUP};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, GetParent, GetTopWindow, GetWindow, GetWindowRect, GetWindowTextW, IsWindow, IsWindowVisible, IsZoomed, GW_HWNDNEXT, GW_OWNER};
 
     use super::Rect;
 
@@ -1018,8 +1043,16 @@ mod win {
             if !IsWindow(Some(window)).as_bool() || IsWindowEnabled(window).as_bool() {
                 return None;
             }
-            let mut title = [0u16; 256];
-            let length = GetWindow(window, GW_ENABLEDPOPUP).ok().filter(|popup| *popup != window).map_or(0, |popup| GetWindowTextW(popup, &mut title));
+            let (mut title, mut length) = ([0u16; 256], 0);
+            let mut next = GetTopWindow(None).ok();
+            for _ in 0..400 {
+                let Some(above) = next.filter(|above| !above.0.is_null()) else { break };
+                if IsWindowVisible(above).as_bool() && IsWindowEnabled(above).as_bool() && GetWindow(above, GW_OWNER).is_ok_and(|owner| owner == window) {
+                    length = GetWindowTextW(above, &mut title);
+                    break;
+                }
+                next = GetWindow(above, GW_HWNDNEXT).ok();
+            }
             Some(String::from_utf16_lossy(&title[..length.max(0) as usize]).trim().to_string())
         }
     }
@@ -1358,6 +1391,9 @@ text|1152 × 648px||500,980,120,20";
             let asks = CreateWindowExW(WS_EX_NOACTIVATE, w!("NovaTestPaint"), w!("Speichern unter"), WS_POPUP | WS_VISIBLE, 60, 60, 200, 100, Some(window), None, None, None).unwrap();
             let _ = EnableWindow(window, false);
             assert_eq!(win::asks(window.0 as isize).as_deref(), Some("Speichern unter"));
+            // A window of the same program over the canvas counts as a menu, the canvas itself doesn't.
+            let target = Target { hwnd: window.0 as isize, pid: std::process::id(), label: String::new() };
+            assert!(menu_at(&target, (100, 140)) && !menu_at(&target, (400, 300)));
             let _ = DestroyWindow(asks);
             let _ = DestroyWindow(window);
             assert!(!win::alive(window.0 as isize));
