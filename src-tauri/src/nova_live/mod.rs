@@ -263,12 +263,18 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
     let mut level_sent = Instant::now();
     let mut level_shown = 0f32;
     let mut last_words = Instant::now();
-    let outcome = stt::live::listen(&mut recognizer, stop, &mut |event| match event {
+    let mut sound = Sound::NoneYet(Instant::now());
+    let mut hear = |event| match event {
         stt::live::LiveEvent::Listening => update(app, |state| {
             state.phase = Phase::Listening;
             state.problem = None;
         }),
         stt::live::LiveEvent::Level(peak) => {
+            match sound.next(peak) {
+                Some(true) => update(app, |state| state.problem = Some(silent_microphone())),
+                Some(false) => update(app, |state| state.problem = state.problem.take().filter(|problem| *problem != silent_microphone())),
+                None => {}
+            }
             loudest = loudest.max(peak);
             if level_sent.elapsed() >= LEVEL_EVERY {
                 level_sent = Instant::now();
@@ -337,7 +343,21 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
             let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
             let _ = to_hands.send(Heard::Final(text, When::just_now()));
         }
-    });
+    };
+    let mut broke_down: Option<Instant> = None;
+    let outcome = loop {
+        match stt::live::listen(&mut recognizer, stop, &mut hear) {
+            // Its process ended, as a graphics driver does to it now and then: a new one goes on.
+            // Not when that one breaks down right away as well.
+            Err(stt::dictation::Failure::Recognizer(_)) if !stop.load(Ordering::SeqCst) && broke_down.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) => {
+                broke_down = Some(Instant::now());
+                update(app, |state| state.phase = Phase::Starting);
+                stt::discard(app, recognizer);
+                recognizer = stt::take(app).map_err(|e| format!("Die Offline-Erkennung ist ausgefallen: {e}"))?;
+            }
+            outcome => break outcome,
+        }
+    };
     // The hands finish what they are doing and stop with the channel.
     drop(to_hands);
     match outcome {
@@ -352,6 +372,38 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 stt::dictation::Failure::Recognizer(error) => format!("Die Offline-Erkennung ist ausgefallen: {error}"),
             })
         }
+    }
+}
+
+fn silent_microphone() -> String {
+    crate::voice::VoiceError::new(crate::voice::Trouble::MicrophoneSilent, "").message
+}
+
+/// Whether the microphone gives any sound at all. A muted one opens like any other, and NOVA would
+/// seem to listen and never answer.
+#[derive(Debug, PartialEq)]
+enum Sound {
+    NoneYet(Instant),
+    /// The user was told.
+    Missed,
+    Heard,
+}
+
+impl Sound {
+    /// Some microphones give nothing while nobody speaks, so not at once.
+    const TOLD_AFTER: Duration = Duration::from_secs(10);
+
+    /// True: tell the user. False: there it is after all.
+    fn next(&mut self, peak: f32) -> Option<bool> {
+        let heard = peak >= crate::voice::DEAD_MICROPHONE;
+        let (next, tell) = match self {
+            Sound::NoneYet(since) if !heard && since.elapsed() >= Self::TOLD_AFTER => (Sound::Missed, Some(true)),
+            Sound::Missed if heard => (Sound::Heard, Some(false)),
+            Sound::NoneYet(_) if heard => (Sound::Heard, None),
+            _ => return None,
+        };
+        *self = next;
+        tell
     }
 }
 
@@ -1768,6 +1820,16 @@ pub async fn nova_live_status() -> CommandResult<LiveState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_muted_microphone_is_mentioned_once_and_forgotten_when_it_is_on() {
+        let mut sound = Sound::NoneYet(Instant::now());
+        assert_eq!(sound.next(0.0), None, "nobody has said anything yet");
+        assert_eq!((sound.next(0.01), sound), (None, Sound::Heard));
+        let mut sound = Sound::NoneYet(Instant::now().checked_sub(Sound::TOLD_AFTER).unwrap());
+        assert_eq!((sound.next(0.0), sound.next(0.0)), (Some(true), None));
+        assert_eq!((sound.next(0.2), sound.next(0.0)), (Some(false), None));
+    }
 
     #[test]
     fn the_state_reads_as_the_island_expects() {

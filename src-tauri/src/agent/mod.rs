@@ -38,6 +38,7 @@ use tokio::sync::{oneshot, Notify};
 
 use crate::ai::{Provider, SseParser};
 use crate::companion::protocol::ApprovalMode;
+use crate::faultlog;
 use crate::storage::file_index::FileHit;
 use crate::storage::{self, Database};
 use provider::{Accumulator, Effort, Message, Part, Request, Role, Stop};
@@ -774,6 +775,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         }
     }
     let Some((provider, model, key)) = resolve_provider(&app.state::<Database>(), &prefs) else {
+        faultlog::note("KI", || "Keine KI eingerichtet, NOVA antwortet ohne".into());
         crate::telemetry::track(app, crate::telemetry::Event::Assistant("local"));
         return run_local(app, &text, has_image, channel).await;
     };
@@ -860,6 +862,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             (session.messages.clone(), session.system.clone().unwrap_or_default())
         };
         let (mut tries, mut waited) = (0, Duration::ZERO);
+        let asked = Instant::now();
         let answer = loop {
             let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort, web: true });
             *lock(&state(app).last_request) = Some(Instant::now());
@@ -873,6 +876,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             // long as nothing of the answer was shown or done yet.
             let Some(wait) = asks_again_after(&error, so_far.told_to_wait, tries, waited) else { break Err(error) };
             eprintln!("[NOVA] Asking the AI once more in {wait:?}: {error}");
+            faultlog::note("KI", || format!("noch einmal in {} ms: {error}", wait.as_millis()));
             if wait > Duration::from_secs(3) {
                 status(channel, Status::Thinking, Some("Die KI ist gerade überlastet, gleich geht es weiter"));
             }
@@ -882,6 +886,10 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             tries += 1;
             waited += wait;
         };
+        faultlog::note("KI", || match &answer {
+            Ok(turn) => format!("{} {model}, Runde {}: Antwort nach {} ms, {} Schritte, {} Zeichen Text", provider.label(), round + 1, asked.elapsed().as_millis(), turn.calls.len(), turn.text.chars().count()),
+            Err(error) => format!("{} {model}, Runde {}: FEHLER nach {} ms: {error}", provider.label(), round + 1, asked.elapsed().as_millis()),
+        });
         let turn = match answer {
             Ok(turn) => turn,
             // The provider doesn't take effort changes after all: drop them (they were
@@ -1394,7 +1402,21 @@ impl Opened {
     }
 }
 
+/// One step of the AI, and what became of it for the log (faultlog.rs).
 async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, channel: &Channel<AgentEvent>, opened: &mut Opened) -> Part {
+    faultlog::note("Schritt", || match &call.input {
+        Ok(input) => format!("{} {}", call.name, faultlog::input(input)),
+        Err(raw) => format!("{}, unlesbar geschrieben ({} Zeichen)", call.name, raw.chars().count()),
+    });
+    let started = Instant::now();
+    let part = carry_out(app, call, channel, opened).await;
+    if let Part::ToolResult { content, is_error, .. } = &part {
+        faultlog::note(if *is_error { "FEHLER" } else { "ok" }, || format!("{} nach {} ms: {}", call.name, started.elapsed().as_millis(), faultlog::answer(&call.name, content, *is_error)));
+    }
+    part
+}
+
+async fn carry_out<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, channel: &Channel<AgentEvent>, opened: &mut Opened) -> Part {
     let error = |content: String| Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content, is_error: true, image: None };
     let input = match &call.input {
         Ok(input) => input.clone(),
@@ -2045,6 +2067,7 @@ pub async fn assistant_send<R: Runtime>(app: AppHandle<R>, text: String, voice: 
 /// of it still has the mouse when the next one begins.
 async fn wind_up<R: Runtime>(app: &AppHandle<R>, result: &Result<(), String>) {
     if let Err(error) = result {
+        faultlog::note("KI", || format!("Bitte nicht zu Ende gebracht: {error}"));
         leave_note(&mut lock(session_of(app)), error == "Stopped");
     }
     crate::control::draw::abandon();

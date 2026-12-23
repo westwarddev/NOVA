@@ -7,12 +7,15 @@
 //! finished phrase always goes first: on a slow PC the words in between come
 //! less often, never later.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::dictation::{Downsampler, Failure, Sink};
-use super::vad::{Edge, Segmenter, FRAME};
+use super::echo::{looks_in, ms_of, Echo, ENOUGH};
+use super::vad::{Edge, Segmenter, FRAME, FRAME_MS};
+use super::words::said;
 use super::Recognizer;
 
 fn lock(mutex: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
@@ -49,25 +52,148 @@ pub fn began() -> Option<Instant> {
     *BEGAN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn set_began(at: Instant) {
+    *BEGAN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(at);
+}
+
 /// How often the phrase in progress is transcribed again.
 const PARTIAL_EVERY: Duration = Duration::from_millis(280);
 /// Too short to say anything yet.
 const PARTIAL_FROM: Duration = Duration::from_millis(380);
-const PRE_ROLL: Duration = Duration::from_millis(200);
-/// A monologue is cut here, so its words still arrive.
-const LONGEST_PHRASE: Duration = Duration::from_secs(12);
+/// After so much quiet the phrase is read as if it were over: when the quiet goes on until it
+/// really is, the words are there already. Words read from 160 ms of quiet were as right as
+/// with 300 (in recordings of 83 spoken requests).
+const EARLY: u32 = 160 / FRAME_MS;
+/// A monologue is cut into pieces, so its words still arrive: in the next short gap once it is
+/// this long, and anywhere (a word may be lost there) if none comes for some seconds more.
+const LONG_PHRASE: u32 = 10_000 / FRAME_MS;
+const LONGEST_PHRASE: u32 = 14_000 / FRAME_MS;
+const GAP: u32 = 2;
 
-enum Job {
-    Partial(u64, Vec<f32>, u32),
-    Final(u64, Vec<f32>, u32),
+/// Something to read. Numbered in the order it was said.
+struct Job {
+    number: u64,
+    audio: Vec<f32>,
+    rate: u32,
 }
 
 /// Finished phrases in order, and the newest look at the phrase in progress.
 #[derive(Default)]
 struct Queue {
-    finals: std::collections::VecDeque<Job>,
-    partial: Option<Job>,
+    finals: VecDeque<Job>,
+    look: Option<Job>,
     closed: bool,
+}
+
+impl Queue {
+    /// The phrase ended, and this look at it already had all of it.
+    fn settle(&mut self, number: u64) {
+        if let Some(job) = self.look.take_if(|look| look.number == number) {
+            self.finals.push_back(job);
+        }
+    }
+}
+
+/// The phrase being spoken.
+struct Phrase {
+    /// The number of its first look: older ones are about the phrase before.
+    first: u64,
+    began: Instant,
+    /// The same moment for `Echo`.
+    from: usize,
+    audio: Vec<f32>,
+    frames: u32,
+    /// The look taken in the quiet it may be ending with, and what came of it.
+    early: Option<u64>,
+    words: Option<String>,
+    /// Some of it isn't what the PC plays.
+    somebody: bool,
+}
+
+impl Phrase {
+    fn new(first: u64, from: usize, audio: Vec<f32>) -> Self {
+        Self { first, began: Instant::now(), from, audio, frames: 0, early: None, words: None, somebody: false }
+    }
+}
+
+/// A phrase that is over and whose words are still being read.
+struct Ended {
+    number: u64,
+    began: Instant,
+    sure: u32,
+    /// It sounded like what the PC plays: only a "Stopp" counts, in case it wasn't.
+    the_pc: bool,
+}
+
+/// What is being read, and for which phrase.
+struct Reading {
+    queue: Arc<(Mutex<Queue>, Condvar)>,
+    /// The number given last.
+    number: u64,
+    waiting: VecDeque<Ended>,
+    /// The newest phrase that has ended, and the newest one whose words have come back.
+    finished: Option<u64>,
+    understood: Option<u64>,
+}
+
+impl Reading {
+    fn change(&self, change: impl FnOnce(&mut Queue)) {
+        let (mutex, ready) = &*self.queue;
+        change(&mut lock(mutex));
+        ready.notify_one();
+    }
+
+    /// Reads the phrase as far as it goes.
+    fn look(&mut self, phrase: &Phrase, rate: u32) -> u64 {
+        self.number += 1;
+        let look = Job { number: self.number, audio: phrase.audio.clone(), rate };
+        self.change(|queue| queue.look = Some(look));
+        self.number
+    }
+
+    /// The phrase is over: its words are there already, or on their way.
+    fn end(&mut self, phrase: Phrase, rate: u32, sure: u32, the_pc: bool, send: &mut dyn FnMut(LiveEvent)) {
+        // No "Stopp" is that long: a video needn't be read all the time.
+        if the_pc && phrase.audio.len() > rate as usize * 2 {
+            return send(LiveEvent::Nothing);
+        }
+        let number = phrase.early.unwrap_or_else(|| {
+            self.number += 1;
+            self.number
+        });
+        self.finished = Some(number);
+        let ended = Ended { number, began: phrase.began, sure, the_pc };
+        if let Some(words) = phrase.words {
+            return self.tell(&ended, &words, send);
+        }
+        self.waiting.push_back(ended);
+        self.change(|queue| {
+            if phrase.early.is_some() {
+                queue.settle(number);
+            } else {
+                // A look at a phrase that has just ended is worth nothing now.
+                queue.look = None;
+                queue.finals.push_back(Job { number, audio: phrase.audio, rate });
+            }
+        });
+    }
+
+    /// The phrase that `text` was read from, if it is one that is over.
+    fn ended(&mut self, number: u64) -> Option<Ended> {
+        if self.waiting.front().is_some_and(|ended| ended.number == number) { self.waiting.pop_front() } else { None }
+    }
+
+    fn tell(&mut self, ended: &Ended, text: &str, send: &mut dyn FnMut(LiveEvent)) {
+        self.understood = Some(ended.number);
+        set_began(ended.began);
+        let text = said(text.trim(), ended.sure, writes());
+        let counts = !ended.the_pc || crate::nova_live::command::is_halt(&text) || crate::nova_live::command::says_stop(&text);
+        send(if text.is_empty() || !counts { LiveEvent::Nothing } else { LiveEvent::Final(text) });
+    }
+}
+
+fn writes() -> bool {
+    PATIENT.load(Ordering::Relaxed)
 }
 
 fn under_way(speaking: bool, finished: Option<u64>, understood: Option<u64>) -> bool {
@@ -77,19 +203,24 @@ fn under_way(speaking: bool, finished: Option<u64>, understood: Option<u64>) -> 
 /// Runs until `stop` is set (or the microphone or recognizer fails).
 #[cfg(windows)]
 pub fn listen(recognizer: &mut Recognizer, stop: &AtomicBool, send: &mut dyn FnMut(LiveEvent)) -> Result<(), Failure> {
-    listen_to(&mut |halt, sink| super::dictation::capture(halt, sink), recognizer, stop, send)
+    let mut speakers = crate::wake::mic::Played::default();
+    listen_to(&mut |halt, sink| super::dictation::capture(halt, sink), &mut |sound| speakers.collect(sound), recognizer, stop, send)
 }
+
+/// Adds what the PC has played since the last time, and says at which rate.
+pub type Played<'a> = &'a mut dyn FnMut(&mut Vec<f32>) -> u32;
 
 /// The same for any source of audio (tests use their own).
 pub fn listen_to(
     source: &mut dyn FnMut(&AtomicBool, Sink) -> Result<(), crate::wake::mic::MicError>,
+    played: Played,
     recognizer: &mut Recognizer,
     stop: &AtomicBool,
     send: &mut dyn FnMut(LiveEvent),
 ) -> Result<(), Failure> {
     let Recognizer { asr, vad, .. } = recognizer;
     let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
-    let (to_listener, results) = std::sync::mpsc::channel::<(u64, bool, String)>();
+    let (to_listener, results) = std::sync::mpsc::channel::<(u64, String, Duration)>();
     let busy = AtomicBool::new(false);
     let capture_stop = AtomicBool::new(false);
     let decode_error = std::sync::OnceLock::<String>::new();
@@ -101,7 +232,7 @@ pub fn listen_to(
                 let job = {
                     let mut q = lock(mutex);
                     loop {
-                        if let Some(job) = q.finals.pop_front().or_else(|| q.partial.take()) {
+                        if let Some(job) = q.finals.pop_front().or_else(|| q.look.take()) {
                             break Some(job);
                         }
                         if q.closed {
@@ -110,138 +241,183 @@ pub fn listen_to(
                         q = ready.wait(q).unwrap_or_else(|p| p.into_inner());
                     }
                 };
-                let Some(job) = job else { break };
-                let (id, audio, rate, done) = match job {
-                    Job::Partial(id, audio, rate) => (id, audio, rate, false),
-                    Job::Final(id, audio, rate) => (id, audio, rate, true),
-                };
-                let audio = crate::speech::wav::resample(&audio, rate, 16_000);
-                let text = asr.transcribe(&audio).unwrap_or_else(|error| {
+                let Some(Job { number, audio, rate }) = job else { break };
+                let begun = Instant::now();
+                let text = asr.transcribe(&super::prepared(&audio, rate)).unwrap_or_else(|error| {
                     decode_error2.get_or_init(|| error);
                     String::new()
                 });
-                if !done {
-                    busy2.store(false, Ordering::SeqCst);
-                }
-                if to_listener.send((id, done, text.trim().to_string())).is_err() {
+                busy2.store(false, Ordering::SeqCst);
+                if to_listener.send((number, text, begun.elapsed())).is_err() {
                     break;
                 }
             }
         });
-        let push = |job: Job| {
-            let (mutex, ready) = &*queue;
-            let mut q = lock(mutex);
-            match job {
-                Job::Partial(..) => q.partial = Some(job),
-                Job::Final(..) => {
-                    // A look at a phrase that has just ended is worth nothing now.
-                    q.partial = None;
-                    q.finals.push_back(job);
-                }
-            }
-            ready.notify_one();
-        };
+        let mut reading = Reading { queue: queue.clone(), number: 0, waiting: VecDeque::new(), finished: None, understood: None };
         let mut segmenter = Segmenter::new(PHRASE_END_MS);
-        let mut downsampler: Option<Downsampler> = None;
+        let mut downsampler = Downsampler::new(16_000);
         let mut frames: Vec<f32> = Vec::new();
-        let mut pre_roll: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
-        let mut phrase: Vec<f32> = Vec::new();
-        let mut started: Option<Instant> = None;
+        let mut pre_roll: VecDeque<f32> = VecDeque::new();
+        let mut rate = 0;
+        let mut current: Option<Phrase> = None;
         let mut last_look = Instant::now();
-        let mut id = 0u64;
-        // The newest phrase that has been handed over as finished.
-        let mut finished: Option<u64> = None;
-        // The newest one whose words have come back.
-        let mut understood: Option<u64> = None;
-        // When each phrase began whose words may still come.
-        let mut beginnings: std::collections::VecDeque<(u64, Instant)> = std::collections::VecDeque::new();
+        let mut look_every = PARTIAL_EVERY;
         let mut announced = false;
         let mut vad_error = None;
-        let captured = source(&capture_stop, &mut |chunk, rate| {
+        let mut echo = Echo::default();
+        let mut sound = Vec::new();
+        let captured = source(&capture_stop, &mut |heard, mic_rate| {
             if !announced {
                 announced = true;
                 send(LiveEvent::Listening);
             }
-            send(LiveEvent::Level(chunk.iter().fold(0f32, |m, s| m.max(s.abs())).min(1.0)));
-            if started.is_some() {
-                phrase.extend_from_slice(chunk);
-            } else {
-                pre_roll.extend(chunk);
-                let keep = (rate as f64 * PRE_ROLL.as_secs_f64()) as usize;
-                while pre_roll.len() > keep {
-                    pre_roll.pop_front();
+            send(LiveEvent::Level(heard.iter().fold(0f32, |m, s| m.max(s.abs())).min(1.0)));
+            if mic_rate != rate {
+                // Another microphone: what the last one heard is over.
+                if let Some(phrase) = current.take() {
+                    reading.end(phrase, rate, segmenter.sure(), false, send);
+                    segmenter.cut();
+                }
+                rate = mic_rate;
+                pre_roll.clear();
+                frames.clear();
+                downsampler = Downsampler::new(rate);
+            }
+            sound.clear();
+            let sound_rate = played(&mut sound);
+            echo.plays(&sound, sound_rate);
+            let samples = |ms: u32| rate as usize * ms as usize / 1_000;
+            segmenter.wait(if writes() { DICTATED_END_MS } else { PHRASE_END_MS });
+            // In small steps, also when a busy PC hands over a second at once: a phrase ends where
+            // it ends, not with whatever came along.
+            for chunk in heard.chunks(samples(20).max(1)) {
+                if let Some(phrase) = &mut current {
+                    phrase.audio.extend_from_slice(chunk);
+                } else {
+                    pre_roll.extend(chunk);
+                    let more = pre_roll.len().saturating_sub(samples(super::PRE_ROLL_MS));
+                    pre_roll.drain(..more);
+                }
+                echo.hears(chunk, rate);
+                downsampler.push(chunk, &mut frames);
+                while frames.len() >= FRAME {
+                    let frame: Vec<f32> = frames.drain(..FRAME).collect();
+                    let probability = match vad.probability(&frame) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            vad_error = Some(e);
+                            capture_stop.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                    };
+                    let quiet_before = segmenter.quiet();
+                    match segmenter.push(probability) {
+                        Some(Edge::Start) => {
+                            last_look = Instant::now();
+                            // Two likely frames ago.
+                            current = Some(Phrase::new(reading.number + 1, echo.now().saturating_sub(looks_in(2 * FRAME_MS)), pre_roll.drain(..).collect()));
+                        }
+                        Some(Edge::End) => {
+                            let Some(phrase) = current.take() else { continue };
+                            pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS.min(quiet_before * FRAME_MS)));
+                            let the_pc = echo.is_the_pc(phrase.from, echo.now().saturating_sub(looks_in(quiet_before * FRAME_MS)));
+                            reading.end(phrase, rate, segmenter.sure(), the_pc, send);
+                        }
+                        None => {
+                            let Some(mut phrase) = current.take() else { continue };
+                            phrase.frames += 1;
+                            let quiet = segmenter.quiet();
+                            if quiet == 0 {
+                                // It goes on: what was read in the quiet wasn't all of it.
+                                (phrase.early, phrase.words) = (None, None);
+                            }
+                            // A video that talks is as good as quiet: words said into it end where only it
+                            // goes on. As long as in a quiet, which ends them by itself.
+                            let now = echo.now();
+                            let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
+                            if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
+                                let only_the_pc = echo.is_the_pc(now - pause, now);
+                                if !only_the_pc {
+                                    phrase.somebody = true;
+                                } else if phrase.somebody {
+                                    pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS));
+                                    let the_pc = echo.is_the_pc(phrase.from, now - pause);
+                                    // The last sound may reach a little into what was looked at.
+                                    phrase.audio.truncate(phrase.audio.len().saturating_sub(samples(ms_of(pause) - 150)));
+                                    (phrase.early, phrase.words) = (None, None);
+                                    reading.end(phrase, rate, segmenter.sure(), the_pc, send);
+                                    segmenter.cut();
+                                    continue;
+                                } else {
+                                    phrase = Phrase::new(reading.number + 1, now, super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS)).into());
+                                }
+                            }
+                            if phrase.frames >= LONG_PHRASE && quiet >= GAP {
+                                pre_roll = super::quiet_end(&phrase.audio, samples(quiet_before * FRAME_MS));
+                                let the_pc = echo.is_the_pc(phrase.from, now);
+                                reading.end(phrase, rate, segmenter.sure(), the_pc, send);
+                                segmenter.cut();
+                                continue;
+                            }
+                            if phrase.frames >= LONGEST_PHRASE {
+                                let the_pc = echo.is_the_pc(phrase.from, now);
+                                reading.end(phrase, rate, segmenter.sure(), the_pc, send);
+                                phrase = Phrase::new(reading.number + 1, now, Vec::new());
+                            } else if quiet == EARLY && !echo.is_the_pc(phrase.from, echo.now().saturating_sub(looks_in(EARLY * FRAME_MS))) {
+                                busy.store(true, Ordering::SeqCst);
+                                phrase.early = Some(reading.look(&phrase, rate));
+                            }
+                            current = Some(phrase);
+                        }
+                    }
                 }
             }
-            downsampler.get_or_insert_with(|| Downsampler::new(rate)).push(chunk, &mut frames);
-            segmenter.wait(if PATIENT.load(Ordering::Relaxed) { DICTATED_END_MS } else { PHRASE_END_MS });
-            while frames.len() >= FRAME {
-                let frame: Vec<f32> = frames.drain(..FRAME).collect();
-                let probability = match vad.probability(&frame) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        vad_error = Some(e);
-                        capture_stop.store(true, Ordering::SeqCst);
-                        return;
-                    }
-                };
-                match segmenter.push(probability) {
-                    Some(Edge::Start) => {
-                        id += 1;
-                        started = Some(Instant::now());
-                        beginnings.push_back((id, Instant::now()));
-                        last_look = Instant::now();
-                        phrase = pre_roll.drain(..).collect();
-                    }
-                    Some(Edge::End) => {
-                        started = None;
-                        finished = Some(id);
-                        push(Job::Final(id, std::mem::take(&mut phrase), rate));
-                    }
-                    None => {}
-                }
-            }
-            if let Some(begun) = started {
-                if begun.elapsed() >= LONGEST_PHRASE {
-                    // Cut: what follows is a new phrase of its own.
-                    finished = Some(id);
-                    push(Job::Final(id, std::mem::take(&mut phrase), rate));
-                    id += 1;
-                    started = Some(Instant::now());
-                    beginnings.push_back((id, Instant::now()));
-                } else if begun.elapsed() >= PARTIAL_FROM && last_look.elapsed() >= PARTIAL_EVERY && !busy.load(Ordering::SeqCst) {
+            // In a short quiet the early look comes next: nothing should be in its way.
+            let looks = segmenter.quiet() == 0 && last_look.elapsed() >= look_every && !busy.load(Ordering::SeqCst);
+            if let Some(phrase) = current.as_ref().filter(|phrase| looks && phrase.began.elapsed() >= PARTIAL_FROM) {
+                // Not one word of a video is shown either.
+                if !echo.undecided(phrase.from) {
                     last_look = Instant::now();
-                    busy.store(true, Ordering::SeqCst);
-                    push(Job::Partial(id, phrase.clone(), rate));
+                    if !echo.is_the_pc(phrase.from, echo.now()) {
+                        busy.store(true, Ordering::SeqCst);
+                        reading.look(phrase, rate);
+                    }
                 }
             }
-            while let Ok((of, done, text)) = results.try_recv() {
-                while beginnings.front().is_some_and(|(id, _)| *id < of) {
-                    beginnings.pop_front();
-                }
-                *BEGAN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = beginnings.front().map(|(_, at)| *at);
-                if done {
-                    understood = Some(of);
-                    send(if text.is_empty() { LiveEvent::Nothing } else { LiveEvent::Final(text) });
-                } else if finished.is_none_or(|f| of > f) && !text.is_empty() {
-                    send(LiveEvent::Partial(text));
+            echo.align();
+            while let Ok((number, text, took)) = results.try_recv() {
+                // At most half the time goes into looks in between, or the end of a phrase
+                // would wait for the last of them on a slow PC.
+                look_every = PARTIAL_EVERY.max(took * 2);
+                if let Some(ended) = reading.ended(number) {
+                    reading.tell(&ended, &text, send);
+                } else if let Some(phrase) = current.as_mut().filter(|phrase| number >= phrase.first) {
+                    let so_far = said(text.trim(), segmenter.sure(), writes());
+                    if phrase.early == Some(number) {
+                        phrase.words = Some(text);
+                    }
+                    if !so_far.is_empty() {
+                        set_began(phrase.began);
+                        send(LiveEvent::Partial(so_far));
+                    }
                 }
             }
-            UNDER_WAY.store(under_way(started.is_some(), finished, understood), Ordering::SeqCst);
+            UNDER_WAY.store(under_way(current.is_some(), reading.finished, reading.understood), Ordering::SeqCst);
             if decode_error.get().is_some() || stop.load(Ordering::SeqCst) {
                 capture_stop.store(true, Ordering::SeqCst);
             }
         });
         UNDER_WAY.store(false, Ordering::SeqCst);
-        {
-            let (mutex, ready) = &*queue;
-            lock(mutex).closed = true;
-            ready.notify_all();
+        // The microphone went away in the middle of a sentence: what there is of it counts.
+        if let Some(phrase) = current.take().filter(|_| !stop.load(Ordering::SeqCst)) {
+            reading.end(phrase, rate, segmenter.sure(), false, send);
         }
+        reading.change(|queue| queue.closed = true);
         // Phrases that ended just before the stop still count; a stop never waits for more.
         if !stop.load(Ordering::SeqCst) {
-            for (_, done, text) in results.iter() {
-                if done && !text.is_empty() {
-                    send(LiveEvent::Final(text));
+            for (number, text, _) in results.iter() {
+                if let Some(ended) = reading.ended(number) {
+                    reading.tell(&ended, &text, send);
                 }
             }
         }
@@ -277,6 +453,11 @@ mod tests {
         fn reset(&mut self) {}
     }
 
+    /// The PC plays nothing.
+    fn silence(_: &mut Vec<f32>) -> u32 {
+        48_000
+    }
+
     /// A microphone speaking in the given (from, to) ms windows, then quiet until `stop_at`.
     fn microphone(speech: &'static [(u64, u64)], stop_at: u64, stop: Arc<AtomicBool>) -> impl FnMut(&AtomicBool, Sink) -> Result<(), crate::wake::mic::MicError> {
         move |halt, sink| {
@@ -299,7 +480,7 @@ mod tests {
         let mut recognizer = Recognizer::of(Counter(vec!["such", "nach", "einem", "Porsche", "in", "rot", "bitte", "jetzt", "gleich", "danke", "noch", "was", "und", "dann"]), Loud);
         let mut events = Vec::new();
         let mut source = microphone(speech, stop_at, stop.clone());
-        listen_to(&mut source, &mut recognizer, &stop, &mut |e| {
+        listen_to(&mut source, &mut silence, &mut recognizer, &stop, &mut |e| {
             if !matches!(e, LiveEvent::Level(_)) {
                 events.push(e);
             }
@@ -347,6 +528,208 @@ mod tests {
     fn a_stop_ends_it_and_quiet_says_nothing() {
         let events = run(&[], 600);
         assert_eq!(events, vec![LiveEvent::Listening]);
+    }
+
+    /// "Reads" how many ms of a phrase were loud, and keeps what it was given.
+    struct Length(Arc<Mutex<Vec<Vec<f32>>>>, Duration);
+    impl super::super::Transcriber for Length {
+        fn transcribe(&mut self, audio: &[f32]) -> Result<String, String> {
+            std::thread::sleep(self.1);
+            self.0.lock().unwrap().push(audio.to_vec());
+            Ok((audio.iter().filter(|s| s.abs() > 0.4).count() / 16).to_string())
+        }
+    }
+
+    /// What is made of `spoken` ms windows when the microphone hands over `step` ms at once, much
+    /// faster than time passes: the words of each phrase, and everything that was read.
+    fn heard(spoken: &[(u64, u64)], until: u64, step: u64, rate: impl Fn(u64) -> u32) -> (Vec<u64>, Vec<Vec<f32>>) {
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let mut recognizer = Recognizer::of(Length(read.clone(), Duration::ZERO), Loud);
+        let mut finals = Vec::new();
+        let mut source = |_: &AtomicBool, sink: Sink| {
+            for at in (0..until).step_by(step as usize) {
+                std::thread::sleep(Duration::from_millis(1));
+                let rate = rate(at);
+                let chunk: Vec<f32> = (0..step * rate as u64 / 1_000).map(|i| at + i * 1_000 / rate as u64).map(|ms| if spoken.iter().any(|(a, b)| (*a..*b).contains(&ms)) { 0.4 } else { 0.0 }).collect();
+                sink(&chunk, rate);
+            }
+            Ok(())
+        };
+        listen_to(&mut source, &mut silence, &mut recognizer, &AtomicBool::new(false), &mut |event| {
+            if let LiveEvent::Final(text) = event {
+                finals.push(text.parse().unwrap());
+            }
+        })
+        .unwrap();
+        let read = read.lock().unwrap().clone();
+        (finals, read)
+    }
+
+    fn about(ms: u64, expected: u64) -> bool {
+        ms.abs_diff(expected) <= 40
+    }
+
+    #[test]
+    fn the_soft_beginning_of_a_word_is_read_too() {
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let mut recognizer = Recognizer::of(Length(read.clone(), Duration::ZERO), Loud);
+        let mut source = |_: &AtomicBool, sink: Sink| {
+            // 300 ms the detector doesn't notice yet, then the rest of the word.
+            for (level, chunks) in [(0.0, 40), (0.05, 15), (0.2, 20), (0.0, 30)] {
+                for _ in 0..chunks {
+                    sink(&[level; 320], 16_000);
+                }
+            }
+            Ok(())
+        };
+        listen_to(&mut source, &mut silence, &mut recognizer, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let read = read.lock().unwrap();
+        let word = read.last().unwrap();
+        assert_eq!(word.iter().filter(|s| (0.1..0.2).contains(*s)).count(), 15 * 320, "all of the soft part, made louder");
+        assert!(word[..3_200].iter().chain(&word[word.len() - 3_200..]).all(|s| *s == 0.0), "a moment of silence around it");
+        assert!((word.iter().fold(0f32, |m, s| m.max(*s)) - 0.5).abs() < 0.01, "at a steady level");
+    }
+
+    #[test]
+    fn the_end_of_a_phrase_is_read_while_it_is_still_waited_for() {
+        // Reading takes 100 ms: with the quiet that ends a phrase over, the words are there.
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let mut recognizer = Recognizer::of(Length(read.clone(), Duration::from_millis(100)), Loud);
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut finals = Vec::new();
+        // The second one goes on after a breath: what was read in it wasn't the end.
+        listen_to(&mut microphone(&[(200, 500), (1_300, 1_700), (1_920, 2_300)], 3_200, stop.clone()), &mut silence, &mut recognizer, &stop, &mut |event| {
+            if let LiveEvent::Final(text) = event {
+                finals.push(text.parse::<u64>().unwrap());
+            }
+        })
+        .unwrap();
+        assert!(finals.len() == 2 && about(finals[0], 300) && about(finals[1], 780), "{finals:?}");
+        let whole = read.lock().unwrap().iter().filter(|audio| about(audio.iter().filter(|s| s.abs() > 0.4).count() as u64 / 16, 300)).count();
+        assert_eq!(whole, 1, "read once, not again at its end");
+    }
+
+    #[test]
+    fn a_long_talk_is_cut_in_a_gap_and_nothing_of_it_is_lost() {
+        let (finals, _) = heard(&[(200, 11_000), (11_120, 12_000)], 13_000, 20, |_| 16_000);
+        assert!(finals.len() == 2 && about(finals[0], 10_800) && about(finals[1], 880), "{finals:?}");
+        // Not one gap: cut all the same.
+        let (finals, _) = heard(&[(200, 16_000)], 17_000, 20, |_| 16_000);
+        assert!(finals.len() == 2 && finals[0] >= 13_900 && about(finals.iter().sum(), 15_800), "{finals:?}");
+    }
+
+    #[test]
+    fn a_busy_pc_that_hands_over_seconds_at_once_loses_no_phrase() {
+        let (finals, _) = heard(&[(200, 700), (1_200, 1_500), (2_300, 2_900)], 4_000, 2_000, |_| 48_000);
+        assert!(finals.len() == 3 && about(finals[0], 500) && about(finals[1], 300) && about(finals[2], 600), "{finals:?}");
+    }
+
+    #[test]
+    fn another_microphone_goes_on_where_the_last_one_ended() {
+        // A headset at 16 kHz is put on in the middle of a word.
+        let (finals, _) = heard(&[(200, 900), (1_600, 2_000)], 3_000, 20, |at| if at < 600 { 48_000 } else { 16_000 });
+        assert!(finals.len() == 3 && about(finals[0], 400) && about(finals[1], 300) && about(finals[2], 400), "{finals:?}");
+    }
+
+    /// Reads the same whatever it is given.
+    struct Says(&'static str);
+    impl super::super::Transcriber for Says {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, String> {
+            Ok(self.0.into())
+        }
+    }
+
+    /// What is made of 6 s that the PC plays and the microphone hears from the loudspeakers, and
+    /// of somebody who says something of 400 ms at `user`, all of it read as `words`. The microphone
+    /// makes everything `quieter` by so much.
+    fn beside_a_video(user: Option<usize>, quieter: f32, words: &'static str) -> Vec<LiveEvent> {
+        use super::super::echo::tests::{in_the_room, talk};
+        let video = talk(4, 6.0);
+        let mut room = in_the_room(&video, 60, 0.2);
+        for (i, said) in talk(9, 0.4).iter().take(6_400).enumerate() {
+            if let Some(at) = user {
+                room[at * 16 + i] += said * 3.0;
+            }
+        }
+        room.iter_mut().for_each(|sample| *sample /= quieter);
+        let quiet = vec![0.0; 24_000];
+        let (room, video) = ([&room[..], &quiet[..]].concat(), [&video[..], &quiet[..]].concat());
+        /// Somebody speaks as soon as there is any sound.
+        struct Any(f32);
+        impl super::super::SpeechDetector for Any {
+            fn probability(&mut self, frame: &[f32]) -> Result<f32, String> {
+                Ok(if frame.iter().any(|s| s.abs() > self.0) { 0.95 } else { 0.01 })
+            }
+            fn reset(&mut self) {}
+        }
+        let at = std::cell::Cell::new(0);
+        let mut source = |_: &AtomicBool, sink: Sink| {
+            for (i, chunk) in room.chunks(320).enumerate() {
+                at.set(i);
+                sink(chunk, 16_000);
+            }
+            Ok(())
+        };
+        let mut played = |sound: &mut Vec<f32>| {
+            sound.extend(video.iter().skip(at.get() * 320).take(320));
+            16_000
+        };
+        let mut events = Vec::new();
+        listen_to(&mut source, &mut played, &mut Recognizer::of(Says(words), Any(0.004 / quieter)), &AtomicBool::new(false), &mut |event| {
+            if matches!(event, LiveEvent::Final(_) | LiveEvent::Partial(_)) {
+                events.push(event);
+            }
+        })
+        .unwrap();
+        events
+    }
+
+    #[test]
+    fn what_a_video_says_is_no_wish_but_what_is_said_into_it_is() {
+        // Also with a microphone that makes everything quiet.
+        for quieter in [1.0, 20.0] {
+            assert_eq!(beside_a_video(None, quieter, "Öffne Paint."), vec![], "{quieter}");
+            let mut events = beside_a_video(Some(3_000), quieter, "Öffne Paint.");
+            events.retain(|event| matches!(event, LiveEvent::Final(_)));
+            assert_eq!(events, vec![LiveEvent::Final("Öffne Paint.".into())], "{quieter}");
+        }
+    }
+
+    #[test]
+    fn a_stopp_counts_even_if_it_sounded_like_the_pc() {
+        let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let mut reading = Reading { queue, number: 0, waiting: VecDeque::new(), finished: None, understood: None };
+        let mut told = |words: &str, ms: usize| {
+            let mut events = Vec::new();
+            let mut phrase = Phrase::new(1, 0, vec![0.1; ms * 16]);
+            phrase.words = Some(words.into());
+            reading.end(phrase, 16_000, 20, true, &mut |event| events.push(event));
+            events
+        };
+        assert_eq!(told("Stopp!", 900), vec![LiveEvent::Final("Stopp!".into())]);
+        assert_eq!(told("Hör auf damit.", 1_500), vec![LiveEvent::Final("Hör auf damit.".into())]);
+        assert_eq!(told("Öffne Paint.", 900), vec![LiveEvent::Nothing]);
+        assert_eq!(told("Stopp sagte sie und ging", 4_000), vec![LiveEvent::Nothing]);
+    }
+
+    #[test]
+    fn a_cough_read_as_a_word_is_nothing() {
+        struct Unsure;
+        impl super::super::SpeechDetector for Unsure {
+            fn probability(&mut self, frame: &[f32]) -> Result<f32, String> {
+                Ok(if frame.iter().any(|s| s.abs() > 0.1) { 0.7 } else { 0.01 })
+            }
+            fn reset(&mut self) {}
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut events = Vec::new();
+        listen_to(&mut microphone(&[(200, 900)], 1_600, stop.clone()), &mut silence, &mut Recognizer::of(Says("Yeah."), Unsure), &stop, &mut |event| {
+            if !matches!(event, LiveEvent::Level(_)) {
+                events.push(event);
+            }
+        })
+        .unwrap();
+        assert_eq!(events, vec![LiveEvent::Listening, LiveEvent::Nothing]);
     }
 
     /// The whole live chain with real speech and no microphone: NOVA's own voice says a
@@ -397,7 +780,7 @@ mod tests {
                 Ok(())
             };
             let mut seen = Vec::new();
-            listen_to(&mut source, &mut recognizer, &stop, &mut |event| {
+            listen_to(&mut source, &mut silence, &mut recognizer, &stop, &mut |event| {
                 let at = begun.elapsed().as_secs_f64() - seconds;
                 match event {
                     LiveEvent::Partial(t) => seen.push(format!("  {at:+.2} s  … {t}")),

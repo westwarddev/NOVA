@@ -1919,7 +1919,6 @@ fn click(said: &str) -> Option<Command> {
 const BARE: &[&str] = &[
     "öffne", "öffne mir", "starte", "start", "such", "suche", "such nach", "suche nach", "such mir", "such im", "mach", "schreib", "schreibe", "tippe", "tipp", "tipp auf", "klick auf", "drück", "drück auf", "wähl", "schließ", "schließe", "spiel", "spiele", "spiel mir", "zeig mir", "zeig", "wechsel zu", "wechsel", "geh auf", "geh zu", "geh", "stell", "stell einen timer",
     "stell einen timer auf", "stell den timer auf", "timer auf", "timer für", "lautstärke auf", "lautstärke", "stell die lautstärke auf", "mach die lautstärke auf", "ich will", "ich möchte", "kannst du", "könntest du", "kannst du mir", "doppelklick auf", "rechtsklick auf", "minimier", "hol", "bring", "schreib hier", "zeichne", "zeichne mir", "lies",
-    "neuer", "nächster", "nächstes", "nächste", "vorheriger", "vorheriges", "timer", "einen timer", "zeig mir bilder",
 ];
 
 /// "Such auf YouTube …", "Mach die Musik …", "Öffne die …": a verb and what it is about, but not
@@ -1949,6 +1948,8 @@ fn lacks_the_rest(said: &str) -> bool {
 
 /// Half a sentence: whoever says "Such auf YouTube nach …" and takes a breath goes on.
 pub fn unfinished(text: &str) -> bool {
+    /// These go on their way as they are when nothing follows, without a question.
+    const HALF: &[&str] = &["neuer", "nächster", "nächstes", "nächste", "vorheriger", "vorheriges", "timer", "einen timer", "zeig mir bilder"];
     /// No sentence ends with one of these. ("Mach das zu", "Ton an" do end so, and stay out.)
     const GO_ON: &[&str] = &["und", "oder", "dann", "nach", "bei", "mit", "für", "von", "vom", "beim", "zum", "zur", "im", "am", "einem", "einen", "einer", "ein", "eine", "dem", "den", "des", "dass", "wenn", "weil", "mein", "meine", "meinen", "meinem", "sowie"];
     let lower = text.to_lowercase();
@@ -1973,7 +1974,7 @@ pub fn unfinished(text: &str) -> bool {
         return true;
     }
     // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all.
-    if BARE.contains(&said.as_str()) {
+    if BARE.contains(&said.as_str()) || HALF.contains(&said.as_str()) {
         return fixed(&said).is_none();
     }
     // A question ends in "von"? ("Was hältst du davon" doesn't.) Short ones only: a sentence
