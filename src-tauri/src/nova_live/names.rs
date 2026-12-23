@@ -291,6 +291,12 @@ pub fn page(name: &str) -> Option<Site> {
     PAGES.iter().find(|(names, ..)| names.contains(&name)).map(|(_, site)| *site)
 }
 
+/// A program everybody means the same by, installed or not: "mein Spotify", "ein Chrome-Fenster".
+pub fn is_an_app(name: &str) -> bool {
+    let wanted = words(name);
+    page(name).is_some() || matches!(name, "chrome" | "edge" | "firefox" | "opera") || RUNS_AS.iter().any(|(_, title)| matches!(fit(&wanted, title), Some(Fit::Exact | Fit::Known(_))))
+}
+
 /// Whether an app called just like this site is installed. "Google" is the search, whatever else
 /// goes by that name, and the Store is one anyway.
 pub fn has_its_app<'a>(site: Site, mut apps: impl Iterator<Item = &'a str>) -> bool {
@@ -543,6 +549,16 @@ mod tests {
     fn finds_what_was_meant() {
         for (heard, name) in [("Peint", "Paint"), ("Pehnt", "Paint"), ("Pint", "Paint"), ("Bludenz", ""), ("Spotifei", "Spotify"), ("Diskord", "Discord"), ("Diskort", "Discord"), ("Blända", "Blender 4.2"), ("Blenda", "Blender 4.2"), ("Wallpaper Enschin", ""), ("Wallpaper Enginge", "Wallpaper Engine"), ("Stiem", "Steam"), ("Exel", "Excel"), ("Wort", "Word"), ("Opra", "Opera GX Browser")] {
             assert_eq!(meant(heard), (!name.is_empty()).then_some(name), "{heard}");
+        }
+    }
+
+    #[test]
+    fn programs_everybody_knows_are_told_from_what_is_ones_own() {
+        for name in ["spotify", "discord", "chrome", "firefox", "word", "paint", "whatsapp"] {
+            assert!(is_an_app(name), "{name}");
+        }
+        for name in ["projekt", "code", "team", "konto", "haus", "studio", "player", "musik", "brief", "ordner"] {
+            assert!(!is_an_app(name), "{name}");
         }
     }
 

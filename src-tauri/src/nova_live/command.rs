@@ -1217,13 +1217,22 @@ fn name_said(said: &str) -> Option<String> {
     for end in [" nochmal", " noch mal", " noch einmal", " noch", " wieder", " für mich", " auch", " gerade", " stattdessen"].iter().chain(IN_A_NEW_TAB) {
         name = name.strip_suffix(end).unwrap_or(name);
     }
-    // "Meine Downloads", "meinen Browser", "mein YouTube": NOVA knows which. "Mein Projekt" the AI finds.
+    // "Öffne Paint Paint": said twice, or heard twice.
+    let twice: Vec<&str> = name.split(' ').collect();
+    if twice.len() % 2 == 0 && twice[..twice.len() / 2] == twice[twice.len() / 2..] {
+        name = &name[..name.len() / 2];
+    }
+    // "Einen YouTube-Tab", "ein Chrome-Fenster".
+    name = name.strip_suffix(" tab").filter(|name| site(name).is_some()).or_else(|| name.strip_suffix(" fenster").filter(|name| names::is_an_app(name))).unwrap_or(name);
+    // "Meine Downloads", "meinen Browser", "mein YouTube", "mein Spotify": NOVA knows which. "Mein
+    // Projekt" the AI finds, and "meine Fotos" are pictures rather than the app.
     let own = ["meinen ", "meinem ", "meiner ", "meine ", "mein ", "unsere ", "unseren "].iter().find_map(|w| name.strip_prefix(w));
     if own.is_some() && places::place(name).is_some() {
         return Some(name.to_string());
     }
     if let Some(rest) = own {
-        return (places::place(rest).is_some() || site(page_name(rest)).is_some()).then(|| page_name(rest).to_string());
+        let program = names::is_an_app(rest) && !matches!(rest, "fotos" | "kalender" | "mail");
+        return (program || places::place(rest).is_some() || site(page_name(rest)).is_some()).then(|| page_name(rest).to_string());
     }
     Some(page_name(name).to_string())
 }
@@ -1432,7 +1441,7 @@ mod tests {
     #[test]
     fn the_name_is_found_in_what_is_said_around_it() {
         for (said, name) in [
-            ("Öffne die YouTube-Seite", "youtube"), ("Öffne die Webseite von YouTube", "youtube"), ("Geh auf die Seite von Amazon", "amazon"), ("Öffne nochmal YouTube", "youtube"), ("Öffne wieder Discord", "discord"), ("Öffne erstmal Paint", "paint"), ("Öffne auch noch Paint", "paint"), ("Öffne lieber YouTube", "youtube"), ("Öffne für mich Paint", "paint"), ("Öffne Discord gerade", "discord"), ("Öffne YouTube nochmal", "youtube"), ("Öffne Paint noch mal", "paint"), ("Mach mir YouTube auf", "youtube"), ("Ruf YouTube auf", "youtube"), ("Lass uns YouTube öffnen", "youtube"),
+            ("Öffne die YouTube-Seite", "youtube"), ("Öffne die Webseite von YouTube", "youtube"), ("Geh auf die Seite von Amazon", "amazon"), ("Öffne nochmal YouTube", "youtube"), ("Öffne wieder Discord", "discord"), ("Öffne erstmal Paint", "paint"), ("Öffne auch noch Paint", "paint"), ("Öffne lieber YouTube", "youtube"), ("Öffne für mich Paint", "paint"), ("Öffne Discord gerade", "discord"), ("Öffne YouTube nochmal", "youtube"), ("Öffne Paint noch mal", "paint"), ("Öffne Paint Paint", "paint"), ("Öffne mein Spotify", "spotify"), ("Öffne einen YouTube-Tab", "youtube"), ("Öffne ein Chrome-Fenster", "chrome"), ("Mach mir YouTube auf", "youtube"), ("Ruf YouTube auf", "youtube"), ("Lass uns YouTube öffnen", "youtube"),
             ("Mach mal YouTube an", "youtube"), ("Öffne YouTube in einem neuen Tab", "youtube"), ("Öffne die Spotify App", "spotify"), ("Starte das Spiel Fortnite", "fortnite"), ("Öffne meine Downloads", "downloads"), ("Öffne den Ordner Downloads", "ordner downloads"), ("Zeig mir meine Bilder", "bilder"), ("Zeig mir den Papierkorb", "papierkorb"), ("Starte Red Dead Redemption 2", "red dead redemption 2"),
             ("Öffne die Einstellungen für die Maus", "einstellungen für die maus"), ("Geh auf den Desktop", "desktop"), ("Öffne X", "x"), ("Öffne die Webseite heise.de", "heise.de"),
         ] {
