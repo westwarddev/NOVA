@@ -16,7 +16,7 @@ export interface WakePrefs {
   chime: boolean;
   /** Keep listening in games and fullscreen apps: NOVA answers by voice, without its window. */
   inGames: boolean;
-  /** Paused from the dot's menu: the microphone is closed until resumed. */
+  /** Paused from the island's menu: the microphone is closed until resumed. */
   muted: boolean;
 }
 
@@ -69,8 +69,9 @@ export const NOT_A_CLAP: Record<NotAClap, string> = {
 };
 
 export const PAUSE_LABELS: Record<WakePause, string> = {
-  muted: "Pausiert über das Menü des Punkts: Das Mikrofon ist aus",
-  dictation: "Pausiert, solange du diktierst",
+  muted: "Pausiert über das Menü der Island: Das Mikrofon ist aus",
+  // Also in NOVA Live, which hears everything anyway.
+  dictation: "Pausiert, solange NOVA dir schon zuhört",
   speaking: "Pausiert, solange NOVA spricht",
   locked: "Pausiert, solange der PC gesperrt ist",
   fullscreen: "Pausiert, solange eine Präsentation oder Vollbild-App läuft",
