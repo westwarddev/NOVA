@@ -875,7 +875,7 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
     }
     // Of a small star that last stroke filled the rest, or the outline hides it.
     let shows = || Area::within(ring, within.max(line.map_or(0, |line| (line / 2.0).ceil() as i32)));
-    Ok((steps, problem.or(bare.filter(|_| shows().covered(seen, look) < 0.85))))
+    Ok((steps, problem.or(bare.filter(|_| shows().is_bare(seen, look)))))
 }
 
 /// Fills with the pen alone. `look`: how the colour looks; `fixed`: how thick the pen is, where
@@ -896,9 +896,7 @@ fn hatch_in(hands: &mut dyn Hands, ring: &[Spot], area: &Area, fill: Rgb, look: 
         steps += 1;
     }
     *seen = hands.look()?;
-    let covered = area.covered(seen, look);
-    // Of a hair there is no inside to speak of.
-    Ok((steps, (covered < 0.85 && area.size() > 40).then(|| format!("only {:.0} % of a surface is filled", covered * 100.0))))
+    Ok((steps, area.is_bare(seen, look).then(|| format!("only {:.0} % of a surface is filled", area.covered(seen, look) * 100.0))))
 }
 
 /// What NOVA drew last, to take it back.
