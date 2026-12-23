@@ -276,14 +276,28 @@ pub fn brightness(level: Level) -> Result<Done, String> {
 
 /// An open window by the name it goes by, also one that only sounds like it ("Diskort").
 fn open_window(name: &str) -> Option<pc::Target> {
-    let windows = pc::windows();
+    window_meant(&pc::windows(), name)
+}
+
+fn window_meant(windows: &[pc::WindowInfo], name: &str) -> Option<pc::Target> {
     if matches!(name, "browser" | "webbrowser" | "internet" | "internetbrowser") {
-        return pc::browser_window(&windows).ok();
+        return pc::browser_window(windows).ok();
     }
-    pc::pick_window(&windows, name).ok().or_else(|| {
+    // As it is called, which its program or title need not say: "Taschenrechner", "VS Code".
+    if let Some((window, _)) = super::window_called(windows, name) {
+        return Some(labelled(window));
+    }
+    // Steam without a window, and a browser with "ELDEN RING bei Steam": that isn't Steam.
+    let only_about_it = |window: &pc::Target| is_browser(window) && command::is_program(name);
+    pc::pick_window(windows, name).ok().filter(|window| !only_about_it(window)).or_else(|| {
         let program = names::closest(name, windows.iter().map(|w| w.process.as_str()))?.to_string();
         windows.iter().find(|w| w.process == program).map(labelled)
     })
+}
+
+/// Whether "Wechsel zu …" finds a window by that name.
+pub fn is_open(name: &str) -> bool {
+    open_window(name).is_some()
 }
 
 /// Whether a program by that name has a window.
@@ -765,6 +779,22 @@ pub fn repeats(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_is_found_by_the_name_it_goes_by() {
+        let window = |hwnd: isize, title: &str, process: &str| pc::WindowInfo { hwnd, title: title.into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground: false };
+        let windows = [
+            window(1, "ELDEN RING bei Steam - Google Chrome", "chrome"), window(2, "Schnitt – Video-Editor", "videoeditor"), window(3, "Notizen.txt – Editor", "notepad"), window(4, "Rechner", "calculatorapp"), window(5, "main.rs - NOVA - Visual Studio Code", "code"), window(6, "Minecraft 1.21.4", "javaw"), window(7, "Minecraft Launcher", "minecraftlauncher"),
+            window(8, "(3) WhatsApp – Mozilla Firefox", "firefox"), window(9, "Lebenslauf.docx - Word", "winword"), window(10, "Freunde - Discord", "discord"),
+        ];
+        for (name, meant) in [
+            ("editor", Some(3)), ("taschenrechner", Some(4)), ("vs code", Some(5)), ("minecraft", Some(6)), ("whatsapp", Some(8)), ("lebenslauf", Some(9)), ("browser", Some(1)), ("elden ring", Some(1)), ("diskort", Some(10)),
+            // Closed to the corner of the taskbar, and the browser shows a page about it.
+            ("steam", None), ("spotify", None),
+        ] {
+            assert_eq!(window_meant(&windows, name).map(|window| window.hwnd), meant, "{name}");
+        }
+    }
 
     #[test]
     fn more_goes_on_with_what_was_done_last() {

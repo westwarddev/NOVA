@@ -54,7 +54,8 @@ pub fn stable_id(prefix: &str, value: &str) -> String {
 
 fn is_noise(name: &str) -> bool {
     let lower = name.to_lowercase();
-    NOISE.iter().any(|n| lower.contains(n))
+    // "HP Support Assistant" and "Dell SupportAssist" are programs.
+    NOISE.iter().any(|n| lower.contains(n)) && !["support assist", "supportassist"].iter().any(|program| lower.contains(program))
 }
 
 pub fn has_launchable_extension(path: &Path) -> bool {
@@ -262,6 +263,12 @@ mod tests {
     fn ids_are_stable_and_case_insensitive() {
         assert_eq!(stable_id("sm", "C:\\A\\b.lnk"), stable_id("sm", "c:\\a\\B.LNK"));
         assert_ne!(stable_id("sm", "a"), stable_id("sm", "b"));
+    }
+
+    #[test]
+    fn a_support_program_is_an_app_and_a_support_page_none() {
+        assert!(!is_noise("HP Support Assistant") && !is_noise("Dell SupportAssist") && !is_noise("Discord"));
+        assert!(is_noise("VLC Support") && is_noise("Uninstall Spiel") && is_noise("Hilfe und Support") && is_noise("Python 3.12 Manuals"));
     }
 
     #[test]

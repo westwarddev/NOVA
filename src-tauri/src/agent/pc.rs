@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{CpuRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::tools::human_size;
+use crate::nova_live::names;
 
 /// CPU and disk rates are the difference between two samples this far apart.
 const SAMPLE: Duration = Duration::from_millis(1000);
@@ -281,7 +282,12 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
         .or_else(|| windows.iter().find(|w| if is_short(&program) { w.process.starts_with(&program) } else { w.process.contains(&program) }));
     let found = match found {
         Some(window) => Some(window),
-        None => window_by_title(windows, &wanted)?,
+        // Last by what people call it, "Taschenrechner" or "VS Code": without it, the AI waited eight
+        // seconds for a window that was there.
+        None => window_by_title(windows, &wanted)?.or_else(|| match names::window_called(wanted, windows.iter().map(|w| (w.title.as_str(), w.process.as_str(), BROWSERS.contains(&w.process.as_str())))) {
+            Some((at, names::Called::Program)) => windows.get(at),
+            _ => None,
+        }),
     };
     let window = found.ok_or_else(|| format!("{NO_SUCH_WINDOW} zu „{wanted}“. Läuft die App nicht, startet open_app sie."))?;
     let name: String = window.title.chars().take(60).collect();
@@ -2932,6 +2938,18 @@ mod tests {
         assert_eq!(pick_window(&windows, "#77 Unbenannt – Paint (mspaint)").unwrap().hwnd, 20, "opened again since");
         assert!(pick_window(&windows, " ").is_err(), "nothing isn't the topmost window");
         assert!(pick_window(&windows, "#").is_err());
+    }
+
+    #[test]
+    fn a_window_is_found_by_what_people_call_it() {
+        let windows = [window(1, "Rechner", "calculatorapp"), window(2, "main.rs - Visual Studio Code", "code"), window(3, "Task-Manager", "taskmgr"), window(4, "Lofi - YouTube - Google Chrome", "chrome")];
+        for (wanted, hwnd) in [("Taschenrechner", 1), ("VS Code", 2), ("Task Manager", 3), ("Lofi", 4)] {
+            assert_eq!(pick_window(&windows, wanted).map(|target| target.hwnd), Ok(hwnd), "{wanted}");
+            assert!(!no_such_window(&windows, wanted), "{wanted}");
+        }
+        for gone in ["Discord", "#77 Unbenannt – Editor (notepad)", "77"] {
+            assert!(no_such_window(&windows, gone), "{gone}");
+        }
     }
 
     #[test]
