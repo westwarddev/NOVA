@@ -82,6 +82,15 @@ pub fn pick_audio_app<'a>(apps: &'a [AudioApp], wanted: &str) -> Result<&'a Audi
     }
 }
 
+/// Which player "Nächstes Lied" and "Weiter" are for, each with whether it plays and whether it
+/// can do that: one that is heard if any is, and there rather one that can. A stream in the
+/// browser has no next one, the music beside it does.
+fn meant(players: &[(bool, bool)]) -> Option<usize> {
+    let any_heard = players.iter().any(|(heard, _)| *heard);
+    let of = |fits: &dyn Fn(bool) -> bool| players.iter().position(|(heard, can)| *heard == any_heard && fits(*can));
+    of(&|can| can).or_else(|| of(&|_| true))
+}
+
 /// Videos name the song in their title ("Queen - Radio Ga Ga (Official Video)"), players in their fields.
 pub fn song_of(title: &str, artist: &str) -> (String, String) {
     let without_notes = title.split(['(', '[']).next().unwrap_or(title).trim();
@@ -297,56 +306,85 @@ pub(crate) mod platform {
     }
 
     pub fn state() -> CommandResult<Option<MediaState>> {
-        with_com(false, || {
-            let Some(session) = current_session()? else { return Ok(None) };
-            let props = session.TryGetMediaPropertiesAsync().map_err(err)?.join().map_err(err)?;
-            let playback = session.GetPlaybackInfo().map_err(err)?;
-            let controls = playback.Controls().map_err(err)?;
-            let status = match playback.PlaybackStatus().map_err(err)? {
-                Status::Playing => "playing",
-                Status::Paused => "paused",
-                Status::Stopped => "stopped",
-                Status::Changing => "changing",
-                Status::Opened => "opened",
-                _ => "closed",
-            };
+        with_com(false, || current_session()?.as_ref().map(state_of).transpose())
+    }
 
-            let now = unix_millis();
-            let (position_ms, duration_ms) = match session.GetTimelineProperties() {
-                Ok(timeline) => {
-                    let ticks = |r: windows::core::Result<windows::Foundation::TimeSpan>| r.map(|t| t.Duration).unwrap_or(0);
-                    let start = ticks(timeline.StartTime());
-                    let end = ticks(timeline.EndTime());
-                    let position = ticks(timeline.Position());
-                    let duration = (end > start).then(|| ((end - start) / 10_000) as u64);
-                    let updated = timeline.LastUpdatedTime().ok().and_then(|t| filetime_to_unix_ms(t.UniversalTime));
-                    let position = duration.map(|_| {
-                        extrapolate_position(((position - start).max(0) / 10_000) as u64, updated, now, status == "playing", duration)
-                    });
-                    (position, duration)
-                }
-                Err(_) => (None, None),
-            };
+    /// The player that can be heard. Windows can go on showing a video that was paused while the
+    /// music plays; with nothing to hear it is the one Windows shows.
+    fn heard_session() -> CommandResult<Option<Session>> {
+        let current = current_session()?;
+        if current.as_ref().is_some_and(plays) {
+            return Ok(current);
+        }
+        Ok(all_sessions()?.into_iter().find(plays).or(current))
+    }
 
-            let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
-            let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
-            let album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
-            let has_artwork = props.Thumbnail().is_ok();
-            Ok(Some(MediaState {
-                source_app_id: session.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default(),
-                artwork_key: has_artwork.then(|| crate::apps::stable_id("art", &format!("{title}\u{1f}{artist}\u{1f}{album}"))),
-                title,
-                artist,
-                album,
-                status,
-                can_play_pause: controls.IsPlayPauseToggleEnabled().unwrap_or(false),
-                can_next: controls.IsNextEnabled().unwrap_or(false),
-                can_previous: controls.IsPreviousEnabled().unwrap_or(false),
-                can_seek: controls.IsPlaybackPositionEnabled().unwrap_or(false) && duration_ms.is_some(),
-                position_ms,
-                duration_ms,
-                sampled_at_ms: now,
-            }))
+    /// What can be heard, for whoever asks what is playing.
+    pub fn state_heard() -> CommandResult<Option<MediaState>> {
+        with_com(false, || heard_session()?.as_ref().map(state_of).transpose())
+    }
+
+    /// The player whose id contains `source`, whichever one Windows shows.
+    fn session_from(source: &str) -> CommandResult<Option<Session>> {
+        Ok(all_sessions()?.into_iter().find(|session| session.SourceAppUserModelId().is_ok_and(|id| id.to_string().to_lowercase().contains(source))))
+    }
+
+    pub fn state_from(source: &str) -> CommandResult<Option<MediaState>> {
+        with_com(false, || session_from(source)?.as_ref().map(state_of).transpose())
+    }
+
+    pub fn control_from(source: &str, action: &str) -> CommandResult<()> {
+        with_com(false, || steer(&session_from(source)?.ok_or(NOTHING_PLAYS)?, action))
+    }
+
+    fn state_of(session: &Session) -> CommandResult<MediaState> {
+        let props = session.TryGetMediaPropertiesAsync().map_err(err)?.join().map_err(err)?;
+        let playback = session.GetPlaybackInfo().map_err(err)?;
+        let controls = playback.Controls().map_err(err)?;
+        let status = match playback.PlaybackStatus().map_err(err)? {
+            Status::Playing => "playing",
+            Status::Paused => "paused",
+            Status::Stopped => "stopped",
+            Status::Changing => "changing",
+            Status::Opened => "opened",
+            _ => "closed",
+        };
+
+        let now = unix_millis();
+        let (position_ms, duration_ms) = match session.GetTimelineProperties() {
+            Ok(timeline) => {
+                let ticks = |r: windows::core::Result<windows::Foundation::TimeSpan>| r.map(|t| t.Duration).unwrap_or(0);
+                let start = ticks(timeline.StartTime());
+                let end = ticks(timeline.EndTime());
+                let position = ticks(timeline.Position());
+                let duration = (end > start).then(|| ((end - start) / 10_000) as u64);
+                let updated = timeline.LastUpdatedTime().ok().and_then(|t| filetime_to_unix_ms(t.UniversalTime));
+                let position = duration.map(|_| {
+                    extrapolate_position(((position - start).max(0) / 10_000) as u64, updated, now, status == "playing", duration)
+                });
+                (position, duration)
+            }
+            Err(_) => (None, None),
+        };
+
+        let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
+        let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
+        let album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
+        let has_artwork = props.Thumbnail().is_ok();
+        Ok(MediaState {
+            source_app_id: session.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default(),
+            artwork_key: has_artwork.then(|| crate::apps::stable_id("art", &format!("{title}\u{1f}{artist}\u{1f}{album}"))),
+            title,
+            artist,
+            album,
+            status,
+            can_play_pause: controls.IsPlayPauseToggleEnabled().unwrap_or(false),
+            can_next: controls.IsNextEnabled().unwrap_or(false),
+            can_previous: controls.IsPreviousEnabled().unwrap_or(false),
+            can_seek: controls.IsPlaybackPositionEnabled().unwrap_or(false) && duration_ms.is_some(),
+            position_ms,
+            duration_ms,
+            sampled_at_ms: now,
         })
     }
 
@@ -379,8 +417,9 @@ pub(crate) mod platform {
         let controls = session.GetPlaybackInfo().map_err(err)?.Controls().map_err(err)?;
         let (supported, operation) = match action {
             "toggle" => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
-            "play" => (controls.IsPlayEnabled().unwrap_or(false), session.TryPlayAsync()),
             // Some players only offer the button that does both.
+            "play" if !controls.IsPlayEnabled().unwrap_or(false) && !plays(session) => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
+            "play" => (controls.IsPlayEnabled().unwrap_or(false), session.TryPlayAsync()),
             "pause" if !controls.IsPauseEnabled().unwrap_or(false) && plays(session) => (controls.IsPlayPauseToggleEnabled().unwrap_or(false), session.TryTogglePlayPauseAsync()),
             "pause" => (controls.IsPauseEnabled().unwrap_or(false), session.TryPauseAsync()),
             "next" => (controls.IsNextEnabled().unwrap_or(false), session.TrySkipNextAsync()),
@@ -412,29 +451,42 @@ pub(crate) mod platform {
     /// Windows shows. Pausing stops all of it.
     pub fn control_heard(action: &str) -> CommandResult<()> {
         with_com(false, || {
-            let current = current_session()?;
-            if current.as_ref().is_none_or(|current| !plays(current)) || action == "pause" {
-                let heard: Vec<Session> = all_sessions()?.into_iter().filter(plays).collect();
-                match action {
-                    "pause" if !heard.is_empty() => {
-                        let done: Vec<CommandResult<()>> = heard.iter().map(|session| steer(session, "pause")).collect();
-                        return if done.iter().any(Result::is_ok) { Ok(()) } else { done.into_iter().next().unwrap_or(Ok(())) };
-                    }
-                    "next" | "previous" if !heard.is_empty() => return steer(&heard[0], action),
-                    _ => {}
+            let all = all_sessions()?;
+            if action == "pause" {
+                let done: Vec<CommandResult<()>> = all.iter().filter(|session| plays(session)).map(|session| steer(session, "pause")).collect();
+                if !done.is_empty() {
+                    return if done.iter().any(Result::is_ok) { Ok(()) } else { done.into_iter().next().unwrap_or(Ok(())) };
                 }
             }
-            steer(&current.ok_or(NOTHING_PLAYS)?, action)
+            // The one Windows shows comes first.
+            let sessions: Vec<Session> = current_session()?.into_iter().chain(all).collect();
+            let players: Vec<(bool, bool)> = sessions.iter().map(|session| (plays(session), can(session, action))).collect();
+            steer(&sessions[super::meant(&players).ok_or(NOTHING_PLAYS)?], action)
         })
+    }
+
+    fn can(session: &Session, action: &str) -> bool {
+        let Ok(controls) = session.GetPlaybackInfo().and_then(|info| info.Controls()) else { return false };
+        match action {
+            "next" => controls.IsNextEnabled().unwrap_or(false),
+            "previous" => controls.IsPreviousEnabled().unwrap_or(false),
+            _ => controls.IsPlayEnabled().unwrap_or(false) || controls.IsPlayPauseToggleEnabled().unwrap_or(false),
+        }
     }
 
     /// Jumps to a position in what is playing.
     pub fn seek(position_ms: u64) -> CommandResult<()> {
-        with_com(false, || {
-            let session = current_session()?.ok_or("Es läuft nichts")?;
-            let accepted = session.TryChangePlaybackPositionAsync(position_ms as i64 * 10_000).map_err(err)?.join().map_err(err)?;
-            if accepted { Ok(()) } else { Err("In diesem Player kann NOVA nicht springen".into()) }
-        })
+        with_com(false, || jump(current_session()?, position_ms))
+    }
+
+    /// The same as someone says it: in what can be heard.
+    pub fn seek_heard(position_ms: u64) -> CommandResult<()> {
+        with_com(false, || jump(heard_session()?, position_ms))
+    }
+
+    fn jump(session: Option<Session>, position_ms: u64) -> CommandResult<()> {
+        let accepted = session.ok_or(NOTHING_PLAYS)?.TryChangePlaybackPositionAsync(position_ms as i64 * 10_000).map_err(err)?.join().map_err(err)?;
+        if accepted { Ok(()) } else { Err("In diesem Player kann NOVA nicht springen".into()) }
     }
 
     fn all_sessions() -> CommandResult<Vec<Session>> {
@@ -665,6 +717,15 @@ pub(crate) mod platform {
     pub fn state() -> CommandResult<Option<MediaState>> {
         Err(UNSUPPORTED.into())
     }
+    pub fn state_heard() -> CommandResult<Option<MediaState>> {
+        Err(UNSUPPORTED.into())
+    }
+    pub fn state_from(_: &str) -> CommandResult<Option<MediaState>> {
+        Err(UNSUPPORTED.into())
+    }
+    pub fn control_from(_: &str, _: &str) -> CommandResult<()> {
+        Err(UNSUPPORTED.into())
+    }
     pub fn artwork() -> CommandResult<Option<String>> {
         Err(UNSUPPORTED.into())
     }
@@ -687,6 +748,9 @@ pub(crate) mod platform {
         Err(UNSUPPORTED.into())
     }
     pub fn seek(_: u64) -> CommandResult<()> {
+        Err(UNSUPPORTED.into())
+    }
+    pub fn seek_heard(_: u64) -> CommandResult<()> {
         Err(UNSUPPORTED.into())
     }
     pub fn pause_all(_: Option<&str>) -> CommandResult<()> {
@@ -804,6 +868,18 @@ mod tests {
         assert_eq!(pick_audio_app(&apps, "opera").unwrap().name, "opera", "exact beats similar");
         assert!(pick_audio_app(&apps, "oper").unwrap_err().contains("könnte eins"));
         assert!(pick_audio_app(&apps, "spotify").unwrap_err().contains("discord"));
+    }
+
+    #[test]
+    fn the_next_song_is_asked_of_a_player_that_has_one() {
+        // (heard, can): the one Windows shows comes first.
+        assert_eq!(meant(&[(true, true), (true, true)]), Some(0));
+        assert_eq!(meant(&[(true, false), (true, false), (true, true)]), Some(2), "a stream in front, music beside it");
+        assert_eq!(meant(&[(false, true), (true, true)]), Some(1), "a paused video, and the music that plays");
+        assert_eq!(meant(&[(true, false), (false, true)]), Some(0), "what is paused doesn't start because of it");
+        assert_eq!(meant(&[(false, false), (false, true)]), Some(1), "nothing plays");
+        assert_eq!(meant(&[(false, false)]), Some(0), "it says itself that it can't");
+        assert_eq!(meant(&[]), None);
     }
 
     #[test]
