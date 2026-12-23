@@ -1155,6 +1155,12 @@ pub fn draws_on_a_new_sheet(text: &str) -> bool {
     in_paint && the_first_break(text).is_some_and(|at| paints(&text[at + 1..]) || ["malen", "zeichnen"].iter().any(|verb| normalize(text).ends_with(verb)))
 }
 
+/// "Öffne YouTube" … "Mach es wieder zu": in a browser that is the page, and its window would take
+/// every other tab with it. Whoever wants that names the window or the program.
+pub fn closes_only_that(text: &str) -> bool {
+    !["fenster", "programm", "app", "anwendung"].iter().any(|whole| normalize(text).contains(whole))
+}
+
 /// "Stopp" also stands for what plays; "Warte" and "Fertig" only for NOVA.
 pub fn stops_sound(text: &str) -> bool {
     normalize(text).split(' ').any(|w| matches!(w, "stopp" | "stop" | "halt" | "aus" | "anhalten"))
@@ -3258,6 +3264,7 @@ mod tests {
         // "Das" is the window in front, never one with "das" in its title.
         for said in ["Mach das zu", "Schließ das", "Mach zu", "Fenster zu", "Mach das Fenster zu"] {
             assert_eq!(fast(said), Command::Close(String::new()), "{said}");
+            assert_eq!(closes_only_that(said), !said.contains("Fenster"), "in a browser: {said}");
         }
         for said in ["Mach die Tür zu", "Schließ alles", "Geh zu deinem Bruder", "Mach das Licht aus", "Das ist mir zu laut"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
