@@ -9,6 +9,7 @@
 //! behind them.
 
 pub mod dictation;
+pub mod echo;
 pub mod live;
 pub mod parakeet;
 pub mod vad;

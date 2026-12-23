@@ -9,7 +9,7 @@ use windows::core::{Interface, BOOL};
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
     eCapture, eConsole, eRender, AudioCategory_Other, AudioClientProperties, IAudioCaptureClient, IAudioClient, IAudioClient2, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMOPTIONS_RAW, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMOPTIONS_RAW, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
@@ -96,6 +96,99 @@ fn to_mono(bytes: &[u8], layout: Layout, out: &mut Vec<f32>) {
     }
 }
 
+/// Starts recording what `client` stands for, as it comes.
+///
+/// SAFETY: needs COM on the calling thread and a client that wasn't initialized yet. The mix
+/// format is freed once.
+unsafe fn start(client: &IAudioClient, flags: u32) -> Result<(IAudioCaptureClient, Layout), MicError> {
+    let format = client.GetMixFormat()?;
+    let layout = layout(format);
+    let initialized = layout.is_ok().then(|| client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER, 0, format, None));
+    CoTaskMemFree(Some(format as *const _));
+    let layout = layout?;
+    initialized.transpose()?;
+    let reader: IAudioCaptureClient = client.GetService()?;
+    client.Start()?;
+    Ok((reader, layout))
+}
+
+/// Adds everything that was recorded since the last time to `mono`.
+///
+/// SAFETY: `layout` is that of the stream `reader` reads. Each buffer is released after it was read.
+unsafe fn collect(reader: &IAudioCaptureClient, layout: Layout, mono: &mut Vec<f32>) -> windows::core::Result<()> {
+    while reader.GetNextPacketSize()? > 0 {
+        let mut data = std::ptr::null_mut();
+        let (mut frames, mut flags) = (0u32, 0u32);
+        reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+        if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+            mono.resize(mono.len() + frames as usize, 0.0);
+        } else {
+            let bytes = std::slice::from_raw_parts(data, frames as usize * layout.channels * (layout.bits / 8) as usize);
+            to_mono(bytes, layout, mono);
+        }
+        reader.ReleaseBuffer(frames)?;
+    }
+    Ok(())
+}
+
+/// What the PC plays, recorded as it goes to the default loudspeakers. Where that doesn't work it
+/// is as if nothing was played.
+#[derive(Default)]
+pub struct Played {
+    stream: Option<Loopback>,
+    /// When to look for the loudspeakers (again).
+    look: Option<Instant>,
+}
+
+struct Loopback {
+    client: IAudioClient,
+    reader: IAudioCaptureClient,
+    layout: Layout,
+    device: Option<String>,
+}
+
+impl Drop for Loopback {
+    fn drop(&mut self) {
+        // SAFETY: a plain COM call on a started stream.
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
+impl Loopback {
+    /// SAFETY: needs COM on the calling thread.
+    unsafe fn open(device: &IMMDevice) -> Result<Self, MicError> {
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+        let (reader, layout) = start(&client, AUDCLNT_STREAMFLAGS_LOOPBACK)?;
+        Ok(Self { client, reader, layout, device: id(device) })
+    }
+}
+
+impl Played {
+    const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+    /// Adds what was played since the last time (nothing, while nothing plays) and says at which
+    /// rate. Needs COM on the calling thread, always the same one.
+    pub fn collect(&mut self, sound: &mut Vec<f32>) -> u32 {
+        // SAFETY: standard WASAPI calls on objects this owns, on the thread that made them.
+        unsafe {
+            if self.look.is_none_or(|at| at <= Instant::now()) {
+                self.look = Some(Instant::now() + Self::LOOK_EVERY);
+                let device = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).and_then(|all| all.GetDefaultAudioEndpoint(eRender, eConsole)).ok();
+                // Headphones were plugged in, or a screen with loudspeakers.
+                if self.stream.as_ref().map(|stream| &stream.device) != device.as_ref().map(|device| id(device)).as_ref() {
+                    self.stream = device.and_then(|device| Loopback::open(&device).ok());
+                }
+            }
+            let Some(stream) = &self.stream else { return 0 };
+            let rate = stream.layout.rate;
+            if collect(&stream.reader, stream.layout, sound).is_err() {
+                self.stream = None;
+            }
+            rate
+        }
+    }
+}
+
 /// Captures the default microphone until `stop` is set, handing mono samples
 /// and the sample rate to `sink` every ~20 ms (also with no samples, so the
 /// caller can do its periodic work). Needs COM on the calling thread.
@@ -178,14 +271,7 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
             };
             let _ = client2.SetClientProperties(&properties);
         }
-        let format = client.GetMixFormat()?;
-        let layout = layout(format);
-        let initialized = layout.is_ok().then(|| client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER, 0, format, None));
-        CoTaskMemFree(Some(format as *const _));
-        let layout = layout?;
-        initialized.transpose()?;
-        let reader: IAudioCaptureClient = client.GetService()?;
-        client.Start()?;
+        let (reader, layout) = start(&client, 0)?;
 
         let mut mono = Vec::with_capacity(layout.rate as usize / 10);
         let (mut looked, mut came) = (Instant::now(), Instant::now());
@@ -193,18 +279,7 @@ pub fn capture_with(stop: &AtomicBool, raw: bool, mut sink: impl FnMut(&[f32], u
             while !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(POLL);
                 mono.clear();
-                while reader.GetNextPacketSize()? > 0 {
-                    let mut data = std::ptr::null_mut();
-                    let (mut frames, mut flags) = (0u32, 0u32);
-                    reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                    if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                        mono.resize(mono.len() + frames as usize, 0.0);
-                    } else {
-                        let bytes = std::slice::from_raw_parts(data, frames as usize * layout.channels * (layout.bits / 8) as usize);
-                        to_mono(bytes, layout, &mut mono);
-                    }
-                    reader.ReleaseBuffer(frames)?;
-                }
+                collect(&reader, layout, &mut mono)?;
                 sink(&mono, layout.rate);
                 if !mono.is_empty() {
                     came = Instant::now();
