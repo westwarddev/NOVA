@@ -48,6 +48,9 @@ static SLOW: Mutex<Option<Slow>> = Mutex::new(None);
 static BEFORE: Mutex<Option<Arc<Look>>> = Mutex::new(None);
 /// When NOVA last did something that should show there.
 static ACTED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The screen just before that. It may have changed by itself since the picture: a page that was
+/// still loading while the AI thought.
+static AT_ACT: Mutex<Option<Arc<Look>>> = Mutex::new(None);
 
 struct Slow {
     process: String,
@@ -69,15 +72,18 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A new request: what was seen for the last one says nothing about this one.
+/// A new request, or the end of one: what was seen for it says nothing about the next.
 pub fn forget() {
     lock(&KNOWN).0.clear();
     *lock(&BEFORE) = None;
     *lock(&ACTED) = None;
+    *lock(&AT_ACT) = None;
 }
 
 /// NOVA is about to do something that should show on the screen.
-pub fn acting() {
+pub fn acting<R: Runtime>(app: &AppHandle<R>) {
+    let place = lock(&BEFORE).as_ref().map(|before| before.geometry);
+    *lock(&AT_ACT) = place.and_then(|place| look(app, &place)).map(Arc::new);
     *lock(&ACTED) = Some(Instant::now());
 }
 
@@ -263,6 +269,8 @@ struct Look {
     size: (i32, i32),
     pixels: Vec<u8>,
     own: Vec<Rect>,
+    /// Where the mouse pointer was: what is under it lights up.
+    pointer: Option<(i32, i32)>,
 }
 
 /// One value for each three pixels or so: a small tick in a box must still count on a 4K screen.
@@ -275,7 +283,7 @@ fn look_size(geometry: &Geometry) -> (i32, i32) {
 fn look<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<Look> {
     let (taken, size) = (Instant::now(), look_size(geometry));
     let pixels = crate::capture::small(geometry.x, geometry.y, geometry.width as i32, geometry.height as i32, size.0, size.1).ok()?;
-    Some(Look { taken, geometry: *geometry, size, pixels, own: own_places(app) })
+    Some(Look { taken, geometry: *geometry, size, pixels, own: own_places(app), pointer: super::input::cursor() })
 }
 
 /// What of the screen is NOVA itself and moves while it works. Not the windows these are in: the
@@ -297,35 +305,54 @@ pub fn settle<R: Runtime>(app: &AppHandle<R>) {
     if !acted_since(last.as_deref(), *lock(&ACTED)) {
         return;
     }
+    let last = lock(&AT_ACT).clone().or(last);
     std::thread::sleep(FIRST);
     let Some(geometry) = last.as_ref().map(|last| last.geometry).or_else(crate::capture::last_geometry) else { return std::thread::sleep(FIRST) };
     let mut before = look(app, &geometry);
-    // When something began to happen; without an earlier picture nobody can tell, so at once.
+    // When something came of it; without an earlier look nobody can tell, so at once.
     let mut began = last.is_none().then_some(since);
     loop {
         std::thread::sleep(BETWEEN);
         let now = look(app, &geometry);
         let (Some(was), Some(is)) = (&before, &now) else { return };
-        if began.is_none() && last.as_ref().is_some_and(|last| differ(last, is)) {
-            began = Some(Instant::now());
-        }
-        if enough(since.elapsed(), began.map(|began| began.elapsed()), !differ(was, is), busy) {
+        let so_far = match (began, last.as_ref().and_then(|last| difference(last, is))) {
+            (Some(began), _) => SoFar::Began(began.elapsed()),
+            (None, Some(Difference::Elsewhere)) => {
+                began = Some(Instant::now());
+                SoFar::Began(Duration::ZERO)
+            }
+            (None, Some(Difference::AtPointer)) => SoFar::AtPointer,
+            (None, None) => SoFar::Nothing,
+        };
+        if enough(since.elapsed(), so_far, !differ(was, is), busy) || super::input::stopped() {
             return;
         }
         before = now;
     }
 }
 
-/// Whether `settle` has waited long enough: `since` the step, `began` since something happened
-/// on the screen, which is `still` again or not.
-fn enough(since: Duration, began: Option<Duration>, still: bool, busy: impl FnOnce() -> bool) -> bool {
+/// What came of a step up to now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SoFar {
+    Nothing,
+    /// Only what the mouse is on looks different, as every button does when it is pointed at.
+    AtPointer,
+    /// Something began to change so long ago.
+    Began(Duration),
+}
+
+/// Whether `settle` has waited long enough `since` the step; the screen is `still` again or not.
+fn enough(since: Duration, so_far: SoFar, still: bool, busy: impl FnOnce() -> bool) -> bool {
     const LONGEST: Duration = Duration::from_millis(750);
+    /// A tick or a tool that was picked is all that shows. A menu could still come.
+    const AT_POINTER: Duration = Duration::from_millis(550);
     const AT_ALL: Duration = Duration::from_millis(1100);
     /// Windows shows that a program is starting or working: something is still to come.
     const WHILE_BUSY: Duration = Duration::from_millis(3000);
-    match began {
-        Some(began) => still || began > LONGEST,
-        None => since > WHILE_BUSY || (since > AT_ALL && !busy()),
+    match so_far {
+        SoFar::Began(began) => still || began > LONGEST,
+        SoFar::AtPointer if still && since > AT_POINTER => !busy() || since > WHILE_BUSY,
+        _ => since > WHILE_BUSY || (since > AT_ALL && !busy()),
     }
 }
 
@@ -362,44 +389,79 @@ pub fn looked<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) {
     }
 }
 
-/// Whether two looks at the same place show something else. NOVA's own doesn't count, nor a text
-/// cursor that blinks: a bar as thin as that, or the block of a terminal.
+/// Whether two looks at the same place show something else.
 fn differ(before: &Look, now: &Look) -> bool {
-    /// So wide a cursor can be, in values of a look.
-    const CURSOR: i32 = 4;
+    difference(before, now).is_some()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Difference {
+    /// Only in the line the mouse pointer is or was in: a button or an entry lit up.
+    AtPointer,
+    Elsewhere,
+}
+
+/// The values of a look that changed.
+struct Spots {
+    count: i32,
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+impl Spots {
+    const NONE: Spots = Spots { count: 0, left: i32::MAX, right: i32::MIN, top: i32::MAX, bottom: i32::MIN };
+
+    fn add(&mut self, column: i32, row: i32) {
+        self.count += 1;
+        (self.left, self.right) = (self.left.min(column), self.right.max(column));
+        (self.top, self.bottom) = (self.top.min(row), self.bottom.max(row));
+    }
+
+    /// More than a text cursor that blinks: a bar as thin as that, or the block of a terminal.
+    fn count(&self) -> bool {
+        if self.count <= 2 {
+            return false;
+        }
+        let (width, height) = (self.right - self.left + 1, self.bottom - self.top + 1);
+        let bar = width <= 2 && height >= 4;
+        // A letter that was typed is as narrow, but moves the bar on and leaves gaps.
+        let block = (3..=4).contains(&width) && height * 2 >= width * 3 && self.count == width * height;
+        !bar && !block
+    }
+}
+
+/// What two looks at the same place show differently. NOVA's own doesn't count.
+fn difference(before: &Look, now: &Look) -> Option<Difference> {
     /// The island's and the dock's shadow around them.
     const ROOM: i32 = 16;
     if before.size != now.size || before.pixels.len() != now.pixels.len() {
-        return true;
+        return Some(Difference::Elsewhere);
     }
     let (geometry, (columns, rows)) = (&now.geometry, now.size);
-    let own = |column: i32, row: i32| {
-        let (x, y) = (geometry.x + column * geometry.width as i32 / columns, geometry.y + row * geometry.height as i32 / rows);
-        before.own.iter().chain(&now.own).any(|(left, top, width, height)| x >= left - ROOM && y >= top - ROOM && x <= left + width + ROOM && y <= top + height + ROOM)
-    };
-    let (mut count, mut left, mut right, mut top, mut bottom) = (0, i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+    // Half as high as buttons and entries of a list are, on a large screen more.
+    let line = 40 * (geometry.height as i32).max(1080) / 1080;
+    let (mut all, mut elsewhere) = (Spots::NONE, Spots::NONE);
     for (i, (a, b)) in before.pixels.as_chunks::<4>().0.iter().zip(now.pixels.as_chunks::<4>().0).enumerate() {
         if a == b || !a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 12) {
             continue;
         }
         let (column, row) = (i as i32 % columns, i as i32 / columns);
-        if own(column, row) {
+        let (x, y) = (geometry.x + column * geometry.width as i32 / columns, geometry.y + row * geometry.height as i32 / rows);
+        if before.own.iter().chain(&now.own).any(|(left, top, width, height)| x >= left - ROOM && y >= top - ROOM && x <= left + width + ROOM && y <= top + height + ROOM) {
             continue;
         }
-        count += 1;
-        (left, right, top, bottom) = (left.min(column), right.max(column), top.min(row), bottom.max(row));
-        if count > 2 && right - left >= CURSOR {
-            return true;
+        all.add(column, row);
+        if ![before.pointer, now.pointer].into_iter().flatten().any(|pointer| (pointer.1 - y).abs() <= line) {
+            elsewhere.add(column, row);
         }
     }
-    if count <= 2 {
-        return false;
+    if elsewhere.count() {
+        Some(Difference::Elsewhere)
+    } else {
+        all.count().then_some(Difference::AtPointer)
     }
-    let (width, height) = (right - left + 1, bottom - top + 1);
-    // A letter that was typed is as narrow, but moves the bar on and leaves gaps.
-    let bar = width <= 2 && height >= 4;
-    let block = height * 2 >= width * 3 && width > 2 && count == width * height;
-    !bar && !block
 }
 
 #[cfg(test)]
@@ -502,7 +564,7 @@ mod tests {
                 pixels.extend(if hit { [0, 0, 0, 255] } else { [240, 240, 240, 255] });
             }
         }
-        Look { taken: Instant::now(), geometry, size, pixels, own: own.to_vec() }
+        Look { taken: Instant::now(), geometry, size, pixels, own: own.to_vec(), pointer: None }
     }
 
     #[test]
@@ -518,12 +580,30 @@ mod tests {
 
     #[test]
     fn waits_for_what_is_slow_to_come_but_not_for_a_video() {
+        use SoFar::*;
         let ms = Duration::from_millis;
-        assert!(!enough(ms(250), None, true, || false), "nothing yet: it may only be about to");
-        assert!(enough(ms(1200), None, true, || false) && !enough(ms(1200), None, true, || true), "a program that is starting gets longer");
-        assert!(enough(ms(3100), None, true, || true));
-        assert!(enough(ms(250), Some(ms(60)), true, || true), "the menu is there");
-        assert!(!enough(ms(400), Some(ms(200)), false, || false) && enough(ms(1000), Some(ms(800)), false, || false), "a video");
+        assert!(!enough(ms(250), Nothing, true, || false), "nothing yet: it may only be about to");
+        assert!(enough(ms(1200), Nothing, true, || false) && !enough(ms(1200), Nothing, true, || true), "a program that is starting gets longer");
+        assert!(enough(ms(3100), Nothing, true, || true));
+        assert!(!enough(ms(250), AtPointer, true, || false), "the button lit up, its menu is still to come");
+        assert!(enough(ms(600), AtPointer, true, || false) && !enough(ms(600), AtPointer, true, || true) && !enough(ms(600), AtPointer, false, || false));
+        assert!(enough(ms(1200), AtPointer, false, || false) && enough(ms(3100), AtPointer, true, || true));
+        assert!(enough(ms(250), Began(ms(60)), true, || true), "the menu is there");
+        assert!(!enough(ms(400), Began(ms(200)), false, || false) && enough(ms(1000), Began(ms(800)), false, || false), "a video");
+    }
+
+    #[test]
+    fn a_button_that_only_lights_up_is_told_from_what_comes_of_the_click() {
+        let screen = Geometry { x: 0, y: 0, width: 1920, height: 1080, image_width: 1280, image_height: 720 };
+        let at = |pointer: (i32, i32), dark: &[Rect]| Look { pointer: Some(pointer), ..seen(screen, dark, &[]) };
+        // The mouse left one button for another in the same second.
+        let before = at((300, 600), &[(280, 580, 90, 36)]);
+        let lit = (820, 40, 120, 44);
+        assert_eq!(difference(&before, &at((880, 60), &[lit])), Some(Difference::AtPointer));
+        assert_eq!(difference(&before, &at((880, 60), &[lit, (820, 90, 240, 400)])), Some(Difference::Elsewhere), "its menu opened");
+        assert_eq!(difference(&before, &at((880, 60), &[(280, 580, 90, 36)])), None);
+        // A text cursor blinking elsewhere is no menu.
+        assert_eq!(difference(&before, &at((880, 60), &[lit, (400, 900, 1, 20)])), Some(Difference::AtPointer));
     }
 
     #[test]

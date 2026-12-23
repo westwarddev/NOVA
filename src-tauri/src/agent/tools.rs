@@ -2678,7 +2678,7 @@ fn chrono_like(ms: i64) -> String {
 /// Runs a prepared action. Blocking; call off the async runtime.
 pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcome, String> {
     if super::changes(action) != super::Changed::Nothing {
-        crate::control::view::acting();
+        crate::control::view::acting(app);
     }
     match action {
         Action::Search(query) => {
