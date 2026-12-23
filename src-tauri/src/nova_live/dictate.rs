@@ -35,7 +35,7 @@ pub enum Dictated {
 type Word = (usize, usize, String);
 
 fn words(text: &str) -> Vec<Word> {
-    let mut found = Vec::new();
+    let mut found: Vec<Word> = Vec::new();
     let mut from = None;
     for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
         match (c.is_whitespace(), from) {
@@ -44,6 +44,9 @@ fn words(text: &str) -> Vec<Word> {
                 let plain = bare(&text[start..at]);
                 if !plain.is_empty() {
                     found.push((start, at, plain));
+                } else if let Some((_, end, _)) = found.last_mut() {
+                    // "5 €", "20 %": belongs to what stands before it.
+                    *end = at;
                 }
                 from = None;
             }
@@ -75,7 +78,11 @@ const PLACES: &[&[&str]] = &[
 ];
 /// The same behind the words: "Schreib Hallo Max in das Textfeld".
 const PLACES_BEHIND: &[&[&str]] = &[
-    &["hier", "rein"], &["da", "rein"], &["dort", "rein"], &["hier", "hinein"], &["da", "hinein"], &["hier", "hin"], &["da", "hin"], &["dort", "hin"], &["rein"], &["hinein"], &["ins", "feld"], &["in", "das", "feld"], &["in", "dieses", "feld"], &["ins", "textfeld"], &["in", "das", "textfeld"], &["in", "dieses", "textfeld"], &["ins", "eingabefeld"], &["in", "das", "eingabefeld"],
+    &["hierhin"], &["dahin"], &["dorthin"], &["hierrein"], &["hier", "rein"], &["da", "rein"], &["dort", "rein"], &["hier", "hinein"], &["da", "hinein"], &["hier", "hin"], &["da", "hin"], &["dort", "hin"], &["rein"], &["hinein"], &["ins", "feld"], &["in", "das", "feld"], &["in", "dieses", "feld"], &["ins", "textfeld"], &["in", "das", "textfeld"], &["in", "dieses", "textfeld"], &["ins", "eingabefeld"], &["in", "das", "eingabefeld"],
+];
+/// "Schreib den Satz Ich bin da": said of the words, and none of them.
+const QUOTES: &[&[&str]] = &[
+    &["das", "wort"], &["den", "satz"], &["den", "text"], &["folgenden", "satz"], &["den", "folgenden", "satz"], &["den", "folgenden", "text"], &["das", "folgende"], &["diesen", "text"], &["diesen", "satz"], &["dieses", "wort"],
 ];
 /// "Komm rein", "Ich schaue mal rein": there the word belongs to the text.
 const GOES_IN: &[&str] = &["komm", "kam", "geh", "ging", "schau", "guck", "pass", "lass", "fall", "regn", "darf", "kann", "will", "muss", "leg", "steck", "bring", "mach"];
@@ -120,7 +127,7 @@ fn opening(said: &[Word]) -> Option<Opening> {
     let mut at = said.iter().take_while(|(.., w)| BEFORE.contains(&w.as_str())).count();
     let heard = said.get(at)?.2.as_str();
     let verb = match heard {
-        "tippe" | "tipp" | "type" | "tipper" | "tippt" => Verb::Type,
+        "tippe" | "tipp" | "type" | "tipper" => Verb::Type,
         "diktiere" | "diktier" => Verb::Dictate,
         // The other forms, as they are heard now and then, count with a place ("Schreibt hier rein").
         "schreib" | "schreibe" | "schreibt" | "schreit" | "schreiben" => Verb::Write,
@@ -135,16 +142,27 @@ fn opening(said: &[Word]) -> Option<Opening> {
         at += 1;
     }
     let place = PLACES.iter().find(|place| begins_with(&said[at..], place));
+    // "Schreib in dieses Feld hier Hallo"
+    let here = usize::from(place.is_some_and(|place| place[place.len() - 1].ends_with("feld") && said.get(at + place.len()).is_some_and(|(.., w)| matches!(w.as_str(), "hier" | "da" | "dort"))));
     if verb == Verb::Write && !matches!(heard, "schreib" | "schreibe") && place.is_none() && !PLACES_BEHIND.iter().any(|place| ends_with(said, place)) {
         return None;
     }
-    Some(Opening { verb, from: at + place.map_or(0, |place| place.len()), place: place.is_some(), sure: sure || place.is_some() })
+    Some(Opening { verb, from: at + here + place.map_or(0, |place| place.len()), place: place.is_some(), sure: sure || place.is_some() })
 }
 
 /// "Tippe Hallo Welt", "Schreib hier rein: Bin gleich da", "Gib Berlin ein".
 pub fn typed(text: &str) -> Option<Typed> {
     let said = words(text);
     let Opening { verb, from: mut at, place, mut sure } = opening(&said)?;
+    if let Some(quote) = QUOTES.iter().find(|quote| begins_with(&said[at..], quote)) {
+        // "Schreib den Satz: Ich bin da". But "Schreib den Text neu", "Schreib das Wort nochmal".
+        at += quote.len();
+        let words_begin = said.get(at).is_some_and(|(from, _, w)| text[*from..].starts_with(char::is_uppercase) || text[..said[at - 1].1].ends_with([':', ',']) || matches!(w.as_str(), "ich" | "wir" | "du"));
+        if !words_begin {
+            return None;
+        }
+        sure = true;
+    }
     let (mut end, enter) = with_enter(&said, at);
     if at >= end {
         return None;
@@ -161,6 +179,10 @@ pub fn typed(text: &str) -> Option<Typed> {
         // "Tippe Hallo Welt ein." But "Tippe ich lade dich ein".
         Verb::Type if (at + 2..=at + 4).contains(&end) && said[end - 1].2 == "ein" && !matches!(said[end - 2].2.as_str(), "dich" | "euch" | "sie" | "ihn" | "uns" | "mich" | "mir" | "dir") => end -= 1,
         _ => {}
+    }
+    // "Schreib Hallo in dieses Feld hier"
+    if end > at + 2 && said[end - 2].2.ends_with("feld") && matches!(said[end - 1].2.as_str(), "hier" | "da" | "dort") {
+        end -= 1;
     }
     // "Schreib Hallo rein", "Schreib da Hallo Max rein".
     if verb == Verb::Write && sure && end > at + 1 && said[end - 1].2 == "hin" {
@@ -187,7 +209,7 @@ pub fn typed(text: &str) -> Option<Typed> {
         return None;
     }
     // "… und schick es ab": sending is never done on the quick. "… und speicher das" is a second wish.
-    if sends(rest) || and_then_does(rest) {
+    if sends(rest) || and_then_does(rest) || !sure && maybe_does_more(rest) {
         return None;
     }
     let raw = &text[rest[0].0..rest[rest.len() - 1].1];
@@ -199,12 +221,18 @@ pub fn typed(text: &str) -> Option<Typed> {
     (!text.trim().is_empty()).then_some(Typed { text, enter, sure })
 }
 
+/// "Schreib den Satz", and nothing after it yet.
+fn only_a_quote(rest: &[Word]) -> bool {
+    QUOTES.iter().any(|quote| quote.len() == rest.len() && begins_with(rest, quote))
+}
+
 /// "Schreib hier rein" and then a breath: the words are still to come.
 pub fn waits(text: &str) -> bool {
     let said = words(text);
     let Some(opening) = opening(&said) else { return false };
     let rest = &said[opening.from..];
     match opening.verb {
+        _ if only_a_quote(rest) => true,
         Verb::Give => matches!(rest, [(.., one)] if one == "ein"),
         // "Tipp hier" is a click.
         Verb::Type | Verb::Dictate => rest.is_empty() && opening.place,
@@ -217,7 +245,7 @@ pub fn waits(text: &str) -> bool {
 /// somebody's name.
 pub fn words_follow(text: &str) -> bool {
     let said = words(text);
-    waits(text) && opening(&said).is_some_and(|opening| opening.from == said.len() || opening.verb == Verb::Give)
+    waits(text) && opening(&said).is_some_and(|opening| opening.from == said.len() || opening.verb == Verb::Give || only_a_quote(&said[opening.from..]))
 }
 
 /// "In den Chat", "auf Englisch", at the beginning or the end.
@@ -225,7 +253,9 @@ fn elsewhere(rest: &[Word]) -> bool {
     let word = |at: usize| rest.get(at).map_or("", |(.., w)| w.as_str());
     (0..rest.len()).filter(|at| matches!(word(*at), "in" | "ins" | "im" | "auf" | "bei" | "über" | "per")).any(|at| {
         let named = at + 1 + usize::from(matches!(word(at + 1), "der" | "die" | "das" | "den" | "dem"));
-        ELSEWHERE.contains(&word(named)) && (at == 0 || named + 1 == rest.len())
+        // "In das erste Feld … und in das andere"
+        let which = named > at + 1 && (super::count::place(word(named)).is_some() || matches!(word(named), "andere" | "anderen" | "nächste" | "nächsten" | "obere" | "obersten" | "untere" | "linke" | "rechte"));
+        which && matches!(word(named + 1), "" | "feld" | "textfeld" | "zeile" | "spalte" | "und") || ELSEWHERE.contains(&word(named)) && (at == 0 || named + 1 == rest.len())
     })
 }
 
@@ -248,7 +278,14 @@ fn sends(rest: &[Word]) -> bool {
 /// says yes to, the AI looks at first.
 fn and_then_does(rest: &[Word]) -> bool {
     let from = rest.len().saturating_sub(6);
-    rest[from..].windows(2).any(|pair| matches!(pair[0].2.as_str(), "und" | "dann") && matches!(pair[1].2.as_str(), "klick" | "klicke" | "speicher" | "speichere" | "abspeichern" | "bestätige" | "bestätigen"))
+    rest[from..].windows(2).any(|pair| matches!(pair[0].2.as_str(), "und" | "dann") && matches!(pair[1].2.as_str(), "klick" | "klicke" | "speicher" | "speichere" | "speichern" | "abspeichern" | "bestätige" | "bestätigen"))
+}
+
+/// "Schreib Hallo und mach das fett", "… und öffne Paint": most likely a second wish. Only the AI
+/// can tell it from "Geh raus und mach Sport".
+fn maybe_does_more(rest: &[Word]) -> bool {
+    const DOES: &[&str] = &["mach", "öffne", "schließ", "schließe", "lösch", "lösche", "drück", "drücke", "such", "suche", "markier", "markiere", "kopier", "kopiere", "druck", "drucke", "start", "starte", "färb", "füg", "füge", "setz", "stell", "zeig", "minimier", "maximier", "wechsel", "scroll", "spiel"];
+    rest.windows(3).skip(1).any(|three| matches!(three[0].2.as_str(), "und" | "dann") && DOES.contains(&three[1].2.as_str())) || rest.windows(3).any(|three| three[0].2 == "und" && three[1].2 == "dann" && DOES.contains(&three[2].2.as_str()))
 }
 
 /// "Schreib hier eine Entschuldigung rein", "Tippe mein Passwort", "Schreib hier rein, dass ich
@@ -265,6 +302,8 @@ fn to_think_up(text: &str, rest: &[Word], quoted: bool, give: bool) -> bool {
         "dass" | "ob" => true,
         "ein" | "eine" | "einen" | "irgendein" | "irgendeine" | "irgendeinen" => thing || !quoted && rest.len() <= 6,
         "irgendwas" | "irgendetwas" => !quoted,
+        "mir" | "uns" | "ihm" | "ihnen" => !quoted && !a_saying(rest),
+        "sie" => !quoted && rest.len() == 1,
         // "Was Schönes". But "Was machst du heute?"
         "was" | "etwas" => !quoted && (rest.len() == 1 || rest.len() <= 4 && word(1).ends_with("es") && text[rest[1].0..].starts_with(char::is_uppercase)),
         "oben" | "unten" | "links" | "rechts" | "drunter" | "darunter" | "drüber" | "darüber" | "daneben" | "dahinter" | "davor" => !quoted && rest.len() > 1,
@@ -403,7 +442,9 @@ fn ends<S: AsRef<str>>(said: &[S]) -> bool {
 pub fn is_whole(text: &str) -> bool {
     let said = words(text);
     let last = said.last().map_or("", |(.., w)| w.as_str());
-    begins(text) || is_over(text) || last == "ein" && said.len() > 2 && opening(&said).is_some_and(|opening| matches!(opening.verb, Verb::Type | Verb::Give))
+    // "Trag Berlin ein", "Schalt das Licht ein"
+    let turns = said.first().is_some_and(|(.., w)| matches!(w.as_str(), "trag" | "trage" | "füg" | "füge" | "schalt" | "schalte" | "stell" | "stelle" | "blend" | "blende"));
+    begins(text) || is_over(text) || last == "ein" && said.len() > 2 && turns || last == "ein" && said.len() > 2 && opening(&said).is_some_and(|opening| matches!(opening.verb, Verb::Type | Verb::Give))
 }
 
 /// "Diktat beenden", "Schreib nicht mehr mit", with none running any more: nothing to do, and
@@ -451,10 +492,18 @@ pub fn dictated(text: &str) -> Vec<Dictated> {
     if said.iter().all(|(.., w)| matches!(w.as_str(), "äh" | "ähm" | "öh" | "öhm" | "hm" | "hmm" | "mh" | "mhm")) || begins(text) {
         return Vec::new();
     }
-    if let Some(one) = alone(text) {
-        return vec![one];
+    let sentences: Vec<&str> = text.split_inclusive(['.', '!', '?']).filter(|part| part.contains(char::is_alphanumeric)).collect();
+    // "Lösch das. Lösch das."
+    let commands: Vec<Dictated> = sentences.iter().map_while(|part| alone(part)).collect();
+    if sentences.len() > 1 && commands.len() == sentences.len() {
+        return commands;
     }
     let (until, last) = last_command(text, &said);
+    // "Ich mache jetzt Schluss. Diktat beenden.": the first sentence is text all the same.
+    let first_sentence = sentences.len() > 1 && last.is_some() && until > 1 && text[..said[until - 1].1].ends_with(['.', '!', '?']);
+    if let Some(one) = alone(text).filter(|_| !first_sentence) {
+        return vec![one];
+    }
     written(text, &said[..until], last.is_some()).into_iter().chain(last).collect()
 }
 
@@ -474,6 +523,7 @@ fn last_command(text: &str, said: &[Word]) -> (usize, Option<Dictated>) {
             "stopp" | "stop" => Dictated::End,
             "enter" | "drück enter" | "drücke enter" => Dictated::Enter,
             "lösch das" | "lösche das" | "löscht das" => Dictated::TakeBack,
+            "abschicken" | "absenden" => Dictated::Send,
             _ => continue,
         };
         if stops(from) {
@@ -505,14 +555,22 @@ fn written(text: &str, said: &[Word], goes_on: bool) -> Vec<Dictated> {
     };
     while at < said.len() {
         let line = match (word(at), word(at + 1)) {
+            // "Neue Zeilen sind gut."
+            ("neue", "zeilen") if at + 2 < said.len() && !text[..said[at + 1].1].ends_with(['.', ',']) => None,
             ("neue" | "neuer" | "neuen" | "nächste", "zeile" | "zeilen" | "zeil") => Some((2, Dictated::NewLine)),
             ("neuzeile" | "zeilenumbruch", _) => Some((1, Dictated::NewLine)),
             ("neuer" | "neue" | "neuen" | "nächster", "absatz") => Some((2, Dictated::NewParagraph)),
             _ => None,
         };
-        match line.filter(|_| at == 0 || !NO_COMMAND_AFTER.contains(&word(at - 1))) {
+        // "… und dann eine neue Zeile": told, and none of the words.
+        let then = at >= 2 && matches!(word(at - 1), "eine" | "ein" | "einen") && word(at - 2) == "dann";
+        match line.filter(|_| at == 0 || then || !NO_COMMAND_AFTER.contains(&word(at - 1))) {
             Some((count, line)) => {
-                push(&mut found, from..at, true);
+                let mut until = at - usize::from(then);
+                while until > from + 1 && matches!(word(until - 1), "und" | "dann" | "danach") {
+                    until -= 1;
+                }
+                push(&mut found, from..until, true);
                 found.push(line);
                 at += count;
                 at += usize::from(word(at) == "bitte");
@@ -604,7 +662,7 @@ fn in_an_address(plain: &[String], at: usize) -> Option<char> {
         "minus" | "bindestrich" => '-',
         _ => return None,
     };
-    let ends = sign == '.' && plain.get(at + 1).is_some_and(|w| matches!(w.as_str(), "de" | "com" | "net" | "org" | "at" | "ch"));
+    let ends = sign == '.' && plain.get(at + 1).is_some_and(|w| matches!(w.as_str(), "de" | "com" | "net" | "org" | "at" | "ch" | "pdf" | "png" | "jpg" | "txt" | "docx" | "xlsx" | "zip" | "exe" | "mp3" | "mp4"));
     (ends || in_an_address(plain, at + 2).is_some()).then_some(sign)
 }
 
@@ -757,12 +815,21 @@ mod tests {
             ("Schreib Hallo Welt in das Textfeld.", "Hallo Welt", true),
             ("Schreibt ins Textfeld Hallo Welt.", "Hallo Welt", true),
             ("Schreit hier rein, bin gleich da.", "bin gleich da", true),
+            ("Schreib Hallo Welt hierhin", "Hallo Welt", true),
+            ("Schreib in dieses Feld hier Hallo", "Hallo", true),
+            ("Schreib Hallo Welt in dieses Feld hier", "Hallo Welt", true),
+            ("Schreib den Satz: ich bin gleich da", "ich bin gleich da", true),
+            ("Schreib das Wort Haus", "Haus", true),
+            ("Tippe den Text Hallo Welt", "Hallo Welt", true),
+            ("Schreib Hallo und dann neue Zeile", "Hallo\n", false),
             ("Schreib komm doch rein.", "komm doch rein", false),
             ("Tippe Hallo Welt ein.", "Hallo Welt", true),
             ("Tippe ich lade dich ein", "ich lade dich ein", true),
             ("Type Hallo Max.", "Hallo Max", true),
             ("Tippe google.de.", "google.de", true),
             ("Tippe Google Punkt de", "Google.de", true),
+            ("Tippe Rechnung Punkt PDF", "Rechnung.pdf", true),
+            ("Tippe 20 %", "20 %", true),
             ("Tippe max punkt müller at gmail punkt com", "max.müller@gmail.com", true),
             ("Schreib Hallo Max, komma, wie geht es dir? Fragezeichen.", "Hallo Max, wie geht es dir?", false),
             ("Schreib Milch, neue Zeile, Brot, neue Zeile, Eier.", "Milch\nBrot\nEier.", false),
@@ -774,6 +841,9 @@ mod tests {
             ("Tippe was machst du heute", "was machst du heute", true),
             ("Schreib hier rein: ein Bier bitte", "ein Bier bitte", true),
             ("Schreib Hallo Luca", "Hallo Luca", false),
+            ("Schreib ich komme und bringe Kuchen mit", "Ich komme und bringe Kuchen mit", false),
+            ("Schreib hier rein, mir geht es gut", "mir geht es gut", true),
+            ("Tippe Lösch das und schließ das Fenster", "Lösch das und schließ das Fenster", true),
             ("Schreib wir fahren in den Urlaub.", "Wir fahren in den Urlaub.", false),
             ("Schreib viele Grüße an deine Frau.", "Viele Grüße an deine Frau.", false),
         ] {
@@ -792,9 +862,9 @@ mod tests {
         for said in [
             "Tippe ins Suchfeld Katzen", "Tippe in das Suchfeld Katzen ein.", "Gib bei Google Berlin ein", "Gib Berlin als Ziel ein", "Schreib Hallo in den Chat", "Schreib Hallo in Word", "Schreib Hallo darunter", "Schreib Hallo auf Englisch", "Schreib dreimal Hallo", "Schreib 10 mal Hallo", "Schreib Milch auf",
             "Schreib Mama ich komme später", "Schreib Max, wann kommst du", "Schreib Lisa: Bin gleich da", "Schreib Hallo an Max", "Diktiere eine Mail an Luca", "Schreib nichts mehr", "Schreib Hallo und dann schick es ab", "Schreib Hallo und abschicken", "Schreib Hallo, schick es ab", "Schreib Hallo und klick auf OK", "Tippe 500 und bestätige", "Tipp da drauf", "Tippe Enter",
-            "Schreibt ihr noch?", "Schreiben wir morgen eine Arbeit?",
+            "Schreibt ihr noch?", "Tippt er schon wieder?", "Schreiben wir morgen eine Arbeit?",
             "Schreib hier eine Entschuldigung rein", "Schreib hier ein kurzes Gedicht über Katzen", "Schreib hier rein: ein Gedicht über Katzen", "Tippe einen Text über Hunde", "Schreib da irgendwas rein", "Schreib da was Schönes rein", "Schreib hier rein, dass ich später komme", "Schreib da oben Hallo rein", "Gib mein Passwort ein", "Gib den Code 1234 ein", "Tippe das Passwort",
-            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib Hallo in die Gruppe", "Schreib Python Code für Tetris",
+            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris",
         ] {
             assert_eq!(super::typed(said), None, "{said}");
         }
@@ -802,7 +872,7 @@ mod tests {
 
     #[test]
     fn a_breath_before_the_words_is_no_end() {
-        for said in ["Schreib hier rein.", "Schreibt hier rein.", "Schreib ins Textfeld", "Tippe hier rein", "Schreib folgendes:", "Schreib das", "Gib ein"] {
+        for said in ["Schreib hier rein.", "Schreibt hier rein.", "Schreib ins Textfeld", "Tippe hier rein", "Schreib folgendes:", "Schreib den Satz", "Tippe den Text", "Schreib das", "Gib ein"] {
             assert!(waits(said), "{said}");
         }
         assert!(words_follow("Schreib hier rein.") && words_follow("Schreib") && words_follow("Gib ein"));
@@ -834,6 +904,9 @@ mod tests {
         // Without a pause it is one phrase with the words before it.
         assert_eq!(dictated("Viele Grüße, neue Zeile, Peter, Diktat beenden."), [text("Viele Grüße"), Dictated::NewLine, text("Peter"), Dictated::End]);
         assert_eq!(dictated("Ich komme um acht Diktat Ende"), [text("Ich komme um acht"), Dictated::End]);
+        assert_eq!(dictated("Ich mache jetzt Schluss. Diktat beenden."), [text("Ich mache jetzt Schluss."), Dictated::End]);
+        assert_eq!(dictated("Hallo Max, abschicken."), [text("Hallo Max"), Dictated::Send]);
+        assert_eq!(dictated("Lösch das. Lösch das."), [Dictated::TakeBack, Dictated::TakeBack]);
         assert_eq!(dictated("Ich komme um acht. Stopp."), [text("Ich komme um acht."), Dictated::End]);
         assert_eq!(dictated("Hallo Max, Enter."), [text("Hallo Max"), Dictated::Enter]);
         assert_eq!(dictated("Morgen muss ich das Diktat beenden."), [text("Morgen muss ich das Diktat beenden.")]);
@@ -846,7 +919,7 @@ mod tests {
 
     #[test]
     fn small_words_are_text_too_and_a_cough_is_nothing() {
-        for said in ["Hallo.", "Danke.", "Okay.", "Ja.", "Und?", "Bitte."] {
+        for said in ["Hallo.", "Danke.", "Okay.", "Ja.", "Und?", "Bitte.", "Das kostet 5 €", "Ich brauche 20 % mehr – mindestens."] {
             assert_eq!(dictated(said), [Dictated::Text(said.into())], "{said}");
         }
         assert_eq!(dictated("Äh."), []);
@@ -858,8 +931,9 @@ mod tests {
         let text = |text: &str| Dictated::Text(text.into());
         assert_eq!(dictated("Liebe Frau Müller, neue Zeile, vielen Dank für Ihre Nachricht. Punkt."), [text("Liebe Frau Müller,"), Dictated::NewLine, text("vielen Dank für Ihre Nachricht.")]);
         assert_eq!(dictated("Das war es, Punkt Neuer Absatz mit freundlichen Grüßen, neue Zeile Peter Schmidt"), [text("Das war es."), Dictated::NewParagraph, text("Mit freundlichen Grüßen"), Dictated::NewLine, text("Peter Schmidt")]);
+        assert_eq!(dictated("Hallo Max und dann eine neue Zeile"), [text("Hallo Max"), Dictated::NewLine]);
         assert_eq!(dictated("Neuzeile, zweitens Brot"), [Dictated::NewLine, text("zweitens Brot")]);
-        for said in ["Füge eine neue Zeile ein.", "In der neuen Zeile steht nichts.", "Dann kommt ein neuer Absatz."] {
+        for said in ["Füge eine neue Zeile ein.", "In der neuen Zeile steht nichts.", "Neue Zeilen sind gut.", "Dann kommt ein neuer Absatz."] {
             assert_eq!(dictated(said), [text(said)], "{said}");
         }
     }

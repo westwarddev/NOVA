@@ -600,7 +600,8 @@ pub enum PageScroll {
     Ask,
 }
 
-pub use win::{before_cursor, erase, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
+pub use win::before_cursor;
+pub use win::{erase, focused, half_of_screen, act_on, control_at, controls, element_bounds, installed_programs, page_elements, press_combo, read_window, scroll_page, search_field, send_input, show_quietly, startup_programs, steam_folder, type_text, use_element, use_page_element, window_action, windows, Control, SearchField};
 
 /// The kinds of control a click does something with.
 pub fn can_be_clicked(kind: &str) -> bool {

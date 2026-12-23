@@ -238,7 +238,7 @@ pub fn heard<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> 
         update(app, |state| state.phase = Phase::Listening);
         return false;
     }
-    let over = parts.last() == Some(&Dictated::End);
+    let over = parts.contains(&Dictated::End);
     parts.retain(|part| *part != Dictated::End);
     let written = if parts.is_empty() { Ok(None) } else { note(memory, parts) };
     if over {
@@ -447,5 +447,41 @@ mod tests {
         assert!(is_command_line("server (putty)", ""));
         assert!(!is_command_line("Terminalplan – Editor (notepad)", "Texteditor"));
         assert!(!is_command_line("Chat (discord)", "Nachricht an #terminal"));
+    }
+
+    /// A dictation from the first phrase to the last, in Windows' own editor with a file of its own.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "dictates into a real editor window"]
+    fn dictates_into_a_real_editor() {
+        let name = format!("nova-dictation-{}", std::process::id());
+        let file = std::env::temp_dir().join(format!("{name}.txt"));
+        std::fs::write(&file, "").unwrap();
+        std::process::Command::new("notepad.exe").arg(&file).spawn().unwrap();
+        let ours = || front_window().filter(|w| w.label.contains(&name));
+        let until = Instant::now() + Duration::from_secs(8);
+        while ours().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut memory = Hands { writing: Some(Dictation::default()), ..Hands::default() };
+        let mut say = |said: &str| {
+            assert!(ours().is_some(), "the test's own window is in front");
+            let since = Instant::now();
+            let did = crate::shell::with_com(false, || note(&mut memory, dictate::dictated(said)));
+            println!("{said:50} {did:?} in {:?}; before the cursor: {:?}", since.elapsed(), crate::shell::with_com(false, || Ok(pc::before_cursor(BEFORE, PATIENCE))));
+        };
+        for said in ["Liebe Frau Müller, neue Zeile, vielen Dank für Ihre Nachricht.", "Kommen Sie morgen.", "Fragezeichen.", "Bitte rufen Sie mich später an.", "Lösch das.", "Ich gehe in den.", "Supermarkt am Rathaus.", "Lösch das letzte Wort.", "Neue Zeile.", "Viele Grüße"] {
+            say(said);
+        }
+        let window = ours().unwrap();
+        pc::send_input(&window, &[pc::parse_combo("ctrl+s").unwrap()], 1, None).unwrap();
+        std::thread::sleep(Duration::from_millis(900));
+        let saved = std::fs::read(&file).unwrap();
+        pc::window_action(&window, pc::WindowVerb::Close).unwrap();
+        // Older editors save in Windows' own alphabet.
+        let saved = String::from_utf8(saved).unwrap_or_else(|e| e.into_bytes().iter().map(|b| char::from(*b)).collect()).replace("\r\n", "\n").replace('\r', "\n");
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(saved, "Liebe Frau Müller,\nvielen Dank für Ihre Nachricht. Kommen Sie morgen? Ich gehe in den Supermarkt am\nViele Grüße");
     }
 }
