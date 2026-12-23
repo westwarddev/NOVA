@@ -393,7 +393,7 @@ fn so_many_times(text: &str) -> String {
 const CALLS: &[&str] = &["hey", "hallo", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "also", "und", "jetzt"];
 const HESITATION: &[&str] = &["äh", "ähm", "öh", "öhm", "ehm", "hm", "hmm", "mhm", "mh"];
 /// Said before a command, but words of their own: only cut off where a command follows.
-const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "genau", "cool", "perfekt", "nun", "los", "na", "schon", "hopp", "zuerst", "erstmal", "digga", "mann", "bruder", "digger", "bro", "alter", "yo", "liebe"];
+const CHATTER: &[&str] = &["ja", "jo", "nein", "nee", "ne", "nö", "so", "komm", "dann", "danach", "gut", "super", "ach", "oh", "ey", "hi", "moin", "naja", "doch", "danke", "sorry", "entschuldigung", "genau", "cool", "perfekt", "nun", "los", "na", "schon", "hopp", "zuerst", "erstmal", "digga", "mann", "bruder", "digger", "bro", "alter", "yo", "liebe"];
 const ABOUT_A_WINDOW: &[&str] = &["öffne", "starte", "schließ", "schließe", "minimier", "minimiere", "maximier", "maximiere"];
 const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("nem", "einem"), ("ner", "einer"), ("dat", "das"), ("dit", "das"), ("det", "das"), ("uff", "auf"), ("ma", "mal"), ("zua", "zu"), ("nunter", "runter"), ("nauf", "hoch"), ("bisserl", "bisschen")];
 
@@ -539,6 +539,10 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
                 _ => Some(parse_all(rest)).filter(|all| all.iter().all(|part| matches!(part, Parsed::Fast(_)))).unwrap_or_else(|| vec![Parsed::Ai]),
             };
         }
+        // "Öffne YouTube und such nach Katzen, nein, nach Hunden."
+        if first.contains(" und ") && parse_all(first).iter().all(|part| matches!(part, Parsed::Fast(_))) {
+            return vec![Parsed::Ai];
+        }
     }
     // "Öffne Paint und danach Word", "Paint sowie Word."
     let one_and = |said: &str| [" und danach ", " danach ", " und auch noch ", " und auch ", " und noch ", " sowie "].iter().fold(said.to_string(), |said, and| said.replace(and, " und "));
@@ -678,7 +682,7 @@ fn one_verb(said: &str) -> Option<Vec<Parsed>> {
 
 /// "Öffne Paint, nein, Word", "Öffne Paint, ich meine Word": what was said first, and what is meant.
 fn taken_back(text: &str) -> Option<(&str, &str)> {
-    const BACK: &[&str] = &["nein", "nee", "ach nein", "quatsch", "ich meine", "ich meinte", "ich mein"];
+    const BACK: &[&str] = &["nein", "nee", "ach nein", "quatsch", "ich meine", "ich meinte", "ich mein", "sorry", "entschuldigung", "tschuldigung"];
     // Lower case for these letters only, so every place stays where it is.
     let lower = text.to_ascii_lowercase();
     let (at, from) = BACK.iter().flat_map(|back| lower.match_indices(back).map(|(at, _)| (at, at + back.len()))).filter(|(at, from)| {
@@ -2264,6 +2268,7 @@ mod tests {
         assert_eq!(fast("Mach mal Enter"), fast("Drück Enter"));
         assert_eq!(fast("Zoome rein"), fast("Zoom rein"));
         assert_eq!(fast("Schalt die Musik ein"), fast("Schalt die Musik an"));
+        assert_eq!(all_fast("Öffne Paint, sorry, Word"), [Command::Open("word".into())]);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
@@ -2527,7 +2532,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
