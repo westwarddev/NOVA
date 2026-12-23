@@ -575,6 +575,10 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     // stops and commas first, they are gone in `said`.
     let written: Vec<String> = sentences(text).iter().map(|part| normalize(part)).filter(|part| !part.is_empty()).flat_map(|part| by_words(&part)).collect();
     let Some(parts) = all_known(&written).or_else(|| all_known(&by_words(&said))).or_else(|| all_known(&run_together(&said))) else {
+        // "Öffne den Editor. Schreib Hallo Welt.": no program is called all that.
+        if parse(text) != Parsed::Fast(Command::Dictation) && sentences(text).iter().skip(1).any(|part| dictate::typed(part).is_some() || dictate::begins(part)) {
+            return vec![Parsed::Ai];
+        }
         // "Mach leiser, ich verstehe nichts": why, and nothing more to do.
         let reason = |rest: &str| ["ich ", "das ", "es ", "die ", "der ", "weil ", "sonst ", "denn "].iter().any(|w| rest.starts_with(w)) && !["ich will", "ich möchte", "ich brauch"].iter().any(|w| rest.starts_with(w));
         // Or first why: "Das ist zu laut, mach leiser".
@@ -2709,10 +2713,14 @@ mod tests {
             assert_eq!(asks_back(said), Some("Was soll ich schreiben?"), "{said}");
             assert!(matches!(fast(&joined(said, "Ein Bier bitte.")), Command::Type(typed) if typed.text == "Ein Bier bitte"), "{said}");
         }
-        for said in ["Gib Berlin ein", "Schreib mit.", "Tippe Hallo Welt ein", "Diktat beenden", "Schreib nicht mehr mit"] {
+        for said in ["Gib Berlin ein", "Schreib mit.", "Tippe Hallo Welt ein", "Diktat beenden", "Schreib nicht mehr mit", "Schreib bis dann", "Schreib ich bringe Kuchen mit.", "Öffne Word und schreib mit"] {
             assert!(!unfinished(said), "{said}");
         }
         assert_eq!(parse("Diktat beenden"), Parsed::Nothing);
+        assert!(unfinished("Schreib Hallo und dann"));
+        assert_eq!(parse_all("Öffne den Editor. Schreib Hallo Welt."), [Parsed::Ai]);
+        assert_eq!(parse_all("Hey NOVA, schreib mit!"), [Parsed::Fast(Command::Dictation)]);
+        assert_eq!(lead("Öffne den Editor. Schreib Hallo Welt."), Some(Command::Open("editor".into())));
         assert_eq!(fast(without_dangling("Öffne Paint und.")), Command::Open("paint".into()));
         assert_eq!(fast(without_dangling("Öffne Paint und mal …")), Command::Open("paint".into()));
         assert!(!unfinished(&joined("Öffne Paint und mal", "ein Haus.")) && !unfinished("Mal ein Haus") && !unfinished("Schau mal"));

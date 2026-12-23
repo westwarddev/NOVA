@@ -1082,7 +1082,7 @@ mod win {
     }
 
     /// When NOVA last pressed keys in another window.
-    static PRESSED: Mutex<Option<Instant>> = Mutex::new(None);
+    static PRESSED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
     /// Puts text where the cursor is in one piece, if that is one of Windows' own text fields (its
     /// editor, forms of older programs). They take it as one step to undo, and no character gets
@@ -1091,7 +1091,7 @@ mod win {
         const EM_REPLACESEL: u32 = 0x00C2;
         // It overtakes keys that a slow program has yet to get to: a new line would come behind the
         // text, and what was to be taken back would go from its end. Typed, it waits its turn.
-        if lock(&PRESSED).is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
+        if crate::agent::lock(&PRESSED).is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
             return Ok(false);
         }
         let wide: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
@@ -1425,7 +1425,7 @@ mod win {
                     return Err(format!("Nach {sent} Tasten angehalten: In {} kam ein anderer Tab nach vorn", target.label));
                 }
                 send(&combo_events(combo))?;
-                *lock(&PRESSED) = Some(Instant::now());
+                *crate::agent::lock(&PRESSED) = Some(Instant::now());
                 sent += 1;
                 std::thread::sleep(Duration::from_millis(70));
                 settle(window);
@@ -1522,7 +1522,7 @@ mod win {
             let now = left.min(10);
             let events: Vec<INPUT> = (0..now).flat_map(|_| [key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)), key(VK_BACK, 0, KEYEVENTF_KEYUP)]).collect();
             send(&events)?;
-            *lock(&PRESSED) = Some(Instant::now());
+            *crate::agent::lock(&PRESSED) = Some(Instant::now());
             left -= now;
             std::thread::sleep(Duration::from_millis(30));
         }
