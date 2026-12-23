@@ -194,6 +194,9 @@ See [mobile/PLAN.md](mobile/PLAN.md).
 - ✅ Many more commands without the AI (`nova_live/deeds.rs`): windows, exact levels, tabs by number, keys, repeat, clock, timer, screenshot
 - ✅ Clicking by voice (`nova_live/clicks.rs`): by name from UI Automation, or by a number on everything that can be clicked (drawn by the guide overlay). Buttons that send, delete or buy go to the AI
 - ✅ Dictation (`nova_live/writing.rs`): only while a text field has the keyboard, never into terminals, passwords, consoles or games with anti-cheat; a phrase then ends after 0.9 s of quiet
+- ✅ After the fourth try (2026-12-22, “still so many bugs, it can’t talk to Paint properly”): some 450 faults found by reading and playing through whole situations and fixed in three rounds. In Paint: the dock’s and the island’s windows lay over canvas and palette, strokes that showed up late were drawn twice, a new picture never wipes out one of the user’s
+- ✅ What the PC plays is told from the user by its loudness (`speech/stt/echo.rs`; simulated rooms: about every fifteenth sentence of a video still gets through)
+- ✅ A log for finding faults (`faultlog.rs`, off until switched on in Settings → NOVA Live): what Live hears, what comes of it, what `draw` finds in Paint, why something failed; what is dictated, typed or read only as its length
 - ⚠️ All of that was built away from a Windows desktop: parser, choices and layout are tested under Wine, the microphone, UI Automation and real programs aren't
 
 ## Next ideas

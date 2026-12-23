@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.4 — 2026-12-23
+
+**Noch eine Runde Fehlersuche**, diesmal mit Alltagssätzen und Gesprächen im Raum.
+
+- **„Google …“** sucht immer bei Google, auch wenn YouTube oder Discord vorne ist.
+- **„Mach es wieder zu“** schließt im Browser nur den Tab. „Mach den Browser zu“ schließt weiterhin alles.
+- **„Öffne Spotify und spiel Musik ab“** startet kein pausiertes Video mehr.
+- **Gespräche im Raum**: „Schreib ich dir gleich“ landet nicht mehr im Textfeld, und „Google ich nachher“ sucht nichts.
+- **„Stopp“** hält auch ein Video an, wenn NOVA gerade nur einen Satz daraus gehört hat.
+- **Videos aus dem Lautsprecher** verwechselt NOVA seltener mit dir.
+- **Paint**: „Nimm das zurück“ klappt auch, wenn du NOVA mitten im Malen gestoppt hast.
+
 ## 2.0.3 — 2026-12-23
 
 **NOVA Live und Paint, von vorn bis hinten durchgeprüft.** Über 400 Fehler sind behoben. Das sind die wichtigsten.

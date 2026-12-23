@@ -2,7 +2,7 @@
 
 NOVA makes a Windows 11 PC look and work the way you want: your own dock or a nicer taskbar, an island at the top of the screen, widgets and glass icons on the desktop, and an assistant you talk to. It is local-first, speaks German, and every change it makes to Windows can be taken back.
 
-**Status:** Version 2.0.3. What is new is in [CHANGELOG.md](CHANGELOG.md), what comes next in [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status:** Version 2.0.4. What is new is in [CHANGELOG.md](CHANGELOG.md), what comes next in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 
