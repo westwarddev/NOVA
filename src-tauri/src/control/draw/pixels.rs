@@ -398,6 +398,44 @@ impl Inside {
         self.sides().filter(|side| self.ends(*side)).map(|(a, b)| along(&[a, b], 1.0)).filter(|path| path.len() as f64 > by * 2.0 + 1.0).map(|path| vec![path[by as usize], path[path.len() - 1 - by as usize]]).collect()
     }
 
+    /// A closed path without what `held` says of it: lines along the edge of the canvas, where the
+    /// paint can't run out and nobody sees a seam.
+    pub fn off_the_edge(&self, path: &[Spot], held: impl Fn(Spot, Spot) -> bool) -> Vec<Vec<Spot>> {
+        let mut pieces: Vec<Vec<Spot>> = Vec::new();
+        let mut on = false;
+        for side in path.windows(2) {
+            let needed = !(self.ends((side[0], side[1])) && held(side[0], side[1]));
+            match pieces.last_mut().filter(|_| on && needed) {
+                Some(piece) => piece.push(side[1]),
+                None if needed => pieces.push(side.to_vec()),
+                None => {}
+            }
+            on = needed;
+        }
+        // Where the path begins it only goes on.
+        if pieces.len() > 1 && on && pieces[0][0] == path[0] && path.last() == path.first() {
+            let first = pieces.remove(0);
+            pieces.last_mut().expect("one is left").extend(&first[1..]);
+        }
+        pieces
+    }
+
+    /// Whether all is of that colour along a line at the edge of the canvas, as far in as a rim goes.
+    /// None: of one colour, whichever. Where the line ends the next one covers that: the sky reaches
+    /// a pixel into the ground below it.
+    pub fn one_colour(&self, picture: &Picture, (a, b): (Spot, Spot), deep: i32, colour: Option<Rgb>) -> bool {
+        let (left, top, right, bottom) = self.canvas;
+        // From the edge towards the middle.
+        let inwards = |at: i32, low: i32, high: i32| if at <= low + 1 { 1 } else if at >= high - 2 { -1 } else { 0 };
+        let (dx, dy) = if a.0 == b.0 { (inwards(a.0, left, right), 0) } else { (0, inwards(a.1, top, bottom)) };
+        let mut like = colour;
+        let line = along(&[a, b], 1.0);
+        let middle = line.iter().skip(deep as usize).take(line.len().saturating_sub(2 * deep as usize));
+        middle.copied().all(|(x, y)| {
+            (-1..=deep).filter_map(|by| picture.at((x + dx * by, y + dy * by))).all(|c| apart(c, *like.get_or_insert(c)) < if colour.is_some() { HARDLY } else { SAME })
+        })
+    }
+
     /// The lines of the outline.
     fn sides(&self) -> impl Iterator<Item = (Spot, Spot)> + '_ {
         let whole = |p: (f64, f64)| (p.0 as i32, p.1 as i32);

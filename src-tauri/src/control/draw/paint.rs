@@ -15,10 +15,22 @@ type Rect = (i32, i32, i32, i32);
 
 /// Straight on it is one jump after the other, between which Paint draws the line itself
 /// (straighter than many small steps would be); slowly when that was too fast.
-const QUICK: Pace = Pace { speed: 14.0, turn: Duration::from_millis(18) };
-const CALM: Pace = Pace { speed: 0.9, turn: Duration::from_millis(48) };
+const QUICK: Pace = Pace { speed: 14.0, turn: Duration::from_millis(18), way: WAY };
+const CALM: Pace = Pace { speed: 0.9, turn: Duration::from_millis(48), way: WAY };
+/// The same in Paint: what gets lost there is a corner, and going round a whole sky at a snail's
+/// pace took seconds.
+const SLOW: Pace = Pace { speed: 2.4, ..CALM };
 /// In an app NOVA doesn't know: a web page takes in less at once.
-const EVEN: Pace = Pace { speed: 2.4, turn: Duration::from_millis(18) };
+const EVEN: Pace = Pace { speed: 2.4, turn: Duration::from_millis(18), way: WAY };
+/// To the beginning of a stroke: onto the canvas the pointer comes like a hand. From one stroke to
+/// the next it needn't, there are a hundred of them in a picture.
+const WAY: Duration = Duration::from_millis(60);
+const NEXT: Duration = Duration::from_millis(12);
+/// So long before a stroke Paint gets a tool or a colour (20 more pass until the pen goes down).
+const TOOL: Duration = Duration::from_millis(16);
+/// Paint takes a new width a picture or two later; a stroke begun before is drawn with the old one,
+/// and a filled surface gets stripes.
+const WIDTH: Duration = Duration::from_millis(40);
 /// Until the app has drawn what it was told.
 const DRAWN: Duration = Duration::from_millis(34);
 /// How long an app may take to say what is in its window.
@@ -306,6 +318,8 @@ pub struct Paint {
     pace: Pace,
     /// How long this Paint takes until a new tool or colour is in hand, beyond the usual.
     settles: Duration,
+    /// From then on Paint has in hand what was chosen last. The pointer is on its way meanwhile.
+    due: Instant,
     /// The last stroke came too soon for its tool or colour; it needn't be slower for that.
     soon: bool,
     /// Colours that come out otherwise than the palette shows them, and how.
@@ -375,7 +389,7 @@ impl Paint {
             return Err("Die Zeichenfläche in Paint ist nicht zu sehen.".into());
         }
         let colours = palette(&controls, &found.colours);
-        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, settles: Duration::ZERO, soon: false, taught: Vec::new() };
+        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, settles: Duration::ZERO, due: Instant::now(), soon: false, taught: Vec::new() };
         paint.ready();
         paint.report("Paint gefunden");
         Ok(paint)
@@ -443,7 +457,24 @@ impl Paint {
             }
         }
         self.colour = Some(at);
-        input::pause(self.settles)
+        self.takes(TOOL + self.settles);
+        Ok(())
+    }
+
+    /// Paint takes so long from now on until it has that in hand.
+    fn takes(&mut self, long: Duration) {
+        self.due = self.due.max(Instant::now() + long);
+    }
+
+    /// Goes where a stroke begins and waits there until Paint is ready for it. At which pace it
+    /// goes on: `pace`, but the pointer is there already.
+    fn go(&self, (x, y): Spot, pace: Pace) -> Result<Pace, String> {
+        let (left, top, right, bottom) = self.canvas;
+        let on = input::cursor().is_some_and(|at| (left..right).contains(&at.0) && (top..bottom).contains(&at.1));
+        let far = input::cursor().map_or(0.0, |at| f64::from(at.0 - x).hypot(f64::from(at.1 - y)));
+        input::move_to(x, y, Duration::from_millis((far / 9.0) as u64).min(if on { NEXT } else { WAY }))?;
+        input::pause(self.due.saturating_duration_since(Instant::now()))?;
+        Ok(Pace { way: Duration::ZERO, ..pace })
     }
 
     /// Whether "Colour 1" has that colour now.
@@ -483,7 +514,8 @@ impl Paint {
             }
         }
         self.tool = Some(tool);
-        input::pause(Duration::from_millis(16) + self.settles)
+        self.takes(TOOL + self.settles);
+        Ok(())
     }
 
     /// With the mouse, as a person would: for what doesn't take an order from outside. In its upper
@@ -513,9 +545,7 @@ impl Paint {
             self.key_in(wanted)?;
         }
         self.width = Some(wanted);
-        // Paint takes the new width a picture or two later; a stroke begun before is drawn with
-        // the old one, and a filled surface gets stripes.
-        std::thread::sleep(Duration::from_millis(60));
+        self.takes(WIDTH);
         Ok(())
     }
 
@@ -618,9 +648,10 @@ impl Hands for Paint {
         let calm = calm && !std::mem::take(&mut self.soon);
         if calm {
             // Not quite as fast any more from now on: a stroke that gets lost takes longer than ten.
-            self.pace = Pace { speed: (self.pace.speed * 0.6).max(CALM.speed), turn: (self.pace.turn * 3 / 2).min(CALM.turn) };
+            self.pace = Pace { speed: (self.pace.speed * 0.6).max(SLOW.speed), turn: (self.pace.turn * 3 / 2).min(SLOW.turn), ..self.pace };
         }
-        input::trace(&path, if calm { CALM } else { self.pace })
+        let pace = self.go(*from, if calm { SLOW } else { self.pace })?;
+        input::trace(&path, pace)
     }
 
     fn grain(&self) -> f64 {
@@ -636,7 +667,8 @@ impl Hands for Paint {
         self.take(Tool::Bucket)?;
         self.pick(colour)?;
         self.mine(at, NOTIFIED)?;
-        input::trace(&[at], QUICK)
+        let pace = self.go(at, QUICK)?;
+        input::trace(&[at], pace)
     }
 
     fn undo(&mut self, steps: u32) -> Result<(), String> {
@@ -715,6 +747,11 @@ impl Hands for Paint {
 
     fn canvas(&self) -> (isize, (i32, i32, i32, i32)) {
         (self.target.hwnd, self.canvas)
+    }
+
+    fn whole(&self) -> bool {
+        let (left, top, width, height) = self.found.canvas;
+        self.canvas == (left, top, left + width, top + height)
     }
 
     fn lacks(&self) -> Option<&'static str> {
@@ -1057,6 +1094,26 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<Target, String> {
         }
     }
     Err("Paint ist nicht aufgegangen.".into())
+}
+
+/// What the AI gets where NOVA would have to wipe out something that isn't its own.
+pub const TAKEN: &str = "In Paint ist ein Bild, das nicht von NOVA ist, und ein zweites Paint ist nicht aufgegangen. Es ist noch da, gezeichnet wurde nichts. Frag, ob es weg kann. Erst nach einem Ja: draw mit clear: true und shapes: [], danach das neue Bild.";
+
+/// One more window of Paint, with a sheet of its own.
+pub fn another<R: Runtime>(app: &AppHandle<R>) -> Result<Target, String> {
+    let there = || crate::agent::pc::open_windows().into_iter().filter(super::is_paint);
+    let known: Vec<isize> = there().map(|w| w.hwnd).collect();
+    launch(app).map_err(|_| TAKEN)?;
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(window) = there().find(|w| !known.contains(&w.hwnd)) {
+            return Ok(super::target(&window));
+        }
+        if Instant::now() > until {
+            return Err(TAKEN.into());
+        }
+        input::pause(Duration::from_millis(100))?;
+    }
 }
 
 fn launch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {

@@ -36,8 +36,13 @@ fn main() {
         ("moves take 45 ms", Slow { busy: 45, lag: 40, ..Default::default() }),
         ("tools take 90 ms", Slow { tools: 90, lag: 30, ..Default::default() }),
         ("every 7th lost", Slow { lose: 7, lag: 16, ..Default::default() }),
-        ("slow all over", Slow { lag: 200, busy: 30, tools: 60, lose: 9 }),
+        ("slow all over", Slow { lag: 200, busy: 30, tools: 60, lose: 9, ..Default::default() }),
+        ("soft at 100", Slow { zoom: 100, ..Default::default() }),
+        ("soft at 92", Slow { zoom: 92, lag: 16, ..Default::default() }),
+        ("soft at 107", Slow { zoom: 107, lag: 16, ..Default::default() }),
     ];
+    // Soft edges are never the same: what anybody would see.
+    let far = |a: u32, b: u32| [16, 8, 0].iter().any(|shift| (a >> shift & 0xff).abs_diff(b >> shift & 0xff) > 100);
     let mut words = std::env::args().skip(1);
     let out = std::path::PathBuf::from(words.next().unwrap_or_else(|| ".".into()));
     std::fs::create_dir_all(&out).expect("a directory for the pictures");
@@ -59,7 +64,7 @@ fn main() {
         let said = draw(json!({ "what": "Haus", "shapes": house }));
         let took = since.elapsed();
         let (pixels, steps, strokes) = window::result();
-        let off = ideal.get_or_insert_with(|| pixels.clone()).iter().zip(&pixels).filter(|(a, b)| a != b).count();
+        let off = ideal.get_or_insert_with(|| pixels.clone()).iter().zip(&pixels).filter(|(a, b)| if slow.zoom > 0 { far(**a, **b) } else { a != b }).count();
         println!("== {name}: {took:.1?}, {off} pixels are different, {strokes} strokes, {steps} steps\n   {said}");
         let file = |end: &str| out.join(format!("{}{end}", name.replace(' ', "_")));
         let mut picture = format!("P6 {W} {H} 255\n").into_bytes();

@@ -567,6 +567,10 @@ trait Hands {
     fn clear(&mut self) -> Result<u32, String>;
     /// Its window, and what can be drawn on: left, top, right, bottom, in screen pixels.
     fn canvas(&self) -> (isize, (i32, i32, i32, i32));
+    /// Whether that is all of the canvas, and paint can't run out over its edge.
+    fn whole(&self) -> bool {
+        false
+    }
     /// What the AI has to know: something is missing here, so the drawing can't be as planned.
     fn lacks(&self) -> Option<&'static str> {
         None
@@ -775,12 +779,17 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
     // Under an outline half as thick: its soft edge lies below.
     let path = if hides { None } else { inside.inset(fine / 2.0 - over).filter(|path| inside.has_tips(path, fine / 2.0)) };
     let pen = if path.is_some() { fine } else { thin };
-    let rim = path.as_deref().unwrap_or(ring);
-    let (more, what) = draw_line(hands, rim, fill, pen, seen)?;
-    steps += more;
-    problem = problem.or(what);
+    // The edge of the canvas is a rim already: around a whole sky that is most of the way.
+    let whole = look.is_some() && hands.pours() && hands.whole();
+    let deep = fine.ceil() as i32;
+    let rims = inside.off_the_edge(path.as_deref().unwrap_or(ring), |a, b| whole && inside.one_colour(&before, (a, b), deep, None));
+    for rim in &rims {
+        let (more, what) = draw_line(hands, rim, fill, pen, seen)?;
+        steps += more;
+        problem = problem.or(what);
+    }
     // Some apps have a pen that stays as it is, whatever NOVA wants.
-    let real = pixels::pen(rim, &before, seen);
+    let real = rims.iter().find_map(|rim| pixels::pen(rim, &before, seen));
     let fixed = real.map(|(_, real)| real).filter(|real| (real - pen).abs() > (pen * 0.35).max(2.5));
     // What the rim doesn't cover.
     let within = (fixed.unwrap_or(pen) / 2.0 + if path.is_some() { fine / 2.0 - over } else { 0.0 }).round() as i32 + 1;
@@ -852,16 +861,17 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
         }
         *seen = hands.look()?;
     }
+    let done = |seen: &Picture, a: Spot, b: Spot| whole && inside.one_colour(seen, (a, b), deep, Some(look));
     // A pen that stays as it is may have drawn a rim as thick as the outline: that hides nothing.
     if !line.is_some_and(|line| !fixed.is_some_and(|pen| pen + 1.0 >= line)) {
         // Once more along the rim: between pen and paint a hair of the ground shows.
-        let whole = |pen: f64| inside.inset(pen / 2.0 - over).filter(|path| inside.has_tips(path, pen / 2.0)).map(|path| vec![(path, pen)]);
+        let all = |pen: f64| inside.inset(pen / 2.0 - over).filter(|path| inside.has_tips(path, pen / 2.0)).map(|path| vec![(path, pen)]);
         // At the edge of the canvas half of the pen is outside: a thinner one doesn't get there.
-        let mut paths = whole(fine * 2.0).or_else(|| whole(fine * 1.5).filter(|_| inside.at_the_edge(0.0).is_empty())).unwrap_or_else(|| inside.insets(fine));
+        let mut paths = all(fine * 2.0).or_else(|| all(fine * 1.5).filter(|_| inside.at_the_edge(0.0).is_empty())).unwrap_or_else(|| inside.insets(fine));
         if paths.is_empty() {
             paths.push((ring.to_vec(), fine + 1.0));
         }
-        for (path, pen) in paths {
+        for (path, pen) in paths.iter().flat_map(|(path, pen)| inside.off_the_edge(path, |a, b| done(seen, a, b)).into_iter().map(|path| (path, *pen))) {
             hands.stroke(&path, fill, pen, false)?;
             steps += 1;
         }
@@ -869,7 +879,7 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
     } else {
         // There the outline doesn't hide it.
         let wide = (pen + 4.0).max(fine * 2.0);
-        for path in inside.at_the_edge(wide / 2.0) {
+        for path in inside.at_the_edge(wide / 2.0).into_iter().filter(|path| !done(seen, path[0], path[1])).collect::<Vec<_>>() {
             hands.stroke(&path, fill, wide, false)?;
             steps += 1;
             *seen = hands.look()?;
@@ -907,6 +917,21 @@ struct Drawn {
     /// For each shape: the canvas before it, and how many steps it took.
     shapes: Vec<(Picture, u32)>,
     after: Picture,
+    /// All that is on the sheet is NOVA's: it was empty when NOVA began.
+    own: bool,
+}
+
+impl Drawn {
+    /// What NOVA drew on that sheet before, or nothing yet.
+    fn on(last: Option<Drawn>, window: isize, seen: &Picture) -> Drawn {
+        let now = seen.small();
+        let blank = seen.blank().is_some();
+        // The window has another size now, and the canvas looks otherwise: nothing to compare with.
+        match last.filter(|drawn| drawn.window == window && (drawn.after.width, drawn.after.height) == (now.width, now.height)) {
+            Some(drawn) => Drawn { own: blank || drawn.own && now.same_as(&drawn.after), ..drawn },
+            None => Drawn { window, shapes: Vec::new(), after: now, own: blank },
+        }
+    }
 }
 
 static LAST: Mutex<Option<Drawn>> = Mutex::new(None);
@@ -1169,6 +1194,8 @@ struct Drew {
     count: usize,
     /// On a sheet that was empty.
     empty: bool,
+    /// In another window than the one that was meant: in that one is a picture of the user's.
+    moved: Option<pc::Target>,
 }
 
 impl Ahead {
@@ -1258,7 +1285,7 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> (mpsc::Sender<Shape>, Arc<
     let app = app.clone();
     let errand = input::errand();
     let spawned = std::thread::Builder::new().name("nova-draw".into()).spawn(move || {
-        let _ = tell.send(errand.run(|| run(&app, &job, &mut shapes.into_iter().take_while(|_| !dropped.load(Ordering::SeqCst)))));
+        let _ = tell.send(errand.run(|| run(&app, &job, &mut shapes.into_iter().take_while(|_| !dropped.load(Ordering::SeqCst)), false)));
     });
     if spawned.is_err() {
         // Nobody draws ahead then: the whole of it once the call is there.
@@ -1322,7 +1349,7 @@ pub fn finish<R: Runtime>(app: &AppHandle<R>, job: &Job) -> Result<Done, String>
     // The test version's terminal: what was planned, to see later why a picture looks as it does.
     #[cfg(debug_assertions)]
     eprintln!("[NOVA] draw \"{}\" clear {} undo {}: {} shapes, left out {:?}", job.what, job.clear, job.undo, job.shapes.len(), job.left_out);
-    let whole = |job: &Job| run(app, job, &mut job.shapes.iter().cloned());
+    let whole = |job: &Job| run(app, job, &mut job.shapes.iter().cloned(), true);
     let (mut done, _) = match take_ahead() {
         None => whole(job)?,
         Some(ahead) => {
@@ -1333,17 +1360,20 @@ pub fn finish<R: Runtime>(app: &AppHandle<R>, job: &Job) -> Result<Done, String>
             if expected == Fits::Not {
                 ahead.dropped.store(true, Ordering::SeqCst);
             }
-            let (done, Drew { count, empty }) = ahead.wait()?;
+            let (done, Drew { count, empty, moved }) = ahead.wait()?;
+            // The rest goes where the beginning went.
+            let there = matches!(job.place, Place::Paint(_)).then(|| moved.clone()).flatten();
+            let job = &there.map_or_else(|| job.clone(), |window| Job { place: Place::Paint(Some(window)), ..job.clone() });
             match if expected == Fits::Not { expected } else { fits(empty) } {
-                Fits::From(there) if there == job.shapes.len() => (done, Drew { count, empty }),
-                Fits::From(there) => run(app, &Job { undo: 0, clear: false, ..job.clone() }, &mut job.shapes[there..].iter().cloned())?,
+                Fits::From(there) if there == job.shapes.len() && (there > 0 || !job.clear) => (done, Drew { count, empty, moved }),
+                Fits::From(there) => run(app, &Job { undo: 0, clear: job.clear && there == 0, ..job.clone() }, &mut job.shapes[there..].iter().cloned(), true)?,
                 Fits::Not => {
                     if matches!(job.place, Place::Paint(_)) {
                         // (An empty sheet takes along what was begun.)
                         let undo = if job.clear { 0 } else { count + job.undo.saturating_sub(ahead.undo) };
                         whole(&Job { undo, ..job.clone() })?
                     } else {
-                        run(app, &Job { place: ahead.place.clone(), undo: count, clear: false, ..job.clone() }, &mut std::iter::empty())?;
+                        run(app, &Job { place: ahead.place.clone(), undo: count, clear: false, ..job.clone() }, &mut std::iter::empty(), true)?;
                         whole(job)?
                     }
                 }
@@ -1420,8 +1450,16 @@ fn place(input: &Value) -> Result<Place, String> {
     Ok(Place::Area(target(window), (left, top, right, bottom)))
 }
 
-/// Draws it, shape by shape as they come, and shows how it turned out.
-fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item = Shape>) -> Result<(Done, Drew), String> {
+/// Whether a new picture has to go to another sheet: on this one is something that isn't NOVA's.
+/// "Mal eine Katze" with a photo open in Paint, and the photo was gone. An empty sheet that is asked
+/// for as such (no shape follows) is another matter.
+fn is_the_users(job: &Job, seen: &Picture, drawn: &Drawn) -> bool {
+    job.clear && matches!(job.place, Place::Paint(_)) && seen.blank().is_none() && !drawn.own
+}
+
+/// Draws it, shape by shape as they come, and shows how it turned out. `all`: the AI has written the
+/// whole call, so where no shape comes none was meant.
+fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item = Shape>, all: bool) -> Result<(Done, Drew), String> {
     let _one_at_a_time = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
     // Called off before it began: the mouse stays the user's.
     input::check()?;
@@ -1442,9 +1480,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         };
         let (window, canvas) = hands.canvas();
         *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = canvas;
-        let sheet = Sheet::on(canvas);
+        let mut sheet = Sheet::on(canvas);
         let mut seen = hands.look()?;
-        let empty = seen.blank().is_some();
+        let mut empty = seen.blank().is_some();
         let mut said = Vec::new();
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window);
         if job.undo > 0 {
@@ -1457,8 +1495,28 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
                 }
             }
         }
-        // The window has another size now, and the canvas looks otherwise: nothing to compare with.
-        let mut drawn = last.filter(|drawn| (drawn.after.width, drawn.after.height) == (seen.small().width, seen.small().height)).unwrap_or_else(|| Drawn { window, shapes: Vec::new(), after: seen.small() });
+        let mut drawn = Drawn::on(last, window, &seen);
+        let mut shapes = shapes.peekable();
+        let mut moved = None;
+        if is_the_users(job, &seen, &drawn) && (shapes.peek().is_some() || !all) {
+            // Put back: taking back what NOVA drew here before still works that way.
+            *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(drawn);
+            if shapes.peek().is_none() {
+                return Ok((Done { text: "Nothing was drawn.".into(), image: None }, Drew { count: 0, empty, moved }));
+            }
+            faultlog::note("Paint", || "In Paint ist ein Bild, das nicht von NOVA ist: weiter in einem neuen Fenster".to_string());
+            let new = paint::another(app)?;
+            hands = Box::new(paint::Paint::open(new.clone())?);
+            let (window, canvas) = hands.canvas();
+            *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = canvas;
+            (sheet, seen, moved) = (Sheet::on(canvas), hands.look()?, Some(new));
+            (empty, drawn) = (seen.blank().is_some(), Drawn::on(None, window, &seen));
+            said.push("There is a picture in Paint that isn't NOVA's. It was left as it is, and this one is in a new Paint window: tell the user that in a few words.".into());
+            // SECURITY: never on something of the user's, also where Paint showed that once more.
+            if is_the_users(job, &seen, &drawn) {
+                return Err(paint::TAKEN.into());
+            }
+        }
         if job.clear {
             let before = seen.small();
             let steps = match input::at_it(|| emptied(&mut *hands, &mut seen)) {
@@ -1476,8 +1534,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
                 said.push(if seen.blank().is_some() { "The sheet was cleared; for undo that counts as one more shape.".into() } else { "The sheet couldn't be cleared.".to_string() });
                 drawn.shapes.push((before, steps));
             }
+            drawn.own |= seen.blank().is_some();
         }
-        let How { done, entry, problems, mut stopped, begun } = one_by_one(&mut *hands, &sheet, shapes, &mut seen, &mut drawn);
+        let How { done, entry, problems, mut stopped, begun } = one_by_one(&mut *hands, &sheet, &mut shapes, &mut seen, &mut drawn);
         if stopped.is_none() {
             match hands.aside().and_then(|()| watch::still(&mut *hands)) {
                 Ok(now) => seen = now,
@@ -1523,7 +1582,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
             (_, 0) => "Nothing was drawn. The picture shows the sheet as it is now, in the coordinates of the shapes (1000 × 600): plan what to add or change with it, then call draw with the shapes.",
             _ => "The picture shows the sheet as it is now, in the coordinates of the shapes. Compare it with what was asked: is everything there, in the right place, the right way up, and does it look like it? If not, call draw once more with undo (how many of the last shapes to take back) and better shapes. If it is right, say so in a few words.",
         }.into());
-        Ok((Done { text: said.join(" "), image: image.map(|shot| (shot.mime.to_string(), shot.data)) }, Drew { count: done, empty }))
+        Ok((Done { text: said.join(" "), image: image.map(|shot| (shot.mime.to_string(), shot.data)) }, Drew { count: done, empty, moved }))
     })
 }
 
@@ -1670,6 +1729,10 @@ impl Hands for Counted<'_> {
 
     fn canvas(&self) -> (isize, (i32, i32, i32, i32)) {
         self.hands.canvas()
+    }
+
+    fn whole(&self) -> bool {
+        self.hands.whole()
     }
 
     fn lacks(&self) -> Option<&'static str> {
@@ -1825,12 +1888,16 @@ mod tests {
         stopped: Option<usize>,
         /// How often a stroke came before its tool or colour was in hand.
         soon: usize,
+        /// The canvas goes on beyond what can be drawn on.
+        cropped: bool,
+        /// How far the pen went, in pixels.
+        way: f64,
     }
 
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, fixed: None, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, soon: 0 }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, fixed: None, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, soon: 0, cropped: false, way: 0.0 }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -1890,6 +1957,7 @@ mod tests {
                 return Err("Du hast die Maus übernommen.".into());
             }
             self.pointer = path.last().copied();
+            self.way += path.windows(2).map(|p| f64::from(p[1].0 - p[0].0).hypot(f64::from(p[1].1 - p[0].1))).sum::<f64>();
             let mut path = path.to_vec();
             if self.cut == Some(number) {
                 let short = |from: Spot, to: Spot| (to.0 + (from.0 - to.0) / 12, to.1 + (from.1 - to.1) / 12);
@@ -2019,6 +2087,10 @@ mod tests {
         fn canvas(&self) -> (isize, (i32, i32, i32, i32)) {
             (1, (AT.0, AT.1, AT.0 + self.now.width, AT.1 + self.now.height))
         }
+
+        fn whole(&self) -> bool {
+            !self.cropped
+        }
     }
 
     fn named(name: &str) -> Rgb {
@@ -2096,6 +2168,37 @@ mod tests {
                 assert!(far <= 3.0, "{shape} at {scale}: {far} beyond its outline");
             }
         }
+    }
+
+    #[test]
+    fn along_the_edge_of_the_canvas_only_the_bucket_goes() {
+        let sky = json!([{ "rect": [0, 0, 1000, 420], "fill": "light_blue" }]);
+        let ground = json!([{ "rect": [0, 420, 1000, 180], "fill": "green" }]);
+        let is = |fake: &Fake, name: &str, (left, top, right, bottom): (i32, i32, i32, i32)| (top..bottom).all(|y| (left..right).all(|x| fake.now.at((AT.0 + x, AT.1 + y)).is_some_and(|c| apart(c, named(name)) < 24.0)));
+        let mut fake = Fake::new(1000, 600);
+        fake.soft = true;
+        fake.draw(sky.clone());
+        // To and fro below it, and not three times as far round it.
+        assert!(fake.way < 2100.0, "{}", fake.way);
+        fake.draw(ground.clone());
+        assert!(fake.way < 4200.0, "{}", fake.way);
+        assert!(is(&fake, "light_blue", (0, 0, 1000, 416)) && is(&fake, "green", (0, 424, 1000, 600)));
+        // A whole sheet needs no pen at all.
+        fake.way = 0.0;
+        fake.draw(json!([{ "rect": [0, 0, 1000, 600], "fill": "black" }]));
+        fake = Fake::new(1000, 600);
+        fake.draw(json!([{ "rect": [0, 0, 1000, 600], "fill": "black" }]));
+        assert!(fake.way == 0.0 && is(&fake, "black", (0, 0, 1000, 600)), "{}", fake.way);
+        // Something else lies at the edge: the bucket alone would leave it there.
+        fake = Fake::new(1000, 600);
+        fake.stroke(&[(AT.0 + 2, AT.1 + 100), (AT.0 + 2, AT.1 + 300)], named("red"), 6.0, false).unwrap();
+        fake.draw(sky.clone());
+        assert!(is(&fake, "light_blue", (0, 0, 1000, 416)));
+        // The canvas goes on below Paint's sliders: the paint would run on there, and come back.
+        fake = Fake::new(1000, 600);
+        (fake.cropped, fake.soft) = (true, true);
+        fake.draw(sky);
+        assert!(fake.way > 5000.0 && is(&fake, "light_blue", (0, 0, 1000, 416)), "{}", fake.way);
     }
 
     #[test]
@@ -2231,7 +2334,7 @@ mod tests {
         let _one = input::tests::FLAGS.lock().unwrap_or_else(|e| e.into_inner());
         let sheet = Sheet::on(fake.canvas().1);
         let mut seen = fake.look().unwrap();
-        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small() };
+        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small(), own: true };
         let mut shapes = shapes.as_array().unwrap().iter().enumerate().flat_map(|(i, shape)| read_entry(shape, i + 1).unwrap());
         let how = one_by_one(fake, &sheet, &mut shapes, &mut seen, &mut drawn);
         fake.aside().unwrap();
@@ -2460,7 +2563,7 @@ mod tests {
         let mut fake = Fake::new(1000, 600);
         let sheet = Sheet::on(fake.canvas().1);
         let mut seen = fake.look().unwrap();
-        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small() };
+        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small(), own: true };
         for shape in house().as_array().unwrap() {
             let before = seen.small();
             let (steps, _) = put(&mut fake, &sheet, &read_shape(shape).unwrap(), &mut seen).unwrap();
@@ -2479,6 +2582,34 @@ mod tests {
         assert!(said.contains("changed since") && last.is_none(), "{said}");
         assert_eq!(fake.before.len(), steps);
         assert!(take_back(&mut fake, &mut last, 1, &mut seen).unwrap().contains("nothing of NOVA's"));
+    }
+
+    #[test]
+    fn a_new_picture_never_takes_the_place_of_the_users() {
+        let cat = Job { what: "Katze".into(), place: Place::Paint(None), undo: 0, clear: true, shapes: Vec::new(), left_out: Vec::new() };
+        let mut fake = Fake::new(1000, 600);
+        // An empty sheet is anybody's, and what NOVA drew on it is NOVA's.
+        let seen = fake.look().unwrap();
+        let mut drawn = Drawn::on(None, 1, &seen);
+        assert!(!is_the_users(&cat, &seen, &drawn));
+        fake.draw(json!([{ "rect": [100, 100, 300, 200], "fill": "red" }]));
+        let mut seen = fake.look().unwrap();
+        drawn.after = seen.small();
+        drawn = Drawn::on(Some(drawn), 1, &seen);
+        assert!(!is_the_users(&cat, &seen, &drawn));
+        // The user went on with it: theirs now, also once NOVA has drawn on it again.
+        fake.stroke(&[(AT.0 + 500, AT.1 + 300), (AT.0 + 900, AT.1 + 500)], named("blue"), 6.0, false).unwrap();
+        seen = fake.look().unwrap();
+        drawn = Drawn::on(Some(drawn), 1, &seen);
+        assert!(is_the_users(&cat, &seen, &drawn));
+        drawn.after = seen.small();
+        assert!(is_the_users(&cat, &seen, &Drawn::on(Some(drawn), 1, &seen)));
+        // A photo that was open in Paint, and a picture in another window of it.
+        assert!(is_the_users(&cat, &seen, &Drawn::on(None, 1, &seen)));
+        let elsewhere = Drawn { window: 2, shapes: Vec::new(), after: seen.small(), own: true };
+        assert!(is_the_users(&cat, &seen, &Drawn::on(Some(elsewhere), 1, &seen)));
+        // Something added to it stays on it.
+        assert!(!is_the_users(&Job { clear: false, ..cat }, &seen, &Drawn::on(None, 1, &seen)));
     }
 
     #[test]
@@ -2640,7 +2771,7 @@ mod tests {
                 let shot = crate::capture::capture_as(x, y, width, height, SHEET.0 as u32, SHEET.1 as u32, "test")?;
                 std::fs::write(format!("{out}-{name}.{}", shot.mime.rsplit('/').next().unwrap_or("png")), base64::engine::general_purpose::STANDARD.decode(shot.data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
             };
-            let mut drawn = Drawn { window, shapes: Vec::new(), after: seen.small() };
+            let mut drawn = Drawn { window, shapes: Vec::new(), after: seen.small(), own: true };
             for (i, shape) in shapes.iter().enumerate() {
                 let (since, before) = (std::time::Instant::now(), seen.small());
                 let (hand, eyes) = (HAND.swap(0, std::sync::atomic::Ordering::Relaxed), EYES.swap(0, std::sync::atomic::Ordering::Relaxed));
