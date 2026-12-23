@@ -86,6 +86,8 @@ const QUOTES: &[&[&str]] = &[
 ];
 /// "Komm rein", "Ich schaue mal rein": there the word belongs to the text.
 const GOES_IN: &[&str] = &["komm", "kam", "geh", "ging", "schau", "guck", "pass", "lass", "fall", "regn", "darf", "kann", "will", "muss", "leg", "steck", "bring", "mach"];
+/// How it is written, said on its own: "Schreib langsamer", "Schreib nicht so schnell".
+const MANNERS: &[&str] = &["langsam", "langsamer", "schnell", "schneller", "lauter", "leiser", "leserlich", "leserlicher", "kürzer", "länger", "ordentlich", "ordentlicher", "richtig", "deutlich", "deutlicher", "klein", "kleiner", "groß", "größer", "schöner", "besser", "genauer", "sauber", "sauberer", "freundlicher", "höflicher", "förmlicher"];
 /// What follows "Schreib" when something is to be made up, sent or drawn: the AI's work.
 const NOT_WORDS: &[&str] = &[
     "ein", "eine", "einen", "einem", "einer", "mir", "uns", "ihm", "ihr", "ihnen", "an", "dem", "was", "etwas", "irgendwas", "weiter", "noch", "darunter", "drunter", "darüber", "drüber", "daneben", "unten", "oben", "links", "rechts", "auf", "in", "ins", "im", "unter", "über", "dazu", "dahinter",
@@ -98,6 +100,8 @@ const ELSEWHERE: &[&str] = &[
     "chat", "suchfeld", "suchleiste", "suche", "suchzeile", "adressleiste", "adresszeile", "browser", "editor", "notepad", "word", "excel", "powerpoint", "paint", "discord", "whatsapp", "teams", "slack", "telegram", "outlook", "steam", "spotify", "instagram", "google", "youtube", "betreff", "betreffzeile", "dokument", "tabelle", "zelle", "terminal", "konsole", "gruppe", "gruppenchat", "kommentare", "kommentarfeld", "nachrichtenfeld", "status",
     "englisch", "deutsch", "französisch", "spanisch", "italienisch", "türkisch", "russisch", "großbuchstaben", "kleinbuchstaben", "fett", "kursiv", "rot", "blau", "grün", "gelb", "schwarz", "weiß",
 ];
+/// Where people are written to: "Schreib Max auf Discord Hallo".
+const PROGRAMS: &[&str] = &["discord", "whatsapp", "teams", "slack", "telegram", "instagram", "signal", "skype", "steam"];
 /// "Schreib Hallo dazu", "… drüber", "Schreib Milch auf": where to, seen on the screen only.
 const WHERE_TO: &[&str] = &["dazu", "daneben", "darunter", "darüber", "drunter", "drüber", "drauf", "darauf", "dahinter", "davor", "hinterher", "hin", "auf", "oben", "unten", "links", "rechts", "nochmal", "nochmals"];
 /// First words of a text that are no name: "Schreib Hallo, ich bin da".
@@ -188,7 +192,7 @@ pub fn typed(text: &str) -> Option<Typed> {
     if verb == Verb::Write && sure && end > at + 1 && said[end - 1].2 == "hin" {
         end -= 1;
     } else if let Some(behind) = PLACES_BEHIND.iter().find(|place| end > at + place.len() && ends_with(&said[at..end], place)) {
-        if behind.len() > 1 || !said[at..end].iter().any(|(.., w)| GOES_IN.iter().any(|verb| w.starts_with(verb))) {
+        if behind.len() > 1 || !said[at..end].iter().any(|(.., w)| GOES_IN.iter().any(|verb| w.strip_prefix(verb).is_some_and(|end| matches!(end, "" | "e" | "t" | "st" | "en" | "te" | "ten" | "et")))) {
             end -= behind.len();
             sure = true;
         }
@@ -197,6 +201,10 @@ pub fn typed(text: &str) -> Option<Typed> {
     let (first, last) = (rest[0].2.as_str(), rest[rest.len() - 1].2.as_str());
     // "Tipp auf Speichern", "Tipp das an": a click. "Tippe Enter": a key.
     if verb == Verb::Type && !place && (matches!(first, "auf" | "an" | "drauf" | "rauf" | "darauf" | "doppelt" | "zweimal") || (rest.len() <= 3 && last == "an") || (rest.len() == 1 && matches!(first, "enter" | "eingabetaste"))) {
+        return None;
+    }
+    // "Schreib viel langsamer", "Tippe schneller", "Schreib nicht so schnell"
+    if !place && MANNERS.contains(&last) && rest[..rest.len() - 1].iter().all(|(.., w)| matches!(w.as_str(), "nicht" | "so" | "viel" | "etwas" | "noch" | "ein" | "bisschen" | "wieder" | "immer" | "zu" | "ganz" | "alles" | "das" | "es")) {
         return None;
     }
     // "Tippe ins Suchfeld Katzen", "Schreib Hallo in den Chat", "… auf Englisch", "… darunter".
@@ -255,7 +263,9 @@ fn elsewhere(rest: &[Word]) -> bool {
         let named = at + 1 + usize::from(matches!(word(at + 1), "der" | "die" | "das" | "den" | "dem"));
         // "In das erste Feld … und in das andere"
         let which = named > at + 1 && (super::count::place(word(named)).is_some() || matches!(word(named), "andere" | "anderen" | "nächste" | "nächsten" | "obere" | "obersten" | "untere" | "linke" | "rechte"));
-        which && matches!(word(named + 1), "" | "feld" | "textfeld" | "zeile" | "spalte" | "und") || ELSEWHERE.contains(&word(named)) && (at == 0 || named + 1 == rest.len())
+        // "Max auf Discord Hallo". But "Wir sind auf Discord erreichbar".
+        let theirs = named == at + 1 && (1..=2).contains(&at) && PROGRAMS.contains(&word(named)) && !rest[..at].iter().any(|(.., w)| NO_NAMES.contains(&w.as_str()) || matches!(w.as_str(), "bin" | "ist" | "sind" | "war" | "geht" | "schreib"));
+        which && matches!(word(named + 1), "" | "feld" | "textfeld" | "zeile" | "spalte" | "und") || ELSEWHERE.contains(&word(named)) && (at == 0 || named + 1 == rest.len()) || theirs
     })
 }
 
@@ -873,7 +883,7 @@ mod tests {
             "Schreib Mama ich komme später", "Schreib Max, wann kommst du", "Schreib Lisa: Bin gleich da", "Schreib Hallo an Max", "Diktiere eine Mail an Luca", "Schreib nichts mehr", "Schreib Hallo und dann schick es ab", "Schreib Hallo und abschicken", "Schreib Hallo, schick es ab", "Schreib Hallo und klick auf OK", "Tippe 500 und bestätige", "Tipp da drauf", "Tippe Enter",
             "Schreibt ihr noch?", "Tippt er schon wieder?", "Schreiben wir morgen eine Arbeit?",
             "Schreib hier eine Entschuldigung rein", "Schreib hier ein kurzes Gedicht über Katzen", "Schreib hier rein: ein Gedicht über Katzen", "Tippe einen Text über Hunde", "Schreib da irgendwas rein", "Schreib da was Schönes rein", "Schreib hier rein, dass ich später komme", "Schreib da oben Hallo rein", "Gib mein Passwort ein", "Gib den Code 1234 ein", "Tippe das Passwort",
-            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal",
+            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal", "Schreib langsamer", "Schreib nicht so schnell", "Tippe schneller", "Schreib mein Passwort rein", "Schreib Max auf Discord Hallo", "Schreib Max im Teams Chat Hallo",
         ] {
             assert_eq!(super::typed(said), None, "{said}");
         }
