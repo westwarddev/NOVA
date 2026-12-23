@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as native from "@/lib/native";
 import { GuideApp } from "./GuideApp";
-import { type GuideMark, layoutMark, numberSpot } from "./layout";
+import { type GuideMark, fitted, layoutMark, numberSpot, numberSpots } from "./layout";
 
 const MARK: GuideMark = { x: 600, y: 400, radius: 40, label: "Hier klicken, um den Baum zu fällen.", step: "Schritt 1 von 3", kind: "guide" };
 
@@ -33,6 +33,26 @@ describe("numbers", () => {
     expect(numberSpot(NUMBER, 1920, 1080)).toEqual({ x: 592, y: 392 });
     expect(numberSpot({ ...NUMBER, x: 2, y: 3 }, 1920, 1080)).toEqual({ x: 0, y: 0 });
     expect(numberSpot({ ...NUMBER, x: 1918, y: 1079 }, 1920, 1080)).toEqual({ x: 1884, y: 1060 });
+  });
+
+  it("never hide one another, and stay on narrow neighbours", () => {
+    const at = (label: string, x: number, y: number): GuideMark => ({ ...NUMBER, label, x, y });
+    // A list entry, the picture in it and the link in that, all from the same corner.
+    const spots = numberSpots([at("7", 300, 200), at("8", 300, 200), at("9", 302, 201)], 1920, 1080);
+    expect(spots[0]).toEqual({ x: 292, y: 192 });
+    expect(new Set(spots.map(({ x, y }) => `${x},${y}`)).size).toBe(3);
+    for (const [i, a] of spots.entries()) for (const b of spots.slice(i + 1)) expect(Math.abs(a.x - b.x) >= 10 || Math.abs(a.y - b.y) >= 9).toBe(true);
+    // Buttons of a dense toolbar: each number stays on its own.
+    const bar = Array.from({ length: 12 }, (_, i) => at(String(20 + i), 100 + i * 22, 50));
+    expect(numberSpots(bar, 1920, 1080).map(({ x }) => x)).toEqual(bar.map(({ x }) => x - 8));
+  });
+
+  it("follow the page's own pixels where Windows shows text larger", () => {
+    // A display 1920 px wide at 100 %, text at 125 %: the page is only 1536 px wide.
+    expect(fitted([{ ...NUMBER, x: 960, y: 500, radius: 10 }], 1920, 1536)[0]).toMatchObject({ x: 768, y: 400, radius: 8 });
+    const same = [NUMBER];
+    expect(fitted(same, 1920, 1920)).toBe(same);
+    expect(fitted(same, undefined, 1536)).toBe(same);
   });
 
   it("are drawn as numbers, without circles, arrows or labels", async () => {

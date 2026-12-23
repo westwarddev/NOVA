@@ -655,8 +655,12 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     eprintln!("[NOVA Live] heard{}: {text}", if working(app) { " while working" } else { "" });
     let left = if working(app) { heard_at_work(app, memory, text) } else { Some(text.to_string()) };
     let Some(text) = left.as_deref() else { return };
+    if clicks::numbers_shown() && clicks::not_wanted(text) {
+        clicks::hide_numbers(app);
+        return show(app, Some("Nummern weg".into()), None);
+    }
     // "Zwölf", while numbers stand on the screen.
-    if let Some((number, hand)) = command::picked(text).filter(|_| clicks::numbers_shown()) {
+    if let Some((number, hand)) = clicks::chosen(text).filter(|_| clicks::numbers_shown()) {
         update(app, |state| state.phase = Phase::Doing);
         return match clicks::number(app, number, hand) {
             Ok(clicks::Picked::Done(Done::Did(did))) => show(app, Some(did), None),
@@ -735,6 +739,11 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
             clicks::hide_numbers(app);
         }
         match run_command(app, memory, command.clone()) {
+            // "Welche Nummer?": what else was said waits for no answer.
+            Ok(Done::Did(what)) if matches!(command, Command::Click { .. }) && clicks::numbers_shown() => {
+                did.push(what);
+                return show(app, Some(did.join(" · ")), None);
+            }
             Ok(Done::Did(what)) => {
                 did.push(what);
                 if deeds::repeats(&command) {
@@ -887,7 +896,7 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
         Command::Window { name, how } => deeds::window(app, &name, how),
         Command::Press { keys, did } => deeds::press(&keys, &did),
         Command::Click { name, how } if name.is_empty() => clicks::here(how),
-        Command::Click { name, how } => clicks::named(&name, how),
+        Command::Click { name, how } => clicks::named(app, &name, how),
         Command::Numbers(true) => clicks::show_numbers(app),
         Command::Numbers(false) => {
             clicks::hide_numbers(app);

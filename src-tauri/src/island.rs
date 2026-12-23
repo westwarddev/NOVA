@@ -713,7 +713,7 @@ fn watch_pointer<R: Runtime>(app: &AppHandle<R>) {
             // While NOVA has the mouse, the island is not in its way: a click goes to what is
             // behind. The user's own hand on the mouse ends that at once, and in Live they can
             // press "Stopp" here while the AI thinks (control/input.rs).
-            let now = !crate::control::input::has_the_mouse()
+            let now = !crate::control::has_mouse()
                 && match (pill, cursor()) {
                     (Some(pill), Some(point)) => contains(pill, point),
                     _ => false,
