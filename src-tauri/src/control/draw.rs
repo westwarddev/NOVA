@@ -237,7 +237,7 @@ fn plain(value: &Value) -> Value {
             _ => {}
         }
     }
-    for (name, others) in [("color", &["stroke", "stroke_color", "strokeColor", "outline", "outline_color", "line_color", "lineColor", "colour"][..]), ("fill", &["fill_color", "fillColor", "background"]), ("size", &["font_size", "fontSize"]), ("at", &["position", "center", "middle"])] {
+    for (name, others) in [("color", &["stroke", "stroke_color", "strokeColor", "outline", "outline_color", "line_color", "lineColor", "colour"][..]), ("fill", &["fill_color", "fillColor", "background", "filled"]), ("size", &["font_size", "fontSize"]), ("at", &["position", "center", "middle"])] {
         if !fields.contains_key(name) {
             if let Some(other) = others.iter().find_map(|other| fields.get(*other)).filter(|other| !other.is_object()).cloned() {
                 fields.insert(name.into(), other);
@@ -247,6 +247,11 @@ fn plain(value: &Value) -> Value {
     let number = |names: &[&str]| names.iter().find_map(|name| fields.get(*name)).and_then(|part| numbers(part).first().copied());
     let thick = number(&["stroke_width", "strokeWidth", "line_width", "lineWidth", "thickness"]);
     let list = ["points", "coords", "coordinates", "vertices"].iter().find_map(|name| fields.get(*name)).cloned();
+    // A rectangle by its corners.
+    let corners = list.as_ref().filter(|_| kind == Some("rect")).map(points).unwrap_or_default();
+    if corners.len() > 2 {
+        kind = Some("polygon");
+    }
     let corner = (number(&["x", "left", "x1"]), number(&["y", "top", "y1"]));
     let middle = numbers(fields.get("at").unwrap_or(&Value::Null));
     let size = (number(&["width", "w"]), number(&["height", "h"]));
@@ -258,6 +263,7 @@ fn plain(value: &Value) -> Value {
                 Some(serde_json::json!([x, y, w, h]))
             }
             ((Some(x), Some(y)), _, (Some(right), Some(bottom))) => Some(serde_json::json!([x, y, right - x, bottom - y])),
+            _ if corners.len() == 2 => Some(serde_json::json!([corners[0].0, corners[0].1, corners[1].0 - corners[0].0, corners[1].1 - corners[0].1])),
             _ => list,
         },
         Some("ellipse") => {
@@ -389,13 +395,21 @@ fn read_shape(value: &Value) -> Result<Shape, String> {
         return Err("Die Form liegt ganz neben dem Blatt: es geht von 0 bis 1000 nach rechts und von 0 bis 600 nach unten".into());
     }
     let named = |key: &str| -> Result<Option<Rgb>, String> {
-        match value[key].as_str().map(str::trim).filter(|name| !name.is_empty() && !matches!(name.to_lowercase().as_str(), "none" | "transparent" | "null" | "no" | "keine" | "kein")) {
+        if value[key].is_array() {
+            let parts: Vec<u8> = numbers(&value[key]).into_iter().map(|n| n.clamp(0.0, 255.0) as u8).collect();
+            return Ok(<Rgb>::try_from(parts).ok().map(like));
+        }
+        match value[key].as_str().map(str::trim).filter(|name| !name.is_empty() && !matches!(name.to_lowercase().as_str(), "none" | "transparent" | "null" | "no" | "keine" | "kein" | "false" | "true" | "yes")) {
             None => Ok(None),
             Some(name) => colour(name).map(Some).ok_or_else(|| format!("{key}: „{name}“ kennt NOVA nicht. Es gibt {} oder #rrggbb", colour_names().join(", "))),
         }
     };
     let width = some("width", 1).map(|n| n[0]);
     let (mut line, mut fill) = (named("color")?, named("fill")?);
+    // "fill": true, with its colour in the other field.
+    if value["fill"] == true || value["fill"].as_str().is_some_and(|text| matches!(text.trim().to_lowercase().as_str(), "true" | "yes")) {
+        fill = line.take().or(Some(COLOURS[0].1));
+    }
     // Writing, or a line with nothing inside: whatever colour is there is the colour of the pen.
     if writes || !encloses(&paths[0]) {
         line = line.or(fill.take());
@@ -2222,6 +2236,7 @@ mod tests {
                 json!({ "rect": { "x": 10, "y": 20, "width": 300, "height": 40 }, "fill": "red" }),
                 json!({ "rect": { "x": 10, "y": 20, "width": 300, "height": 40, "fill": "red" }, "width": 4 }),
                 json!({ "rectangle": ["10", "20", "300", "40"], "fill": "red" }),
+                json!({ "type": "rect", "points": [[10, 20], [310, 60]], "fill": "red" }),
                 json!({ "shape": "rectangle", "x1": 10, "y1": 20, "x2": 310, "y2": 60, "fill": "red" }),
                 json!("{\"rect\": [10, 20, 300, 40], \"fill\": \"red\"}"),
             ]),
@@ -2239,10 +2254,16 @@ mod tests {
                 // A line can't be filled: that is meant as its colour. (It came out a hair thin.)
                 json!({ "line": [[1, 2], [30, 40]], "fill": "brown" }),
             ]),
+            (json!({ "ellipse": [500, 300, 50, 50], "fill": "red" }), vec![
+                json!({ "ellipse": [500, 300, 50, 50], "color": "red", "fill": true }),
+                json!({ "circle": [500, 300, 50], "color": "red", "filled": "true" }),
+                json!({ "ellipse": [500, 300, 50, 50], "fill": [237, 28, 36] }),
+            ]),
             (json!({ "polygon": [[0, 0], [100, 0], [50, 80]], "fill": "red" }), vec![
                 json!({ "triangle": [[0, 0], [100, 0], [50, 80]], "fill": "red" }),
                 json!({ "type": "polygon", "points": [[0, 0], [100, 0], [50, 80]], "fill": "red" }),
                 json!({ "points": "0,0 100,0 50,80", "fill": "red" }),
+                json!({ "type": "rect", "points": [[0, 0], [100, 0], [50, 80]], "fill": "red" }),
                 json!({ "polygon": [[[0, 0], [100, 0], [50, 80]]], "fill": "red" }),
             ]),
             (json!({ "text": "Hallo", "at": [500, 80], "size": 50, "color": "red" }), vec![
@@ -2257,6 +2278,8 @@ mod tests {
                 assert_eq!(one(other.clone()), one(shape.clone()), "{other}");
             }
         }
+        // A box around the writing isn't how thick the pen is.
+        assert_eq!(one(json!({ "text": "Hallo", "at": [500, 80], "size": 50, "width": 300 })).width, 10.0);
         // A bow tie has as much on one side as on the other, and is filled all the same.
         assert!(one(json!({ "polygon": [[0, 0], [100, 100], [100, 0], [0, 100]], "fill": "red" })).fill.is_some());
         // All of it beside the sheet: that became a line down its edge. Partly beside is fine.
