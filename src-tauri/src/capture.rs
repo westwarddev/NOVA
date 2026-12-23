@@ -708,11 +708,11 @@ impl Drop for LeftOut {
 /// NOVA's own face, which lies over everything: its island and its panel. The AI has to see what
 /// is under them.
 pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
-    // Before Windows 10 2004 a window left out isn't gone but black, all of it: better the small
-    // island as it is than a black box many times its size.
+    // Before Windows 10 2004 a window left out isn't gone but black, all of it. For the panel that
+    // will do, but the island's window is many times its size: better the island as it is.
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let can = *CAN.get_or_init(|| crate::windows_look::windows::windhawk::build().and_then(|build| build.split('.').next()?.parse::<u32>().ok()).is_none_or(|build| build >= 19041));
-    let labels: &[&str] = if can { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[] };
+    let labels: &[&str] = if can { &[crate::assistant::PANEL_LABEL, crate::island::ISLAND_LABEL] } else { &[crate::assistant::PANEL_LABEL] };
     LeftOut::new(own_windows(app, labels))
 }
 
