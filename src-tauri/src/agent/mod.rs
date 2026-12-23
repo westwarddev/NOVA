@@ -878,7 +878,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             eprintln!("[NOVA] Asking the AI once more in {wait:?}: {error}");
             faultlog::note("KI", || format!("noch einmal in {} ms: {error}", wait.as_millis()));
             if wait > Duration::from_secs(3) {
-                status(channel, Status::Thinking, Some("Die KI ist gerade überlastet, gleich geht es weiter"));
+                status(channel, Status::Thinking, Some("Wartet kurz, die KI ist überlastet"));
             }
             if !wait_unless_cancelled(app, wait).await {
                 break Err("Stopped".to_string());
@@ -942,6 +942,22 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         if turn.calls.is_empty() && turn.text.is_empty() && matches!(&turn.stop, Stop::Other(reason) if reason != "pause_turn") && garbled < 2 {
             garbled += 1;
             continue;
+        }
+        // Not a word and not a step for the whole request: the island said "Erledigt" to that.
+        // After steps it is fine, they are the answer.
+        if !answered && says_nothing(&turn) {
+            if garbled < if hands_free { 1 } else { 2 } {
+                garbled += 1;
+                continue;
+            }
+            before.restore(&mut lock(session_of(app)));
+            if !hands_free {
+                return Err("Die KI hat nichts geantwortet. Versuch es noch mal.".into());
+            }
+            // Live hears the whole room: what gets no answer twice wasn't meant for NOVA, and the
+            // island goes back to listening (`LIVE_NOTE`).
+            emit(channel, AgentEvent::Text { text: "…".into() });
+            return Ok(());
         }
 
         lock(session_of(app)).messages.push(turn.message());
@@ -1030,6 +1046,11 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         }
     }
     Err("Das waren zu viele Schritte auf einmal. Teil es in kleinere Aufgaben.".into())
+}
+
+/// The AI ended its answer as usual, only that there is nothing in it.
+fn says_nothing(turn: &provider::Turn) -> bool {
+    turn.stop == Stop::EndTurn && turn.calls.is_empty() && turn.text.trim().is_empty()
 }
 
 /// NOVA Live: the display the user works on, with where its buttons are. After something was done
@@ -2493,6 +2514,21 @@ mod tests {
         assert!(!too_long("Overloaded"));
         assert!(too_long("The input token count (1100000) exceeds the maximum number of tokens allowed (1048576)."));
         assert!(too_long("input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000"));
+    }
+
+    #[test]
+    fn an_answer_without_a_word_or_a_step_is_none() {
+        let turn = |text: &str, stop: Stop, calls: usize| provider::Turn {
+            text: text.into(),
+            calls: vec![provider::ToolCall { id: "1".into(), name: "open_app".into(), input: Ok(json!({})) }; calls],
+            native: None,
+            stop,
+            usage: Default::default(),
+            model: None,
+        };
+        assert!(says_nothing(&turn("", Stop::EndTurn, 0)) && says_nothing(&turn(" \n", Stop::EndTurn, 0)));
+        assert!(!says_nothing(&turn("…", Stop::EndTurn, 0)), "that is what Live's AI says to talk in the room");
+        assert!(!says_nothing(&turn("", Stop::ToolUse, 1)) && !says_nothing(&turn("", Stop::MaxTokens, 0)));
     }
 
     #[test]
