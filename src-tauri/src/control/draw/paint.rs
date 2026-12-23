@@ -888,13 +888,19 @@ fn unasked(target: &Target) -> Result<(), String> {
     Ok(())
 }
 
+/// What a control is called, for the log. Not the title: it has the name of the user's picture in it.
+fn said_of(name: &str) -> String {
+    let name = name.trim();
+    if name.ends_with("Paint") && name != "Paint" { format!("{} Zeichen", name.chars().count()) } else { name.chars().take(28).collect() }
+}
+
 /// All that Paint says about itself, for the log, in lines that fit there.
 fn list(controls: &[Control]) {
     if !faultlog::on() {
         return;
     }
     for (row, some) in controls.chunks(14).take(16).enumerate() {
-        faultlog::note("Paint", || some.iter().enumerate().map(|(i, c)| format!("{}:{} „{}“ {} {:?}", row * 14 + i, c.kind, c.name.chars().take(28).collect::<String>(), c.id.chars().take(20).collect::<String>(), c.rect)).collect::<Vec<_>>().join(" | "));
+        faultlog::note("Paint", || some.iter().enumerate().map(|(i, c)| format!("{}:{} „{}“ {} {:?}", row * 14 + i, c.kind, said_of(&c.name), c.id.chars().take(20).collect::<String>(), c.rect)).collect::<Vec<_>>().join(" | "));
     }
 }
 
@@ -1309,6 +1315,11 @@ slider|Zoom|ZoomSliderControl|1498,972,130,32";
         let sliders = [(164, 394, 32, 239), (164, 693, 32, 240)];
         assert_eq!(free(found.canvas, found.view, &sliders), (332, 331, 1484, 968));
         assert_eq!(free((150, 331, 1500, 637), found.view, &sliders).0, 210);
+    }
+
+    #[test]
+    fn the_log_doesnt_name_the_users_picture() {
+        assert_eq!([said_of("Kontoauszug Mai.png \u{2013} Paint"), said_of("Farbe 1: Schwarz"), said_of("Paint")], ["27 Zeichen", "Farbe 1: Schwarz", "Paint"]);
     }
 
     #[test]

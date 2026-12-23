@@ -1125,7 +1125,15 @@ fn head(input: &Value) -> Result<Job, String> {
     let clear = input["clear"].as_bool().unwrap_or_else(|| input["clear"].as_str().is_some_and(|text| text.trim().eq_ignore_ascii_case("true")));
     // An empty sheet takes everything along, one by one would only take longer.
     let undo = if clear { 0 } else { numbers(&input["undo"]).first().copied().unwrap_or(0.0).clamp(0.0, MOST_SHAPES as f64) as usize };
-    Ok(Job { what: input["what"].as_str().unwrap_or_default().trim().chars().take(60).collect(), place: place(input)?, undo, clear, shapes: Vec::new(), left_out: Vec::new() })
+    let place = place(input)?;
+    let place = if undo > 0 && matches!(place, Place::Paint(_)) { where_it_drew(place, &pc::open_windows(), LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|drawn| drawn.window)) } else { place };
+    Ok(Job { what: input["what"].as_str().unwrap_or_default().trim().chars().take(60).collect(), place, undo, clear, shapes: Vec::new(), left_out: Vec::new() })
+}
+
+/// "Mach die Katze rot" takes back what NOVA drew, and that is in one window only. The user's own
+/// picture may be in front by now, and it would have got the red cat.
+fn where_it_drew(place: Place, windows: &[pc::WindowInfo], drew: Option<isize>) -> Place {
+    windows.iter().find(|w| Some(w.hwnd) == drew && is_paint(w)).map_or(place, |w| Place::Paint(Some(target(w))))
 }
 
 /// Reads the shapes out of the tool's input while the AI is still writing it.
@@ -2583,6 +2591,10 @@ mod tests {
         let picked = |windows: &[pc::WindowInfo], coming: Option<&Coming>| paint_among(windows, coming).map(|w| w.hwnd);
         let open = [window(1, "opera", false), window(2, "mspaint", false), window(3, "mspaint", true)];
         assert_eq!((picked(&open, None), picked(&open[..2], None), picked(&open[..1], None)), (Some(3), Some(2), None), "the one in front, else the nearest");
+        // "Mach die Katze rot", with the user's photo in front of NOVA's cat.
+        let changed = |drew: Option<isize>| where_it_drew(Place::Paint(Some(target(&open[2]))), &open, drew);
+        assert_eq!((changed(Some(2)), changed(Some(3))), (Place::Paint(Some(target(&open[1]))), Place::Paint(Some(target(&open[2])))));
+        assert_eq!([changed(Some(1)), changed(Some(9)), changed(None)], [(); 3].map(|()| Place::Paint(Some(target(&open[2])))), "that one is gone, or was another app");
         // "Öffne Paint und mal ein Haus": its window isn't there yet, and must not come up a second time.
         let coming = |known: &[isize], ago: Duration| Coming { since: Instant::now().checked_sub(ago).unwrap(), known: known.to_vec() };
         assert!(coming(&[], Duration::from_secs(5)).may_come() && !coming(&[], Duration::from_secs(16)).may_come());

@@ -61,6 +61,10 @@ pub mod faultlog {
             println!("{what}  {}", text());
         }
     }
+
+    pub fn nameless(text: &str) -> String {
+        text.to_string()
+    }
 }
 
 pub mod nova_live {
