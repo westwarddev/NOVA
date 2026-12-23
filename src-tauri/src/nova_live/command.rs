@@ -247,9 +247,10 @@ pub fn normalize(text: &str) -> String {
         words.drain(at..at + 2);
     }
     // "Öffner Pint" was "Öffne Paint".
-    if words.len() > 1 && matches!(words[0], "öffner" | "öffnet" | "offne" | "öffen" | "eröffne") {
+    if words.len() > 1 && matches!(words[0], "öffner" | "offner" | "öffnet" | "offne" | "öffen" | "eröffne") {
         words[0] = "öffne";
     }
+    as_it_was_said(&mut words);
     // "Machst du mal lauter?", "Öffnest du mir Paint?" But "Jetzt öffnest du Paint" explains it to somebody.
     if words.len() > 2 && words[1] == "du" && !explains {
         if let Some((_, verb)) = ASKED_AS.iter().find(|(asked, _)| *asked == words[0]) {
@@ -391,6 +392,45 @@ pub fn normalize(text: &str) -> String {
     polite(&words.join(" "))
 }
 
+/// Whole commands as the recognizer hears them now and then, set right where nothing else can have
+/// been meant. (Of 500 spoken by synthetic voices, these came more than once or would be common.)
+fn as_it_was_said(words: &mut Vec<&str>) {
+    let meant: &[&str] = match words.as_slice() {
+        ["leise"] => &["leiser"],
+        ["pausa"] => &["pause"],
+        ["helle"] => &["heller"],
+        ["dunkle"] => &["dunkler"],
+        ["unter"] => &["runter"],
+        ["neue", "tab" | "tap"] => &["neuer", "tab"],
+        ["nächste", "tab" | "tap"] => &["nächster", "tab"],
+        ["vorige" | "vorherige" | "letzte", "tab" | "tap"] => &["voriger", "tab"],
+        ["druck" | "duck" | "drift" | "track", "enter"] => &["drück", "enter"],
+        ["druck" | "duck" | "drift" | "track", "escape"] => &["drück", "escape"],
+        ["musik", "on"] => &["musik", "an"],
+        ["next" | "nächster", "song" | "sound"] => &["nächster", "song"],
+        ["zum" | "sum" | "summen", "rein"] => &["zoom", "rein"],
+        ["zum" | "sum" | "summen", "raus"] => &["zoom", "raus"],
+        ["voll", "bild"] => &["vollbild"],
+        ["zeig", "nummer"] => &["zeig", "nummern"],
+        ["liebe", "beenden"] => &["live", "beenden"],
+        // "Nach YouTube auf" was "Mach YouTube auf"; "Of my Instagram" and "Startet Spotify".
+        ["nach", name @ .., "auf" | "zu" | "aus"] if is_program(&name.join(" ")) => {
+            words[0] = "mach";
+            return;
+        }
+        ["startet", name @ ..] if is_program(&name.join(" ")) => {
+            words[0] = "starte";
+            return;
+        }
+        ["of", name] | ["of", "a" | "my" | "the", name] if is_program(name) || *name == "pint" => {
+            *words = vec!["öffne", name];
+            return;
+        }
+        _ => return,
+    };
+    *words = meant.to_vec();
+}
+
 /// "Such nach Katzen, okay?", "Öffne Paint, ja?": what hangs on behind a comma is no part of it.
 fn without_tag(text: &str) -> &str {
     let whole = text.trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -465,7 +505,7 @@ fn begins_command(word: &str) -> bool {
 
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
-    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
+    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scoll", "scroll"), ("schroll", "scroll"), ("click", "klick"), ("drückt", "drück"), ("fügt", "füg"), ("kopiert", "kopier"), ("speichert", "speicher"), ("wechselt", "wechsel"), ("zeigt", "zeig"), ("macht", "mach"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
     ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("zoome", "zoom"), ("zoomt", "zoom"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
@@ -2714,6 +2754,22 @@ mod tests {
             assert!(!perhaps_live(name), "{name}");
         }
         assert_eq!(fast("Öffner Pint."), Command::Open("pint".into()));
+    }
+
+    #[test]
+    fn a_command_is_known_as_the_recognizer_hears_it() {
+        for (heard, meant) in [
+            ("Drückt Enter.", "Drück Enter"), ("Duck Enter.", "Drück Enter"), ("Track escape.", "Drück Escape"), ("Fügt das ein.", "Füg das ein"), ("Macht das Fenster zu.", "Mach das Fenster zu"), ("Macht lauter.", "Mach lauter"), ("Wechselt zu Chrome.", "Wechsel zu Chrome"), ("Kopiert das.", "Kopier das"),
+            ("Click.", "Klick"), ("Click auf Weiter.", "Klick auf Weiter"), ("Scoll runter.", "Scroll runter"), ("Unter.", "Runter"), ("Leise.", "Leiser"), ("Dunkle.", "Dunkler"), ("Pausa.", "Pause"), ("Vorige Tab.", "Voriger Tab"), ("Musik on.", "Musik an"), ("Next Song.", "Nächster Song"), ("Zum Rein.", "Zoom rein"), ("Liebe Beenden.", "Live beenden"),
+            ("Nach YouTube auf.", "Mach YouTube auf"), ("Startet Spotify.", "Starte Spotify"), ("Of my Instagram.", "Öffne Instagram"), ("Of a pint.", "Öffne Pint"),
+        ] {
+            assert!(matches!(parse(meant), Parsed::Fast(_)), "{meant}");
+            assert_eq!(parse(heard), parse(meant), "{heard}");
+        }
+        // Talk that begins like that stays talk.
+        for said in ["Macht nichts.", "Macht Spaß.", "Macht ihr das Licht aus?", "Drückt mir die Daumen.", "Startet gleich.", "Of course.", "Nach Hause.", "Leise rieselt der Schnee.", "Unter dem Tisch.", "Zeigt sich morgen.", "Kopiert der das?"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
     }
 
     #[test]
