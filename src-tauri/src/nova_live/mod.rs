@@ -737,6 +737,8 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         // It ended what the hands were doing, and this is the rest of it.
         lock(&HELD).clear();
         memory.held = None;
+        // Said once more after that, it isn't impatience.
+        memory.before = None;
         clicks::hide_numbers(app);
         halt(app);
         return show(app, Some("Angehalten".into()), None);
@@ -1256,9 +1258,10 @@ fn do_it<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, 
     let mut did = Vec::new();
     // What the command before this one opened (a search: no name), and what was in front before.
     let mut opening: Option<(Option<String>, Option<isize>)> = None;
+    // Live was ended meanwhile, or this was stopped.
+    let over = || stop.load(Ordering::SeqCst) || halted();
     for command in commands {
-        // Live was ended meanwhile, or this was stopped.
-        if stop.load(Ordering::SeqCst) || halted() {
+        if over() {
             return;
         }
         let command = match command {
@@ -1298,6 +1301,9 @@ fn do_it<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, 
             match name {
                 Some(name) => comes_up(&name, before),
                 None => wait_for_front(before),
+            }
+            if over() {
+                return;
             }
         }
         let front = input::foreground();
@@ -2177,6 +2183,22 @@ mod tests {
         }
         assert_eq!(queue(&mut next, None, "Mal eine Katze"), "Ich habe schon acht Wünsche auf der Liste.");
         assert_eq!(next.len(), MOST_WISHES);
+    }
+
+    #[test]
+    fn stopp_ends_the_wait_for_a_window_that_was_opened() {
+        let _one = lock(&input::tests::FLAGS);
+        // One from before, that nothing has reset since, counts for nothing.
+        input::stop("Stopped by test");
+        let (work, started) = (input::errand(), Instant::now());
+        assert!(work.run(input::called_off).is_ok());
+        input::stop("Stopped by test");
+        work.run(|| {
+            comes_up("ein Programm das es nicht gibt", input::foreground());
+            wait_for_front(input::foreground());
+        });
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        input::reset();
     }
 
     #[test]
