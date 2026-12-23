@@ -356,7 +356,7 @@ fn without_tag(text: &str) -> &str {
     let Some((before, tag)) = whole.rsplit_once([',', '.', '!']) else { return text };
     let tag = tag.trim().to_lowercase();
     let asked = text.trim_end().ends_with('?');
-    if tag.is_empty() || before.trim().is_empty() || !(matches!(tag.as_str(), "okay" | "ok" | "ja" | "ne" | "nä" | "gell" | "verstanden") || (asked && matches!(tag.as_str(), "oder" | "nicht wahr"))) || !text[before.len() + 1..].starts_with(char::is_whitespace) {
+    if tag.is_empty() || before.trim().is_empty() || !(matches!(tag.as_str(), "okay" | "ok" | "ja" | "ne" | "nä" | "gell" | "verstanden" | "los" | "na los" | "mach schon" | "aber schnell" | "aber flott" | "aber dalli" | "hopp" | "hopp hopp" | "zack zack" | "danke dir") || (asked && matches!(tag.as_str(), "oder" | "nicht wahr"))) || !text[before.len() + 1..].starts_with(char::is_whitespace) {
         return text;
     }
     before
@@ -1444,7 +1444,7 @@ fn is_program(name: &str) -> bool {
 /// Words that are in no program's name: with one of them, more was said than a name.
 const NO_NAME: &[&str] = &[
     "und", "oder", "dann", "in", "im", "ins", "mit", "ohne", "von", "vom", "für", "auf", "bei", "zu", "zum", "zur", "nach", "an", "am", "ab", "wie", "was", "wer", "wo", "wann", "warum", "dass", "nein", "nicht", "nichts", "nix", "ist", "sind", "kann", "ich", "du", "er", "wir", "ihr", "mich", "dich", "sich", "mir", "dir", "uns",
-    "euch", "voll", "ganz", "weit", "schnell", "sagt", "geht", "klappt", "funktioniert", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
+    "euch", "voll", "ganz", "weit", "schnell", "statt", "anstatt", "sondern", "aber", "als", "damit", "sagt", "geht", "klappt", "funktioniert", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
 ];
 /// What stands on the screen or in the room rather than being a program or a window. Apps are
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
@@ -1578,7 +1578,7 @@ const CLICK_VERBS: &[(&str, Hand)] = &[
 /// Words of a place or a look: what is meant shows only on the screen, and the AI sees it.
 const ONLY_SEEN: &[&str] = &[
     "oben", "unten", "links", "rechts", "hier", "da", "dort", "daneben", "darunter", "darüber", "drüber", "drunter", "erste", "ersten", "erstes", "zweite", "zweiten", "dritte", "dritten", "letzte", "letzten", "letztes", "das", "es", "ihn", "sie", "irgendwo", "mitte", "rote", "roten", "blaue", "blauen", "grüne", "grünen", "gelbe", "gelben",
-    "geht", "klappt", "geklappt", "funktioniert", "sagt", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
+    "geht", "klappt", "geklappt", "funktioniert", "sagt", "ganze", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
 ];
 const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "tab", "feld", "textfeld", "menü", "menüpunkt", "symbol", "icon", "eintrag", "option", "punkt", "ordner", "datei", "wort", "farbe"];
 
@@ -2033,6 +2033,8 @@ fn open(said: &str) -> Option<String> {
         return (is_name(name) && (!article || known(name)) && name.split(' ').count() <= 3).then(|| name.to_string());
     }
     let (name, _) = bare_name(name.strip_suffix(" auf").unwrap_or(name));
+    // "Öffne mein Spotify", "meinen Browser". "Meine Fotos" are pictures, not the app.
+    let name = ["mein ", "meine ", "meinen ", "unser ", "unseren "].iter().find_map(|mine| name.strip_prefix(mine)).filter(|name| is_program(name) && !matches!(*name, "fotos" | "kalender" | "mail")).unwrap_or(name);
     // "Öffne Paint Paint": said twice, or heard twice.
     let twice: Vec<&str> = name.split(' ').collect();
     let name = if twice.len() % 2 == 0 && twice[..twice.len() / 2] == twice[twice.len() / 2..] { &name[..name.len() / 2] } else { name };
@@ -2252,7 +2254,7 @@ mod tests {
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_ne!(parse("Vielleicht hol Discord nach vorne"), Parsed::Fast(Command::SwitchTo("vielleicht hol discord".into())));
         assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", None)]);
-        for said in ["Könntest du vielleicht mal Paint öffnen?", "Kannst du Paint vielleicht öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint"] {
+        for said in ["Könntest du vielleicht mal Paint öffnen?", "Kannst du Paint vielleicht öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint", "Öffne mein Paint", "Öffne Paint, los!", "Öffne Paint, aber schnell!"] {
             assert_eq!(fast(said), Command::Open("paint".into()), "{said}");
         }
         assert_eq!(fast("Nochmal lauter"), fast("Noch lauter"));
@@ -2507,7 +2509,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
