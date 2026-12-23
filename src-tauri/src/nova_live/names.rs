@@ -170,6 +170,14 @@ const RUNS_AS: &[(&str, &str)] = &[
     ("microsoft.media.player", "Medienwiedergabe"),
 ];
 
+/// Whether a program goes by that name, also with its maker's or in full: "Microsoft Word" and
+/// "Word" are winword, "VS Code" is code, "Datei-Explorer" explorer. Surely only: "Visual Studio" isn't "Visual Studio Code".
+pub fn runs_as(wanted: &str, process: &str) -> bool {
+    let wanted = said_words(wanted);
+    let known = RUNS_AS.iter().filter(|(runs, _)| *runs == process).map(|(_, name)| *name);
+    known.chain([process]).any(|name| matches!(fit(&wanted, name), Some(Fit::Exact | Fit::Known(_) | Fit::Bare(0 | 1))))
+}
+
 /// How a window answers to a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Called {
@@ -592,6 +600,16 @@ mod tests {
     fn other_words_open_nothing() {
         for heard in ["Musik", "Haus", "Pinterest", "das", "Tor", "Fenster", "Bild", "Minecraft", ""] {
             assert_eq!(meant(heard), None, "{heard}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_known_by_its_full_name() {
+        for (wanted, process) in [("microsoft word", "winword"), ("Word", "winword"), ("VS Code", "code"), ("Datei-Explorer", "explorer"), ("Windows Explorer", "explorer"), ("Windows Terminal", "windowsterminal"), ("Microsoft Excel", "excel"), ("Opera GX", "opera"), ("Rechner", "calculatorapp")] {
+            assert!(runs_as(wanted, process), "{wanted}");
+        }
+        for (wanted, process) in [("Word", "wordpad"), ("Visual Studio", "code"), ("Microsoft", "winword"), ("paint.net", "mspaint"), ("EA", "steam"), ("Post", "olk")] {
+            assert!(!runs_as(wanted, process), "{wanted}");
         }
     }
 }
