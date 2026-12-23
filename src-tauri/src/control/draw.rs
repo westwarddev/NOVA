@@ -1444,7 +1444,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
                 }
             };
             if steps > 0 {
-                said.push(if seen.blank().is_some() { "The sheet was cleared.".into() } else { "The sheet couldn't be cleared.".to_string() });
+                said.push(if seen.blank().is_some() { "The sheet was cleared; for undo that counts as one more shape.".into() } else { "The sheet couldn't be cleared.".to_string() });
                 drawn.shapes.push((before, steps));
             }
         }
