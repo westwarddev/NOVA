@@ -1007,7 +1007,7 @@ pub fn played<R: Runtime>(app: &AppHandle<R>) -> Vec<Played> {
 }
 
 fn note_played<R: Runtime>(app: &AppHandle<R>) {
-    let Ok(Some(state)) = crate::media::platform::state() else { return };
+    let Ok(Some(state)) = crate::media::platform::state_heard() else { return };
     if !state.is_playing() || state.title().is_empty() {
         return;
     }
