@@ -98,7 +98,7 @@ const NOT_WORDS: &[&str] = &[
 /// how that is done, the AI finds out.
 const ELSEWHERE: &[&str] = &[
     "chat", "suchfeld", "suchleiste", "suche", "suchzeile", "adressleiste", "adresszeile", "browser", "editor", "notepad", "word", "excel", "powerpoint", "paint", "discord", "whatsapp", "teams", "slack", "telegram", "outlook", "steam", "spotify", "instagram", "google", "youtube", "betreff", "betreffzeile", "dokument", "tabelle", "zelle", "terminal", "konsole", "gruppe", "gruppenchat", "kommentare", "kommentarfeld", "nachrichtenfeld", "status",
-    "englisch", "deutsch", "französisch", "spanisch", "italienisch", "türkisch", "russisch", "großbuchstaben", "kleinbuchstaben", "fett", "kursiv", "rot", "blau", "grün", "gelb", "schwarz", "weiß",
+    "englisch", "deutsch", "französisch", "spanisch", "italienisch", "türkisch", "russisch", "großbuchstaben", "kleinbuchstaben", "groß", "klein", "anführungszeichen", "anführungsstrichen", "klammern", "fett", "kursiv", "rot", "blau", "grün", "gelb", "schwarz", "weiß",
 ];
 /// Where people are written to: "Schreib Max auf Discord Hallo".
 const PROGRAMS: &[&str] = &["discord", "whatsapp", "teams", "slack", "telegram", "instagram", "signal", "skype", "steam"];
@@ -190,6 +190,10 @@ pub fn typed(text: &str) -> Option<Typed> {
     if end > at + 2 && said[end - 2].2.ends_with("feld") && matches!(said[end - 1].2.as_str(), "hier" | "da" | "dort") {
         end -= 1;
     }
+    // "Schreib Hallo rein, bitte"
+    if end > at + 2 && said[end - 1].2 == "bitte" && matches!(said[end - 2].2.as_str(), "rein" | "hinein" | "hin" | "hierhin" | "dahin") {
+        end -= 1;
+    }
     // "Schreib Hallo rein", "Schreib da Hallo Max rein".
     if verb == Verb::Write && sure && end > at + 1 && said[end - 1].2 == "hin" {
         end -= 1;
@@ -197,12 +201,14 @@ pub fn typed(text: &str) -> Option<Typed> {
         if behind.len() > 1 || !said[at..end].iter().any(|(.., w)| GOES_IN.iter().any(|verb| w.strip_prefix(verb).is_some_and(|end| matches!(end, "" | "e" | "t" | "st" | "en" | "te" | "ten" | "et")))) {
             end -= behind.len();
             sure = true;
+            // "Schreib Hallo Max bitte rein"
+            end -= usize::from(end > at + 1 && matches!(said[end - 1].2.as_str(), "bitte" | "mal"));
         }
     }
     let rest = &said[at..end];
     let (first, last) = (rest[0].2.as_str(), rest[rest.len() - 1].2.as_str());
     // "Tipp auf Speichern", "Tipp das an": a click. "Tippe Enter": a key.
-    if verb == Verb::Type && !place && (matches!(first, "auf" | "an" | "drauf" | "rauf" | "darauf" | "doppelt" | "zweimal") || (rest.len() <= 3 && last == "an") || (rest.len() == 1 && matches!(first, "enter" | "eingabetaste"))) {
+    if verb == Verb::Type && !place && (matches!(first, "auf" | "an" | "drauf" | "rauf" | "darauf" | "doppelt" | "zweimal") || (rest.len() <= 3 && last == "an") || (rest.len() == 1 && is_a_key(first))) {
         return None;
     }
     // "Schreib viel langsamer", "Tippe schneller", "Schreib nicht so schnell"
@@ -214,8 +220,15 @@ pub fn typed(text: &str) -> Option<Typed> {
         return None;
     }
     let quoted = text[..rest[0].0].trim_end().ends_with(':');
+    // "Schreib da nicht rein", "Schreib es rein": nothing of that is to be read there.
+    if !quoted && rest.len() == 1 && matches!(first, "nicht" | "nichts" | "es" | "ihn") {
+        return None;
+    }
     let made_up = verb == Verb::Dictate && NOT_WORDS.contains(&first) && a_message(rest);
     if made_up || to_think_up(text, rest, quoted, verb == Verb::Give) || !sure && (NOT_WORDS.contains(&first) && !a_saying(rest) || a_message(rest) || to_somebody(text, rest)) {
+        return None;
+    }
+    if !quoted && rest.len() > 1 && how_it_looks(text, rest) {
         return None;
     }
     // "… und schick es ab": sending is never done on the quick. "… und speicher das" is a second wish.
@@ -271,6 +284,18 @@ fn elsewhere(rest: &[Word]) -> bool {
     })
 }
 
+/// "Hallo ohne Punkt", "Hallo mit drei Ausrufezeichen", "Hallo groß", "stattdessen Tschüss": told
+/// about the words, and none of them.
+fn how_it_looks(text: &str, rest: &[Word]) -> bool {
+    let word = |back: usize| rest.len().checked_sub(back).map_or("", |at| rest[at].2.as_str());
+    let mark = matches!(word(1), "punkt" | "punkte" | "punkten" | "komma" | "kommas" | "ausrufezeichen" | "fragezeichen" | "doppelpunkt" | "leerzeichen" | "satzzeichen" | "bindestrich");
+    let with = |w: &str| matches!(w, "mit" | "ohne");
+    let instead = |w: &str| matches!(w, "stattdessen" | "anstatt" | "statt");
+    // "Lieber Max" has a capital.
+    let rather = rest[0].2 == "lieber" && text[rest[0].0..].starts_with('l');
+    mark && rest.len() > 2 && (with(word(2)) || rest.len() > 3 && with(word(3))) || rest.len() == 2 && matches!(word(1), "groß" | "klein") || instead(&rest[0].2) || rest.len() == 3 && instead(word(2)) || rather
+}
+
 /// "Schreib dreimal Hallo", "Tippe 10 mal …".
 fn times(rest: &[Word]) -> bool {
     let number = |w: &str| super::count::number(w).is_some();
@@ -293,10 +318,14 @@ fn and_then_does(rest: &[Word]) -> bool {
     rest[from..].windows(2).any(|pair| matches!(pair[0].2.as_str(), "und" | "dann") && matches!(pair[1].2.as_str(), "klick" | "klicke" | "speicher" | "speichere" | "speichern" | "abspeichern" | "bestätige" | "bestätigen"))
 }
 
+fn is_a_key(word: &str) -> bool {
+    matches!(word, "enter" | "tab" | "tabulator" | "esc" | "escape" | "rücktaste" | "leertaste" | "eingabetaste" | "entertaste") || word.ends_with("-taste")
+}
+
 /// "Tippe Hallo und drück Tab", "Schreib Hallo, drück Enter und schreib …": keys, and what comes
 /// after them. "Ich drück dann auf Enter" is text.
 fn presses(text: &str, rest: &[Word]) -> bool {
-    let key = |w: &str| matches!(w, "enter" | "tab" | "tabulator" | "strg" | "steuerung" | "alt" | "esc" | "escape" | "shift" | "umschalt") || w.contains("taste") || matches!(w, "knopf" | "button" | "auf");
+    let key = |w: &str| is_a_key(w) || matches!(w, "strg" | "steuerung" | "alt" | "shift" | "umschalt" | "knopf" | "button" | "auf");
     (1..rest.len()).any(|at| {
         let told = matches!(rest[at - 1].2.as_str(), "und" | "dann" | "danach") || text[..rest[at - 1].1].ends_with(['.', ',', '!', '?']);
         told && matches!(rest[at].2.as_str(), "drück" | "drücke" | "drückt") && rest[at + 1..].iter().take(3).any(|(.., w)| key(w))
@@ -333,6 +362,8 @@ fn to_think_up(text: &str, rest: &[Word], quoted: bool, give: bool) -> bool {
         "oben" | "unten" | "links" | "rechts" | "drunter" | "darunter" | "drüber" | "darüber" | "daneben" | "dahinter" | "davor" => !quoted && rest.len() > 1,
         // "Die Zahlen von eins bis zehn"
         "die" | "alle" if matches!(word(1), "zahlen" | "buchstaben") => word(2) == "von" || rest.len() == 2,
+        // "Den Namen Müller": what it is called, and maybe where it goes.
+        _ if its && !quoted && matches!(word(1), "namen" | "name" | "titel" | "betreff" | "adresse" | "anschrift" | "e-mail" | "email" | "straße" | "ort" | "datum" | "postleitzahl" | "telefonnummer" | "handynummer") => true,
         _ => its && !quoted && (give || rest.len() <= 2),
     };
     // "Python Code für Tetris"
@@ -880,6 +911,8 @@ mod tests {
             ("Schreib den Satz: ich bin gleich da", "ich bin gleich da", true),
             ("Schreib das Wort Haus", "Haus", true),
             ("Schreib die Zahl 5", "5", true),
+            ("Schreib Hallo Max bitte rein", "Hallo Max", true),
+            ("Schreib Hallo Max rein, bitte.", "Hallo Max", true),
             ("Tippe den Code 1234 ein", "1234", true),
             ("Tippe max@web.de ist meine neue Adresse", "max@web.de ist meine neue Adresse", true),
             ("Tippe iPhone ist mir zu teuer", "iPhone ist mir zu teuer", true),
@@ -929,7 +962,7 @@ mod tests {
             "Schreib Mama ich komme später", "Schreib Max, wann kommst du", "Schreib Lisa: Bin gleich da", "Schreib Hallo an Max", "Diktiere eine Mail an Luca", "Schreib nichts mehr", "Schreib Hallo und dann schick es ab", "Schreib Hallo und abschicken", "Schreib Hallo, schick es ab", "Schreib Hallo und klick auf OK", "Tippe 500 und bestätige", "Tipp da drauf", "Tippe Enter",
             "Schreibt ihr noch?", "Tippt er schon wieder?", "Schreiben wir morgen eine Arbeit?",
             "Schreib hier eine Entschuldigung rein", "Schreib hier ein kurzes Gedicht über Katzen", "Schreib hier rein: ein Gedicht über Katzen", "Tippe einen Text über Hunde", "Schreib da irgendwas rein", "Schreib da was Schönes rein", "Schreib hier rein, dass ich später komme", "Schreib da oben Hallo rein", "Gib mein Passwort ein", "Gib den Code 1234 ein", "Tippe das Passwort",
-            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal", "Schreib langsamer", "Schreib bei Name Max", "Schreib Hallo in Zelle B2", "Schreib den Code Zeile für Zeile", "Tippe Hallo und drück Tab", "Tippe Hallo und drück Strg S", "Schreib Hallo Welt, drück Enter und schreib wie geht's", "Schreib hier Hallo und mach das fett", "Schreib Hallo und drück auf Senden", "Schreib nicht so schnell", "Tippe schneller", "Schreib mein Passwort rein", "Schreib Max auf Discord Hallo", "Schreib Max im Teams Chat Hallo",
+            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal", "Schreib langsamer", "Schreib da nicht rein", "Schreib es rein", "Schreib Hallo ohne Punkt", "Schreib Hallo mit drei Ausrufezeichen", "Schreib Hallo in Anführungszeichen", "Schreib Hallo groß", "Schreib stattdessen Tschüss", "Schreib lieber Tschüss", "Schreib Hallo statt Tschüss", "Tippe Escape", "Schreib den Namen Müller rein", "Schreib bei Name Max", "Schreib Hallo in Zelle B2", "Schreib den Code Zeile für Zeile", "Tippe Hallo und drück Tab", "Tippe Hallo und drück Strg S", "Schreib Hallo Welt, drück Enter und schreib wie geht's", "Schreib hier Hallo und mach das fett", "Schreib Hallo und drück auf Senden", "Schreib nicht so schnell", "Tippe schneller", "Schreib mein Passwort rein", "Schreib Max auf Discord Hallo", "Schreib Max im Teams Chat Hallo",
         ] {
             assert_eq!(super::typed(said), None, "{said}");
         }
