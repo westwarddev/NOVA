@@ -924,7 +924,7 @@ pub fn number<R: Runtime>(app: &AppHandle<R>, number: u32, hand: Hand) -> Result
         let (wish, note) = wish(&shown.spots, at, hand);
         return Ok(Picked::Ask(wish, note));
     }
-    let Some(place) = place_now(&shown, spot.at, frame) else {
+    let Some(place) = place_now(&shown, spot.at, frame, hand) else {
         return Ok(Picked::Done(Done::No(match show_numbers(app)? {
             Done::Did(_) => "Da hat sich gerade etwas geändert. Hier sind neue Nummern.".into(),
             _ => "Da hat sich gerade etwas geändert. Sag mir, was ich anklicken soll.".into(),
@@ -939,7 +939,7 @@ pub fn number<R: Runtime>(app: &AppHandle<R>, number: u32, hand: Hand) -> Result
 
 /// Where a numbered control shows by now: the user may have scrolled, or moved the window. None:
 /// it is gone, or another thing has taken its place.
-fn place_now(shown: &Shown, at: usize, frame: Rect) -> Option<Rect> {
+fn place_now(shown: &Shown, at: usize, frame: Rect, hand: Hand) -> Option<Rect> {
     let control = &shown.view.controls[at];
     let by = (frame.0 - shown.rect.0, frame.1 - shown.rect.1);
     let within = shown.view.seen[at].within;
@@ -950,7 +950,7 @@ fn place_now(shown: &Shown, at: usize, frame: Rect) -> Option<Rect> {
         let stayed = (rect.0 - control.rect.0 - by.0).abs() <= 6 && (rect.1 - control.rect.1 - by.1).abs() <= 6;
         // Long lists use the same entry again for another line. And a button can stay where it is and
         // be another: "Weiter" is "Jetzt kaufen" one step on.
-        let same = name == control.name || (stayed && !for_the_ai(&shown.window, &name, shown.hand));
+        let same = name == control.name || (stayed && !for_the_ai(&shown.window, &name, hand));
         Some((same, common(rect, within).filter(|part| !away && part.2 >= LEAST && part.3 >= LEAST)))
     };
     let (same, place) = look()?;
