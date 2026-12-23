@@ -293,6 +293,8 @@ mod tests {
                 assert!(file.size > 0 && !file.name.contains(['/', '\\']));
                 // Revisions are pinned (a tag, a commit or a package version), never "main".
                 assert!(!file.url.contains("/resolve/main/"));
+                // Its history was rewritten: this one answers "not found", and nobody could get the recognizer.
+                assert!(!file.url.contains("/resolve/8f23f0c"));
             }
         }
         assert_eq!(voice("nova:thorsten-high").map(|i| i.id), Some("thorsten-high"));
