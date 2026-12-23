@@ -191,6 +191,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         pointer::hide();
         crate::agent::cancel_run(&handle);
         overlay::clear(&handle);
+        crate::nova_live::taken_back(&handle);
     });
     // Minecraft profiles stay set up by themselves: soon after start, then twice a minute.
     let app = app.clone();
