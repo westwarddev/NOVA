@@ -157,6 +157,23 @@ struct Inner {
     panel_asked_at: Option<Instant>,
 }
 
+impl Inner {
+    /// The conversation is over. False if it was already: the page has said so itself, and this is
+    /// the fallback of the same closing. NOVA Live may have handed the page a request since, which
+    /// needs it awake.
+    fn close(&mut self) -> bool {
+        if !self.panel_open && !self.collapsing {
+            return false;
+        }
+        self.panel_open = false;
+        self.collapsing = false;
+        // A wake-up cancelled before the page loaded mustn't fire at the next opening.
+        self.pending_wake = None;
+        self.panel_idle_since = Some(Instant::now());
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct AssistantState {
     inner: Mutex<Inner>,
@@ -315,10 +332,14 @@ struct CollapseEvent {
 fn show_panel<R: Runtime>(app: &AppHandle<R>, panel: &WebviewWindow<R>) {
     crate::desktop::set_page_visible(panel, true);
     let wake = state(app).lock().pending_wake.take();
+    let asks = wake.as_ref().is_some_and(|wake| wake.request.is_some());
     let _ = app.emit_to(PANEL_LABEL, EVENT_EXPAND, ExpandEvent { origin: Corner::default(), wake });
     // A question is likely next: warm the AI provider's cache (skipped while
     // it's still warm) and NOVA's voice.
     crate::tts::warm(app);
+    if asks {
+        return;
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
 }
@@ -385,13 +406,8 @@ fn hide_panel<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     if state.collapse_generation.load(Ordering::SeqCst) != generation {
         return;
     }
-    {
-        let mut inner = state.lock();
-        inner.panel_open = false;
-        inner.collapsing = false;
-        // A wake-up cancelled before the page loaded mustn't fire at the next opening.
-        inner.pending_wake = None;
-        inner.panel_idle_since = Some(Instant::now());
+    if !state.lock().close() {
+        return;
     }
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
         let _ = panel.hide();
@@ -572,6 +588,8 @@ pub async fn assistant_headless_done<R: Runtime>(app: AppHandle<R>, window: Webv
 pub fn ready_for_live<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
+    // The island shows that the microphone is open, also while the user keeps it switched off.
+    crate::island::prepare(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let there = {
@@ -601,8 +619,14 @@ pub fn ready_for_live<R: Runtime>(app: &AppHandle<R>) {
 /// works in; the island shows what happens, and asks there when something needs a yes.
 pub fn hand_on<R: Runtime>(app: &AppHandle<R>, request: String) {
     let open = {
-        let inner = state(app).lock();
-        inner.panel_open && !inner.collapsing
+        let mut inner = state(app).lock();
+        // The conversation before is just closing: that is done with this, or `hide_panel` would
+        // send the page to sleep in the middle of the request.
+        if inner.collapsing {
+            inner.panel_open = false;
+            inner.collapsing = false;
+        }
+        inner.panel_open
     };
     wake_with(app, crate::wake::Source::Typed, false, false, Some(request), !open, false);
 }
@@ -648,12 +672,16 @@ fn wake_with<R: Runtime>(app: &AppHandle<R>, source: crate::wake::Source, listen
         crate::voice::prepare(app);
     }
     crate::tts::warm(app);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
     let (open, loaded) = {
         let inner = state(app).lock();
         (inner.panel_open && !inner.collapsing, inner.panel_loaded && !inner.panel_retiring)
     };
+    // The question is here already and goes out in a moment: warming the cache beside it is the
+    // whole prompt twice, and with a small plan's limit per minute the question was refused.
+    if call.request.is_none() || !loaded {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move { crate::agent::prewarm(&handle).await });
+    }
     if headless {
         wake_without_panel(app, call, loaded);
         return;
@@ -1092,6 +1120,20 @@ pub async fn assistant_appearance(db: tauri::State<'_, Database>) -> CommandResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_conversation_that_closed_takes_no_later_request_with_it() {
+        let handed_on = || WakeCall { source: crate::wake::Source::Typed, listen: false, hears: true, chime: false, headless: true, request: Some("Mal ein Haus".into()), toggle: false };
+        // Woken and closed again before the page was there: that call is off.
+        let mut inner = Inner { panel_open: true, collapsing: true, pending_wake: Some(handed_on()), ..Inner::default() };
+        assert!(inner.close());
+        assert!(!inner.panel_open && !inner.collapsing && inner.pending_wake.is_none() && inner.panel_idle_since.is_some());
+        // Closing falls back on itself a moment later. NOVA Live has handed on something since.
+        inner.pending_wake = Some(handed_on());
+        inner.panel_idle_since = None;
+        assert!(!inner.close());
+        assert!(inner.pending_wake.is_some() && inner.panel_idle_since.is_none());
+    }
 
     #[test]
     fn validates_shortcuts() {

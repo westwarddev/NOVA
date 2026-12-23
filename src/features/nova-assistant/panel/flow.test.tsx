@@ -3,7 +3,7 @@
 // idle → called → listening → thinking → speaking → listening again → idle,
 // or breaks it somewhere; afterwards the island has to be at rest again.
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_ISLAND_PREFS } from "@/features/island/types";
 import { FakeAudio, FakeUtterance, pc, speech } from "./flow.harness";
@@ -828,5 +828,224 @@ describe("in other situations", () => {
     await pass(3_000);
     expect(pc.mic).toBeNull();
     await atRest();
+  });
+});
+
+describe("with NOVA Live on", () => {
+  /** What stands under the bubble. */
+  const label = () => document.querySelector<HTMLElement>(".live-label[data-shown] .live-words")?.textContent ?? null;
+
+  it("does what Live hands on without opening, and shows the answer under the bubble", async () => {
+    await now(() => pc.live());
+    await pass(100);
+    await now(() => pc.handOn("Wie hoch ist der Eiffelturm?"));
+    await pass(200);
+    expect(pc.run).toMatchObject({ text: "Wie hoch ist der Eiffelturm?", voice: false });
+    expect(label()).toBe("Denkt nach");
+    await now(() => pc.reply("330 Meter."));
+    await pass(200);
+    expect(label()).toBe("330 Meter.");
+    expect(pc.open).toBe(false);
+    await pass(20_000);
+    expect(label()).toBeNull();
+    await now(() => pc.live({ on: false }));
+    await atRest();
+  });
+
+  it("shows what comes back at once, an answer as well as a refusal", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie spät ist es?"));
+    // Before the island is told anything the next time.
+    await now(() => pc.reply("Es ist 14:05 Uhr."));
+    await pass(200);
+    expect(label()).toBe("Es ist 14:05 Uhr.");
+    await pass(20_000);
+    await now(() => pc.handOn("Mal ein Haus"));
+    await now(() => pc.fail("Das Monatslimit für NOVA AI ist erreicht."));
+    await pass(200);
+    expect(document.querySelector<HTMLElement>(".live-card")?.dataset.view).toBe("problem");
+    expect(document.querySelector(".live-card")?.textContent).toContain("Monatslimit");
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
+  it("leaves a long answer there long enough to read it", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Erklär mir, wie ein Regenbogen entsteht"));
+    await now(() => pc.reply("Ein Regenbogen entsteht, wenn die Sonne hinter dir steht und es vor dir regnet. Jeder Tropfen bricht das Licht und wirft es zurück. ".repeat(5)));
+    await pass(25_000);
+    expect(document.querySelector<HTMLElement>(".live-card")?.dataset.view).toBe("reply");
+    await pass(20_000);
+    expect(document.querySelector(".live-card")).toBeNull();
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest();
+  });
+
+  it("loses no request that comes in just as the one before is put away", async () => {
+    // The engine's page alone, as in its window: there it draws when it gets to it.
+    cleanup();
+    render(<PanelApp />);
+    await pass(100);
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie hoch ist der Eiffelturm?"));
+    await now(() => pc.reply("330 Meter."));
+    // Five seconds of quiet are nearly over; the next request arrives in the same moment as their end.
+    await pass(4_970);
+    expect(pc.called("assistant_headless_done")).toEqual([]);
+    await act(async () => {
+      pc.handOn("Und der Kölner Dom?");
+      vi.advanceTimersByTime(40);
+    });
+    await pass(200);
+    expect(pc.run?.text).toBe("Und der Kölner Dom?");
+    await now(() => pc.reply("157 Meter."));
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
+  it("isn't put to sleep by a timer that runs out while NOVA works", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Such mir einen Flug nach Rom"));
+    await now(() => void pc.emit("assistant://timer", { label: "Pizza" }));
+    await pass(3_000);
+    expect(pc.called("assistant_headless_done")).toEqual([]);
+    await now(() => pc.reply("Um 9 Uhr geht einer."));
+    await pass(6_500);
+    expect(pc.called("assistant_headless_done")).toHaveLength(1);
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
+  it("never opens a microphone of its own beside Live's, however Live was started", async () => {
+    // The engine's page alone, as in its window: what the island's page knows doesn't help it.
+    cleanup();
+    render(<PanelApp />);
+    await pass(100);
+    await clickIsland();
+    await pass(900);
+    await now(() => pc.say("Wie wird das Wetter?"));
+    // Started from the settings, or by the wake word: the engine only hears of it.
+    await now(() => pc.live());
+    await now(() => pc.reply("Sonnig."));
+    await pass(6_000);
+    expect(pc.mic).toBeNull();
+    // Live is over: after the next spoken reply NOVA listens again as always.
+    await now(() => pc.live({ on: false }));
+    await atRest();
+    await clickIsland();
+    await pass(900);
+    await now(() => pc.say("Und morgen?"));
+    await now(() => pc.reply("Regen."));
+    await pass(2_500);
+    await nothingMore();
+    await atRest();
+  });
+
+  it("reads nothing aloud that Live asked for: meanwhile it would hear nothing", async () => {
+    pc.change({ speakReplies: true });
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie hoch ist der Eiffelturm?"));
+    await pass(200);
+    await now(() => pc.reply("330 Meter."));
+    await pass(3_000);
+    expect(speech.said).toEqual([]);
+    await now(() => pc.live({ on: false }));
+    await atRest();
+    // Typed without Live, spoken replies are what they were.
+    await act(async () => void (await pc.invoke("island_send", { text: "Wie spät ist es?" })));
+    await pass(100);
+    await now(() => pc.reply("Neun Uhr."));
+    await pass(1_000);
+    expect(speech.said).toEqual(["Neun Uhr."]);
+    await atRest();
+  });
+
+  it("says nothing about what wasn't meant for NOVA", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Ja und dann hat er gesagt, dass er nicht kommt"));
+    await pass(3_000);
+    await now(() => pc.reply("…"));
+    await pass(100);
+    expect(label()).toBeNull();
+    expect(document.querySelector(".live-card")).toBeNull();
+    await now(() => pc.live({ on: false }));
+    await pass(300);
+    expect(view()).toBeNull();
+    await atRest();
+  });
+
+  it("says why Live ended when nobody ended it", async () => {
+    await now(() => pc.live());
+    await pass(100);
+    await now(() => pc.live({ on: false, phase: "off", problem: "Das Mikrofon ist nicht mehr da." }));
+    await pass(300);
+    expect(view()).toBe("problem");
+    expect(text()).toContain("NOVA Live ist aus. Das Mikrofon ist nicht mehr da.");
+    await atRest(12_000);
+    // After ten minutes of quiet it is no failure.
+    await now(() => pc.live());
+    await pass(100);
+    await now(() => pc.live({ on: false, phase: "off", did: "Zehn Minuten war es still, darum habe ich NOVA Live beendet." }));
+    await pass(300);
+    expect(view()).toBe("reply");
+    expect(text()).toContain("Zehn Minuten war es still");
+    await atRest(12_000);
+    // Ended by the user: nothing to explain.
+    await now(() => pc.live());
+    await pass(100);
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await pass(300);
+    expect(view()).toBeNull();
+  });
+
+  it("doesn't open an old answer again when Live ends, and shows the next one", async () => {
+    await now(() => pc.live());
+    await now(() => pc.handOn("Schick Jana die Mail"));
+    await pass(200);
+    await now(() => {
+      pc.run!.send({ type: "toolStarted", id: "t1", name: "mail_send", title: "Mail senden", risk: "high" });
+      pc.run!.send({ type: "confirmRequired", id: "t1", title: "Mail senden", detail: "An: jana@example.com", risk: "high" });
+      // agent/mod.rs: a question brings the panel up, and the conversation stays open a while afterwards.
+      pc.open = true;
+      pc.generation++;
+      void pc.emit("assistant://expand", { origin: "topLeft", wake: null });
+    });
+    await pass(500);
+    expect(document.querySelector<HTMLElement>(".live-card")?.dataset.view).toBe("confirm");
+    await now(() => {
+      pc.run!.send({ type: "toolFinished", id: "t1", ok: true, summary: "Gesendet", card: null });
+      pc.reply("Die Mail ist raus.");
+    });
+    await pass(1_000);
+    expect(label()).toBe("Die Mail ist raus.");
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await pass(500);
+    expect(view()).toBeNull();
+    expect(pc.open).toBe(true);
+    // On again at once, with the conversation still open: what NOVA says then is seen.
+    await now(() => pc.live());
+    await now(() => pc.handOn("Wie hoch ist der Eiffelturm?"));
+    await pass(200);
+    await now(() => pc.reply("330 Meter."));
+    await pass(200);
+    expect(label()).toBe("330 Meter.");
+    await now(() => pc.live({ on: false, phase: "off" }));
+    await atRest(60_000);
+  });
+
+  it("switched off, the island still shows the open microphone, and why it closed", async () => {
+    await now(() => void pc.emit("island://prefs", { ...DEFAULT_ISLAND_PREFS, enabled: false }));
+    await pass(500);
+    await now(() => pc.live());
+    await pass(500);
+    expect(document.querySelector("[data-away]")).toBeNull();
+    expect(pc.called("island_shown").at(-1)?.args).toEqual({ shown: true });
+    await now(() => pc.live({ on: false, phase: "off", problem: "Das Mikrofon ist nicht mehr da." }));
+    await pass(1_000);
+    expect(document.querySelector("[data-away]")).toBeNull();
+    expect(text()).toContain("Das Mikrofon ist nicht mehr da.");
+    await pass(12_000);
+    expect(document.querySelector("[data-away]")).not.toBeNull();
+    expect(pc.called("island_shown").at(-1)?.args).toEqual({ shown: false });
   });
 });

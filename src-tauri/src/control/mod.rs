@@ -211,6 +211,8 @@ pub fn turn_started() {
 
 /// The request is over: control goes back to the user.
 pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
+    // A drawing begun while the AI was still writing, and never asked for in the end.
+    draw::abandon();
     // Baritone never goes on alone after NOVA's request ended, and Minecraft pauses on focus loss again.
     let job = std::mem::take(&mut *lock(&BRIDGE_JOB));
     let touched = std::mem::take(&mut *lock(&BRIDGE_TOUCHED));
@@ -243,19 +245,26 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn take_over<R: Runtime>(app: &AppHandle<R>) {
-    if !input::in_takeover() {
-        input::begin_takeover();
-    }
+    // Before the watch begins: it judges by it.
     let live = crate::nova_live::on();
     input::set_quick(live);
+    // A bot let the user look around. NOVA's own hand on the mouse is another matter.
+    if !input::in_takeover() || input::in_relaxed_takeover() {
+        input::begin_takeover();
+    }
     if !live {
         overlay::banner(app, Some(BANNER.into()));
     }
 }
 
 /// NOVA types, presses or clicks something now: the pointer shows it until the request ends.
+/// In Live, Esc stops it like everything else, a long text too; their mouse stays the user's
+/// (`input::in_live`: these aren't NOVA's hands on it).
 pub fn at_work<R: Runtime>(app: &AppHandle<R>) {
     pointer::show(app);
+    if crate::nova_live::on() && !input::in_takeover() {
+        take_over(app);
+    }
 }
 
 /// NOVA asks the user something (a confirmation card): mouse and keyboard are theirs
@@ -276,18 +285,75 @@ pub struct Point {
     pub radius: i32,
     /// For the user: what is there ("“Speichern” (button) in Paint").
     pub what: String,
+    /// Named instead of shown: its window comes up first if another one lies over it.
+    pub on: Option<On>,
+}
+
+/// Where a minimized window has its controls, for now: on no screen.
+const NOWHERE: (i32, i32) = (-32000, -32000);
+/// A window that was just brought up needs a moment until its controls are where they belong.
+const COMES_UP: Duration = Duration::from_millis(200);
+
+impl On {
+    /// Where it is now, scrolled into view if need be, and its whole name.
+    fn look(&self) -> Result<(Point, String), String> {
+        let (kind, name, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(&self.target, &self.name, self.kind.as_deref(), self.nth))?;
+        let radius = (width.max(height) / 2 + 10).clamp(16, 140);
+        let (x, y) = spot_in((left, top, width, height), input::on_a_screen);
+        Ok((Point { x, y, radius, what: format!("„{name}“ ({kind}) in {}", self.target.label), on: Some(self.clone()) }, name))
+    }
+
+    fn minimized(&self, windows: &[pc::WindowInfo]) -> bool {
+        windows.iter().any(|w| w.hwnd == self.target.hwnd && w.minimized)
+    }
+
+    /// Whether a click at `spot` would hit another window instead, or no screen at all.
+    fn covered(&self, (x, y): (i32, i32), windows: &[pc::WindowInfo]) -> bool {
+        !input::on_a_screen(x, y) || under(x, y).is_some_and(|(hwnd, pid)| self.is_under((hwnd, input::owner_of(hwnd), pid), windows))
+    }
+
+    /// `owner`: the window a dialog belongs to. A menu often names none, so what belongs to
+    /// nobody in the list may be its own.
+    fn is_under(&self, (hwnd, owner, pid): (isize, isize, u32), windows: &[pc::WindowInfo]) -> bool {
+        hwnd != self.target.hwnd && owner != self.target.hwnd && (pid == std::process::id() || windows.iter().any(|w| w.hwnd == hwnd || w.hwnd == owner))
+    }
+
+    fn bring_up(&self) -> Result<(), String> {
+        pc::window_action(&self.target, pc::WindowVerb::Focus)?;
+        input::pause(COMES_UP)
+    }
+
+    fn hidden(&self) -> String {
+        format!("„{}“ in {} ist gerade verdeckt oder nicht auf dem Bildschirm.", self.name, self.target.label)
+    }
+}
+
+/// Where to click a control: its middle, or where it still shows when its window hangs over the
+/// edge of the screen.
+fn spot_in((left, top, width, height): (i32, i32, i32, i32), shows: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    let at = |across: i32, down: i32| (left + width * across / 10, top + height * down / 10);
+    [(5, 5), (2, 5), (8, 5), (5, 2), (5, 8)].map(|(across, down)| at(across, down)).into_iter().find(|(x, y)| shows(*x, *y)).unwrap_or(at(5, 5))
+}
+
+/// The spot with its window brought up, where it was named and something else lies there.
+fn uncovered(point: &Point) -> Result<Point, String> {
+    let Some(on) = point.on.as_ref().filter(|on| on.covered((point.x, point.y), &pc::windows())) else { return Ok(point.clone()) };
+    on.bring_up()?;
+    let (found, _) = on.look()?;
+    if on.covered((found.x, found.y), &pc::windows()) { Err(on.hidden()) } else { Ok(found) }
 }
 
 /// From x/y in the last screenshot, or an element of a window (exact, via UI Automation).
 pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String> {
     if let Some(element) = input["element"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
         let window = input["window"].as_str().ok_or("Zu element gehört auch window (aus list_windows)")?;
-        let target = pc::pick_window(&pc::windows(), window)?;
-        let kind = input["kind"].as_str().map(str::to_string);
-        let index = input["index"].as_u64().unwrap_or(0) as usize;
-        let (kind, name, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(&target, element, kind.as_deref(), index))?;
-        let radius = (width.max(height) / 2 + 10).clamp(16, 140);
-        return Ok(Point { x: left + width / 2, y: top + height / 2, radius, what: format!("„{name}“ ({kind}) in {}", target.label) });
+        let windows = pc::windows();
+        let on = On { target: pc::pick_window(&windows, window)?, name: element.to_string(), kind: input["kind"].as_str().map(str::to_string), nth: input["index"].as_u64().unwrap_or(0) as usize };
+        // Minimized it has no place. It gets one once NOVA may bring the window up.
+        if on.minimized(&windows) {
+            return Ok(Point { x: NOWHERE.0, y: NOWHERE.1, radius: 26, what: format!("„{element}“ in {}", on.target.label), on: Some(on) });
+        }
+        return on.look().map(|(point, _)| point);
     }
     let (Some(x), Some(y)) = (input[x_key].as_f64(), input[y_key].as_f64()) else {
         return Err(format!("Es fehlen {x_key} und {y_key} (Pixel im letzten Screenshot) oder element und window"));
@@ -295,38 +361,67 @@ pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String>
     let geometry = crate::capture::last_geometry().ok_or("Erst ein Screenshot mit look_at_screen: x und y sind Pixel darin.")?;
     let (sx, sy) = geometry.to_screen(x, y).ok_or_else(|| format!("({x:.0}, {y:.0}) liegt außerhalb des letzten Screenshots ({} × {} px)", geometry.image_width, geometry.image_height))?;
     let radius = (input["radius"].as_f64().unwrap_or(26.0).clamp(10.0, 160.0) * geometry.scale()).round() as i32;
-    Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) im letzten Screenshot") })
+    Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) im letzten Screenshot"), on: None })
 }
+
+const ITSELF: &str = "Dort ist NOVAs eigenes Fenster. Sich selbst klickt NOVA nicht an; das machst du.";
 
 /// The window under a point may take NOVA's clicks: not the Registry Editor or Windows'
 /// management consoles, not a game with anti-cheat, not NOVA itself. Terminals since 1.13.4,
 /// but no right or middle click there: that pastes the clipboard and runs it, unseen.
 pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
-    may_click_at(point.x, point.y, action, &pc::windows())
+    let windows = pc::windows();
+    // What lies over it now isn't what gets clicked. Only NOVA's panel stays on top of anything
+    // that comes up.
+    if let Some(on) = point.on.as_ref().filter(|on| on.covered((point.x, point.y), &windows)) {
+        if under(point.x, point.y).is_some_and(|(hwnd, pid)| pid == std::process::id() && input::stays_on_top(hwnd)) {
+            return Err(ITSELF.into());
+        }
+        return in_window(on.target.label.clone(), on.target.pid, action);
+    }
+    may_click_at(point.x, point.y, action, &windows)
+}
+
+/// The window a click there hits. The island lets the mouse through while NOVA has it
+/// (island.rs), so what is behind it counts.
+fn under(x: i32, y: i32) -> Option<(isize, u32)> {
+    let (hwnd, pid) = input::window_at(x, y)?;
+    if pid == std::process::id() && crate::capture::title_of(hwnd).as_deref() == Some(crate::island::TITLE) {
+        return input::window_behind(hwnd, x, y);
+    }
+    Some((hwnd, pid))
 }
 
 fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo]) -> Result<String, String> {
-    let Some((mut hwnd, mut pid)) = input::window_at(x, y) else { return Ok("Bildschirm".into()) };
-    let ours = |pid: u32| pid == std::process::id();
-    // The island lets the mouse through while NOVA has it (island.rs), so what is behind it counts.
-    if ours(pid) && crate::capture::title_of(hwnd).as_deref() == Some(crate::island::TITLE) {
-        let Some(behind) = input::window_behind(hwnd, x, y) else { return Ok("Bildschirm".into()) };
-        (hwnd, pid) = behind;
+    // Windows would click at the nearest edge instead: on the Start button, or a window's X.
+    if !input::on_a_screen(x, y) {
+        return Err("Diese Stelle ist gerade auf keinem Bildschirm (weggescrollt, oder das Fenster ist minimiert).".into());
     }
-    if ours(pid) {
+    let Some((hwnd, pid)) = under(x, y) else { return Ok("Bildschirm".into()) };
+    if pid == std::process::id() {
         // The dock is there instead of the taskbar, so NOVA may start things from it. Nothing
         // in it says yes to one of NOVA's own questions.
         if action == MouseAction::Click && crate::capture::title_of(hwnd).as_deref() == Some(crate::dock::TITLE) {
             return Ok(pc::DESKTOP.into());
         }
-        return Err("Dort ist NOVAs eigenes Fenster. Sich selbst klickt NOVA nicht an; das machst du.".into());
+        return Err(ITSELF.into());
     }
-    // Not in the list: the desktop, the taskbar or an open menu. The guard needs its program.
-    let Some(info) = windows.iter().find(|w| w.hwnd == hwnd) else {
-        let process = pc::app_of_window(hwnd);
-        return Ok(if process == "explorer" || process.is_empty() { pc::DESKTOP.into() } else { format!("Menü ({process})") });
+    // Not in the list: the desktop, the taskbar, an open menu or a dialog. The guard needs its program.
+    let label = match windows.iter().find(|w| w.hwnd == hwnd) {
+        Some(info) => format!("{} ({})", info.title, info.process),
+        None => {
+            let process = pc::app_of_window(hwnd);
+            if process == "explorer" || process.is_empty() {
+                return Ok(pc::DESKTOP.into());
+            }
+            format!("Menü ({process})")
+        }
     };
-    let label = format!("{} ({})", info.title, info.process);
+    in_window(label, pid, action)
+}
+
+/// The rules for a window, whichever part of it is clicked.
+fn in_window(label: String, pid: u32, action: MouseAction) -> Result<String, String> {
     if !pc::accepts_input(&label) {
         return Err(format!("In {label} klickt NOVA nicht: Das verändert Windows selbst."));
     }
@@ -336,13 +431,16 @@ fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo])
     if pc::is_guarded_game(&label) {
         return Err(format!("In {label} benutzt NOVA die Maus nicht: Der Schutz gegen Schummeln kann das als Betrug werten und das Konto sperren."));
     }
+    if action != MouseAction::Move && input::above_nova(pid) {
+        return Err(format!("{label} läuft mit Administratorrechten. Dort lässt Windows NOVA nicht klicken, das musst du selbst machen."));
+    }
     Ok(label)
 }
 
 /// Shows where NOVA will click while the user decides (cleared when the request ends). Not in
 /// NOVA Live: nobody is asked there, and the marks were in the way (Luca, 2026-12-21).
 pub fn preview<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str) {
-    if crate::nova_live::on() {
+    if crate::nova_live::on() || point.on.as_ref().is_some_and(|on| on.covered((point.x, point.y), &pc::windows())) {
         return;
     }
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: None, kind: MarkKind::Click, anchor: overlay::anchor_at(point.x, point.y) }, false);
@@ -390,6 +488,12 @@ pub struct Done {
 pub fn guide<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str, step: Option<&str>, wait: bool, timeout: Duration) -> Result<Done, String> {
     // Here the user is the one who clicks: that is no taking back of control.
     pause_takeover(app);
+    let point = &match uncovered(point) {
+        // Under a window that stays on top, NOVA's own for instance: the user sees the mark and
+        // can move that one away.
+        Err(_) if input::on_a_screen(point.x, point.y) => point.clone(),
+        found => found?,
+    };
     let anchor = overlay::anchor_at(point.x, point.y);
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: step.map(str::to_string), kind: MarkKind::Guide, anchor }, false);
     if !wait {
@@ -457,10 +561,19 @@ pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point,
         may_click(to, action)?;
     }
     take_over(app);
+    let point = &uncovered(point)?;
+    let to = to.map(uncovered).transpose()?;
+    let to = to.as_ref();
+    // The window of the one end may have come up over the other.
+    if let Some(on) = point.on.as_ref().filter(|on| to.is_some() && on.covered((point.x, point.y), &pc::windows())) {
+        return Err(on.hidden());
+    }
     let live = crate::nova_live::on();
     let clicks = !matches!(action, MouseAction::Move | MouseAction::Drag | MouseAction::Scroll);
-    let (spot, hit) = if live && clicks { aimed((point.x, point.y)) } else { ((point.x, point.y), None) };
+    // A named one is exactly where it is.
+    let (spot, hit) = if live && clicks && point.on.is_none() { aimed((point.x, point.y)) } else { ((point.x, point.y), None) };
     let point = &Point { x: spot.0, y: spot.1, what: hit.unwrap_or_else(|| point.what.clone()), ..point.clone() };
+    may_click(point, action)?;
     if !live {
         overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: None, step: None, kind: MarkKind::Click, anchor: None }, false);
     }
@@ -493,39 +606,53 @@ pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point,
 
 /// A control clicked by its name, scrolled into view first where that is needed.
 pub fn click_named<R: Runtime>(app: &AppHandle<R>, target: &pc::Target, name: &str, kind: Option<&str>, nth: usize) -> Result<String, String> {
-    let (_, found, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(target, name, kind, nth))?;
-    pc::window_action(target, pc::WindowVerb::Focus)?;
-    let point = Point { x: left + width / 2, y: top + height / 2, radius: 0, what: found.clone() };
+    let on = On { target: target.clone(), name: name.to_string(), kind: kind.map(str::to_string), nth };
+    // First the window: minimized its controls are nowhere, and they move when it comes back.
+    // With one of its dialogs in front it is up already.
+    if input::foreground().map(input::owner_of) != Some(target.hwnd) {
+        on.bring_up()?;
+    }
+    let (point, found) = on.look()?;
     mouse(app, MouseAction::Click, &point, None, 0)?;
     Ok(format!("„{found}“ angeklickt"))
+}
+
+/// Until when a click of NOVA Live's own is on its way.
+static CLICKS: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// NOVA has the mouse: what NOVA shows on the screen lets it through.
+pub fn has_mouse() -> bool {
+    input::has_the_mouse() || lock(&CLICKS).is_some_and(|until| Instant::now() < until)
 }
 
 /// NOVA Live's own click, outside any request to the AI: nothing is taken over or shown, and
 /// what an earlier "Stopp" held up doesn't hold up this.
 pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> {
-    let window = may_click(&Point { x, y, radius: 0, what: String::new() }, action)?;
-    input::reset();
-    input::set_quick(true);
-    match action {
+    let window = may_click_at(x, y, action, &pc::windows())?;
+    // The browser's tabs lie behind the island, which takes the mouse once the pointer is over it.
+    *lock(&CLICKS) = Some(Instant::now() + Duration::from_secs(3));
+    let clicked = input::by_itself(|| match action {
         MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
         MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
         _ => input::click(x, y, input::Button::Left, 1),
-    }?;
-    Ok(window)
+    });
+    // A slow program looks only a moment later where the click went.
+    *lock(&CLICKS) = Some(Instant::now() + Duration::from_millis(200));
+    clicked.map(|()| window)
 }
 
 /// NOVA Live's own turn of the wheel over a window, where nothing better scrolls it.
 pub fn wheel_now(x: i32, y: i32, notches: i32) -> Result<(), String> {
-    may_click(&Point { x, y, radius: 0, what: String::new() }, MouseAction::Scroll)?;
-    input::reset();
-    input::set_quick(true);
-    let before = input::cursor();
-    let done = input::scroll(x, y, notches, false);
-    // The pointer goes back to where the user had it.
-    if let Some((x, y)) = before {
-        let _ = input::move_to(x, y, Duration::ZERO);
-    }
-    done
+    may_click_at(x, y, MouseAction::Scroll, &pc::windows())?;
+    input::by_itself(|| {
+        let before = input::cursor();
+        let done = input::scroll(x, y, notches, false);
+        // The pointer goes back to where the user had it.
+        if let Some((x, y)) = before {
+            let _ = input::move_to(x, y, Duration::ZERO);
+        }
+        done
+    })
 }
 
 /// Steps one `mouse` call may bring along.
@@ -552,6 +679,9 @@ pub struct MouseStep {
 pub struct On {
     pub target: pc::Target,
     pub name: String,
+    /// "button", "tab" …, and which one of several.
+    pub kind: Option<String>,
+    pub nth: usize,
 }
 
 /// `steps` of the `mouse` tool: x and y are pixels of the last screenshot, like a single step's.
@@ -574,7 +704,8 @@ pub fn plan(steps: &[Value]) -> Result<Vec<MouseStep>, String> {
             return Ok(step);
         }
         // SECURITY: the same rules as for one click, for where it starts and where it lets go.
-        let window = may_click_at(step.points[0].0, step.points[0].1, step.action, &windows)?;
+        let (x, y) = step.points[0];
+        let window = may_click(&Point { x, y, radius: 0, what: String::new(), on: step.on.clone() }, step.action)?;
         if let Some(end) = step.points[1..].last() {
             may_click_at(end.0, end.1, step.action, &windows)?;
         }
@@ -598,8 +729,9 @@ fn named_step(step: &Value, windows: &[pc::WindowInfo]) -> Option<Result<MouseSt
             Some(window) => pc::pick_window(windows, window)?,
             None => windows.iter().find(|w| w.foreground).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) }).ok_or("Vorne ist kein Fenster.")?,
         };
-        let on = On { name: name.to_string(), target };
-        Ok(MouseStep { action, points: find(&on).into_iter().map(|(spot, _)| spot).collect(), amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: on.target.label.clone(), on: Some(on) })
+        let on = On { name: name.to_string(), target, kind: None, nth: 0 };
+        let spot = if on.minimized(windows) { Some(NOWHERE) } else { find(&on).map(|(spot, _)| spot) };
+        Ok(MouseStep { action, points: spot.into_iter().collect(), amount: step["amount"].as_i64().unwrap_or(-3).clamp(-30, 30) as i32, window: on.target.label.clone(), on: Some(on) })
     };
     Some(read())
 }
@@ -612,8 +744,8 @@ const APPEARS: Duration = Duration::from_millis(2200);
 fn find(on: &On) -> Option<((i32, i32), String)> {
     let controls = crate::shell::with_com(false, || Ok(pc::controls(&on.target, ASKS)?.into_iter().map(|c| (c.kind, c.name, c.rect)).collect::<Vec<_>>())).ok()?;
     let at = pc::closest_control(controls.iter().map(|(kind, name, rect)| (*kind, name.as_str(), *rect)), &on.name)?;
-    let (kind, name, (x, y, w, h)) = &controls[at];
-    Some(((x + w / 2, y + h / 2), format!("{kind} „{name}“")))
+    let (kind, name, rect) = &controls[at];
+    Some((spot_in(*rect, input::on_a_screen), format!("{kind} „{name}“")))
 }
 
 fn read_step(step: &Value, geometry: &crate::capture::Geometry) -> Result<MouseStep, String> {
@@ -673,7 +805,7 @@ pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Resul
                 break;
             }
         };
-        result = may_click(&Point { x, y, radius: 0, what: String::new() }, step.action).and_then(|_| match step.action {
+        result = may_click_at(x, y, step.action, &pc::windows()).and_then(|_| match step.action {
             MouseAction::Click => input::click(x, y, input::Button::Left, 1),
             MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
             MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
@@ -690,7 +822,7 @@ pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Resul
         input::pause(Duration::from_millis(if step.action == MouseAction::Drag { 25 } else { 70 }))?;
     }
     match result {
-        Err(problem) if done == 0 || input::stopped() => Err(problem),
+        Err(problem) if done == 0 || input::check().is_err() => Err(problem),
         Err(problem) => Ok(Done { text: format!("Did {done} of {} steps, then stopped: {problem}{}", steps.len(), hit_words(&hits)), image: None }),
         Ok(()) => Ok(Done { text: format!("All {done} steps done.{}", hit_words(&hits)), image: None }),
     }
@@ -705,14 +837,25 @@ fn hit_words(hits: &[String]) -> String {
 /// is by now, and a click that only just misses one lands on it.
 fn landing(step: &MouseStep, moved: bool, live: bool) -> Result<((i32, i32), Option<String>), String> {
     if let Some(on) = &step.on {
-        if let (Some(spot), false) = (step.points.first(), moved) {
-            return Ok((*spot, None));
+        let mut planned = step.points.first().copied().filter(|_| !moved);
+        let mut up = false;
+        if on.minimized(&pc::windows()) {
+            on.bring_up()?;
+            (planned, up) = (None, true);
         }
         let until = Instant::now() + APPEARS;
         loop {
             input::check()?;
-            if let Some((spot, _)) = find(on) {
-                return Ok((spot, None));
+            if let Some(spot) = planned.take().or_else(|| find(on).map(|(spot, _)| spot)) {
+                if !on.covered(spot, &pc::windows()) {
+                    return Ok((spot, None));
+                }
+                if up {
+                    return Err(on.hidden());
+                }
+                on.bring_up()?;
+                up = true;
+                continue;
             }
             if Instant::now() > until {
                 return Err(missing(Some(on)));
@@ -767,7 +910,7 @@ pub fn game<R: Runtime>(app: &AppHandle<R>, steps: &[minecraft::Step], want_view
         input::release_all();
         match outcome {
             Ok(done) => text.push_str(&format!("Done: {}.", done.join(", "))),
-            Err(error) if input::stopped() => return Err(error),
+            Err(error) if input::check().is_err() => return Err(error),
             Err(error) => text.push_str(&format!("Stopped early: {error}")),
         }
     }
@@ -1222,6 +1365,61 @@ mod tests {
         let menu = [("menu", "Dateien", (0, 0, 40, 20)), ("menu", "Datei öffnen", (0, 30, 100, 20)), ("menu", "&Drucken …", (0, 60, 100, 20))];
         let find = |name| pc::closest_control(menu.iter().copied(), name);
         assert_eq!((find("datei"), find("Drucken"), find("drucken...")), (Some(1), Some(2), Some(2)));
+    }
+
+    fn window(hwnd: isize, title: &str, process: &str) -> pc::WindowInfo {
+        pc::WindowInfo { hwnd, title: title.into(), process: process.into(), pid: hwnd as u32, app_pid: hwnd as u32, hung: false, minimized: false, foreground: false }
+    }
+
+    #[test]
+    fn a_named_control_is_only_clicked_in_its_own_window() {
+        let windows = [window(10, "Unbenannt - Paint", "mspaint"), window(20, "YouTube - Opera", "opera")];
+        let on = On { target: pc::pick_window(&windows, "paint").unwrap(), name: "Pinsel".into(), kind: None, nth: 0 };
+        assert!(!on.is_under((10, 10, 10), &windows));
+        assert!(on.is_under((20, 20, 20), &windows), "the browser lies over it");
+        assert!(on.is_under((21, 20, 20), &windows), "or a dialog of the browser");
+        assert!(on.is_under((5, 5, std::process::id()), &windows), "NOVA's own window lies over it");
+        // Its own dialog, and an open menu, whichever process shows it.
+        assert!(!on.is_under((11, 10, 10), &windows) && !on.is_under((30, 30, 10), &windows) && !on.is_under((31, 31, 77), &windows));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn what_is_on_no_screen_is_not_clicked_at_its_edge() {
+        // Where Windows puts minimized windows, and with them their buttons.
+        for action in [MouseAction::Click, MouseAction::Scroll, MouseAction::Drag] {
+            assert!(may_click_at(-31_900, -31_900, action, &[]).unwrap_err().contains("auf keinem Bildschirm"));
+        }
+        assert!(!input::on_a_screen(NOWHERE.0, NOWHERE.1));
+    }
+
+    #[test]
+    fn a_control_half_off_the_screen_is_clicked_where_it_shows() {
+        let screen = |x: i32, y: i32| (0..1920).contains(&x) && (0..1080).contains(&y);
+        assert_eq!(spot_in((100, 100, 81, 31), screen), (140, 115));
+        assert_eq!(spot_in((1880, 100, 100, 30), screen), (1900, 115));
+        assert_eq!(spot_in((-60, 100, 100, 30), screen), (20, 115));
+        assert_eq!(spot_in((-32000, -32000, 100, 30), screen), (-31950, -31985), "nowhere: refused later");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_minimized_window_still_has_its_controls() {
+        let windows = [pc::WindowInfo { minimized: true, ..window(10, "Unbenannt - Paint", "mspaint") }];
+        let step = named_step(&serde_json::json!({ "element": "Pinsel", "window": "paint" }), &windows).unwrap().unwrap();
+        assert_eq!(step.points, vec![NOWHERE], "it is looked for once the window is up");
+        // Whoever approves it reads the window's name, not that of what lies there now.
+        let point = Point { x: NOWHERE.0, y: NOWHERE.1, radius: 0, what: String::new(), on: step.on };
+        assert!(may_click(&point, MouseAction::Click).unwrap().contains("Paint"));
+    }
+
+    #[test]
+    fn a_dialog_follows_the_rules_of_its_program() {
+        // Without a title of its own it isn't in the list of windows.
+        let label = |process: &str| format!("Menü ({process})");
+        assert!(in_window(label("regedit"), 0, MouseAction::Click).is_err());
+        assert!(in_window(label("mmc"), 0, MouseAction::Click).is_err());
+        assert!(in_window(label("mspaint"), 0, MouseAction::Click).is_ok());
     }
 
     #[test]

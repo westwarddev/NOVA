@@ -217,6 +217,8 @@ struct Session {
     /// Strangers' words (a page, a file, a chat) were read in this conversation, and stay in
     /// there as well (guard.rs).
     strangers_seen: bool,
+    /// What the user said since the AI's last answer that NOVA did without it (`open_only`).
+    direct: Vec<String>,
 }
 
 struct Run {
@@ -258,7 +260,7 @@ pub enum Origin {
 
 /// Added to a request from the phone: the user isn't at the PC.
 /// NOVA Live (nova_live): spoken commands, done at once, nobody asked back.
-const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it first only if the request needs the screen and no screenshot is attached. Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
+const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it only if the request needs the screen and no screenshot came: at the beginning, or after opening an app or a site you still have to work in (it waits until that is up). Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
 const PHONE_NOTE: &str = "\n\n[Sent from the user's phone through NOVA Companion: they aren't at the PC and read your reply as text on the phone. Keep it short and lead with the answer. You can still work the PC for them: mouse, keyboard (send_input, also into terminals), apps and games. Nobody watches the screen, so don't use show_on_screen with wait: true or ask them to click: do it yourself with mouse, then look_at_screen to check it worked, and say in a sentence what you did. Some actions need their approval on the phone, NOVA asks for it by itself; a few aren't allowed from the phone at all.]";
 /// A phone conversation starts over after this long without a task.
 const PHONE_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -499,6 +501,27 @@ impl<R: Runtime> Drop for RunGuard<'_, R> {
     }
 }
 
+/// A request as if the AI worked on it for `long`, for tests of what goes on around it (without
+/// the end of the mouse work, which needs a desktop). How it ended: None if it never began.
+#[cfg(all(test, feature = "companion-e2e"))]
+pub(crate) fn pretend_to_work<R: Runtime>(app: &AppHandle<R>, said: &str, long: Duration) -> Option<&'static str> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    *lock(&state(app).run) = Some(Run { cancelled: cancelled.clone(), cancel: Arc::new(Notify::new()), confirmations: HashMap::new(), read_outside: false, read_strangers: false, wish_used: false, read_mail: false, said: said.into(), origin: Origin::Desktop });
+    crate::control::turn_started();
+    let started = Instant::now();
+    let ended = if crate::nova_live::taken_up(said) == crate::nova_live::From::CalledOff {
+        None
+    } else {
+        while started.elapsed() < long && !cancelled.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Some(if cancelled.load(Ordering::SeqCst) { "stopped" } else { "done" })
+    };
+    *lock(&state(app).run) = None;
+    crate::nova_live::work_done();
+    ended
+}
+
 /// Answers the question NOVA is waiting on (F9/F10 in a game); false if none is open.
 pub fn answer_pending<R: Runtime>(app: &AppHandle<R>, approved: bool) -> bool {
     let sender = {
@@ -513,6 +536,14 @@ pub fn answer_pending<R: Runtime>(app: &AppHandle<R>, approved: bool) -> bool {
 /// A question of NOVA's waits for the user's yes or no.
 pub fn asks<R: Runtime>(app: &AppHandle<R>) -> bool {
     lock(&state(app).run).as_ref().is_some_and(|run| !run.confirmations.is_empty())
+}
+
+/// Opens a question in the request that runs, for tests: the answer to it.
+#[cfg(all(test, feature = "companion-e2e"))]
+pub(crate) fn pretend_to_ask<R: Runtime>(app: &AppHandle<R>) -> oneshot::Receiver<bool> {
+    let (sender, answer) = oneshot::channel();
+    lock(&state(app).run).as_mut().expect("nothing runs").confirmations.insert("question".into(), sender);
+    answer
 }
 
 /// Stops the request NOVA is working on (panel, voice, or the user taking back the mouse).
@@ -563,10 +594,34 @@ fn log_action<R: Runtime>(app: &AppHandle<R>, tool: &str, title: &str, risk: Ris
     crate::telemetry::track(app, crate::telemetry::Event::Tool { name: tool, outcome });
 }
 
+/// What only looks something up. After "Stopp" nobody waits for its end: a slow page or a mail
+/// server took up to half a minute, and NOVA was "still busy" with it all the while. Never what
+/// works mouse and keyboard: that has to have let go before anything new begins.
+fn only_looks_up(action: &Action) -> bool {
+    use Action::*;
+    match action {
+        Mail(job) => job.reads(),
+        Search(_) | List(_) | SystemInfo | ReadWebpage(_) | ReadFile { .. } | ReadWindow(_) | BrowserRead(_) | TaskManager | InstalledPrograms | Weather(_) | InternetSpeed | YoutubeSearch(_) | YoutubeChannel(_) | YoutubeAbout(_) | StorageUsage(_) | PcCheck => true,
+        _ => false,
+    }
+}
+
 /// Runs a prepared action off the async runtime.
 async fn run_action<R: Runtime>(app: &AppHandle<R>, action: Action) -> Result<tools::Outcome, String> {
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || tools::execute(&app, &action)).await.map_err(|e| e.to_string())?
+    let cancel = lock(&state(app).run).as_ref().filter(|_| only_looks_up(&action)).map(|run| run.cancel.clone());
+    let handle = app.clone();
+    // "Stopp" ends it for good, however long it takes to notice (control/input.rs).
+    let errand = crate::control::input::errand();
+    let task = tauri::async_runtime::spawn_blocking(move || errand.run(|| tools::execute(&handle, &action)));
+    let Some(cancel) = cancel else { return task.await.map_err(|e| e.to_string())? };
+    let stopped = cancel.notified();
+    if cancelled(app) {
+        return Err("Angehalten".into());
+    }
+    tokio::select! {
+        done = task => done.map_err(|e| e.to_string())?,
+        _ = stopped => Err("Angehalten".into()),
+    }
 }
 
 /// Waits for the user's decision on a confirmation card; `false` if cancelled.
@@ -636,6 +691,35 @@ impl TurnStart {
     }
 }
 
+/// Left where a request ended before it was done. The next one joins the same turn, and without a
+/// word in between the AI did both: "Mal ein Haus", "Stopp", "Öffne YouTube" painted the house.
+const STOPPED_HERE: &str = "[The user stopped this before it was finished. It is over: don't go on with it, unless what they say next asks for it again or corrects it.]";
+const BROKE_OFF_HERE: &str = "[This ended here because of a technical problem, and the user was told so. Don't go on with it by yourself, only if they ask.]";
+
+/// "Öffne Pinterest", done without the AI, then "Mach es wieder zu": without this it asked what.
+/// Only the user's own words; what came of them may name a stranger's page or video.
+fn done_directly(direct: &[String]) -> Option<String> {
+    let last: Vec<String> = direct[direct.len().saturating_sub(4)..].iter().map(|said| format!("„{}“", said.trim())).collect();
+    (!last.is_empty()).then(|| format!("\n\n[Shortly before this the user said {}, and NOVA did it without you. Only so you know what they may mean; don't do it again.]", last.join(", then ")))
+}
+
+fn is_note(part: &Part) -> bool {
+    matches!(part, Part::Text(text) if text == STOPPED_HERE || text == BROKE_OFF_HERE)
+}
+
+fn leave_note(session: &mut Session, stopped: bool) {
+    let Some(last) = session.messages.last_mut().filter(|m| m.role == Role::User) else { return };
+    if !last.parts.last().is_some_and(is_note) {
+        last.parts.push(Part::Text(if stopped { STOPPED_HERE } else { BROKE_OFF_HERE }.into()));
+    }
+}
+
+/// How much the AI thinks in this turn. Anthropic hears about less for a spoken one in the
+/// conversation itself (`effort_change`), so its cache survives; the others only here.
+fn request_effort(prefs: &AgentPrefs, provider: Provider, voice: bool, lower_for_voice: bool) -> Effort {
+    if provider != Provider::Anthropic && voice && lower_for_voice { Effort::Low } else { prefs.effort }
+}
+
 /// Whether a spoken turn should switch the conversation's effort, and to what.
 fn effort_change(session: &Session, prefs: &AgentPrefs, provider: Provider, model: &str, voice: bool, lower_for_voice: bool) -> Option<Effort> {
     if provider != Provider::Anthropic || !provider::anthropic_supports_message_effort(model) || session.message_effort_failed {
@@ -668,14 +752,16 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     if let Some(command) = play::quick(&text, crate::replay::discord_name(app).as_deref()) {
         return run_quick(app, command, &text, channel).await;
     }
-    // "Öffne Pinterest": done at once, without the AI's round trip (seconds). NOVA Live has tried
-    // that itself: what comes from there needs the AI, also where opening it failed.
-    if attachments.is_empty() && phone(app).is_none() && from != From::Live {
+    // "Öffne Pinterest": done at once, without the AI's round trip (seconds). Not what NOVA Live
+    // hands on: it tried just that a moment ago, and the AI is to find the other way. Tried
+    // again here, the same failure was the answer, and what had worked opened twice.
+    if from != From::Live && attachments.is_empty() && phone(app).is_none() {
         let (opening, words) = (app.clone(), text.clone());
         if let Some(opened) = tauri::async_runtime::spawn_blocking(move || crate::nova_live::open_only(&opening, &words)).await.map_err(|e| e.to_string())? {
             let reply = match opened {
                 Ok(did) => {
                     log_action(app, "open", &did, Risk::Safe, "done", "");
+                    lock(session_of(app)).direct.push(text.clone());
                     format!("{did}.")
                 }
                 Err(problem) => problem,
@@ -703,7 +789,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     if screen.is_some() {
         log_action(app, "look_at_screen", "Deinen Bildschirm ansehen", Risk::Confirm, "done", "NOVA Live, ohne zu fragen");
     }
-    let before = {
+    let mut before = {
         let mut session = lock(session_of(app));
         if session.system.is_none() {
             session.system = Some(system_prompt(app));
@@ -729,15 +815,30 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         if let Some((_, picture)) = &screen {
             parts.push(picture.clone());
         }
-        let shown = screen.as_ref().map(|(words, _)| format!("\n\n[{words}]")).unwrap_or_default();
+        let direct = done_directly(&std::mem::take(&mut session.direct)).unwrap_or_default();
         let done = done.map(|note| format!("\n\n[{note}]")).unwrap_or_default();
-        parts.push(Part::Text(format!("{}[{stamp}] {text}{done}{shown}{note}", memory::recall_block(&recalled))));
+        // Live's note and what stands on the screen are parts of their own: they go again once
+        // newer ones came (`forget_old_pictures`), the user's words stay.
+        let words = format!("{}[{stamp}] {text}{done}{direct}", memory::recall_block(&recalled));
+        if live {
+            parts.push(Part::Text(words));
+            parts.extend(screen.as_ref().map(|(shown, _)| Part::Text(format!("[{shown}]"))));
+            parts.push(Part::Text(note.trim_start().into()));
+        } else {
+            parts.push(Part::Text(format!("{words}{note}")));
+        }
         push_user(&mut session, parts);
         before
     };
 
     let tools = tools::definitions();
+    let effort = request_effort(&prefs, provider, voice || crate::nova_live::on(), VOICE_LOW_EFFORT || crate::nova_live::on());
     let mut opened = Opened::default();
+    // The provider took this request, as part of the conversation as it is.
+    let mut answered = false;
+    // The whole conversation, while the AI is asked with only its end (`refuses_the_conversation`).
+    let mut whole: Option<Vec<Message>> = None;
+    let mut garbled = 0;
     crate::control::hud::doing(app, "denkt nach …");
     for round in 0..GAME_ROUNDS {
         if round >= if hands_free { LIVE_ROUNDS } else { MAX_ROUNDS } && !opened.game {
@@ -755,36 +856,51 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             let session = lock(session_of(app));
             (session.messages.clone(), session.system.clone().unwrap_or_default())
         };
-        let mut tries = 0;
+        let (mut tries, mut waited) = (0, Duration::ZERO);
         let answer = loop {
-            let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort: prefs.effort, web: true });
+            let request = provider::build(&Request { provider, key: &key, model: &model, system: &system, messages: &messages, tools: &tools, effort, web: true });
             *lock(&state(app).last_request) = Some(Instant::now());
-            let mut begun = false;
+            let mut so_far = SoFar::default();
             let patience = if hands_free { (LIVE_PATIENCE * (tries as u32 + 1), LIVE_NEXT_WORDS) } else { (PATIENCE, PATIENCE) };
-            match stream(app, request, provider, channel, patience, &mut begun).await {
-                // Overloaded for a moment, a connection that dropped: asked again by itself, as
-                // long as nothing of the answer was shown or done yet.
-                Err(error) if !begun && tries < AGAIN.len() && passes_by_itself(&error) => {
-                    eprintln!("[NOVA] Asking the AI once more: {error}");
-                    if !wait_unless_cancelled(app, AGAIN[tries]).await {
-                        break Err("Stopped".to_string());
-                    }
-                    tries += 1;
-                }
+            let error = match stream(app, request, provider, channel, patience, &mut so_far).await {
+                Err(error) if !so_far.begun => error,
                 answer => break answer,
+            };
+            // Overloaded for a moment, a connection that dropped: asked again by itself, as
+            // long as nothing of the answer was shown or done yet.
+            let Some(wait) = asks_again_after(&error, so_far.told_to_wait, tries, waited) else { break Err(error) };
+            eprintln!("[NOVA] Asking the AI once more in {wait:?}: {error}");
+            if wait > Duration::from_secs(3) {
+                status(channel, Status::Thinking, Some("Die KI ist gerade überlastet, gleich geht es weiter"));
             }
+            if !wait_unless_cancelled(app, wait).await {
+                break Err("Stopped".to_string());
+            }
+            tries += 1;
+            waited += wait;
         };
         let turn = match answer {
             Ok(turn) => turn,
             // The provider doesn't take effort changes after all: drop them (they were
             // never answered) and ask again once without.
-            Err(error) if round == 0 && rejected_effort_change(&error) && drop_effort_changes(&mut lock(session_of(app))) => continue,
-            // A whole day of Live in one conversation: it goes on with this request alone.
-            Err(error) if hands_free && too_long(&error) && keep_only_the_last_request(&mut lock(session_of(app))) => continue,
+            Err(error) if !answered && rejected_effort_change(&error) && drop_effort_changes(&mut lock(session_of(app))) => continue,
+            // Every later request of this conversation would be refused the same way.
+            Err(error) if provider::refuses_thinking(&error) && provider::forget_thinking(&mut lock(session_of(app)).messages) => continue,
+            Err(error) if provider::adapts(provider, &model, &error) => continue,
+            // A whole day of Live in one conversation, or something in it that the provider
+            // doesn't take (any more): it goes on with this request alone. Otherwise every
+            // single wish after it failed, until somebody began a new conversation.
+            Err(error) if ((hands_free && too_long(&error)) || refuses_the_conversation(&error)) && shorten(&mut lock(session_of(app)), &mut whole) => continue,
             Err(error) => {
-                // A request that was never answered must not poison every later one.
-                if round == 0 && error != "Stopped" {
-                    before.restore(&mut lock(session_of(app)));
+                let mut session = lock(session_of(app));
+                // That wasn't it: nothing is forgotten for nothing.
+                if let Some(all) = whole.take() {
+                    session.messages = all;
+                }
+                // A request that was never answered must not poison every later one, nor what
+                // came of it since, if the provider won't take that. (`wind_up` notes a stop.)
+                if error != "Stopped" && (!answered || !passes_by_itself(&error)) {
+                    before.restore(&mut session);
                 }
                 return Err(error);
             }
@@ -811,20 +927,25 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             },
         );
 
+        // Gemini garbles a call now and then and says so (MALFORMED_FUNCTION_CALL): asked again.
+        if turn.calls.is_empty() && turn.text.is_empty() && matches!(&turn.stop, Stop::Other(reason) if reason != "pause_turn") && garbled < 2 {
+            garbled += 1;
+            continue;
+        }
+
         lock(session_of(app)).messages.push(turn.message());
+        // Forgotten for good only now that it helped; the turn begins with what is left.
+        if whole.take().is_some() {
+            before = TurnStart::of(&Session::default());
+        }
+        answered = true;
 
         match &turn.stop {
             Stop::Refusal(category) => {
                 let why = category.as_deref().map(|c| format!(" ({c})")).unwrap_or_default();
-                if round == 0 {
-                    // Rephrasing only helps if the declined request isn't sent along again.
-                    before.restore(&mut lock(session_of(app)));
-                } else {
-                    let answer = tool_results_for_unrun(&turn.calls, "Not run: the reply was declined.");
-                    if !answer.is_empty() {
-                        push_user(&mut lock(session_of(app)), answer);
-                    }
-                }
+                // Rephrasing only helps if what was declined isn't sent along again: the request,
+                // or what a tool brought back for it (a page, a file).
+                before.restore(&mut lock(session_of(app)));
                 return Err(format!("Die KI möchte dabei nicht helfen{why}. Frag es anders."));
             }
             Stop::MaxTokens if !turn.calls.is_empty() => {
@@ -834,7 +955,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             }
             Stop::MaxTokens => return Err("Die Antwort wurde zu lang und bricht hier ab. Bitte NOVA, weiterzumachen.".into()),
             // A long web search paused on the provider's side: sending the reply back resumes it.
-            Stop::Other(reason) if reason == "pause_turn" => continue,
+            Stop::Other(reason) if reason == "pause_turn" && turn.calls.is_empty() => continue,
             Stop::Other(reason) if turn.calls.is_empty() => return Err(format!("Die KI hat mittendrin aufgehört ({reason}). Versuch es noch mal.")),
             _ if turn.calls.is_empty() => {
                 // The answer also in the game's chat, for a player who hears it but can't see NOVA.
@@ -845,7 +966,6 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         }
 
         // Run the requested tools; every call gets a result, also when skipped.
-        let front = crate::control::input::foreground();
         opened.changed = Changed::Nothing;
         let mut results = Vec::new();
         for call in &turn.calls {
@@ -861,12 +981,15 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             let look = match opened.changed {
                 Changed::Screen => true,
                 Changed::App if about_the_screen => {
-                    let _ = tauri::async_runtime::spawn_blocking(move || crate::nova_live::wait_for_front(front)).await;
+                    opened.is_up().await;
                     true
                 }
                 _ => false,
             };
-            if look {
+            // The last step brought its own (the sheet after drawing, a look at the screen): in a
+            // second one x and y would mean something else.
+            let shown = matches!(results.last(), Some(Part::ToolResult { image: Some(_), .. }));
+            if look && !shown {
                 if let (Some((words, Part::Image { media_type, data })), Some(Part::ToolResult { content, image, .. })) = (live_picture(app, true).await, results.last_mut()) {
                     content.push_str(&format!(" [{words}]"));
                     *image = Some((media_type, data));
@@ -911,9 +1034,10 @@ async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(St
     .await
     .ok()??;
     note_read_outside(app, strangers);
-    let mut words = format!("Screenshot of the display now attached, {}×{} px; x and y mean pixels in it.", shot.width, shot.height);
+    let mut words = format!("{SHOWN}, {}×{} px; x and y mean pixels in it.", shot.width, shot.height);
     if acted && changed == Some(false) {
-        words.push_str(" NOTHING on it changed since the last screenshot: what you just did had no effect. Try it another way.");
+        // Said as an order it made the AI copy, save or skip a song four times over.
+        words.push_str(" NOTHING on it changed since the last screenshot. If something should have, what you just did had no effect: try it another way. Copying, saving, sound and the like don't show, that is fine.");
     }
     if !controls.is_empty() {
         words.push(' ');
@@ -938,58 +1062,163 @@ fn forget_live_pictures(messages: &mut [Message]) {
     }
 }
 
+/// How the words begin that come with a picture of the screen (`live_picture`).
+const SHOWN: &str = "Screenshot of the display now attached";
+
 /// Drops the pictures of all but the newest `keep` tool results (their text stays); with `all`
-/// also those that came with a message.
+/// also those that came with a message, where the buttons were on them, and Live's note on all
+/// but the newest message: after an hour these were most of what the AI had to read each time.
 fn forget_old_pictures(messages: &mut [Message], keep: usize, all: bool) {
     const REMOVED: &str = "(Picture removed to save space; only the newest pictures are kept.)";
     let mut seen = 0;
+    let mut noted = false;
+    let mut removed = false;
     for message in messages.iter_mut().rev() {
+        let mut gone = false;
         for part in message.parts.iter_mut().rev() {
             match part {
                 Part::ToolResult { image, content, .. } if image.is_some() => {
                     seen += 1;
                     if seen > keep {
                         *image = None;
+                        if let Some(from) = content.find(&format!(" [{SHOWN}")).or_else(|| content.starts_with(SHOWN).then_some(0)) {
+                            content.truncate(from);
+                        }
                         content.push(' ');
                         content.push_str(REMOVED);
+                        removed = true;
                     }
                 }
                 Part::Image { .. } if all => {
                     seen += 1;
                     if seen > keep {
                         *part = Part::Text(REMOVED.into());
+                        gone = true;
+                        removed = true;
                     }
                 }
                 _ => {}
             }
         }
+        if all {
+            let parts = message.parts.len();
+            message.parts.retain(|part| match part {
+                Part::Text(text) if text == LIVE_NOTE.trim_start() => !std::mem::replace(&mut noted, true),
+                Part::Text(text) => !(gone && text.starts_with(&format!("[{SHOWN}"))),
+                _ => true,
+            });
+            removed |= message.parts.len() != parts;
+        }
+    }
+    if removed {
+        provider::forget_thinking(messages);
     }
 }
 
 /// How long NOVA waits before it asks the AI again after a hiccup.
-const AGAIN: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1800)];
+const AGAIN: [Duration; 4] = [Duration::from_millis(500), Duration::from_millis(1800), Duration::from_secs(5), Duration::from_secs(10)];
+/// Without a connection, or when no answer comes at all, more than so many tries only keep the
+/// user waiting for the bad news.
+const AGAIN_WITHOUT_AN_ANSWER: usize = 2;
+/// All waiting for one answer together, also where the provider says itself how long
+/// ("retry in 28 s"): a limit per minute hits in the middle of a longer task, and giving up
+/// there leaves it half done.
+const LONGEST_WAIT: Duration = Duration::from_secs(45);
+
+/// When to ask the AI again after this error, if at all. `told`: the provider said when.
+fn asks_again_after(error: &str, told: Option<Duration>, tries: usize, waited: Duration) -> Option<Duration> {
+    let lower = error.to_lowercase();
+    let unreachable = ["keine verbindung", "netzwerkfehler", "zu lange gedauert"].iter().any(|word| lower.contains(word));
+    if tries >= if unreachable { AGAIN_WITHOUT_AN_ANSWER } else { AGAIN.len() } {
+        return None;
+    }
+    // Too big for the limit per minute by itself: that never passes.
+    if too_long(error) {
+        return None;
+    }
+    let told = told.or_else(|| pause_in(&lower));
+    // A free plan calls its limit per minute "quota" as well; that one names a time.
+    if !passes_by_itself(error) && !(told.is_some() && lower.contains("zu viele anfragen")) {
+        return None;
+    }
+    let wait = AGAIN[tries].max(told.map_or(Duration::ZERO, |told| told + Duration::from_millis(300)));
+    (waited + wait <= LONGEST_WAIT).then_some(wait)
+}
+
+/// "Please try again in 8.18s", "retry in 1m2s", "in 120ms".
+fn pause_in(error: &str) -> Option<Duration> {
+    let mut rest = error.split_once("try again in ").or_else(|| error.split_once("retry in "))?.1;
+    let mut seconds = 0f64;
+    let mut found = false;
+    loop {
+        let digits = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
+        let Ok(number) = rest[..digits].parse::<f64>() else { break };
+        rest = rest[digits..].trim_start();
+        let unit: String = rest.chars().take_while(|c| c.is_alphabetic()).collect();
+        rest = rest[unit.len()..].trim_start();
+        seconds += number
+            * match unit.as_str() {
+                "ms" | "milliseconds" => 0.001,
+                "m" | "min" | "minute" | "minutes" => 60.0,
+                "h" | "hour" | "hours" => 3600.0,
+                _ => 1.0,
+            };
+        found = true;
+    }
+    found.then(|| Duration::try_from_secs_f64(seconds).ok())?
+}
 
 /// A problem of the moment on the provider's side or on the way there: the same request can work
 /// a second later. A wrong key, an empty account or a request it doesn't take never will.
 fn passes_by_itself(error: &str) -> bool {
     let error = error.to_lowercase();
-    let for_good = ["credit", "quota", "billing", "insufficient", "abgelehnt", "too long", "context"].iter().any(|word| error.contains(word));
-    !for_good && ["overloaded", "high demand", "unavailable", "internal error", "internal server error", "server error", "http 5", "http 429", "zu viele anfragen", "keine verbindung", "netzwerkfehler", "zu lange gedauert", "try again later"].iter().any(|word| error.contains(word))
+    // A limit per minute says when to come back, and where more can be bought ("…/account/billing").
+    let for_good = !error.contains("try again in") && ["credit", "quota", "billing", "insufficient", "abgelehnt", "too long", "context"].iter().any(|word| error.contains(word));
+    !for_good && ["overloaded", "high demand", "unavailable", "internal error", "internal server error", "server error", "http 5", "http 429", "zu viele anfragen", "keine verbindung", "netzwerkfehler", "zu lange gedauert", "mittendrin aufgehört", "try again later"].iter().any(|word| error.contains(word))
 }
 
 fn too_long(error: &str) -> bool {
     let error = error.to_lowercase();
-    error.contains("prompt is too long") || error.contains("maximum context") || error.contains("context length") || error.contains("context window") || error.contains("too many images")
+    // Anthropic, OpenAI and Gemini, each in more than one way ("exceed context limit",
+    // "exceeds the maximum number of tokens allowed", "the input … must be reduced").
+    ["prompt is too long", "maximum context", "context length", "context window", "context limit", "maximum number of tokens", "tokens must be reduced", "exceeds the maximum size", "too many images", "input token count", "request exceeds the maximum"].iter().any(|word| error.contains(word))
+}
+
+/// The provider finds fault with what stands in the conversation (a call without its result, a
+/// signature or a picture it no longer takes), not with the account, the model or this request.
+fn refuses_the_conversation(error: &str) -> bool {
+    let error = error.to_lowercase();
+    let elsewhere = ["abgelehnt", "zu viele anfragen", "credit", "billing", "quota", "not found", "not support", "does not exist"].iter().any(|word| error.contains(word));
+    !elsewhere && ["messages.", "messages:", "messages[", "messages with role", "tool_use", "tool_result", "tool_call", "function call", "function response", "thought_signature", "signature in", "thinking block", "input image", "process image", "invalid argument"].iter().any(|word| error.contains(word))
 }
 
 /// Drops everything before the newest thing the user said; true if that was anything.
 fn keep_only_the_last_request(session: &mut Session) -> bool {
-    let said = |m: &Message| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_))) && !m.parts.iter().any(|p| matches!(p, Part::ToolResult { .. }));
-    let Some(from) = session.messages.iter().rposition(said).filter(|from| *from > 0) else { return false };
+    let Some(from) = session.messages.iter().rposition(|m| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_)))) else { return false };
+    let parts = &mut session.messages[from].parts;
+    // A wish after one that was stopped stands in one message with what came of that one: its
+    // results without their calls would be refused as well.
+    let over = parts.iter().rposition(|p| matches!(p, Part::ToolResult { .. }) || is_note(p)).map_or(0, |last| last + 1);
+    if (from, over) == (0, 0) || !parts[over..].iter().any(|p| matches!(p, Part::Text(_))) {
+        return false;
+    }
+    parts.drain(..over);
     session.messages.drain(..from);
+    provider::forget_thinking(&mut session.messages);
     session.effort_override = None;
     session.recalled.clear();
     true
+}
+
+/// Asks with the last request alone; `whole` keeps the rest, in case that doesn't help either.
+fn shorten(session: &mut Session, whole: &mut Option<Vec<Message>>) -> bool {
+    if whole.is_some() {
+        return false;
+    }
+    let all = session.messages.clone();
+    let shorter = keep_only_the_last_request(session);
+    *whole = shorter.then_some(all);
+    shorter
 }
 
 /// False: the user stopped it meanwhile.
@@ -1104,6 +1333,9 @@ struct Opened {
     mail_allowed: bool,
     /// What the calls of this round did to the screen.
     changed: Changed,
+    /// An app or a site was opened and nobody has waited for it yet: the window in front before,
+    /// and since when.
+    coming: Option<(Option<isize>, Instant)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1120,7 +1352,7 @@ enum Changed {
 fn changes(action: &Action) -> Changed {
     match action {
         Action::Mouse { .. } | Action::MouseSteps(_) | Action::SendInput { .. } | Action::UseElement { .. } | Action::BrowserUse { .. } | Action::Window { .. } => Changed::Screen,
-        Action::OpenApp { .. } | Action::OpenUrl(_) | Action::Open(_) | Action::SearchWeb(_) => Changed::App,
+        Action::OpenApp { .. } | Action::OpenUrl(_) | Action::Open(_) | Action::Reveal(_) | Action::SearchWeb(_) | Action::SpotifySearch(_) | Action::YoutubePlay(_) => Changed::App,
         _ => Changed::Nothing,
     }
 }
@@ -1137,17 +1369,66 @@ impl Opened {
         self.calls.push(call);
         None
     }
+
+    /// It didn't open: the AI may try the same again, and isn't told that it is there.
+    fn failed(&mut self, call: &str) {
+        self.calls.retain(|known| known != call);
+    }
+
+    /// Before the screen is looked at: what was just opened needs a moment until it is there.
+    async fn is_up(&mut self) {
+        // The AI thought about it for so long that it is there, or never comes to the front.
+        if let Some((before, _)) = self.coming.take().filter(|(_, since)| since.elapsed() < Duration::from_secs(4)) {
+            let _ = tauri::async_runtime::spawn_blocking(move || crate::nova_live::wait_for_front(before)).await;
+        }
+    }
+}
+
+/// What NOVA Live drew of this call while the AI was still writing it, where the call as a whole
+/// turns out not to work.
+async fn drawn_along<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall) -> Option<Result<crate::control::Done, String>> {
+    if call.name != "draw" {
+        return None;
+    }
+    let drawn = tauri::async_runtime::spawn_blocking(crate::control::draw::drawn_along).await.ok()??;
+    // As with every drawing: the picture is of the canvas NOVA drew on (`guard::brings`).
+    note_read_outside(app, false);
+    Some(drawn)
+}
+
+/// The AI has to know, or it draws all of it again on top.
+fn drawn_anyway(call: &provider::ToolCall, problem: &str, drawn: Result<crate::control::Done, String>) -> Part {
+    let (content, is_error, image) = match drawn {
+        Ok(done) => (format!("{problem}. But every shape that could be read was drawn already while you wrote: {} Don't draw those again, add only what is missing (without clear).", done.text), false, done.image),
+        Err(why) => (format!("{problem}. What could be read was begun already while you wrote, but: {why}"), true, None),
+    };
+    Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content, is_error, image }
 }
 
 async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, channel: &Channel<AgentEvent>, opened: &mut Opened) -> Part {
     let error = |content: String| Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content, is_error: true, image: None };
     let input = match &call.input {
         Ok(input) => input.clone(),
-        Err(raw) => return error(json!({ "INVALID_JSON": raw }).to_string()),
+        Err(raw) => {
+            return match drawn_along(app, call).await {
+                Some(drawn) => drawn_anyway(call, "The input wasn't valid JSON", drawn),
+                None => error(json!({ "INVALID_JSON": raw }).to_string()),
+            }
+        }
     };
+    if tools::window_still_coming(&input) {
+        while tools::window_still_coming(&input) && !cancelled(app) {
+            tokio::time::sleep(tools::WINDOW_LOOK).await;
+        }
+        tokio::time::sleep(tools::WINDOW_LOOK).await;
+    }
     let mut prepared = match tools::prepare(app, &call.name, &input) {
         Ok(p) => p,
         Err(e) => {
+            if let Some(drawn) = drawn_along(app, call).await {
+                emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: drawn.is_ok(), summary: if drawn.is_ok() { "Gezeichnet".into() } else { e.clone() }, card: None });
+                return drawn_anyway(call, &e, drawn);
+            }
             let card = (e == tools::OUTSIDE_FOLDERS).then(|| json!({ "kind": "finderHint", "hits": [] }));
             emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: false, summary: e.clone(), card });
             // A button that isn't there: NOVA Live shows what is.
@@ -1161,6 +1442,13 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     if matches!(prepared.action, Action::Open(_) | Action::Reveal(_) | Action::OpenApp { .. } | Action::OpenUrl(_) | Action::SearchWeb(_) | Action::SpotifySearch(_) | Action::StartGame(_) | Action::YoutubePlay(_)) {
         if let Some(why) = opened.refuses(format!("{}:{input}", call.name)) {
             return error(why.into());
+        }
+    }
+    if matches!(prepared.action, Action::LookAtScreen(_)) {
+        opened.is_up().await;
+        // Right after a click the menu isn't there yet.
+        if opened.changed == Changed::Screen {
+            let _ = tauri::async_runtime::spawn_blocking(crate::control::view::settle).await;
         }
     }
     // Working through a site takes many steps; the user is asked once per message.
@@ -1283,7 +1571,7 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
             // Decided 2026-11-08: the PC shows when a phone changes something, asked or not.
             crate::assistant::notify(app, "NOVA Companion", &format!("{} ({mode}): {}", phone.device_name, prepared.title));
         }
-        return finish_call(app, call, prepared, channel, unasked).await;
+        return do_call(app, call, prepared, channel, unasked, opened).await;
     }
     // Auto mode ends; a saved routine wouldn't. Those are always asked about.
     let outlives_auto = matches!(prepared.action, Action::SaveRoutine(_)) || matches!(&prepared.action, Action::StartWatching { input, .. } if input["routine"].is_string());
@@ -1334,6 +1622,7 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         emit(channel, AgentEvent::ConfirmRequired { id: call.id.clone(), title: prepared.title.clone(), detail: prepared.detail.clone(), risk: prepared.risk, picture });
         status(channel, Status::Executing, Some("Wartet auf dein OK"));
         let approved = confirm(app, &call.id).await;
+        crate::control::input::answered();
         if playing {
             crate::control::hud::answered(app, approved);
         }
@@ -1351,11 +1640,25 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     opened.browser_allowed |= in_browser;
     opened.mail_allowed |= reads_mail;
     let unasked = auto.then_some(if approval == Approval::Balanced { "Modus Ausgewogen" } else { "Auto-Modus" });
+    do_call(app, call, prepared, channel, unasked, opened).await
+}
+
+/// Runs an allowed tool call, and keeps in mind what that did to the screen.
+async fn do_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, prepared: tools::Prepared, channel: &Channel<AgentEvent>, unasked: Option<&str>, opened: &mut Opened) -> Part {
     let changed = changes(&prepared.action);
+    let front = crate::control::input::foreground();
     let result = finish_call(app, call, prepared, channel, unasked).await;
+    let worked = matches!(result, Part::ToolResult { is_error: false, .. });
+    if worked {
+        if changed == Changed::App {
+            opened.coming = Some((front, Instant::now()));
+        }
+    } else if let Ok(input) = &call.input {
+        opened.failed(&format!("{}:{input}", call.name));
+    }
     // Clicking after opening counts more; an app that didn't open changed nothing, a click that
     // failed may have.
-    if changed != Changed::Nothing && opened.changed != Changed::Screen && (changed == Changed::Screen || matches!(result, Part::ToolResult { is_error: false, .. })) {
+    if changed != Changed::Nothing && opened.changed != Changed::Screen && (changed == Changed::Screen || worked) {
         opened.changed = changed;
     }
     result
@@ -1376,7 +1679,20 @@ async fn finish_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     if matches!(prepared.action, Action::Mouse { .. } | Action::MouseSteps(_) | Action::Draw(_) | Action::SendInput { .. } | Action::UseElement { .. } | Action::BrowserUse { .. }) {
         crate::control::at_work(app);
     }
-    match run_action(app, prepared.action.clone()).await {
+    // In NOVA Live every picture says where the buttons are, or the AI guesses its clicks. And
+    // "the window you just used" is one from before NOVA was opened, which nobody does in Live.
+    let looks_here = crate::nova_live::on() && phone(app).is_none() && matches!(&prepared.action, Action::LookAtScreen(target) if matches!(target, crate::capture::Target::Window) || *target == crate::capture::current_target(app));
+    let seen = if looks_here { live_picture(app, false).await } else { None };
+    let ran = match seen {
+        Some((words, Part::Image { media_type, data })) => Ok(tools::Outcome {
+            for_model: words,
+            summary: "Bildschirm angesehen".into(),
+            card: Some(json!({ "kind": "screenshot", "label": "Dein Bildschirm", "dataUrl": format!("data:{media_type};base64,{data}") })),
+            image: Some((media_type, data)),
+        }),
+        _ => run_action(app, prepared.action.clone()).await,
+    };
+    match ran {
         Ok(outcome) => {
             let on_screen = |target: &crate::capture::Target| guard::strangers_on_screen(app, target);
             if let Some(strangers) = guard::brings(&prepared.action, on_screen).or_else(|| outcome.image.is_some().then(|| on_screen(&crate::capture::Target::All))) {
@@ -1415,19 +1731,34 @@ const LIVE_PATIENCE: Duration = Duration::from_secs(20);
 const LIVE_NEXT_WORDS: Duration = Duration::from_secs(45);
 const PATIENCE: Duration = Duration::from_secs(600);
 
+/// What came of an answer before it broke off.
+#[derive(Default)]
+struct SoFar {
+    /// Something of it was shown or done already, so asking again would do it twice.
+    begun: bool,
+    /// The provider said when to ask again (`retry-after`).
+    told_to_wait: Option<Duration>,
+}
+
 /// Streams one model reply, forwarding text as it arrives. Stops on cancel. `patience`: until
-/// it begins, and until its next words. `begun`: something of it was shown or done already, so
-/// asking again would do it twice.
-async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder, provider: Provider, channel: &Channel<AgentEvent>, patience: (Duration, Duration), begun: &mut bool) -> Result<provider::Turn, String> {
+/// it begins, and until its next words.
+async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder, provider: Provider, channel: &Channel<AgentEvent>, patience: (Duration, Duration), so_far: &mut SoFar) -> Result<provider::Turn, String> {
     let cancel = lock(&state(app).run).as_ref().map(|r| r.cancel.clone()).ok_or("Stopped")?;
+    // Listened for before the flag is looked at: a "Stopp" while the picture for this request was
+    // taken woke nobody, and NOVA went on until the AI had begun to answer.
+    let mut stopped = std::pin::pin!(cancel.notified());
+    if cancelled(app) {
+        return Err("Stopped".into());
+    }
     let send = request.timeout(Duration::from_secs(600)).send();
     let mut response = tokio::select! {
         response = send => response.map_err(crate::http::describe)?,
-        _ = cancel.notified() => return Err("Stopped".into()),
+        _ = &mut stopped => return Err("Stopped".into()),
         _ = tokio::time::sleep(patience.0) => return Err("Das hat zu lange gedauert".into()),
     };
     let code = response.status();
     if !code.is_success() {
+        so_far.told_to_wait = response.headers().get("retry-after").and_then(|after| after.to_str().ok()?.trim().parse().ok()).and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
         let body = crate::http::read_limited(response, 256 * 1024).await.unwrap_or_default();
         return Err(crate::http::api_error_message(code, &String::from_utf8_lossy(&body)));
     }
@@ -1443,22 +1774,22 @@ async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder
         }
         let chunk = tokio::select! {
             chunk = response.chunk() => chunk.map_err(crate::http::describe)?,
-            _ = cancel.notified() => return Err("Stopped".into()),
+            _ = &mut stopped => return Err("Stopped".into()),
             _ = tokio::time::sleep(patience.1) => return Err("Das hat zu lange gedauert".into()),
         };
         let Some(chunk) = chunk else { break };
         for event in parser.push(&chunk) {
             if let Some(text) = acc.push(&event)? {
-                *begun = true;
+                so_far.begun = true;
                 emit(channel, AgentEvent::Text { text });
             }
             if let Some(started) = sketch.as_mut().and_then(|sketch| sketch.feed(app, acc.writing("draw")?)) {
-                *begun = true;
+                so_far.begun = true;
                 crate::control::at_work(app);
                 status(channel, Status::Executing, Some(&started));
             }
             if acc.take_web_search_started() {
-                *begun = true;
+                so_far.begun = true;
                 note_read_outside(app, true);
                 status(channel, Status::Searching, Some("Sucht im Internet"));
             }
@@ -1468,6 +1799,9 @@ async fn stream<R: Runtime>(app: &AppHandle<R>, request: reqwest::RequestBuilder
         if let Some(text) = acc.push(&event)? {
             emit(channel, AgentEvent::Text { text });
         }
+    }
+    if let Some(problem) = acc.broke_off() {
+        return Err(problem);
     }
     std::mem::forget(_unfinished);
     Ok(acc.finish())
@@ -1696,7 +2030,9 @@ pub async fn assistant_send<R: Runtime>(app: AppHandle<R>, text: String, voice: 
     }
     crate::control::turn_started();
     let text = if text.is_empty() { "Was siehst du?".to_string() } else { text };
-    match run_turn(&app, text, voice.unwrap_or(false), &on_event).await {
+    let result = run_turn(&app, text, voice.unwrap_or(false), &on_event).await;
+    wind_up(&app, &result).await;
+    match result {
         Ok(()) => {
             status(&on_event, Status::Completed, None);
             emit(&on_event, AgentEvent::Done);
@@ -1713,6 +2049,16 @@ pub async fn assistant_send<R: Runtime>(app: AppHandle<R>, text: String, voice: 
     Ok(())
 }
 
+/// A request is over, however it ended: the conversation knows if it wasn't finished, and nothing
+/// of it still has the mouse when the next one begins.
+async fn wind_up<R: Runtime>(app: &AppHandle<R>, result: &Result<(), String>) {
+    if let Err(error) = result {
+        leave_note(&mut lock(session_of(app)), error == "Stopped");
+    }
+    crate::control::draw::abandon();
+    let _ = tauri::async_runtime::spawn_blocking(crate::control::draw::has_let_go).await;
+}
+
 pub const BUSY: &str = "NOVA arbeitet noch an deiner letzten Bitte.";
 
 /// A task from a paired phone (NOVA Companion), in the phone's own conversation.
@@ -1727,6 +2073,9 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
         *run = Some(Run { cancelled: Arc::new(AtomicBool::new(false)), cancel: Arc::new(Notify::new()), confirmations: HashMap::new(), read_outside: false, read_strangers: false, wish_used: false, read_mail: false, said: text.clone(), origin: Origin::Phone(phone) });
     }
     let _guard = RunGuard { app };
+    // As at the PC: a "Stopp" from before (Esc, a moved mouse) isn't one for this task, whose
+    // every click and key was refused with it.
+    crate::control::turn_started();
     // A check runs in an empty conversation and leaves the phone's conversation as it was.
     let saved = if check {
         Some(std::mem::take(&mut *lock(&state(app).phone_session)))
@@ -1738,7 +2087,10 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
         *last = Some(Instant::now());
         None
     };
+    // Whatever stopped the last request at the PC doesn't hold up this one.
+    crate::control::turn_started();
     let result = run_turn(app, text, false, channel).await;
+    wind_up(app, &result).await;
     if let Some(saved) = saved {
         *lock(&state(app).phone_session) = saved;
     }
@@ -1761,10 +2113,14 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
 
 /// Stops the running request if it is this phone task.
 pub fn cancel_phone<R: Runtime>(app: &AppHandle<R>, task_id: &str) -> bool {
-    let mut run = lock(&state(app).run);
-    let Some(run) = run.as_mut().filter(|run| matches!(&run.origin, Origin::Phone(p) if p.task_id == task_id)) else { return false };
-    run.cancelled.store(true, Ordering::SeqCst);
-    run.cancel.notify_waiters();
+    {
+        let mut run = lock(&state(app).run);
+        let Some(run) = run.as_mut().filter(|run| matches!(&run.origin, Origin::Phone(p) if p.task_id == task_id)) else { return false };
+        run.cancelled.store(true, Ordering::SeqCst);
+        run.cancel.notify_waiters();
+    }
+    // A picture or a row of clicks ends now, not when it is done.
+    crate::control::stop(app);
     true
 }
 
@@ -1888,12 +2244,7 @@ pub async fn assistant_attach_file<R: Runtime>(app: AppHandle<R>) -> CommandResu
     let part = match ext.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" => {
             use base64::Engine;
-            let media_type = match ext.as_str() {
-                "jpg" | "jpeg" => "image/jpeg",
-                "gif" => "image/gif",
-                "webp" => "image/webp",
-                _ => "image/png",
-            };
+            let media_type = provider::image_type(&bytes).ok_or("Dieses Bild kann ich nicht lesen. Speicher es als PNG oder JPG.")?;
             Part::Image { media_type: media_type.into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) }
         }
         _ => {
@@ -2079,6 +2430,8 @@ mod tests {
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-5-5", false, true), None);
         assert_eq!(effort_change(&session, &prefs, Provider::Openai, "gpt-x", true, true), None);
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-4-5", true, true), None);
+        assert_eq!([Provider::Openai, Provider::Gemini, Provider::Anthropic].map(|p| request_effort(&prefs, p, true, true)), [Effort::Low, Effort::Low, Effort::Medium], "the others hear it with the request");
+        assert_eq!(request_effort(&prefs, Provider::Gemini, false, true), Effort::Medium);
         session.effort_override = Some(Effort::Low);
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-5-5", true, true), None, "already low");
         assert_eq!(effort_change(&session, &prefs, Provider::Anthropic, "claude-haiku-5-5", false, true), Some(Effort::Medium));
@@ -2107,14 +2460,130 @@ mod tests {
 
     #[test]
     fn only_a_problem_of_the_moment_is_asked_again() {
-        for passing in ["Overloaded", "Das hat zu lange gedauert", "Keine Verbindung. Bist du online?", "Das ging nicht (HTTP 503)", "The model is overloaded. Please try again later.", "Internal server error", "Zu viele Anfragen: rate limit"] {
+        let a_minute = "Zu viele Anfragen: Rate limit reached for gpt-x on tokens per min (TPM): Limit 30000. Please try again in 1.2s. You can increase your rate limit by adding a payment method at https://platform.openai.com/account/billing.";
+        for passing in [a_minute, "Die KI hat mittendrin aufgehört (Verbindung). Versuch es noch mal.", "Overloaded", "Das hat zu lange gedauert", "Keine Verbindung. Bist du online?", "Das ging nicht (HTTP 503)", "The model is overloaded. Please try again later.", "Internal server error", "Zu viele Anfragen: rate limit"] {
             assert!(passes_by_itself(passing), "{passing}");
         }
         for lasting in ["Der API-Schlüssel wurde abgelehnt: invalid x-api-key", "Your credit balance is too low to access the API", "Zu viele Anfragen: You exceeded your current quota", "prompt is too long: 210000 tokens", "Stopped", "model not found"] {
             assert!(!passes_by_itself(lasting), "{lasting}");
         }
-        assert!(too_long("prompt is too long: 210000 tokens > 200000 maximum"));
+        for full in [
+            "prompt is too long: 210000 tokens > 200000 maximum",
+            "input length and `max_tokens` exceed context limit: 188240 + 32000 > 200000, decrease input length or `max_tokens` and try again",
+            "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+            "This model's maximum context length is 128000 tokens.",
+        ] {
+            assert!(too_long(full), "{full}");
+        }
         assert!(!too_long("Overloaded"));
+        assert!(too_long("The input token count (1100000) exceeds the maximum number of tokens allowed (1048576)."));
+        assert!(too_long("input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000"));
+    }
+
+    #[test]
+    fn a_busy_ai_is_asked_again_longer_than_a_dead_line_and_when_it_says() {
+        let waits = |error: &str, told: Option<Duration>| {
+            let (mut waits, mut waited) = (Vec::new(), Duration::ZERO);
+            while let Some(wait) = asks_again_after(error, told, waits.len(), waited) {
+                waits.push(wait.as_millis());
+                waited += wait;
+            }
+            waits
+        };
+        assert_eq!(waits("Overloaded", None), [500, 1800, 5000, 10000]);
+        assert_eq!(waits("Keine Verbindung. Bist du online?", None), [500, 1800]);
+        assert_eq!(waits("Das hat zu lange gedauert", None), [500, 1800]);
+        assert_eq!(waits("Stopped", None), [0u128; 0]);
+        // A limit per minute says when it is over, in the header or in words; never minutes of it.
+        assert_eq!(waits("Zu viele Anfragen: This request would exceed your rate limit", Some(Duration::from_secs(20))), [20300, 20300]);
+        assert_eq!(waits("Zu viele Anfragen: You exceeded your current quota, please check your plan and billing details. Please retry in 28.5s.", None), [28800]);
+        assert_eq!(waits("Zu viele Anfragen: Rate limit reached. Please try again in 120ms.", None), [500, 1800, 5000, 10000]);
+        assert_eq!(waits("Zu viele Anfragen: Rate limit reached. Please try again in 6m0s.", None), [0u128; 0]);
+        // Too big for the limit all by itself, an empty account: waiting changes nothing.
+        assert_eq!(waits("Zu viele Anfragen: Request too large on tokens per min (TPM): Limit 30000, Requested 45000. The input or output tokens must be reduced in order to run successfully.", None), [0u128; 0]);
+        assert_eq!(waits("Zu viele Anfragen: You exceeded your current quota, please check your plan and billing details.", None), [0u128; 0]);
+        assert_eq!(pause_in("please try again in 1m2.5s. visit"), Some(Duration::from_millis(62_500)));
+        assert_eq!(pause_in("try again in a moment"), None);
+    }
+
+    #[test]
+    fn a_conversation_the_provider_refuses_goes_on_without_what_came_before() {
+        for poisoned in [
+            "messages.20.content.0.tool_result: content cannot contain image blocks if `is_error` is true",
+            "messages.3: `tool_use` ids were found without `tool_result` blocks immediately after: toolu_01",
+            "An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'.",
+            "Please ensure that the number of function response parts is equal to the number of function call parts of the function call turn.",
+            "Unable to process input image. Please retry or report",
+        ] {
+            assert!(refuses_the_conversation(poisoned), "{poisoned}");
+        }
+        for elsewhere in ["Der API-Schlüssel wurde abgelehnt: invalid x-api-key", "Your credit balance is too low to access the API", "Zu viele Anfragen: messages: per minute", "model: claude-x not found", "Overloaded", "Stopped"] {
+            assert!(!refuses_the_conversation(elsewhere), "{elsewhere}");
+        }
+        let user = |text: &str| Message { role: Role::User, parts: vec![Part::Text(text.into())], native: None };
+        let before = vec![user("Öffne Paint"), Message { role: Role::Assistant, parts: vec![Part::Text("Offen.".into())], native: None }, user("Mal ein Haus")];
+        let mut session = Session { messages: before.clone(), ..Session::default() };
+        let mut whole = None;
+        assert!(shorten(&mut session, &mut whole));
+        assert_eq!(session.messages, vec![user("Mal ein Haus")]);
+        assert_eq!(whole.as_ref(), Some(&before), "kept, in case that wasn't it");
+        assert!(!shorten(&mut session, &mut whole), "once is enough");
+
+        // A wish after one that was stopped halfway: only the new one, without results whose
+        // calls are gone.
+        let call = Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "1".into(), name: "mouse".into(), input: json!({}) }], native: None };
+        let result = Message { role: Role::User, parts: vec![Part::ToolResult { id: "1".into(), name: "mouse".into(), content: "Geklickt".into(), is_error: false, image: None }], native: None };
+        let mut session = Session { messages: vec![user("Öffne Paint"), call.clone(), result.clone()], ..Session::default() };
+        assert!(!keep_only_the_last_request(&mut session), "one request alone can't be any shorter");
+        leave_note(&mut session, true);
+        push_user(&mut session, vec![Part::Text("Mal ein Haus".into())]);
+        session.messages.extend([call.clone(), result.clone()]);
+        assert!(keep_only_the_last_request(&mut session));
+        assert_eq!(session.messages, vec![user("Mal ein Haus"), call, result]);
+    }
+
+    #[test]
+    fn a_stopped_request_is_not_taken_up_again_with_the_next_one() {
+        let mut session = Session::default();
+        push_user(&mut session, vec![Part::Text("Mal ein Haus".into())]);
+        leave_note(&mut session, true);
+        leave_note(&mut session, false);
+        push_user(&mut session, vec![Part::Text("Öffne YouTube".into())]);
+        let said: Vec<&str> = session.messages[0].parts.iter().filter_map(|p| if let Part::Text(text) = p { Some(text.as_str()) } else { None }).collect();
+        assert_eq!(said, ["Mal ein Haus", STOPPED_HERE, "Öffne YouTube"]);
+        // Answered: nothing is open.
+        session.messages.push(Message { role: Role::Assistant, parts: vec![Part::Text("Offen.".into())], native: None });
+        leave_note(&mut session, true);
+        assert_eq!(session.messages.len(), 2);
+        assert_eq!(session.messages[1].parts.len(), 1);
+    }
+
+    #[test]
+    fn the_ai_knows_what_was_done_without_it() {
+        assert_eq!(done_directly(&[]), None);
+        assert!(done_directly(&["Öffne Pinterest ".into()]).unwrap().contains("said „Öffne Pinterest“, and NOVA did it"));
+        let many: Vec<String> = (1..=6).map(|i| format!("Öffne {i}")).collect();
+        let last = done_directly(&many).unwrap();
+        assert!(last.contains("„Öffne 3“, then „Öffne 4“") && !last.contains("Öffne 2"), "only the last few: {last}");
+    }
+
+    #[test]
+    fn what_did_not_open_may_be_tried_again() {
+        let mut opened = Opened::default();
+        assert_eq!(opened.refuses("open_app:paint".into()), None);
+        opened.failed("open_app:paint");
+        assert_eq!(opened.refuses("open_app:paint".into()), None, "it isn't open, so nobody says so");
+        assert!(opened.refuses("open_app:paint".into()).is_some());
+    }
+
+    #[test]
+    fn nobody_waits_for_a_slow_page_after_stopp_but_for_the_hands() {
+        assert!(only_looks_up(&Action::ReadWebpage(url::Url::parse("https://example.com").unwrap())));
+        assert!(only_looks_up(&Action::InternetSpeed));
+        // These have to let go of mouse, keyboard or files first.
+        assert!(!only_looks_up(&Action::MouseSteps(Vec::new())));
+        assert!(!only_looks_up(&Action::PowerShell { command: "x".into(), purpose: "x".into() }));
+        assert!(!only_looks_up(&Action::Delete("C:/x".into())));
     }
 
     #[test]
@@ -2131,6 +2600,24 @@ mod tests {
         assert_eq!(pictures(&messages), KEEP_LIVE_PICTURES);
         assert!(matches!(messages.last().unwrap().parts[0], Part::ToolResult { image: Some(_), .. }), "the newest stay");
         assert_eq!(messages.iter().flat_map(|m| &m.parts).filter(|p| matches!(p, Part::Text(text) if text.starts_with("Wunsch"))).count(), MOST_LIVE_PICTURES + 1);
+        // What was said about a picture goes with it, and Live's note stays only once: places on
+        // a picture that is gone, and the same note fifty times, are only there to be read.
+        let live = |i: usize| Message { role: Role::User, parts: vec![picture(), Part::Text(format!("Wunsch {i}")), Part::Text(format!("[{SHOWN}, 1280×720 px; button \"OK\" {i},20.]")), Part::Text(LIVE_NOTE.trim_start().into())], native: None };
+        let step = |i: usize| Message { role: Role::User, parts: vec![Part::ToolResult { id: "1".into(), name: "mouse".into(), content: format!("Geklickt [{SHOWN}, 1280×720 px; button \"OK\" {i},20.]"), is_error: false, image: Some(("image/jpeg".into(), "x".into())) }], native: None };
+        let mut talk: Vec<Message> = (0..=MOST_LIVE_PICTURES).map(|i| if i % 2 == 0 { live(i) } else { step(i) }).collect();
+        forget_live_pictures(&mut talk);
+        let words: Vec<String> = talk.iter().flat_map(|m| &m.parts).filter_map(|p| match p { Part::Text(text) | Part::ToolResult { content: text, .. } => Some(text.clone()), _ => None }).collect();
+        let count = |what: &str| words.iter().filter(|text| text.contains(what)).count();
+        assert_eq!((count(SHOWN), count("[NOVA Live is on"), count("Wunsch"), count("Geklickt")), (KEEP_LIVE_PICTURES, 1, 5, 5));
+        assert!(matches!(talk[8].parts.last(), Some(Part::Text(note)) if note.starts_with("[NOVA Live is on")), "the newest message has it");
+        // The AI's own thinking belongs to the conversation with those pictures in it.
+        let thought = |id: &str| Message { role: Role::Assistant, parts: vec![], native: Some((Provider::Anthropic, serde_json::json!([{ "type": "thinking", "thinking": "", "signature": "s" }, { "type": "tool_use", "id": id, "name": "mouse", "input": {} }]))) };
+        let blocks = |messages: &[Message]| messages.iter().filter_map(|m| m.native.as_ref()).map(|(_, native)| native.as_array().unwrap().len()).collect::<Vec<_>>();
+        let mut thinking = vec![turn(1), thought("1"), turn(1), thought("2")];
+        forget_live_pictures(&mut thinking);
+        assert_eq!(blocks(&thinking), [2, 2], "nothing was changed before it");
+        forget_old_pictures(&mut thinking, 1, true);
+        assert_eq!(blocks(&thinking), [1, 1], "or every later request is refused");
         // A game's own pictures only: what the user handed over stays.
         let mut game = vec![Message { role: Role::User, parts: vec![picture()], native: None }, Message { role: Role::User, parts: vec![result(), result()], native: None }];
         forget_old_pictures(&mut game, 1, false);
@@ -2144,6 +2631,12 @@ mod tests {
         assert!(keep_only_the_last_request(&mut session));
         assert_eq!(session.messages, vec![user("Mal ein Haus")]);
         assert!(!keep_only_the_last_request(&mut session), "nothing left to drop: the error is shown");
+        // Said after a request that was stopped in the middle: the results answer calls that are gone.
+        let result = Part::ToolResult { id: "1".into(), name: "draw".into(), content: "Cancelled by the user.".into(), is_error: true, image: None };
+        let after = Message { role: Role::User, parts: vec![result, Part::Text(STOPPED_HERE.into()), Part::Text("Öffne Chrome".into())], native: None };
+        let mut session = Session { messages: vec![user("Mal ein Haus"), Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "1".into(), name: "draw".into(), input: serde_json::json!({}) }], native: None }, after], ..Session::default() };
+        assert!(keep_only_the_last_request(&mut session));
+        assert_eq!(session.messages, vec![Message { role: Role::User, parts: vec![Part::Text("Öffne Chrome".into())], native: None }]);
     }
 
     #[test]

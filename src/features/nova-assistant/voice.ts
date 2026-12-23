@@ -1,6 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { listen as listenTo } from "@tauri-apps/api/event";
 import { create } from "zustand";
+import { useLive } from "@/features/nova-live/live";
 import { callNative } from "@/lib/native";
 import { normalizeGerman } from "./speech/normalize.de";
 import { loadPronunciations } from "./speech/pronunciation";
@@ -468,7 +469,8 @@ export function createReplySpeaker(sample: string, prefs: SpeechPrefs, options: 
         useVoice.setState({ mode: "speaking", level: 0.5, error: null });
       } else {
         // Waiting for more of the reply (a tool, a confirmation) lets the wake listener back in after a while.
-        lease.release(8_000);
+        // Not in NOVA Live: it takes nothing in while NOVA counts as speaking, and nobody would hear "Stopp".
+        lease.release(useLive.getState().view.on ? 0 : 8_000);
         if (useVoice.getState().mode === "speaking") useVoice.setState({ mode: "idle", level: 0 });
       }
     },
@@ -727,8 +729,8 @@ export function isStopCommand(text: string): boolean {
 // request to start NOVA Live. Kept the same as `is_live_start` in nova_live/command.rs.
 const LIVE_WORDS = new Set(["live", "life", "leif", "laif", "lajf", "lyfe", "livemodus", "lifemodus"]);
 const LIVE_FILLERS = new Set([
-  "hey", "hallo", "hi", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "jetzt", "doch", "du", "ich", "will", "möchte", "würde", "gern", "gerne", "kannst", "könntest", "den", "die", "das", "dem", "der", "einen", "in", "im", "zum", "zur", "modus", "mode", "an", "ein", "starte", "start", "starten", "aktiviere", "aktivieren", "mach", "mache", "machen", "schalte", "schalten", "einschalten", "geh", "gehe", "gehen", "go", "wechsel", "wechsle", "wechseln", "geht", "los", "lass", "uns", "nach", "auf", "äh", "ähm", "also", "und",
-  "öffne", "öffnen", "oeffne", "anmachen", "anschalten", "beginne", "beginnen",
+  "hey", "hallo", "hi", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "jetzt", "doch", "du", "ich", "will", "möchte", "würde", "gern", "gerne", "kannst", "könntest", "den", "die", "das", "dem", "der", "einen", "in", "im", "zum", "zur", "modus", "mode", "an", "ein", "starte", "start", "starten", "aktiviere", "aktivieren", "mach", "mache", "machen", "schalt", "schalte", "schalten", "einschalten", "geh", "gehe", "gehen", "go", "wechsel", "wechsle", "wechseln", "geht", "los", "lass", "uns", "nach", "auf", "äh", "ähm", "also", "und",
+  "öffne", "öffnen", "oeffne", "anmachen", "anschalten", "beginne", "beginnen", "mir", "dich",
 ]);
 
 /**
@@ -737,7 +739,9 @@ const LIVE_FILLERS = new Set([
  * "Live-Musik" or "Spiel Live-Videos von …" are requests for NOVA AI like any other.
  */
 export function isLiveCommand(text: string): boolean {
-  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // "Novalive", "NovaLive": the recognizer also writes both words as one.
+  const apart = (word: string) => (/^(?:nova|nowa|nofa)/u.test(word) && LIVE_WORDS.has(word.slice(4)) ? [word.slice(0, 4), word.slice(4)] : [word]);
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).flatMap(apart);
   if (words.length === 0 || words.length > 8) return false;
   // A single letter is the recognizer's noise ("D life").
   const plain = words.some((w) => LIVE_WORDS.has(w)) && words.every((w) => LIVE_WORDS.has(w) || LIVE_FILLERS.has(w) || [...w].length === 1);
@@ -750,7 +754,7 @@ export function isLiveCommand(text: string): boolean {
 const NAME_MISHEARD = new Set(["nur", "nora", "noah", "noa", "nover", "nower", "nowa", "nofa", "nuva", "nova", "novar", "nowar", "norwa", "nava", "manova", "innova", "inova", "genova"]);
 const NAME_REST = new Set(["bei", "ver", "wer", "war", "va", "wa", "over"]);
 const OPENS = new Set(["öffne", "öffnen", "öffnet", "offne", "offen", "oeffne", "starte", "start", "starten", "aktiviere", "mach"]);
-const NOT_NOW = new Set(["nicht", "nie", "kein", "keine", "ohne", "aus", "zu", "beende", "beenden", "stopp", "stop", "schließ", "schließe", "schließen", "was", "wie", "wann", "wo", "wer", "warum", "wieso", "ist", "war", "hat", "über", "von", "erzähl", "erklär", "what", "how", "about", "is"]);
+const NOT_NOW = new Set(["nicht", "nie", "kein", "keine", "ohne", "aus", "zu", "beende", "beenden", "stopp", "stop", "stoppe", "schließ", "schließe", "schließen", "verlasse", "was", "wie", "wann", "wo", "wer", "warum", "wieso", "ist", "war", "hat", "über", "von", "erzähl", "erklär", "what", "how", "about", "is"]);
 const LIVE_TAIL = new Set(["modus", "mode", "auf", "an", "öffnen", "starten", "bitte"]);
 
 function liveMisheard(words: readonly string[]): boolean {

@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn mouse_keyboard_and_games_work_from_the_phone() {
         use crate::control::{McTask, MouseAction, Point};
-        let point = || Point { x: 10, y: 10, radius: 20, what: "OK".into() };
+        let point = || Point { x: 10, y: 10, radius: 20, what: "OK".into(), on: None };
         let mouse = |action| Action::Mouse { action, point: point(), to: None, amount: 0, window: "Bilder (mspaint)".into() };
         assert_eq!(tier(&mouse(MouseAction::Click), &[]), Tier::Approve);
         assert_eq!(tier(&mouse(MouseAction::Move), &[]), Tier::Free);

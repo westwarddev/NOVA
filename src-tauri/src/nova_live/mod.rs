@@ -11,7 +11,7 @@
 
 mod clicks;
 pub mod command;
-mod count;
+pub(crate) mod count;
 mod deeds;
 mod dictate;
 mod names;
@@ -196,6 +196,7 @@ pub fn end_for_a_turn<R: Runtime>(app: &AppHandle<R>) {
 
 fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
     com();
+    crate::voice::end_for_live(app, stop);
     crate::wake::pause_for_dictation(app, true);
     let outcome = listen(app, stop);
     crate::wake::pause_for_dictation(app, false);
@@ -288,10 +289,11 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                 }
             }
         }
-        // NOVA's own voice (a reply read aloud) is not the user's. But nobody else says a bare
-        // "Stopp" then, and in headphones the microphone doesn't hear NOVA at all.
+        // NOVA's own voice (a reply read aloud) is not the user's. "Stopp" and "Live beenden"
+        // count all the same: they are what someone says who has heard enough. And in headphones
+        // the microphone doesn't hear NOVA at all.
         stt::live::LiveEvent::Partial(_) if crate::wake::hears_nova(app, stt::live::began()) => {}
-        stt::live::LiveEvent::Final(text) if crate::wake::hears_nova(app, stt::live::began()) && !command::is_halt(&text) && !command::hushes(&text) && !crate::wake::barge::only_the_user_hears(app) => {
+        stt::live::LiveEvent::Final(ref text) if crate::wake::hears_nova(app, stt::live::began()) && !command::enough(text) && !command::hushes(text) && !crate::wake::barge::only_the_user_hears(app) => {
             quiet_again(app);
         }
         stt::live::LiveEvent::Nothing => quiet_again(app),
@@ -308,10 +310,30 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         stt::live::LiveEvent::Final(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
+            // Before Live is over for the page: outside Live it would listen itself after that.
+            if command::enough(&text) {
+                crate::wake::barge::hush(app);
+            }
+            let writes = lock(&STATE).dictating;
+            // The end of Live doesn't wait behind what the hands do right now: opening an app takes
+            // seconds. Only a wish that was just said still goes first ("Mal ein Haus … Live beenden").
+            let over = !writes && command::enough(&text) && !command::is_halt(&text) && lock(&HELD).is_empty();
             update(app, |state| {
                 state.heard = shown;
                 state.complete = true;
+                if over {
+                    state.did = None;
+                    state.problem = None;
+                    state.on = false;
+                    state.phase = Phase::Off;
+                }
             });
+            if over {
+                stop.store(true, Ordering::SeqCst);
+                return;
+            }
+            // "Hey Nuba, öffne Paint": called by name all the same. Not in the middle of a sentence.
+            let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
             let _ = to_hands.send(Heard::Final(text, When::just_now()));
         }
     });
@@ -661,7 +683,7 @@ fn with_the_rest(held: &Held, text: &str) -> String {
 /// words to write down. Everything else NOVA does the moment it is said.
 fn may_go_on<R: Runtime>(app: &AppHandle<R>, text: &str) -> bool {
     use crate::agent::local::{self, Intent};
-    let a_number = || clicks::numbers_shown() && command::picked(text).is_some();
+    let a_number = || clicks::numbers_shown() && (clicks::chosen(text).is_some() || clicks::not_wanted(text));
     let at_once = || matches!(local::parse(text), Intent::YouTube(_) | Intent::Spotify(_));
     // What is said to NOVA's work stops it, turns it round or is nothing: all at once.
     let to_its_work = || working(app) && command::meanwhile(text) != command::Meanwhile::After;
@@ -798,10 +820,12 @@ fn has_begun<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) {
         if handed.as_mut().is_some_and(|request| request.pending(ready)) {
             return;
         }
-        handed.take().is_some()
+        handed.take()
     };
     memory.handed = false;
-    if stuck {
+    if let Some(stuck) = stuck {
+        // The user is about to say it again. Should the page still come to it, that would be twice.
+        *lock(&CALLED_OFF) = Some((stuck.text, Instant::now()));
         show(app, None, Some("Das ist bei mir hängen geblieben. Sag es bitte noch einmal.".into()));
     } else {
         update(app, |state| {
@@ -862,7 +886,7 @@ pub fn not_taken_up() {
 /// A request is over: what was said meanwhile comes now (`next_wish`), unless the user took over.
 pub fn work_done() {
     *lock(&ENDED) = Some(Instant::now());
-    if !on() || input::stopped_by_user() {
+    if !on() || input::stopped() {
         lock(&NEXT).clear();
     }
 }
@@ -997,8 +1021,12 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     }
     let left = if working(app) { heard_at_work(app, memory, text) } else { Some(text.to_string()) };
     let Some(text) = left.as_deref() else { return };
+    if clicks::numbers_shown() && clicks::not_wanted(text) {
+        clicks::hide_numbers(app);
+        return show(app, Some("Nummern weg".into()), None);
+    }
     // "Zwölf", while numbers stand on the screen.
-    if let Some((number, hand)) = command::picked(text).filter(|_| clicks::numbers_shown()) {
+    if let Some((number, hand)) = clicks::chosen(text).filter(|_| clicks::numbers_shown()) {
         update(app, |state| state.phase = Phase::Doing);
         return match clicks::number(app, number, hand) {
             Ok(clicks::Picked::Done(Done::Did(did))) => show(app, Some(did), None),
@@ -1017,6 +1045,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         stop.store(true, Ordering::SeqCst);
         update(app, |state| {
             state.did = None;
+            state.problem = None;
             state.on = false;
             state.phase = Phase::Off;
         });
@@ -1078,6 +1107,11 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
             clicks::hide_numbers(app);
         }
         match run_command(app, memory, command.clone()) {
+            // "Welche Nummer?": what else was said waits for no answer.
+            Ok(Done::Did(what)) if matches!(command, Command::Click { .. }) && clicks::numbers_shown() => {
+                did.push(what);
+                return show(app, Some(did.join(" · ")), None);
+            }
             Ok(Done::Did(what)) => {
                 did.push(what);
                 if deeds::repeats(&command) {
@@ -1224,7 +1258,7 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
         Command::Window { name, how } => deeds::window(app, &name, how),
         Command::Press { keys, did } => deeds::press(&keys, &did),
         Command::Click { name, how } if name.is_empty() => clicks::here(how),
-        Command::Click { name, how } => clicks::named(&name, how),
+        Command::Click { name, how } => clicks::named(app, &name, how),
         Command::Numbers(true) => clicks::show_numbers(app),
         Command::Numbers(false) => {
             clicks::hide_numbers(app);
@@ -1559,6 +1593,194 @@ mod tests {
         hand("Mal ein Haus");
         not_taken_up();
         assert!(lock(&HANDED).is_none());
+    }
+
+    /// The hands from end to end, with a page and an AI that are only played: what is said in
+    /// which moment, and which requests come of it. Alone, since a stop and Live's state belong to
+    /// the whole process: `cargo test --lib --features companion-e2e -- --ignored whole_evening`.
+    #[cfg(feature = "companion-e2e")]
+    #[test]
+    #[ignore]
+    fn a_whole_evening_with_the_hands() {
+        use std::sync::atomic::AtomicU64;
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        use tauri::Listener;
+
+        let app = mock_builder()
+            .manage(crate::storage::Database::in_memory_for_tests())
+            .manage(crate::agent::AgentState::default())
+            .manage(crate::assistant::AssistantState::default())
+            .manage(crate::wake::WakeState::default())
+            .manage(crate::wake::barge::BargeState::default())
+            .manage(crate::speech::SpeechState::default())
+            .manage(crate::voice::VoiceState::default())
+            .manage(crate::tts::TtsState::default())
+            .manage(crate::island::IslandState::default())
+            .manage(crate::apps::AppCatalog::default())
+            .manage(crate::mail::MailState::default())
+            .manage(crate::companion::CompanionState::default())
+            .manage(crate::desktop::DesktopState::default())
+            .manage(crate::agent::play::PlayState::default())
+            .manage(crate::finder::FinderState::default())
+            .manage(crate::dock::DockState::default())
+            .manage(crate::performance::PerformanceState::default())
+            .manage(crate::telemetry::TelemetryState::default())
+            .manage(crate::replay::ReplayState::default())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let handle = app.handle().clone();
+        // NOVA's page: passes a request on after a moment, as slowly as `takes` says.
+        static TAKES: AtomicU64 = AtomicU64::new(50);
+        static WORKS: AtomicU64 = AtomicU64::new(1_500);
+        let window = tauri::WebviewWindowBuilder::new(&app, crate::assistant::PANEL_LABEL, Default::default()).build().unwrap();
+        tauri::async_runtime::block_on(crate::assistant::assistant_panel_ready(handle.clone(), window)).unwrap();
+        let log: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (page, seen) = (handle.clone(), log.clone());
+        app.listen_any("assistant://wake", move |event| {
+            let call: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+            let request = call["request"].as_str().unwrap().to_string();
+            let (page, seen) = (page.clone(), seen.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(TAKES.load(Ordering::SeqCst)));
+                let ended = crate::agent::pretend_to_work(&page, &request, Duration::from_millis(WORKS.load(Ordering::SeqCst)));
+                lock(&seen).push(format!("{request} ({})", ended.unwrap_or("never")));
+            });
+        });
+        update(&handle, |state| *state = LiveState { on: true, phase: Phase::Listening, ..OFF });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ear, inbox) = mpsc::channel();
+        let hands = std::thread::spawn({
+            let (handle, stop) = (handle.clone(), stop.clone());
+            move || hands(&handle, &stop, inbox)
+        });
+        let wait = |ms: u64| std::thread::sleep(Duration::from_millis(ms));
+        let say = |text: &str| ear.send(Heard::Final(text.into(), When { began: Some(Instant::now()), heard: Instant::now() })).unwrap();
+        let did = || lock(&STATE).did.clone().unwrap_or_default();
+        let came = || std::mem::take(&mut *lock(&log));
+
+        // One wish in three breaths, somebody still talking in the last one.
+        say("Mal ein Haus.");
+        wait(300);
+        say("mit einem roten Dach");
+        wait(300);
+        stt::live::UNDER_WAY.store(true, Ordering::SeqCst);
+        wait(900);
+        say("und daneben ein Baum.");
+        stt::live::UNDER_WAY.store(false, Ordering::SeqCst);
+        wait(800);
+        // Meanwhile two more, the second one twice, and a remark.
+        say("Danach mal noch eine Sonne.");
+        wait(600);
+        say("Mal einen Hund.");
+        wait(500);
+        say("Mal einen Hund!");
+        wait(600);
+        assert_eq!(did(), "Danach: Mal einen Hund!");
+        say("Das sieht aber toll aus.");
+        wait(7_000);
+        assert_eq!(came(), ["Mal ein Haus mit einem roten Dach und daneben ein Baum. (done)", "Danach mal noch eine Sonne. (done)", "Mal einen Hund. (done)"]);
+
+        // Stopped before the page has begun: it never does.
+        TAKES.store(700, Ordering::SeqCst);
+        say("Mal ein Auto.");
+        wait(600);
+        say("Stopp!");
+        wait(200);
+        assert_eq!(did(), "Angehalten");
+        wait(1_000);
+        assert_eq!(came(), ["Mal ein Auto. (never)"]);
+        // In the breath after it: nobody hears of it.
+        say("Mal ein Auto.");
+        wait(100);
+        say("Stopp.");
+        wait(1_500);
+        assert_eq!((came(), did()), (vec![], "Okay".to_string()));
+
+        // Turned round in the middle of the work, and more of the new wish.
+        TAKES.store(50, Ordering::SeqCst);
+        say("Mal ein Schiff.");
+        wait(900);
+        say("Nein, mal lieber eine Katze.");
+        wait(200);
+        say("mit blauen Augen");
+        wait(2_800);
+        assert_eq!(came(), ["Mal ein Schiff. (stopped)", "mal lieber eine Katze mit blauen Augen (done)"]);
+
+        // The AI's answer breaks off: what waits still comes.
+        say("Mal einen See.");
+        wait(800);
+        say("Mal danach ein Boot.");
+        wait(700);
+        input::call_off();
+        wait(3_800);
+        assert_eq!(came(), ["Mal einen See. (done)", "Mal danach ein Boot. (done)"]);
+
+        // NOVA asks whether it may, and somebody talks: the question stays. "Ja" is no click.
+        WORKS.store(6_000, Ordering::SeqCst);
+        say("Schick Max eine Mail.");
+        wait(900);
+        WORKS.store(1_500, Ordering::SeqCst);
+        let mut question = crate::agent::pretend_to_ask(&handle);
+        for talk in ["Ja.", "Ja, mach das.", "Das sieht aber toll aus.", "Klick auf Erlauben", "Schick Max eine Mail!"] {
+            say(talk);
+            wait(550);
+            assert_eq!(question.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty), "{talk}");
+        }
+        // Another wish: a no, and it comes next. What NOVA still asks is a no too.
+        say("Mal eine Blume.");
+        wait(600);
+        assert_eq!(question.try_recv(), Ok(false));
+        assert_eq!(did(), "Okay, das lasse ich. Danach: Mal eine Blume.");
+        let mut another = crate::agent::pretend_to_ask(&handle);
+        wait(300);
+        assert_eq!(another.try_recv(), Ok(false));
+        wait(5_000);
+        assert_eq!(came(), ["Schick Max eine Mail. (done)", "Mal eine Blume. (done)"]);
+        // Turned round right after such a no: what the new work asks is for the user again.
+        WORKS.store(3_000, Ordering::SeqCst);
+        say("Schick Max eine Mail.");
+        wait(900);
+        let mut question = crate::agent::pretend_to_ask(&handle);
+        say("Mal eine Blume.");
+        wait(600);
+        assert_eq!(question.try_recv(), Ok(false));
+        say("Nein, mal lieber einen Fisch");
+        wait(1_200);
+        say("Danach mal eine Wolke.");
+        wait(700);
+        let mut another = crate::agent::pretend_to_ask(&handle);
+        wait(400);
+        assert_eq!(another.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty));
+        WORKS.store(1_500, Ordering::SeqCst);
+        wait(4_000);
+        assert_eq!(came(), ["Schick Max eine Mail. (stopped)", "mal lieber einen Fisch (done)", "Danach mal eine Wolke. (done)"]);
+
+        // Half a sentence, a question, an answer.
+        say("Kannst du");
+        wait(2_000);
+        assert_eq!(did(), "Was soll ich machen?");
+        say("mir einen Turm malen?");
+        wait(2_600);
+        assert_eq!(came(), ["Kannst du mir einen Turm malen? (done)"]);
+
+        // The page never comes to it: the user hears of it, and said again it is done once.
+        TAKES.store(10_000, Ordering::SeqCst);
+        say("Mal ein Dorf.");
+        wait(9_300);
+        assert!(lock(&STATE).problem.is_some());
+        wait(2_000);
+        TAKES.store(50, Ordering::SeqCst);
+        say("Mal ein Dorf.");
+        wait(2_600);
+        assert_eq!(came(), ["Mal ein Dorf. (never)", "Mal ein Dorf. (done)"]);
+
+        // Live ends in the middle of it all.
+        say("Live beenden.");
+        wait(200);
+        assert!(!on());
+        hands.join().unwrap();
+        *lock(&STATE) = OFF;
+        input::reset();
     }
 
     /// Against the browsers open on this PC, changing nothing: does each page offer its

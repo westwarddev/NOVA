@@ -517,7 +517,8 @@ impl Place {
 }
 
 fn is_paint(window: &pc::WindowInfo) -> bool {
-    window.process == "mspaint"
+    // Its dialogs have no canvas.
+    window.process == "mspaint" && !pc::is_dialog(window.hwnd)
 }
 
 /// Reads what the AI wants, and where. Nothing is drawn yet.
@@ -621,6 +622,8 @@ struct Ahead {
 }
 
 static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
+/// One that was called off and may still have the mouse for a moment.
+static ENDING: Mutex<Option<mpsc::Receiver<Result<Done, String>>>> = Mutex::new(None);
 
 /// Draws along while the AI writes: a picture of thirty shapes takes it many seconds, and nobody
 /// wants to watch an empty canvas meanwhile.
@@ -670,8 +673,9 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
     let (tell, result) = mpsc::channel();
     *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ahead { undo: job.undo, clear: job.clear, result });
     let app = app.clone();
+    let errand = input::errand();
     let spawned = std::thread::Builder::new().name("nova-draw".into()).spawn(move || {
-        let _ = tell.send(run(&app, &job, &mut shapes.into_iter()));
+        let _ = tell.send(errand.run(|| run(&app, &job, &mut shapes.into_iter())));
     });
     if spawned.is_err() {
         abandon();
@@ -679,11 +683,29 @@ fn begin<R: Runtime>(app: &AppHandle<R>, job: Job) -> mpsc::Sender<Shape> {
     send
 }
 
-/// The AI's answer broke off: what was begun ends there.
+/// The AI's answer broke off: what was begun ends there, and only that. The user stopped nothing,
+/// so what they said meanwhile still gets its turn (`nova_live::work_done`).
 pub fn abandon() {
-    if AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
-        input::stop(input::BROKE_OFF);
+    if let Some(ahead) = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        input::call_off();
+        *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(ahead.result);
     }
+}
+
+/// Waits until a drawing that was called off has let go of the mouse: with a slow Paint its last
+/// stroke may still be under way, and the next request would find the mouse taken.
+pub fn has_let_go() {
+    let ending = ENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(result) = ending {
+        let _ = result.recv_timeout(Duration::from_secs(5));
+    }
+}
+
+/// For a call that can't be run as it came (broken JSON, too many shapes): its shapes were drawn
+/// while it was written. Waits for them and says how that went.
+pub fn drawn_along() -> Option<Result<Done, String>> {
+    let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    ahead.result.recv().ok()
 }
 
 /// Draws `job`, or waits for it where it began already.
@@ -759,12 +781,12 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let mut said = Vec::new();
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|drawn| drawn.window == window && drawn.canvas == canvas);
         if job.undo > 0 {
-            said.push(take_back(&mut *hands, &mut last, job.undo, &mut seen)?);
+            said.push(input::at_it(|| take_back(&mut *hands, &mut last, job.undo, &mut seen))?);
         }
         let mut drawn = last.unwrap_or_else(|| Drawn { window, canvas, shapes: Vec::new(), after: seen.small() });
         if job.clear && seen.blank().is_none() {
             let before = seen.small();
-            let steps = hands.clear()?;
+            let steps = input::at_it(|| hands.clear())?;
             hands.aside()?;
             seen = hands.look()?;
             // Paint takes a moment to let go of the selection's frame.
@@ -782,7 +804,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         let mut stopped = None;
         for shape in shapes {
             let before = seen.small();
-            match put(&mut *hands, &sheet, &shape, &mut seen) {
+            match input::at_it(|| put(&mut *hands, &sheet, &shape, &mut seen)) {
                 Ok((steps, problem)) => {
                     done += 1;
                     drawn.shapes.push((before, steps));
@@ -1168,6 +1190,38 @@ mod tests {
             assert_eq!((head["what"].as_str(), head["clear"].as_bool()), (whole["what"].as_str(), Some(true)));
             assert_eq!(Value::from(shapes), whole["shapes"], "{size} at a time");
         }
+    }
+
+    #[test]
+    fn a_broken_off_answer_stops_its_picture_and_nothing_else() {
+        let _one = input::tests::FLAGS.lock().unwrap_or_else(|e| e.into_inner());
+        input::reset();
+        let (_tell, result) = mpsc::channel();
+        *AHEAD.lock().unwrap() = Some(Ahead { undo: 0, clear: false, result });
+        let picture = input::errand();
+        abandon();
+        assert!(picture.run(input::check).is_err());
+        assert!(!input::stopped(), "nobody said Stopp: what waits for its turn gets it");
+        // Nothing was begun: nothing ends.
+        let other = input::errand();
+        abandon();
+        assert!(other.run(input::check).is_ok());
+    }
+
+    #[test]
+    fn a_drawing_that_was_called_off_is_waited_for() {
+        let (tell, result) = mpsc::channel();
+        *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        let since = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = tell.send(Err("angehalten".into()));
+        });
+        has_let_go();
+        assert!(since.elapsed() >= Duration::from_millis(200));
+        let since = std::time::Instant::now();
+        has_let_go();
+        assert!(since.elapsed() < Duration::from_millis(200), "nothing left to wait for");
     }
 
     #[test]
