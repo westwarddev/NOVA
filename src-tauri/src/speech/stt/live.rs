@@ -640,8 +640,9 @@ mod tests {
     }
 
     /// What is made of 6 s that the PC plays and the microphone hears from the loudspeakers, and
-    /// of somebody who says something of 400 ms at `user`, all of it read as `words`.
-    fn beside_a_video(user: Option<usize>, words: &'static str) -> Vec<LiveEvent> {
+    /// of somebody who says something of 400 ms at `user`, all of it read as `words`. The microphone
+    /// makes everything `quieter` by so much.
+    fn beside_a_video(user: Option<usize>, quieter: f32, words: &'static str) -> Vec<LiveEvent> {
         use super::super::echo::tests::{in_the_room, talk};
         let video = talk(4, 6.0);
         let mut room = in_the_room(&video, 60, 0.2);
@@ -650,13 +651,14 @@ mod tests {
                 room[at * 16 + i] += said * 3.0;
             }
         }
+        room.iter_mut().for_each(|sample| *sample /= quieter);
         let quiet = vec![0.0; 24_000];
         let (room, video) = ([&room[..], &quiet[..]].concat(), [&video[..], &quiet[..]].concat());
         /// Somebody speaks as soon as there is any sound.
-        struct Any;
+        struct Any(f32);
         impl super::super::SpeechDetector for Any {
             fn probability(&mut self, frame: &[f32]) -> Result<f32, String> {
-                Ok(if frame.iter().any(|s| s.abs() > 0.004) { 0.95 } else { 0.01 })
+                Ok(if frame.iter().any(|s| s.abs() > self.0) { 0.95 } else { 0.01 })
             }
             fn reset(&mut self) {}
         }
@@ -673,7 +675,7 @@ mod tests {
             16_000
         };
         let mut events = Vec::new();
-        listen_to(&mut source, &mut played, &mut Recognizer::of(Says(words), Any), &AtomicBool::new(false), &mut |event| {
+        listen_to(&mut source, &mut played, &mut Recognizer::of(Says(words), Any(0.004 / quieter)), &AtomicBool::new(false), &mut |event| {
             if matches!(event, LiveEvent::Final(_) | LiveEvent::Partial(_)) {
                 events.push(event);
             }
@@ -684,8 +686,13 @@ mod tests {
 
     #[test]
     fn what_a_video_says_is_no_wish_but_what_is_said_into_it_is() {
-        assert_eq!(beside_a_video(None, "Öffne Paint."), vec![]);
-        assert_eq!(beside_a_video(Some(3_000), "Öffne Paint."), vec![LiveEvent::Final("Öffne Paint.".into())]);
+        // Also with a microphone that makes everything quiet.
+        for quieter in [1.0, 20.0] {
+            assert_eq!(beside_a_video(None, quieter, "Öffne Paint."), vec![], "{quieter}");
+            let mut events = beside_a_video(Some(3_000), quieter, "Öffne Paint.");
+            events.retain(|event| matches!(event, LiveEvent::Final(_)));
+            assert_eq!(events, vec![LiveEvent::Final("Öffne Paint.".into())], "{quieter}");
+        }
     }
 
     #[test]

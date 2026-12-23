@@ -35,8 +35,9 @@ const MORE: f32 = 6.0;
 const SAYS_SOMETHING: usize = 6;
 /// Louder than the PC was heard until now, by so many decibels.
 const LOUDER: f32 = 7.0;
-/// Below that it is noise.
-const NOISE: f32 = -60.0;
+/// So much of the time a microphone hears only its own noise: that is where its floor is. (With a
+/// fixed one, everybody with a quiet microphone was noise beside a video.)
+const QUIET_PART: usize = 5;
 /// How much of a sound is still in the room one look later.
 const ROOM: f32 = 0.72;
 /// Quieter than this, the PC plays nothing.
@@ -205,7 +206,16 @@ impl Echo {
             /// Also when it has just stopped.
             const LATELY: usize = 32;
             let played = self.fading(from as isize - way.delay - LATELY as isize, to.max(from) as isize - way.delay);
-            played.iter().flatten().any(|loud| *loud > level(PLAYS)) && more(&heard, &played[LATELY..], &way.softer) < SAYS_SOMETHING
+            played.iter().flatten().any(|loud| *loud > level(PLAYS)) && more(&heard, &played[LATELY..], &way.softer, &self.noise()) < SAYS_SOMETHING
+        })
+    }
+
+    /// How loud the microphone is while nobody speaks.
+    fn noise(&self) -> Loudness {
+        std::array::from_fn(|range| {
+            let mut looks: Vec<f32> = self.heard.looks.iter().map(|look| look[range]).collect();
+            let quiet = looks.len() / QUIET_PART;
+            if looks.is_empty() { level(0.0) } else { level(*looks.select_nth_unstable_by(quiet, f32::total_cmp).1) }
         })
     }
 
@@ -242,14 +252,14 @@ struct Way {
 }
 
 /// Looks in which more is heard than the PC explains.
-fn more(heard: &[Loudness], played: &[Loudness], softer: &Loudness) -> usize {
-    let louder = |heard: &Loudness, played: &Loudness| (0..RANGES.len()).filter(|&range| heard[range] > (played[range] + softer[range]).max(NOISE) + MORE).count() >= 2;
+fn more(heard: &[Loudness], played: &[Loudness], softer: &Loudness, noise: &Loudness) -> usize {
+    let louder = |heard: &Loudness, played: &Loudness| (0..RANGES.len()).filter(|&range| heard[range] > (played[range] + softer[range]).max(noise[range]) + MORE).count() >= 2;
     heard.iter().zip(played).filter(|(heard, played)| louder(heard, played)).count()
 }
 
 /// In decibels, with a floor where the noise of a microphone is.
 fn level(energy: f32) -> f32 {
-    10.0 * (energy + 1e-8).log10()
+    10.0 * (energy + 1e-10).log10()
 }
 
 fn mean(values: impl Iterator<Item = f32> + Clone) -> f32 {
@@ -388,5 +398,22 @@ pub(super) mod tests {
             echo.align();
         }
         assert!(echo.heard.looks.len() == KEPT && echo.now() == 31 * 16_000 / 256);
+    }
+
+    #[test]
+    fn a_short_word_beside_a_video_counts_with_a_quiet_microphone_too() {
+        let video = talk(4, 6.0);
+        for quieter in [1.0, 10.0] {
+            let mut room = in_the_room(&video, 60, 0.05);
+            // 0.3 s, too short to be compared: it is only louder than the video can be.
+            for (i, said) in talk(9, 0.3).iter().take(4_800).enumerate() {
+                room[5 * 16_000 + i] += said * 0.3;
+            }
+            room.iter_mut().for_each(|sample| *sample /= quieter);
+            let mut echo = listen(&room, &video);
+            assert!(echo.is_the_pc(100, 300), "how the video sounds here, {quieter}");
+            assert!(!echo.is_the_pc(312, 331), "{quieter}");
+            assert!(echo.is_the_pc(280, 299), "a short part of the video, {quieter}");
+        }
     }
 }
