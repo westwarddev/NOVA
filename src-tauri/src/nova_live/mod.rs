@@ -1328,6 +1328,9 @@ fn do_it<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, 
                 Some(command) => command,
                 None => return show(app, Some("Es gibt noch nichts zum Wiederholen.".into()), None),
             },
+            // "Wechsel zu Word und mach es groß" while Word isn't open starts it: what comes next waits
+            // for its window, or it would be done to the one in front now.
+            Command::SwitchTo(name) if !deeds::is_open(&name) => Command::Open(name),
             Command::Window { .. } if deeds::ends_zoom(text, memory.last.as_ref()) => Command::Press { keys: "ctrl+0".into(), did: "Normale Größe".into() },
             command => command,
         };
@@ -1489,6 +1492,17 @@ fn comes_up(name: &str, before: Option<isize>) {
         }
         std::thread::sleep(Duration::from_millis(60));
     }
+    // It stayed behind: what comes next would be done to the window that is still in front.
+    if stopped_before || !input::stopped() {
+        if let Some((window, names::Called::Program)) = window_called(&pc::windows(), name) {
+            let _ = pc::window_action(&labelled(window), pc::WindowVerb::Focus);
+        }
+    }
+}
+
+/// The open window that goes by this name.
+fn window_called<'a>(windows: &'a [pc::WindowInfo], name: &str) -> Option<(&'a pc::WindowInfo, names::Called)> {
+    names::window_called(name, windows.iter().map(|w| (w.title.as_str(), w.process.as_str(), pc::BROWSERS.contains(&w.process.as_str())))).map(|(at, how)| (&windows[at], how))
 }
 
 fn goes_by(window: &pc::WindowInfo, name: &str) -> Option<names::Called> {
@@ -1505,11 +1519,13 @@ pub fn open_only<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<St
         .into_iter()
         .map(|p| match p {
             Parsed::Fast(command @ (Command::Open(_) | Command::Search { site: Some(_), .. })) => Some(command),
+            // "Zeig mir Word". "Wechsel zu Deutsch" is said to the AI.
+            Parsed::Fast(Command::SwitchTo(name)) if command::is_program(&name) => Some(Command::SwitchTo(name)),
             _ => None,
         })
         .collect::<Option<_>>()?;
     // All of it or nothing: the AI, which gets the whole request, would open the first one again.
-    if commands.len() > 1 && !commands.iter().all(|command| !matches!(command, Command::Open(name) if !knows(app, name))) {
+    if commands.len() > 1 && !commands.iter().all(|command| !matches!(command, Command::Open(name) | Command::SwitchTo(name) if !knows(app, name))) {
         return None;
     }
     let mut memory = Hands::default();
@@ -1764,7 +1780,8 @@ fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comman
 /// "Schließ Paint": what the AI's window_action does, without asking: in Live NOVA may do
 /// everything. The app still asks about unsaved work itself. Not found: the AI looks.
 fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
-    if name == "nova" {
+    // "Schließ das Fenster" with NOVA's own in front: the AI doesn't get to see that one.
+    if name == "nova" || (name.is_empty() && pc::own_in_front().is_some()) {
         if let Some(window) = app.get_webview_window(crate::desktop::MAIN_LABEL) {
             window.close().map_err(|e| e.to_string())?;
         }
@@ -1777,8 +1794,7 @@ fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
         windows.iter().find(|w| pc::BROWSERS.contains(&w.process.as_str())).map(|w| (w.hwnd, names::Called::Program))
     } else {
         let name = [" tab", " seite", " webseite"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(name);
-        let found = |how: names::Called| windows.iter().find(|w| goes_by(w, name) == Some(how)).map(|w| (w.hwnd, how));
-        found(names::Called::Program).or_else(|| found(names::Called::Page))
+        window_called(&windows, name).map(|(w, how)| (w.hwnd, how))
     };
     let Some((window, how)) = window else { return Ok(Done::Ai) };
     let what = if name.is_empty() { "Fenster".to_string() } else { capitalized(name) };
@@ -1869,7 +1885,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     // "Öffne Peint": the installed app or game that sounds like it, or the page.
     let apps = app.state::<crate::apps::AppCatalog>().with_own(&app.state::<crate::storage::Database>(), false).unwrap_or_default();
     let games = crate::agent::games::library();
-    if let Some(meant) = names::closest(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
+    if let Some(meant) = names::closest_app(name, apps.iter().map(|a| a.name.as_str()).chain(games.iter().map(|g| g.name.as_str()))) {
         if let tools::Found::Sure(_, action, title) = tools::find_app(app, meant)? {
             return start_app(app, memory, &action, &title);
         }
@@ -1934,6 +1950,15 @@ fn go_to<R: Runtime>(app: &AppHandle<R>, place: places::Place) -> Result<Done, S
         Place::Shell(link, name) | Place::Setting(link, name) => {
             crate::shell::open_system_link(link)?;
             name
+        }
+        // The AI may only open the user's own folders, and "Öffne Laufwerk D" ended there.
+        Place::Drive(letter) => {
+            let path = format!("{letter}:\\");
+            if !std::path::Path::new(&path).is_dir() {
+                return Ok(Done::No(format!("Ein Laufwerk {letter} finde ich nicht.")));
+            }
+            crate::shell::open_path(std::path::Path::new(&path))?;
+            return Ok(Done::Did(format!("Laufwerk {letter} geöffnet")));
         }
         Place::Desktop => return deeds::window(app, "", command::WindowMove::Desktop),
         Place::StartMenu => {
