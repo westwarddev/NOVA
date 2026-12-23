@@ -716,17 +716,6 @@ pub fn leave_out_nova<R: Runtime>(app: &AppHandle<R>) -> LeftOut {
     LeftOut::new(own_windows(app, labels))
 }
 
-/// Where NOVA's panel is while it is open (left, top, width, height).
-pub fn panel_on_screen<R: Runtime>(app: &AppHandle<R>) -> Option<(i32, i32, i32, i32)> {
-    #[cfg(windows)]
-    return own_windows(app, &[crate::assistant::PANEL_LABEL]).into_iter().find_map(win::visible_rect);
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        None
-    }
-}
-
 /// Takes the screenshot. Blocking (a few hundred milliseconds); call off the UI thread.
 #[cfg(windows)]
 pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult<Screenshot> {

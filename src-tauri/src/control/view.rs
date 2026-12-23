@@ -143,12 +143,12 @@ fn remember(process: &str, answered: bool, took: Duration) {
     }
 }
 
-/// The program of the window that really is in front; empty for NOVA's island and dock, which lie
-/// over the others but hide nothing.
+/// The program of the window that really is in front; empty for NOVA's island, dock and panel,
+/// which lie over the others and aren't in the AI's picture or hide nothing.
 fn whose_front() -> Option<String> {
     let window = super::input::foreground()?;
-    let small = crate::capture::title_of(window).is_some_and(|title| title == crate::island::TITLE || title == crate::dock::TITLE);
-    Some(if small { String::new() } else { pc::app_of_window(window) })
+    let above = crate::capture::title_of(window).is_some_and(|title| [crate::island::TITLE, crate::dock::TITLE, crate::assistant::PANEL_TITLE].contains(&title.as_str()));
+    Some(if above { String::new() } else { pc::app_of_window(window) })
 }
 
 /// The window the user sees in front. Where the desktop or the taskbar has the keyboard, or a
@@ -292,9 +292,9 @@ fn look<R: Runtime>(app: &AppHandle<R>, geometry: &Geometry) -> Option<Look> {
 
 /// What of the screen is NOVA itself and moves while it works. Not the windows these are in: the
 /// island's reaches far down into the screen and the dock's over half of it, both see-through,
-/// and nearly everything the user looks at lies under them.
+/// and nearly everything the user looks at lies under them. (The panel is in no look at all.)
 fn own_places<R: Runtime>(app: &AppHandle<R>) -> Vec<Rect> {
-    [crate::island::on_screen(app), crate::dock::on_screen(app), crate::capture::panel_on_screen(app)].into_iter().flatten().collect()
+    [crate::island::on_screen(app), crate::dock::on_screen(app)].into_iter().flatten().collect()
 }
 
 /// After a click: waits until menus have opened and windows have come up, but not for a video.

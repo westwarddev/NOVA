@@ -21,6 +21,7 @@ use crate::storage::Database;
 type CommandResult<T> = Result<T, String>;
 
 pub const PANEL_LABEL: &str = "assistant";
+pub const PANEL_TITLE: &str = "NOVA AI";
 /// Ctrl+Alt+Space is often taken by other assistants; AltGr+N types nothing on common layouts.
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+N";
 const PREFS_KEY: &str = "nova.assistant";
@@ -249,7 +250,7 @@ fn create_panel<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R
     }
     state(app).lock().panel_asked_at = Some(asked);
     let window = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("assistant.html".into()))
-        .title("NOVA AI")
+        .title(PANEL_TITLE)
         .inner_size(PANEL_WIDTH + 2.0 * PANEL_PAD, PANEL_MAX_HEIGHT + 2.0 * PANEL_PAD)
         .resizable(false)
         .maximizable(false)
