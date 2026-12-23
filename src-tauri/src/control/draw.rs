@@ -780,10 +780,9 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
     // Some apps have a pen that stays as it is, whatever NOVA wants.
     let real = pixels::pen(rim, &before, seen);
     let fixed = real.map(|(_, real)| real).filter(|real| (real - pen).abs() > (pen * 0.35).max(2.5));
-    // What the rim doesn't cover, and what of it will show under the outline that comes on top.
+    // What the rim doesn't cover.
     let within = (fixed.unwrap_or(pen) / 2.0 + if path.is_some() { fine / 2.0 - over } else { 0.0 }).round() as i32 + 1;
     let area = Area::within(ring, within);
-    let shows = Area::within(ring, within.max(line.map_or(0, |line| (line / 2.0).ceil() as i32)));
     let Some(look) = look else {
         // The ink isn't the colour that was meant: a sky, a wall and a door filled with it would
         // only be one black patch. The outline says more. And nobody waits minutes for a surface.
@@ -875,7 +874,8 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<f64>
         }
     }
     // Of a small star that last stroke filled the rest, or the outline hides it.
-    Ok((steps, problem.or(bare.filter(|_| shows.covered(seen, look) < 0.85))))
+    let shows = || Area::within(ring, within.max(line.map_or(0, |line| (line / 2.0).ceil() as i32)));
+    Ok((steps, problem.or(bare.filter(|_| shows().covered(seen, look) < 0.85))))
 }
 
 /// Fills with the pen alone. `look`: how the colour looks; `fixed`: how thick the pen is, where
@@ -1831,10 +1831,27 @@ mod tests {
             self.now.at(((sheet.left + x * sheet.scale).round() as i32, (sheet.top + y * sheet.scale).round() as i32)).unwrap()
         }
 
+        /// For one shape on a canvas `scale` times as big as the sheet, but of that canvas only what
+        /// lies around the shape: the rest stays white, and comparing it takes minutes.
+        fn around(shape: &Value, scale: f64) -> (Fake, Sheet) {
+            const ROOM: i32 = 40;
+            let mut sheet = Sheet::on((AT.0, AT.1, AT.0 + (SHEET.0 * scale) as i32, AT.1 + (SHEET.1 * scale) as i32));
+            let ring = sheet.path(&read_shape(shape).unwrap().paths[0]);
+            let ends = |of: fn(&Spot) -> i32| (ring.iter().map(of).min().unwrap() - ROOM, ring.iter().map(of).max().unwrap() + ROOM);
+            let ((left, right), (top, bottom)) = (ends(|p| p.0), ends(|p| p.1));
+            assert!(left > AT.0 && top > AT.1 && right < sheet.canvas.2 && bottom < sheet.canvas.3, "at the edge it is another matter");
+            let fake = Fake::new(right - left, bottom - top);
+            (sheet.left, sheet.top, sheet.canvas) = (sheet.left - f64::from(left - AT.0), sheet.top - f64::from(top - AT.1), fake.canvas().1);
+            (fake, sheet)
+        }
+
         fn draw(&mut self, shapes: Value) -> Vec<(u32, Option<String>)> {
-            let sheet = Sheet::on(self.canvas().1);
+            self.draw_on(&Sheet::on(self.canvas().1), shapes)
+        }
+
+        fn draw_on(&mut self, sheet: &Sheet, shapes: Value) -> Vec<(u32, Option<String>)> {
             let mut seen = self.look().unwrap();
-            shapes.as_array().unwrap().iter().map(|shape| put(self, &sheet, &read_shape(shape).unwrap(), &mut seen).unwrap()).collect()
+            shapes.as_array().unwrap().iter().map(|shape| put(self, sheet, &read_shape(shape).unwrap(), &mut seen).unwrap()).collect()
         }
     }
 
@@ -2048,11 +2065,11 @@ mod tests {
         ] {
             shape["fill"] = json!("red");
             for scale in [1.0, 1.2] {
-                let mut fake = Fake::new((1000.0 * scale) as i32, (600.0 * scale) as i32);
+                let (mut fake, sheet) = Fake::around(&shape, scale);
                 fake.soft = true;
-                let drawn = fake.draw(json!([shape]));
+                let drawn = fake.draw_on(&sheet, json!([shape]));
                 assert!(drawn[0].1.is_none() && drawn[0].0 <= most && drawn[0].0 as usize == fake.before.len(), "{shape} at {scale}: {drawn:?}");
-                let ring = Sheet::on(fake.canvas().1).path(&read_shape(&shape).unwrap().paths[0]);
+                let ring = sheet.path(&read_shape(&shape).unwrap().paths[0]);
                 let area = Area::within(&ring, 0);
                 assert!(Area::within(&ring, 1).bare(&fake.now, named("red")) <= 2, "{shape} at {scale}: {} bare", Area::within(&ring, 1).bare(&fake.now, named("red")));
                 // And it is no bigger than it was meant to be.
@@ -2097,15 +2114,15 @@ mod tests {
             json!({ "ellipse": [500, 300, 9, 9] }),
         ];
         for (shape, width) in shapes.iter().flat_map(|shape| [1.0f64, 2.0, 3.0, 4.0, 8.0].map(|width| (shape, width))) {
-            let mut fake = Fake::new(1000, 600);
+            let (mut fake, sheet) = Fake::around(shape, 1.0);
             fake.soft = true;
             let mut shape = shape.clone();
             (shape["fill"], shape["color"], shape["width"]) = (json!("red"), json!("blue"), json!(width));
-            let drawn = fake.draw(json!([shape]));
+            let drawn = fake.draw_on(&sheet, json!([shape]));
             assert!(drawn[0].1.is_none(), "{shape}: {drawn:?}");
-            let ring = Sheet::on(fake.canvas().1).path(&read_shape(&shape).unwrap().paths[0]);
+            let ring = sheet.path(&read_shape(&shape).unwrap().paths[0]);
             let inside = Inside::of(&ring, fake.canvas().1);
-            for spot in (0..600_000).map(|i| (AT.0 + i % 1000, AT.1 + i / 1000)) {
+            for spot in (0..fake.now.width * fake.now.height).map(|i| (AT.0 + i % fake.now.width, AT.1 + i / fake.now.width)) {
                 let (now, far) = (fake.now.at(spot).unwrap(), ring.windows(2).map(|p| pixels::aside(spot, p[0], p[1])).fold(f64::MAX, f64::min));
                 if far > width.max(2.0) / 2.0 + 1.0 {
                     if inside.has(spot) {

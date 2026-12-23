@@ -16,6 +16,9 @@ pub struct Picture {
 
 /// How far two colours are apart, 0 to 441.
 pub fn apart(a: Rgb, b: Rgb) -> f64 {
+    if a == b {
+        return 0.0;
+    }
     let d = |i: usize| f64::from(a[i]) - f64::from(b[i]);
     (d(0) * d(0) + d(1) * d(1) + d(2) * d(2)).sqrt()
 }
@@ -62,15 +65,24 @@ impl Picture {
     /// Pixels that have `colour` now and didn't have it `before`, outside of a box (left, top, right,
     /// bottom): paint that ran out. A pen's shadow or a hint that went away doesn't count.
     pub fn spilled(&self, before: &Picture, colour: Rgb, (left, top, right, bottom): (i32, i32, i32, i32)) -> usize {
-        (0..self.height)
-            .flat_map(|y| (0..self.width).map(move |x| (self.left + x, self.top + y)))
-            .filter(|(x, y)| *x < left || *x > right || *y < top || *y > bottom)
-            .filter(|spot| self.at(*spot).is_some_and(|c| apart(c, colour) < HARDLY) && before.at(*spot).is_some_and(|c| apart(c, colour) >= HARDLY))
+        self.changed(before)
+            .filter(|((x, y), _, _)| *x < left || *x > right || *y < top || *y > bottom)
+            .filter(|(_, was, is)| apart(*is, colour) < HARDLY && apart(*was, colour) >= HARDLY)
             .count()
     }
 
+    /// Every pixel that isn't what it was `before`: where it is, what it was, what it is. Of a big
+    /// canvas that is little after a stroke, and rows that stayed are passed over at once: it is
+    /// compared several times for each.
+    pub fn changed<'a>(&'a self, before: &'a Picture) -> impl Iterator<Item = (Spot, Rgb, Rgb)> + 'a {
+        let row = self.width.max(1) as usize * 4;
+        self.rgba.chunks_exact(row).zip(before.rgba.chunks_exact(row)).zip(self.top..).filter(|((is, was), _)| is != was).flat_map(move |((is, was), y)| {
+            is.chunks_exact(4).zip(was.chunks_exact(4)).zip(self.left..).filter(|((is, was), _)| is != was).map(move |((is, was), x)| ((x, y), [was[0], was[1], was[2]], [is[0], is[1], is[2]]))
+        })
+    }
+
     fn beyond(&self, other: &Picture, by: u8) -> usize {
-        self.rgba.chunks_exact(4).zip(other.rgba.chunks_exact(4)).filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > by)).count()
+        self.changed(other).filter(|(_, was, is)| was.iter().zip(is).any(|(a, b)| a.abs_diff(*b) > by)).count()
     }
 
     /// The colour most of it has.
@@ -202,20 +214,26 @@ impl Area {
             }
         }
         let mut area = Area { left, top, width, height, inside };
-        for _ in 0..rim {
-            area.shrink();
+        if rim > 0 {
+            area.shrink(rim);
         }
         area
     }
 
-    /// One pixel off all around.
-    fn shrink(&mut self) {
-        let before = self.inside.clone();
-        let w = self.width as usize;
-        for i in 0..before.len() {
-            let (x, y) = (i % w, i / w);
-            self.inside[i] = before[i] && x > 0 && x + 1 < w && y > 0 && y + 1 < self.height as usize && before[i - 1] && before[i + 1] && before[i - w] && before[i + w];
+    /// So many pixels off all around: what has fewer steps than that to the next pixel outside, up,
+    /// down, left or right.
+    fn shrink(&mut self, by: i32) {
+        let (w, last) = (self.width as usize, self.inside.len() - 1);
+        let mut steps: Vec<i32> = self.inside.iter().map(|inside| if *inside { i32::MAX - 1 } else { 0 }).collect();
+        for i in (0..=last).filter(|i| self.inside[*i]) {
+            let (left, up) = (if i % w > 0 { steps[i - 1] } else { 0 }, if i >= w { steps[i - w] } else { 0 });
+            steps[i] = left.min(up) + 1;
         }
+        for i in (0..=last).rev().filter(|i| self.inside[*i]) {
+            let (right, down) = (if i % w + 1 < w { steps[i + 1] } else { 0 }, if i + w <= last { steps[i + w] } else { 0 });
+            steps[i] = steps[i].min(right.min(down) + 1);
+        }
+        self.inside.iter_mut().zip(steps).for_each(|(inside, steps)| *inside = steps > by);
     }
 
     pub fn has(&self, spot: Spot) -> bool {
