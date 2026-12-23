@@ -1145,9 +1145,14 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     if commands.is_empty() {
         // "Spiel Lofi auf YouTube", "Spiel Entspannungsmusik": what NOVA knows without the AI too.
         match play(app, memory, text) {
-            Some(Ok(did)) => return show(app, Some(did), None),
+            Some(Ok(Done::Did(did))) => {
+                // "Nochmal" is this one, and not what was done before it.
+                memory.last = Some(deeds::Last::Asked(text.trim().to_string()));
+                return show(app, Some(did), None);
+            }
+            Some(Ok(Done::No(why))) => return show(app, None, Some(why)),
             Some(Err(problem)) => return over_to_ai(app, memory, text, &[], Some(problem)),
-            None => {}
+            Some(Ok(Done::Ai)) | None => {}
         }
         let mut did = Vec::new();
         if let Some(Ahead { did: Some(opened), front }) = ahead.or_else(|| opens(app, memory, text)) {
@@ -1174,10 +1179,11 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
             return;
         }
         let command = match command {
-            Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| *c)) {
+            Command::Again(or) => match deeds::again(memory.last.as_ref(), or.map(|c| deeds::rather_on(*c, memory.last.as_ref(), deeds::music))) {
                 Some(command) => command,
                 None => return show(app, Some("Es gibt noch nichts zum Wiederholen.".into()), None),
             },
+            Command::Window { .. } if deeds::ends_zoom(text, memory.last.as_ref()) => Command::Press { keys: "ctrl+0".into(), did: "Normale Größe".into() },
             command => command,
         };
         if command == Command::Halt {
@@ -1424,17 +1430,30 @@ fn wanted(text: &str) -> Option<Wanted> {
     Some(if video { Wanted::Video(query) } else { Wanted::Music(query, kind) })
 }
 
-fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<Result<String, String>> {
-    let wanted = wanted(text)?;
+/// Without Spotify "Spiel Daft Punk" plays on YouTube: Spotify's website would only show the song.
+/// Not when it was to be Spotify.
+fn without_spotify(wanted: Wanted, text: &str) -> Wanted {
+    match wanted {
+        Wanted::Music(query, kind) if !command::normalize(text).contains("spotify") => Wanted::Video(if matches!(kind, "album" | "playlist") { format!("{query} {kind}") } else { query }),
+        wanted => wanted,
+    }
+}
+
+fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Option<Result<Done, String>> {
+    let mut wanted = wanted(text)?;
     if let Wanted::Music(query, "song") = &wanted {
         // "Spiel Minecraft" is no song.
         if matches!(tools::find_app(app, query), Ok(tools::Found::Sure(names::Fit::Exact | names::Fit::Known(_) | names::Fit::Begins | names::Fit::Initials, ..))) {
             return match open(app, memory, query) {
-                Ok(Done::Did(did)) => Some(Ok(did)),
+                Ok(Done::Did(did)) => Some(Ok(Done::Did(did))),
                 Ok(_) => None,
                 Err(problem) => Some(Err(problem)),
             };
         }
+    }
+    let spotify = !matches!(wanted, Wanted::Music(..)) || has_spotify(app);
+    if !spotify {
+        wanted = without_spotify(wanted, text);
     }
     update(app, |state| state.phase = Phase::Doing);
     let stopped_before = input::stopped();
@@ -1445,24 +1464,31 @@ fn play<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) -> Optio
             Err(problem) => Some(Err(problem)),
         }
     };
-    Some(match wanted {
+    let did = match wanted {
         Wanted::Start => run("media_control", json!({ "action": "play" }))?.map(|_| "Weiter".to_string()),
         // It may only have opened: some browsers want a click first.
         Wanted::Video(query) => run("youtube", json!({ "action": "play", "query": query }))?.map(|video| {
             if video.for_model.starts_with("Now playing") { format!("Spielt „{}“ auf YouTube", video.summary) } else { format!("„{}“ ist auf YouTube offen", if video.summary.is_empty() { query } else { video.summary }) }
         }),
-        Wanted::Music(query, _) if !has_spotify(app) => search_spotify(app, &query),
+        Wanted::Music(query, _) if !spotify => search_spotify(app, &query),
         Wanted::Music(query, kind) => match tools::prepare(app, "spotify_play", &json!({ "query": query, "kind": kind })) {
             Ok(prepared) => match tools::execute(app, &prepared.action) {
                 Ok(played) => Ok(format!("Spielt {}", played.summary)),
                 Err(_) if !stopped_before && input::stopped() => Ok("Angehalten".into()),
-                // Not signed in, or it looks different: at least the search is there.
-                Err(_) => search_spotify(app, &query),
+                // Nobody is signed in: there is no search to show, and the AI would only wait again.
+                Err(why) if why == crate::agent::spotify::NOT_READY => return Some(Ok(Done::No(why))),
+                // It looks different: at least the search is there.
+                Err(why) => {
+                    // Without what was looked for.
+                    faultlog::note("Live", || format!("Spotify hat es nicht gespielt: {}", why.split(['„', '(']).next().unwrap_or_default()));
+                    search_spotify(app, &query)
+                }
             },
             // Not in the middle of a game.
             Err(problem) => Err(problem),
         },
-    })
+    };
+    Some(did.map(Done::Did))
 }
 
 fn has_spotify<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -1474,7 +1500,7 @@ fn search_spotify<R: Runtime>(app: &AppHandle<R>, query: &str) -> Result<String,
     if has_spotify(app) {
         crate::shell::open_spotify_search(query)?;
     } else {
-        crate::shell::open_url(&format!("https://open.spotify.com/search/{}", crate::shell::encode_query(query)))?;
+        pc::open_page(&format!("https://open.spotify.com/search/{}", crate::shell::encode_query(query)))?;
     }
     Ok(format!("Sucht „{query}“ auf Spotify"))
 }
@@ -1804,7 +1830,7 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
 }
 
 /// A site, a search page, or the Microsoft Store. In the browser that was opened a moment ago, if
-/// Windows knows it by its program's name; else in the one Windows opens links with.
+/// Windows knows it by its program's name; else in the one in front, or the one for links.
 fn open_link(browser: Option<(&'static str, Instant)>, url: &str) -> Result<(), String> {
     if url.starts_with("ms-windows-store://") {
         return crate::shell::open_store(url);
@@ -1816,7 +1842,7 @@ fn open_link(browser: Option<(&'static str, Instant)>, url: &str) -> Result<(), 
             return Ok(());
         }
     }
-    crate::shell::open_url(url)
+    pc::open_page(url)
 }
 
 /// A window as the PC helpers expect it, labelled "Title (program)".
@@ -1958,6 +1984,15 @@ mod tests {
         ] {
             assert_eq!(wanted(said), meant, "{said}");
         }
+    }
+
+    #[test]
+    fn without_spotify_music_plays_on_youtube() {
+        let plays = |said: &str| without_spotify(wanted(said).unwrap(), said);
+        assert_eq!(plays("Spiel Daft Punk"), Wanted::Video("daft punk".into()));
+        assert_eq!(plays("Spiel das Album Discovery"), Wanted::Video("discovery album".into()));
+        assert_eq!(plays("Spiel Daft Punk auf Spotify"), Wanted::Music("daft punk".into(), "song"), "its website then");
+        assert_eq!(plays("Spiel das Video ab"), Wanted::Start);
     }
 
     #[test]
