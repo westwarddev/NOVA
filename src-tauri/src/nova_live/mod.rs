@@ -1342,6 +1342,7 @@ fn do_it<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, 
             // "Wechsel zu Word und mach es groß" while Word isn't open starts it: what comes next waits
             // for its window, or it would be done to the one in front now.
             Command::SwitchTo(name) if !deeds::is_open(&name) => Command::Open(name),
+            Command::Close(name) if name.is_empty() && command::closes_only_that(text) && front_browser().is_some() => Command::Browser(command::BrowserMove::CloseTab),
             Command::Window { .. } if deeds::ends_zoom(text, memory.last.as_ref()) => Command::Press { keys: "ctrl+0".into(), did: "Normale Größe".into() },
             command => command,
         };

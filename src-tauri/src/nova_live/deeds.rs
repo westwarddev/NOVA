@@ -9,7 +9,7 @@ use tauri::{AppHandle, Runtime};
 
 use super::command::{self, BrowserMove, Command, Fact, Hand, Level, Scroll, WindowMove};
 use super::{capitalized, front_browser, front_main_window, front_window, grave, is_browser, labelled, lock, names, window_to_use, Done};
-use crate::agent::{everyday, local, pc};
+use crate::agent::{everyday, local, pc, spotify};
 use crate::control::{self, input, overlay};
 use crate::media::platform as sound;
 
@@ -220,6 +220,7 @@ pub fn media(action: &str) -> Result<Done, String> {
             sound::set_volume(silent.then_some(0.2), Some(false))?;
             "Ton an"
         }
+        "play" if spotify::in_front() => spotify::go_on()?,
         "play" | "pause" => {
             let plays = sound::playing()?;
             if !plays {
