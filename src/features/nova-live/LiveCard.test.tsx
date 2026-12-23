@@ -59,4 +59,20 @@ describe("Settings → NOVA Live", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Für NOVA Live fehlt das Offline-Gehör.");
     expect(screen.getByRole("button", { name: "Starten" })).toBeEnabled();
   });
+
+  it("writes a log for finding faults only once it is switched on, and shows where it is", async () => {
+    const user = userEvent.setup();
+    callNative.mockImplementation(async (command: string, args?: unknown) => (command === "fault_log_status" ? false : command === "fault_log_set" ? (args as { on: boolean }).on : LIVE_OFF));
+    render(<LiveCard />);
+    const log = screen.getByRole("switch", { name: "Protokoll für die Fehlersuche" });
+    await waitFor(() => expect(log).toBeEnabled());
+    expect(log).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "Datei zeigen" })).toBeNull();
+    await user.click(log);
+    expect(callNative).toHaveBeenCalledWith("fault_log_set", { on: true });
+    callNative.mockRejectedValueOnce("Es steht noch nichts im Protokoll.");
+    await user.click(await screen.findByRole("button", { name: "Datei zeigen" }));
+    expect(callNative).toHaveBeenCalledWith("fault_log_show");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Es steht noch nichts im Protokoll.");
+  });
 });

@@ -1,5 +1,6 @@
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLive, watchLive } from "@/features/nova-live/live";
 import { callNative } from "@/lib/native";
 import { agentStatus, panelHidden, panelReady, retirePanel } from "../api";
 import { onReply, restoreConversation, snapshotConversation, useConversation } from "../conversation";
@@ -56,14 +57,16 @@ export function PanelApp() {
   const [wake, setWake] = useState<{ id: number; call: WakeCall } | null>(null);
   // Woken in a game: a voice turn without the panel.
   const [headless, setHeadless] = useState<{ id: number; call: WakeCall } | null>(null);
-  const headlessDone = useCallback(() => {
+  const wakes = useRef(0);
+  const headlessDone = useCallback((id: number) => {
+    // Called again in this very moment (NOVA Live handed on the next request): that goes on.
+    if (id !== wakes.current) return;
     setHeadless(null);
     // Said out loud already; it isn't news any more when the game is over.
     clearVoiceError();
     useVoice.setState({ line: null });
     void callNative("assistant_headless_done").catch(() => {});
   }, []);
-  const wakes = useRef(0);
   const agentRef = useRef(agent);
   agentRef.current = agent;
   const openRef = useRef(open);
@@ -79,6 +82,8 @@ export function PanelApp() {
   const novaVoice = useVoice((s) => s.novaVoice);
 
   useEffect(() => watchNovaVoice(), []);
+  // Whether NOVA Live has the microphone, however it was started or ended: talk.ts asks before it opens one.
+  useEffect(() => watchLive(), []);
   // The offline hearing the user waited for is there: NOVA listens by itself, unless a game came up meanwhile.
   useEffect(
     () =>
@@ -196,7 +201,12 @@ export function PanelApp() {
   // Replies are read aloud while they stream in: spoken requests always, typed ones when spoken replies are on.
   useEffect(() => {
     const director = new ReplyDirector();
-    const stop = onReply((event) => director.handle(event, agentRef.current?.prefs));
+    const stop = onReply((event) => {
+      const prefs = agentRef.current?.prefs;
+      // In NOVA Live a request counts as typed and its answer stands in the island: while NOVA
+      // talks, Live hears nothing, not even "Stopp".
+      director.handle(event, prefs && useLive.getState().view.on ? { ...prefs, speakReplies: false } : prefs);
+    });
     return () => {
       stop();
       director.cancel();
@@ -214,8 +224,9 @@ export function PanelApp() {
           const said = german ? `Dein Timer ist um${payload.label ? `: ${payload.label}` : "."}` : `Your timer is up${payload.label ? `: ${payload.label}` : "."}`;
           await announce(said, { agent }, "timer");
         }
-        // Rust kept the page awake for this; with the panel closed it can rest again.
-        if (!openRef.current) void callNative("assistant_headless_done").catch(() => {});
+        // Rust kept the page awake for this; with the panel closed it can rest again, unless NOVA
+        // is at work in it unseen: asleep, it would tell the island only once a second.
+        if (!openRef.current && !headlessRef.current) void callNative("assistant_headless_done").catch(() => {});
       })();
     });
     return () => void stop.then((unlisten) => unlisten());
@@ -228,7 +239,7 @@ export function PanelApp() {
         await playChime();
         const fresh = agentRef.current ?? (await agentStatus().catch(() => null));
         if (fresh) await announce(payload.text, { agent: fresh }, "notice");
-        if (!openRef.current) void callNative("assistant_headless_done").catch(() => {});
+        if (!openRef.current && !headlessRef.current) void callNative("assistant_headless_done").catch(() => {});
       })();
     });
     return () => void stop.then((unlisten) => unlisten());

@@ -164,7 +164,8 @@ pub fn show_numbers<R: Runtime>(app: &AppHandle<R>) -> Result<Done, String> {
     let count = spots.len();
     overlay::show_numbers(app, &spots.iter().map(|spot| spot.badge).collect::<Vec<_>>(), (front.hwnd, rect));
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
-    let window = front.hwnd;
+    // A palette or a bubble of that window may be what is in front.
+    let window = input::foreground().unwrap_or(front.hwnd);
     *super::lock(&SHOWN) = Some(Shown { id, window: front, rect, spots });
     watch(app, id, window);
     Ok(Done::Did(if count == 1 { "1 Nummer".into() } else { format!("{count} Nummern") }))

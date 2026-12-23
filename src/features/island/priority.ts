@@ -86,17 +86,19 @@ export type LiveLabelKind = "ready" | "words" | "work" | "did" | "say" | "warn";
 
 /** How wide that label is at most: one width while words come in, so they don't make it breathe. */
 export const LIVE_LABEL_WIDTH: Record<LiveLabelKind, number> = { ready: 168, words: 300, work: 300, did: 300, say: 400, warn: 340 };
-/** The label's height, and how far the bubble lies over it. */
-const LIVE_LABEL = { height: 34, under: 8 } as const;
+/** The label's height, how much each further line adds, and how far the bubble lies over it. */
+const LIVE_LABEL = { height: 34, line: 18, under: 8 } as const;
+/** The label with this many lines of text: a problem isn't cut off in the middle of its sentence. */
+export const liveLabelHeight = (lines: number): number => LIVE_LABEL.height + (Math.max(1, lines) - 1) * LIVE_LABEL.line;
 
 /** The gap between the bubble and a card under it. */
 export const LIVE_CARD_GAP = 7;
 
 /** The place NOVA Live's bubble takes: alone in the quiet, with its label or a card under it otherwise. */
-export function liveSize(label: LiveLabelKind | null, edge: boolean, card?: { width: number; height: number }): { width: number; height: number } {
+export function liveSize(label: LiveLabelKind | null, edge: boolean, card?: { width: number; height: number }, lines = 1): { width: number; height: number } {
   const height = BUBBLE + (edge ? BUBBLE_GAP : 0);
   if (card) return { width: card.width, height: Math.min(MAX_ISLAND.height, height + LIVE_CARD_GAP + card.height) };
-  return label ? { width: LIVE_LABEL_WIDTH[label], height: height + LIVE_LABEL.height - LIVE_LABEL.under } : { width: BUBBLE, height };
+  return label ? { width: LIVE_LABEL_WIDTH[label], height: height + liveLabelHeight(lines) - LIVE_LABEL.under } : { width: BUBBLE, height };
 }
 
 /** Room each slot item takes in the closed pill (px), without the gap beside it. */

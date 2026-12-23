@@ -11,7 +11,7 @@
 
 mod clicks;
 pub mod command;
-mod count;
+pub(crate) mod count;
 mod deeds;
 mod dictate;
 mod names;
@@ -102,6 +102,10 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
 /// Done with a phrase: what came of it.
 fn show<R: Runtime>(app: &AppHandle<R>, did: Option<String>, problem: Option<String>) {
     update(app, |state| {
+        // A command that ran on while Live ended: why it ended stays there to be read.
+        if !state.on {
+            return;
+        }
         state.phase = Phase::Listening;
         state.did = did;
         state.problem = problem;
@@ -161,9 +165,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) -> LiveState {
     }
     // The Island shows it off at once; the microphone closes a moment later.
     update(app, |state| {
-        state.on = false;
-        state.phase = Phase::Off;
-        state.level = 0.0;
+        *state = LiveState { heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
     state()
 }
@@ -182,6 +184,7 @@ pub fn end_for_a_turn<R: Runtime>(app: &AppHandle<R>) {
 
 fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
     com();
+    crate::voice::end_for_live(app, stop);
     crate::wake::pause_for_dictation(app, true);
     let outcome = listen(app, stop);
     crate::wake::pause_for_dictation(app, false);
@@ -192,8 +195,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
         }
     }
     update(app, |state| {
-        let problem = outcome.err().or_else(|| state.problem.take());
-        *state = LiveState { problem, did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
+        // Off, both only say why it ended by itself: not what the last phrase came to.
+        *state = LiveState { problem: outcome.err(), did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
 }
 
@@ -251,12 +254,18 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                     update(app, |state| state.level = level);
                 }
             }
+            // Watching NOVA work is no silence.
+            if last_words.elapsed() >= IDLE_END && working(app) {
+                last_words = Instant::now();
+            }
             if last_words.elapsed() >= IDLE_END && !stop.swap(true, Ordering::SeqCst) {
-                update(app, |state| state.did = Some("Nach 10 Minuten Stille beendet".into()));
+                update(app, |state| state.did = Some("Zehn Minuten war es still, darum habe ich NOVA Live beendet.".into()));
             }
         }
-        // NOVA's own voice (a reply read aloud) is not the user's.
-        stt::live::LiveEvent::Partial(_) | stt::live::LiveEvent::Final(_) if crate::wake::nova_speaks(app) => {}
+        // NOVA's own voice (a reply read aloud) is not the user's. "Stopp" and "Live beenden"
+        // count all the same: they are what someone says who has heard enough.
+        stt::live::LiveEvent::Partial(_) if crate::wake::nova_speaks(app) => {}
+        stt::live::LiveEvent::Final(ref text) if crate::wake::nova_speaks(app) && !command::enough(text) => {}
         stt::live::LiveEvent::Partial(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
@@ -270,10 +279,28 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         stt::live::LiveEvent::Final(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
+            // Before Live is over for the page: outside Live it would listen itself after that.
+            if command::enough(&text) {
+                crate::wake::barge::hush(app);
+            }
+            let writes = lock(&STATE).dictating;
+            // The end of Live doesn't wait behind what the hands do right now: opening an app takes seconds.
+            let over = !writes && command::enough(&text) && !command::is_halt(&text);
             update(app, |state| {
                 state.heard = shown;
                 state.complete = true;
+                if over {
+                    state.did = Some("Live beendet".into());
+                    state.on = false;
+                    state.phase = Phase::Off;
+                }
             });
+            if over {
+                stop.store(true, Ordering::SeqCst);
+                return;
+            }
+            // "Hey Nuba, öffne Paint": called by name all the same. Not in the middle of a sentence.
+            let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
             let _ = to_hands.send(Heard::Final(text));
         }
     });
@@ -420,6 +447,12 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         update(app, |state| state.phase = Phase::Listening);
         return;
     }
+    // What the phrase before came to is over. Without this, the same twice ("Angehalten", "Was
+    // soll ich öffnen?") would look to the island like the one it has shown already.
+    update(app, |state| {
+        state.did = None;
+        state.problem = None;
+    });
     if memory.writing.is_some() && !writing::heard(app, memory, text) {
         return;
     }
@@ -525,9 +558,16 @@ fn working<R: Runtime>(app: &AppHandle<R>) -> bool {
     crate::agent::busy(app) || lock(&HANDED).is_some_and(|at| at.elapsed() < Duration::from_millis(2500))
 }
 
+fn call_off() {
+    if let Some((_, called_off)) = lock(&HANDED_ON).as_mut() {
+        *called_off = true;
+    }
+}
+
 fn halt<R: Runtime>(app: &AppHandle<R>) {
     lock(&NEXT).clear();
     *lock(&HANDED) = None;
+    call_off();
     crate::agent::cancel_run(app);
     crate::control::stop(app);
 }
@@ -567,6 +607,9 @@ fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str)
     let did = if command::is_halt(text) {
         halt(app);
         Some("Angehalten".to_string())
+    } else if let Some(yes) = command::answers(text).filter(|_| crate::agent::asks(app)) {
+        // SECURITY: a no counts, a yes has to be clicked: the microphone hears videos and visitors too.
+        (!yes && crate::agent::answer_pending(app, false)).then(|| "Okay, dann nicht.".to_string())
     } else if let Some(command) = command::beside_work(text) {
         // The sound, the clock: nothing NOVA works on minds.
         match run_command(app, memory, command) {
@@ -631,7 +674,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     if parsed.contains(&Parsed::Fast(Command::Stop)) {
         stop.store(true, Ordering::SeqCst);
         update(app, |state| {
-            state.did = Some("Live beendet".into());
+            state.did = None;
             state.on = false;
             state.phase = Phase::Off;
         });
@@ -678,6 +721,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if command == Command::Halt {
             let since = lock(&ENDED).map(|at| at.elapsed());
             lock(&NEXT).clear();
+            call_off();
             if clicks::numbers_shown() {
                 clicks::hide_numbers(app);
                 did.push("Nummern weg".to_string());
@@ -760,6 +804,16 @@ pub fn done_ahead(request: &str) -> Option<String> {
     lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, note)| note)
 }
 
+/// The request on its way from here to the AI, and whether the user said "Stopp" meanwhile.
+static HANDED_ON: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Whether `request` comes from NOVA Live, which opened and searched what it could itself; and
+/// then whether it was called off on the way. The page may take a second or two to pass it on,
+/// and until then there is nothing running that "Stopp" could end.
+pub fn handed_on(request: &str) -> Option<bool> {
+    lock(&HANDED_ON).take_if(|(text, _)| text == request.trim()).map(|(_, called_off)| called_off)
+}
+
 /// An app that was just started: until its window is in front (it is elsewhere than `before`)
 /// and had a moment to draw. An app that was in front already doesn't change that, so not long.
 pub fn wait_for_front(before: Option<isize>) {
@@ -831,6 +885,7 @@ fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
         state.did = None;
     });
     *lock(&HANDED) = Some(Instant::now());
+    *lock(&HANDED_ON) = Some((text.trim().to_string(), false));
     crate::assistant::hand_on(app, text.trim().to_string());
     update(app, |state| state.phase = Phase::Listening);
 }
@@ -1038,6 +1093,20 @@ mod tests {
         assert_eq!(value["final"], false);
         assert_eq!(value["did"], serde_json::Value::Null);
         assert!(value.get("complete").is_none());
+    }
+
+    #[test]
+    fn what_live_hands_on_is_known_once_as_its_own() {
+        *lock(&HANDED_ON) = Some(("Öffne Paint und Foo".into(), false));
+        assert_eq!(handed_on("Öffne Pinterest"), None, "typed meanwhile: that wasn't tried yet");
+        assert_eq!(handed_on(" Öffne Paint und Foo "), Some(false));
+        assert_eq!(handed_on("Öffne Paint und Foo"), None, "typed later it is a new wish");
+        // "Stopp" before the page has passed it on.
+        *lock(&HANDED_ON) = Some(("Mal ein Haus".into(), false));
+        call_off();
+        assert_eq!(handed_on("Mal ein Haus"), Some(true));
+        call_off();
+        assert_eq!(handed_on("Mal ein Haus"), None);
     }
 
     #[test]

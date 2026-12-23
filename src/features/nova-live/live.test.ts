@@ -24,7 +24,7 @@ beforeEach(() => {
   handlers.clear();
   callNative.mockReset();
   unlisten.mockClear();
-  useLive.setState({ view: OFF, level: 0, didAt: null });
+  useLive.setState({ view: OFF, level: 0, didAt: null, handedAt: null });
 });
 
 describe("what Rust sends", () => {
@@ -75,6 +75,30 @@ describe("a new action", () => {
     expect(useLive.getState().didAt).toBe(40);
     apply(LIVE_OFF, 60);
     expect(useLive.getState()).toMatchObject({ view: OFF, didAt: null });
+  });
+
+  it("can also be that something didn't work, the same twice in a row too", () => {
+    const { apply } = useLive.getState();
+    const problem = "Der Cursor steht in keinem Textfeld.";
+    apply(on({ phase: "doing", heard: "Tippe Hallo", did: "Neuer Tab" }), 10);
+    apply(on({ heard: "Tippe Hallo", problem }), 20);
+    expect(useLive.getState().didAt).toBe(20);
+    apply(on({ phase: "hearing", heard: "Tippe", final: false, problem }), 30);
+    expect(useLive.getState().didAt).toBe(20);
+    apply(on({ phase: "doing", heard: "Tippe Hallo", problem }), 40);
+    apply(on({ heard: "Tippe Hallo", problem }), 50);
+    expect(useLive.getState().didAt).toBe(50);
+  });
+
+  it("notes when a phrase went to NOVA AI, also though Rust listens on at once", () => {
+    const { apply } = useLive.getState();
+    apply(on({ phase: "thinking", heard: "Zeichne ein Haus" }), 10);
+    apply(on({ heard: "Zeichne ein Haus" }), 11);
+    expect(useLive.getState().handedAt).toBe(10);
+    apply(on({ phase: "hearing", heard: "Lau", final: false }), 30);
+    expect(useLive.getState().handedAt).toBe(10);
+    apply(LIVE_OFF, 40);
+    expect(useLive.getState().handedAt).toBeNull();
   });
 });
 

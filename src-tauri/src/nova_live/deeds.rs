@@ -174,8 +174,9 @@ pub fn window<R: Runtime>(app: &AppHandle<R>, name: &str, how: WindowMove) -> Re
     }
     if how == WindowMove::Previous {
         let all = pc::windows();
-        let front = all.iter().position(|w| w.foreground);
-        let Some(before) = all.iter().enumerate().find(|(i, w)| Some(*i) != front && !w.minimized).map(|(_, w)| labelled(w)) else {
+        // A dialog and the window it belongs to are one.
+        let front = all.iter().find(|w| w.foreground).map(|w| pc::main_window(w.hwnd));
+        let Some(before) = all.iter().find(|w| Some(pc::main_window(w.hwnd)) != front && !w.minimized).map(labelled) else {
             return Ok(Done::No("Es ist kein anderes Fenster offen.".into()));
         };
         pc::window_action(&before, WindowVerb::Focus)?;
@@ -271,7 +272,8 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
-    if pc::is_terminal(&front.label) && !TERMINAL_KEYS.contains(&keys) {
+    // In a dialog Enter, the space bar and letters are its buttons: the AI looks at what it asks.
+    if (pc::runs_what_is_typed(&front) || pc::is_dialog(front.hwnd)) && !TERMINAL_KEYS.contains(&keys) {
         return Ok(Done::Ai);
     }
     pc::send_input(&front, &[pc::parse_combo(keys)?], 1, None)?;

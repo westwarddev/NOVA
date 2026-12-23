@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fault-log-show"
+description = "Enables the fault_log_show command without any pre-configured scope."
+commands.allow = ["fault_log_show"]
+
+[[permission]]
+identifier = "deny-fault-log-show"
+description = "Denies the fault_log_show command without any pre-configured scope."
+commands.deny = ["fault_log_show"]
