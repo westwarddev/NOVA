@@ -107,7 +107,7 @@ function FaultLog() {
     <>
       <SettingLine
         label="Protokoll für die Fehlersuche"
-        description="NOVA schreibt mit, was sie in Live versteht, was sie tut und was dabei schiefgeht. Die Datei bleibt auf diesem PC. Diktiertes und Getipptes steht nicht darin. Ausschalten löscht sie."
+        description="NOVA schreibt mit, was sie in Live hört, was sie tut und was dabei schiefgeht. Deine Sätze stehen also darin, Diktiertes und Getipptes nicht. Die Datei bleibt auf diesem PC. Ausschalten löscht sie."
       >
         <div className="flex items-center gap-2">
           {on && (

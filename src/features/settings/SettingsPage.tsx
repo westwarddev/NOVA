@@ -509,6 +509,7 @@ const PRIVACY_FACTS = [
   "NOVAs eigene Stimmen laufen auf diesem PC. Wählst du eine Online-Stimme, geht das, was NOVA sagt, an diesen Dienst (Google oder ElevenLabs).",
   "Beim Vorsprechen eines Worts für die Aussprache hört NOVA höchstens ein paar Sekunden zu, erkennt es offline und verwirft die Aufnahme sofort. Das Aussprache-Wörterbuch bleibt auf diesem PC.",
   "„Hey NOVA“ und das Doppelklatschen halten das Mikrofon nur offen, solange du sie einschaltest, auch in Spielen, außer du schaltest das aus. Der Ton wird auf diesem PC geprüft und nie aufgenommen, gespeichert oder gesendet.",
+  "NOVA Live hört zu, bis du es beendest. Damit es dich nicht mit einem Video verwechselt, misst es auch, wie laut der Ton deines PCs gerade ist. Der Ton wird auf diesem PC ausgewertet und nie gespeichert oder gesendet. Was NOVA nicht selbst erledigen kann, geht als Text an deine KI, wenn nötig mit einem Bild vom Bildschirm.",
 ];
 
 interface StorageStatus {

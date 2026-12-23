@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.0.3 — 2026-12-23
+
+**NOVA Live und Paint, von vorn bis hinten durchgeprüft.** Über 400 Fehler sind behoben. Das sind die wichtigsten.
+
+### Malen in Paint
+- **Findet Leinwand, Pinsel und Farben zuverlässiger**: Weder das Dock noch die Island liegen beim Malen im Weg, und nach „Öffne Paint und mal ein Haus“ geht es sofort los.
+- **Keine doppelten oder verlorenen Striche**: Ist dein PC beschäftigt, wartet NOVA, bis ein Strich zu sehen ist, statt ihn zu wiederholen oder aufzugeben.
+- **„Nimm das zurück“** nimmt ganze Formen zurück, nicht nur einzelne Striche.
+
+### Versteht dich besser
+- **„Nicht“ zählt**, und Gespräche nebenbei lösen nichts mehr aus.
+- **Ton vom PC**: NOVA erkennt meistens, wenn ein Video spricht und nicht du.
+- **Satzenden** werden nicht mehr abgeschnitten.
+- **Das richtige Programm**: „Starte FIFA“ öffnet nicht mehr die Ereignisanzeige, und „Schließ Paint“ schließt nicht Paint.NET. Offene Fenster findet NOVA unter ihren üblichen Namen, statt ein zweites zu starten.
+
+### Schneller
+- **Weniger Pausen** vor Tasten, vor der Suche und bevor die KI loslegt.
+- **Live bleibt schnell**, auch nach Stunden.
+
+### Klicken und Schreiben
+- **Trifft den richtigen Knopf**: „Laden“ drückt nicht mehr „Einladen“, und „Aktivieren“ nicht „Deaktivieren“. Passt mehreres, fragt NOVA mit Nummern nach.
+- **Bricht nach einem Fehlklick ab**, statt im falschen Chat weiterzuschreiben.
+- **Diktieren** schreibt in der richtigen Reihenfolge und nichts doppelt.
+
+### Musik und Browser
+- **„Weiter“ und „Zurück“** meinen, was gerade läuft. YouTube im Vollbild zählt nicht mehr als Spiel.
+- **Ohne Spotify** spielt „Spiel …“ auf YouTube.
+
+### Hängt nicht mehr
+- **„Stopp“** wirkt sofort, auch wenn NOVA gerade auf ein Programm wartet.
+- **Sagt, was los ist**: kein „Erledigt“ mehr, wenn nichts passiert ist, und ein Grund, wenn etwas nicht geht.
+- **NOVAs Stimme** spricht auch, wenn dein Windows-Benutzername einen Umlaut hat, und die Offline-Erkennung lässt sich wieder laden.
+
+### Gut zu wissen
+- **Vorsichtiger**: Installationsprogramme und Tasten, die senden oder löschen, gehen immer über die KI. Ein bloßes „Klick“ drückt nie „Kaufen“ oder „Löschen“. Ist der PC gesperrt, hört NOVA nur noch auf „Stopp“, „Live beenden“ und „Sei still“.
+- **Protokoll für die Fehlersuche**: Klappt etwas nicht, schreibt NOVA auf Wunsch mit, woran es lag. Die Datei bleibt auf deinem PC. *Einstellungen → NOVA Live*
+
 ## 2.0.1 — 2026-12-22
 
 **NOVA Live versteht mehr, macht mehr sofort und gibt nicht so schnell auf.**
