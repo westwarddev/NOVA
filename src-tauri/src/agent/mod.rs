@@ -326,11 +326,6 @@ fn session_of<R: Runtime>(app: &AppHandle<R>) -> &Mutex<Session> {
     }
 }
 
-/// An AI provider with a key is set up (without one, NOVA still opens apps and finds files).
-pub fn ai_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
-    resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
-}
-
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
@@ -379,7 +374,7 @@ fn ai_tab_model(db: &Database, provider: Provider) -> Option<String> {
     value["state"]["models"][provider.id()].as_str().filter(|m| crate::ai::is_valid_model_id(m)).map(str::to_string)
 }
 
-/// Whether an AI is connected that can answer.
+/// An AI provider with a key is set up (without one, NOVA still opens apps and finds files).
 pub fn has_ai<R: Runtime>(app: &AppHandle<R>) -> bool {
     resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
 }
