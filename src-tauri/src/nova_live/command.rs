@@ -1131,7 +1131,7 @@ fn loudness(said: &str) -> Option<Command> {
     const SOUND: &[&str] = &["lautstärke", "ton", "musik", "sound", "volume", "video", "lied", "song"];
     const LIGHT: &[&str] = &["helligkeit", "bildschirmhelligkeit"];
     const SCREEN: &[&str] = &["bildschirm", "monitor", "display"];
-    const AROUND: &[&str] = &["mach", "a", "kleines", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
+    const AROUND: &[&str] = &["mach", "a", "kleines", "plus", "minus", "stell", "setz", "setze", "dreh", "drehe", "regel", "die", "den", "das", "der", "es", "auf", "um", "prozent", "ein", "noch", "machen", "stellen", "von", "wieder", "bitte", "ganz", "volle", "voll", "maximum", "maximale", "halbe", "hälfte", "die", "runter", "hoch", "rauf", "höher", "niedriger", "lauter", "leiser", "laut", "leise", "heller", "dunkler", "hell", "dunkel", "erhöh", "verringer", "reduzier", "senk", "erhöhen", "verringern", "reduzieren", "senken", "max", "maximal", "minimum", "min"];
     let mut words: Vec<&str> = said.split(' ').collect();
     // "Mach das hier leiser", "Mach den PC lauter", "Mach alles leiser."
     if matches!(words[0], "mach" | "stell") && words.iter().any(|w| matches!(*w, "lauter" | "leiser")) {
@@ -1149,8 +1149,8 @@ fn loudness(said: &str) -> Option<Command> {
     let amount = words.iter().filter(|w| !matches!(**w, "ein" | "eine" | "einen")).find_map(|w| count::number(w)).filter(|n| *n <= 100);
     // "Mach leise", "Stell das laut": a good deal, but not all of it.
     let much = words.len() <= 3 && has(&["mach", "stell"]) && !has(&["ganz", "volle", "voll", "halbe"]) && !light;
-    let up = has(&["lauter", "heller", "hoch", "rauf", "höher", "erhöh", "erhöhen"]) || (much && has(&["laut"]));
-    let down = has(&["leiser", "dunkler", "runter", "niedriger", "verringer", "reduzier", "senk", "verringern", "reduzieren", "senken"]) || (much && has(&["leise"]));
+    let up = has(&["lauter", "heller", "hoch", "rauf", "höher", "erhöh", "erhöhen", "plus"]) || (much && has(&["laut"]));
+    let down = has(&["leiser", "dunkler", "runter", "niedriger", "verringer", "reduzier", "senk", "verringern", "reduzieren", "senken", "minus"]) || (much && has(&["leise"]));
     let wrap = |level| if light { Command::Brightness(level) } else { Command::Volume(level) };
     // "Auf 50 Prozent" alone is the volume: nothing else is asked for that way.
     let bare = has(&["prozent"]) && has(&["auf"]) && !light;
@@ -1164,6 +1164,8 @@ fn loudness(said: &str) -> Option<Command> {
             Some(to) if has(&["auf"]) => return Some(wrap(Level::To(to))),
             Some(by) => by as i32,
             None if has(A_BIT) => 5,
+            // "Lautstärke ganz runter": all the way.
+            None if has(&["ganz"]) && has(&["hoch", "rauf", "runter"]) && !has(&["kleines"]) => return Some(wrap(Level::To(if up { 100 } else if light { 0 } else { 5 }))),
             None if has(A_LOT) || has(&["laut", "leise"]) => 25,
             None => 10,
         };
@@ -1420,7 +1422,7 @@ fn is_program(name: &str) -> bool {
 /// Words that are in no program's name: with one of them, more was said than a name.
 const NO_NAME: &[&str] = &[
     "und", "oder", "dann", "in", "im", "ins", "mit", "ohne", "von", "vom", "für", "auf", "bei", "zu", "zum", "zur", "nach", "an", "am", "ab", "wie", "was", "wer", "wo", "wann", "warum", "dass", "nein", "nicht", "nichts", "nix", "ist", "sind", "kann", "ich", "du", "er", "wir", "ihr", "mich", "dich", "sich", "mir", "dir", "uns",
-    "euch", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
+    "euch", "voll", "ganz", "weit", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
 ];
 /// What stands on the screen or in the room rather than being a program or a window. Apps are
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
@@ -1533,7 +1535,7 @@ fn switch(said: &str) -> Option<String> {
         .find_map(|verb| said.strip_prefix(verb).filter(|name| *verb != "geh in " || is_program(name)))
         .or_else(|| ["hol ", "bring ", "zeig ", "mach "].iter().find_map(|verb| {
             let rest = said.strip_prefix(verb)?;
-            [" nach vorne", " nach vorn", " in den vordergrund", " wieder vor", " her"].iter().find_map(|end| rest.strip_suffix(end))
+            [" nach vorne", " nach vorn", " in den vordergrund", " wieder vor", " her"].iter().find_map(|end| rest.strip_suffix(end)).or_else(|| rest.strip_suffix(" zurück").filter(|name| is_program(bare_name(name).0)))
         }))
         .or_else(|| said.strip_suffix(" nach vorne").or_else(|| said.strip_suffix(" nach vorn")))
         .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))?;
@@ -2207,6 +2209,7 @@ mod tests {
         assert_eq!(fast("Mach den Browser aus"), Command::Close("browser".into()));
         assert_eq!(fast("Schließt Paint"), Command::Close("paint".into()));
         assert_eq!(fast("Mach's leiser"), fast("Mach es leiser"));
+        assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
         assert_eq!(fast("Beende Spotify"), Command::Close("spotify".into()));
@@ -2307,6 +2310,10 @@ mod tests {
             assert_eq!(fast(said), Command::Volume(level), "{said}");
         }
         assert_eq!(fast("Helligkeit auf 80 Prozent"), Command::Brightness(Level::To(80)));
+        assert_eq!(fast("Helligkeit ganz hoch"), Command::Brightness(Level::To(100)));
+        assert_eq!(fast("Lautstärke ganz runter"), Command::Volume(Level::To(5)));
+        assert_eq!(fast("Lautstärke minus 20"), Command::Volume(Level::By(-20)));
+        assert_eq!(parse("Mach voll auf"), Parsed::Ai);
         assert_eq!(fast("Mach den Bildschirm heller"), Command::Brightness(Level::By(10)));
         assert_eq!(fast("Mach die Musik aus"), Command::Media("pause"));
         assert_eq!(fast("Spiel das nächste Lied"), Command::Media("next"));
