@@ -136,9 +136,12 @@ export function useLiveLabel(live: IslandLive | null, hovered: boolean, nova: Is
   if (words.heard !== heard) setWords({ heard, at: Date.now() });
   const fresh = useRecent(heard ? words.at : null, WORDS_SHOWN_MS);
   // "Was soll ich öffnen?", "Es ist 14:05 Uhr.": NOVA says something, it is no tick on a list.
-  const sentence = /[.?!]$/.test(live?.did ?? "");
+  // Also with one behind it that was done ("Word ist noch offen. · Paint geöffnet").
+  const sentence = /[.?!]( · |$)/.test(live?.did ?? "");
   const told = useRecent(live?.problem || live?.did ? live.didAt : null, live?.problem ? PROBLEM_SHOWN_MS : sentence ? SENTENCE_SHOWN_MS : DID_SHOWN_MS);
-  const handed = useRecent(live?.handedAt ?? null, HANDED_MS) && begunAt < (live?.handedAt ?? 0);
+  // Not once something came of what was said since: after "Angehalten" nothing begins any more.
+  const handedAt = live?.handedAt ?? 0;
+  const handed = useRecent(live?.handedAt ?? null, HANDED_MS) && begunAt < handedAt && (live?.didAt ?? 0) <= handedAt;
   const ready = useRecent(live?.since ?? null, READY_SHOWN_MS);
   if (!live) return null;
   const works = nova !== null && isWorking(nova);

@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { IconTile, UpdateIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { notify } from "@/features/notifications/store";
+import { useLiveState } from "@/features/nova-live/live";
 import { trackEvent, useConsentPrompt } from "@/features/telemetry/api";
 import { useTourHoldsUpdate } from "@/features/tour/store";
 import { formatBytes } from "@/lib/format";
@@ -47,13 +48,16 @@ export function UpdateBanner() {
   const consentOpen = useConsentPrompt((s) => s.open);
   const tourPending = useTourHoldsUpdate();
   const waiting = consentOpen || tourPending;
+  // Neither while NOVA Live listens: it would be gone in the middle of a drawing or a dictation, and
+  // stay off afterwards.
+  const live = useLiveState().on;
   const visible = !waiting && !postponed && info !== null && (status === "available" || status === "downloading" || status === "installing" || (status === "error" && installFailed));
 
   useEffect(() => {
-    if (countdown === null || status !== "available" || waiting) return;
+    if (countdown === null || status !== "available" || waiting || live) return;
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [countdown === null, status, tick, waiting]);
+  }, [countdown === null, status, tick, waiting, live]);
 
   const percent = total ? Math.min(100, (downloaded / total) * 100) : null;
 
@@ -76,9 +80,11 @@ export function UpdateBanner() {
               <>
                 <p className="text-[14px] font-semibold text-fg">NOVA {info.version} ist da</p>
                 <p className="mt-0.5 text-[12.5px] text-fg-muted">
-                  {countdown !== null
-                    ? `Wird in ${countdown} s installiert. NOVA schließt sich und öffnet sich von selbst wieder.`
-                    : `Du hast ${info.currentVersion}. Beim Installieren startet NOVA kurz neu.`}
+                  {countdown === null
+                    ? `Du hast ${info.currentVersion}. Beim Installieren startet NOVA kurz neu.`
+                    : live
+                      ? "Wird installiert, sobald NOVA Live aus ist. NOVA startet dabei kurz neu."
+                      : `Wird in ${countdown} s installiert. NOVA schließt sich und öffnet sich von selbst wieder.`}
                 </p>
                 {info.notes && <p className="mt-1 line-clamp-1 text-[12px] text-fg-subtle">{info.notes.split("\n")[0]}</p>}
               </>

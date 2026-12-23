@@ -57,7 +57,7 @@ export function LiveCard() {
               Live läuft. Sag einfach, was NOVA tun soll.
             </span>
           ) : (
-            "Sag „Hey NOVA, live“ oder „Öffne NOVA Live“, oder starte es hier. Zum Beispiel:"
+            "Starte es hier, oder sag „Hey NOVA, live“, wenn „Hey NOVA“ eingeschaltet ist. Zum Beispiel:"
           )}
         </p>
         <ul className="grid gap-1.5 sm:grid-cols-2" aria-label="Was du in Live sagen kannst">
@@ -67,7 +67,9 @@ export function LiveCard() {
             </li>
           ))}
         </ul>
-        <p>Im Live-Modus fragt NOVA nicht nach. Maus und Tastatur benutzt sie frei, auch auf Webseiten, und der Mauszeiger wird so lange zu ihrem eigenen. Bewegst du deine Maus oder drückst eine Taste, hört sie sofort auf. Gelöschtes landet im Papierkorb. Mails, Bilder für Discord und PowerShell-Befehle zeigt sie dir trotzdem vorher.</p>
+        <p>Im Live-Modus fragt NOVA nicht nach. Maus und Tastatur benutzt sie frei, auch auf Webseiten, und der Mauszeiger wird so lange zu ihrem eigenen. Klickst du dabei selbst, tippst oder drückst Esc, hört sie sofort auf. Gelöschtes landet im Papierkorb. Mails, Bilder für Discord und PowerShell-Befehle zeigt sie dir trotzdem vorher.</p>
+        {/* Why it ended by itself ("Zehn Minuten war es still …"). */}
+        {!live.on && !problem && live.did && <p role="status">{live.did}</p>}
         {problem && (
           <p role="alert" className="text-danger">
             {problem}

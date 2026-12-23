@@ -142,7 +142,7 @@ fn step_keys(label: &str, step: BrowserMove) -> &'static str {
 enum Whose {
     Its,
     Browsers,
-    /// It has tabs, but keys of its own for them.
+    /// It has keys of its own for that, or something else is meant.
     Unclear,
 }
 
@@ -161,6 +161,9 @@ fn whose(label: &str, tabs: bool, step: BrowserMove) -> Whose {
     match step {
         _ if its => Whose::Its,
         CloseTab if pc::is_terminal(label) => Whose::Unclear,
+        // "Vorherige Seite" with Word or a PDF in front is no page in a browser behind it: that one
+        // would come to the front, and what was typed into its form could be gone.
+        Back | Forward => Whose::Unclear,
         _ => Whose::Browsers,
     }
 }
@@ -684,7 +687,7 @@ pub fn halt(said: &str, since_work: Option<Duration>) -> Done {
 /// The last thing done, for "nochmal" and "weiter".
 pub enum Last {
     Command(Command, Instant),
-    /// A request to the AI.
+    /// A request to the AI, or for a song or a video.
     Asked(String),
 }
 
@@ -697,11 +700,33 @@ pub fn again(last: Option<&Last>, or: Option<Command>) -> Option<Command> {
         };
     };
     match last {
-        // "Pause" … "Weiter": the same song, and not the next one.
-        Some(Last::Command(Command::Media("pause"), _)) if or == Command::Media("next") => Some(Command::Media("play")),
+        // "Pause" … "Weiter": the same song, and not the next one. Browsers say a little late that
+        // nothing plays; `rather_on` knows it later.
+        Some(Last::Command(Command::Media("pause"), at)) if or == Command::Media("next") && at.elapsed() < Duration::from_secs(10) => Some(Command::Media("play")),
         Some(Last::Command(command, at)) if at.elapsed() < Duration::from_secs(90) && goes_on(command) => Some(command.clone()),
         _ => Some(or),
     }
+}
+
+/// "Weiter" while a song or a video stands still, stopped by hand: on with it, and not the next one.
+/// `music`: whether something plays, if that can be told.
+pub fn rather_on(or: Command, last: Option<&Last>, music: impl FnOnce() -> Option<bool>) -> Command {
+    if or != Command::Media("next") {
+        return or;
+    }
+    let paused = music().map_or(matches!(last, Some(Last::Command(Command::Media("pause"), _))), |plays| !plays);
+    if paused { Command::Media("play") } else { or }
+}
+
+/// Whether anything plays. Nobody knows of a player that Windows' media controls don't.
+pub fn music() -> Option<bool> {
+    let plays = sound::playing().ok()?;
+    (plays || !front_window().is_some_and(|front| is_app(&front.label, QUIET_PLAYERS))).then_some(plays)
+}
+
+/// "Größer" … "Normale Größe": of the page again, and not of its window.
+pub fn ends_zoom(said: &str, last: Option<&Last>) -> bool {
+    command::normalize(said) == "normale größe" && matches!(last, Some(Last::Command(Command::Press { keys, .. }, at)) if at.elapsed() < Duration::from_secs(300) && keys.starts_with("ctrl+num"))
 }
 
 /// A command one says "mehr" or "weiter" after.
@@ -737,6 +762,16 @@ mod tests {
         let next = Command::Media("next");
         assert_eq!(again(Some(&last(Command::Media("pause"))), Some(next.clone())), Some(Command::Media("play")), "pause … weiter");
         assert_eq!(again(Some(&last(Command::Media("play"))), Some(next.clone())), Some(next.clone()));
+        assert_eq!(rather_on(next.clone(), None, || Some(false)), Command::Media("play"), "paused with the space bar … weiter");
+        assert_eq!(rather_on(next.clone(), None, || Some(true)), next);
+        let paused = Last::Command(Command::Media("pause"), Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
+        assert_eq!(again(Some(&paused), Some(rather_on(next.clone(), Some(&paused), || Some(true)))), Some(next.clone()), "it plays again since, by hand");
+        assert_eq!(again(Some(&paused), Some(rather_on(next.clone(), Some(&paused), || None))), Some(Command::Media("play")), "a player Windows knows nothing of");
+        assert_eq!(again(Some(&last(next.clone())), Some(rather_on(next.clone(), None, || Some(false)))), Some(next.clone()), "nächstes Lied … weiter");
+        assert_eq!(rather_on(down.clone(), None, || Some(false)), down, "nothing to do with the music");
+        assert!(ends_zoom("Normale Größe", Some(&last(Command::Press { keys: "ctrl+numplus".into(), did: "Größer".into() }))));
+        assert!(!ends_zoom("Normale Größe", Some(&last(Command::Open("paint".into())))), "the window's");
+        assert!(!ends_zoom("Fenster wiederherstellen", Some(&last(Command::Press { keys: "ctrl+numplus".into(), did: "Größer".into() }))));
         assert_eq!(again(Some(&last(Command::Media("pause"))), Some(down.clone())), Some(down.clone()), "noch weiter runter");
         assert!(!repeats(&Command::Close(String::new())), "one window after the other would be gone");
     }
@@ -780,6 +815,8 @@ mod tests {
         assert_eq!(whose("#allgemein - Discord (discord)", false, CloseTab), Whose::Browsers);
         assert_eq!(whose("main.rs - nova - Visual Studio Code (code)", false, NewTab), Whose::Browsers);
         assert_eq!(whose("Spotify Premium (spotify)", false, Back), Whose::Its);
+        assert_eq!(whose("Bericht.docx - Word (winword)", false, Back), Whose::Unclear, "a page of the document");
+        assert_eq!(whose("Bericht.docx - Word (winword)", false, NewTab), Whose::Browsers);
         assert_eq!(whose("Downloads (explorer)", false, Reload), Whose::Its);
     }
 

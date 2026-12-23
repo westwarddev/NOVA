@@ -220,6 +220,8 @@ struct Session {
     strangers_seen: bool,
     /// What the user said since the AI's last answer that NOVA did without it (`open_only`).
     direct: Vec<String>,
+    /// How much the AI read of it the last time, in tokens (`forget_long_ago`).
+    read: u64,
 }
 
 struct Run {
@@ -800,6 +802,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             session.system = Some(system_prompt(app));
         }
         if hands_free {
+            forget_long_ago(&mut session);
             forget_live_pictures(&mut session.messages);
         }
         let before = TurnStart::of(&session);
@@ -878,7 +881,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             eprintln!("[NOVA] Asking the AI once more in {wait:?}: {error}");
             faultlog::note("KI", || format!("noch einmal in {} ms: {error}", wait.as_millis()));
             if wait > Duration::from_secs(3) {
-                status(channel, Status::Thinking, Some("Die KI ist gerade überlastet, gleich geht es weiter"));
+                status(channel, Status::Thinking, Some("Wartet kurz, die KI ist überlastet"));
             }
             if !wait_unless_cancelled(app, wait).await {
                 break Err("Stopped".to_string());
@@ -943,8 +946,28 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             garbled += 1;
             continue;
         }
+        // Not a word and not a step for the whole request: the island said "Erledigt" to that.
+        // After steps it is fine, they are the answer.
+        if !answered && says_nothing(&turn) {
+            if garbled < if hands_free { 1 } else { 2 } {
+                garbled += 1;
+                continue;
+            }
+            before.restore(&mut lock(session_of(app)));
+            if !hands_free {
+                return Err("Die KI hat nichts geantwortet. Versuch es noch mal.".into());
+            }
+            // Live hears the whole room: what gets no answer twice wasn't meant for NOVA, and the
+            // island goes back to listening (`LIVE_NOTE`).
+            emit(channel, AgentEvent::Text { text: "…".into() });
+            return Ok(());
+        }
 
-        lock(session_of(app)).messages.push(turn.message());
+        {
+            let mut session = lock(session_of(app));
+            session.messages.push(turn.message());
+            session.read = turn.usage.prompt();
+        }
         // Forgotten for good only now that it helped; the turn begins with what is left.
         if whole.take().is_some() {
             before = TurnStart::of(&Session::default());
@@ -1030,6 +1053,11 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         }
     }
     Err("Das waren zu viele Schritte auf einmal. Teil es in kleinere Aufgaben.".into())
+}
+
+/// The AI ended its answer as usual, only that there is nothing in it.
+fn says_nothing(turn: &provider::Turn) -> bool {
+    turn.stop == Stop::EndTurn && turn.calls.is_empty() && turn.text.trim().is_empty()
 }
 
 /// NOVA Live: the display the user works on, with where its buttons are. After something was done
@@ -1212,20 +1240,43 @@ fn refuses_the_conversation(error: &str) -> bool {
 
 /// Drops everything before the newest thing the user said; true if that was anything.
 fn keep_only_the_last_request(session: &mut Session) -> bool {
-    let Some(from) = session.messages.iter().rposition(|m| m.role == Role::User && m.parts.iter().any(|p| matches!(p, Part::Text(_)))) else { return false };
-    let parts = &mut session.messages[from].parts;
-    // A wish after one that was stopped stands in one message with what came of that one: its
-    // results without their calls would be refused as well.
-    let over = parts.iter().rposition(|p| matches!(p, Part::ToolResult { .. }) || is_note(p)).map_or(0, |last| last + 1);
-    if (from, over) == (0, 0) || !parts[over..].iter().any(|p| matches!(p, Part::Text(_))) {
-        return false;
-    }
-    parts.drain(..over);
+    keep_the_last_requests(session, 1)
+}
+
+/// Where in this message the user says something: a wish after one that was stopped stands in one
+/// message with what came of that one, and results without their calls would be refused. None:
+/// they say nothing in it.
+fn request_in(message: &Message) -> Option<usize> {
+    let over = message.parts.iter().rposition(|p| matches!(p, Part::ToolResult { .. }) || is_note(p)).map_or(0, |last| last + 1);
+    (message.role == Role::User && message.parts[over..].iter().any(|p| matches!(p, Part::Text(_)))).then_some(over)
+}
+
+/// Drops everything before the last `count` things the user said; true if that was anything.
+fn keep_the_last_requests(session: &mut Session, count: usize) -> bool {
+    let requests = session.messages.iter().enumerate().rev().filter_map(|(at, message)| Some((at, request_in(message)?)));
+    let Some((from, over)) = requests.take(count).last().filter(|first| *first != (0, 0)) else { return false };
+    session.messages[from].parts.drain(..over);
     session.messages.drain(..from);
     provider::forget_thinking(&mut session.messages);
-    session.effort_override = None;
+    // How much the AI is to think stood before what is left, or it still stands there.
+    if !session.messages.iter().any(|m| m.role == Role::Control) {
+        session.effort_override = None;
+    }
     session.recalled.clear();
     true
+}
+
+/// NOVA Live is one conversation for hours, and the AI reads all of it at every step: each wish
+/// took longer and cost more than the one before, up to what the AI takes at all. Past so many
+/// tokens it goes on with the last few wishes, which is what "Mach es größer" can be about.
+const MOST_LIVE_TOKENS: u64 = 120_000;
+const KEEP_LIVE_REQUESTS: usize = 3;
+
+fn forget_long_ago(session: &mut Session) {
+    if session.read > MOST_LIVE_TOKENS && keep_the_last_requests(session, KEEP_LIVE_REQUESTS) {
+        faultlog::note("KI", || format!("Gespräch war {} Token lang, weiter mit den letzten Bitten", session.read));
+        session.read = 0;
+    }
 }
 
 /// Asks with the last request alone; `whole` keeps the rest, in case that doesn't help either.
@@ -2496,6 +2547,21 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_without_a_word_or_a_step_is_none() {
+        let turn = |text: &str, stop: Stop, calls: usize| provider::Turn {
+            text: text.into(),
+            calls: vec![provider::ToolCall { id: "1".into(), name: "open_app".into(), input: Ok(json!({})) }; calls],
+            native: None,
+            stop,
+            usage: Default::default(),
+            model: None,
+        };
+        assert!(says_nothing(&turn("", Stop::EndTurn, 0)) && says_nothing(&turn(" \n", Stop::EndTurn, 0)));
+        assert!(!says_nothing(&turn("…", Stop::EndTurn, 0)), "that is what Live's AI says to talk in the room");
+        assert!(!says_nothing(&turn("", Stop::ToolUse, 1)) && !says_nothing(&turn("", Stop::MaxTokens, 0)));
+    }
+
+    #[test]
     fn a_busy_ai_is_asked_again_longer_than_a_dead_line_and_when_it_says() {
         let waits = |error: &str, told: Option<Duration>| {
             let (mut waits, mut waited) = (Vec::new(), Duration::ZERO);
@@ -2652,6 +2718,35 @@ mod tests {
         let mut session = Session { messages: vec![user("Mal ein Haus"), Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: "1".into(), name: "draw".into(), input: serde_json::json!({}) }], native: None }, after], ..Session::default() };
         assert!(keep_only_the_last_request(&mut session));
         assert_eq!(session.messages, vec![Message { role: Role::User, parts: vec![Part::Text("Öffne Chrome".into())], native: None }]);
+    }
+
+    #[test]
+    fn hours_of_live_go_on_with_the_last_few_wishes() {
+        let user = |text: &str| Message { role: Role::User, parts: vec![Part::Text(text.into())], native: None };
+        let done = || Message { role: Role::Assistant, parts: vec![Part::Text("Fertig.".into())], native: None };
+        let control = Message { role: Role::Control, parts: vec![Part::Effort(Effort::Low)], native: None };
+        let mut session = Session { effort_override: Some(Effort::Low), read: MOST_LIVE_TOKENS, mail_seen: true, strangers_seen: true, ..Session::default() };
+        session.messages = vec![control.clone(), user("Lies mir die Mail vor"), done(), user("Öffne Paint"), done(), user("Mal ein Haus")];
+        let call = |id: &str| Message { role: Role::Assistant, parts: vec![Part::ToolCall { id: id.into(), name: "draw".into(), input: json!({}) }], native: None };
+        let result = |id: &str| Part::ToolResult { id: id.into(), name: "draw".into(), content: "Drawn".into(), is_error: false, image: None };
+        // The house was stopped halfway, and the tree wished for in the same message.
+        session.messages.extend([call("1"), Message { role: Role::User, parts: vec![result("1"), Part::Text(STOPPED_HERE.into()), Part::Text("Mal einen Baum".into())], native: None }, done(), user("Mach ihn größer"), done()]);
+        let all = session.messages.clone();
+        forget_long_ago(&mut session);
+        assert_eq!(session.messages, all, "not yet");
+        session.read += 1;
+        forget_long_ago(&mut session);
+        assert_eq!(session.messages, all[5..], "the last three, with the results the second one answers to");
+        // Without the message that said so, the AI thinks as much as the settings say again.
+        assert_eq!((session.effort_override, session.read), (None, 0));
+        assert!(session.mail_seen && session.strangers_seen, "what was read may still be behind something");
+        // And from the middle one on: no results without their calls.
+        assert!(keep_the_last_requests(&mut session, 2));
+        assert_eq!(session.messages[0], user("Mal einen Baum"));
+        assert!(!keep_the_last_requests(&mut session, 5), "there are no more than those");
+        // One set in between still holds.
+        let mut session = Session { effort_override: Some(Effort::Low), messages: vec![user("Hallo"), done(), user("Öffne Paint"), done(), control.clone(), user("Mal ein Haus")], ..Session::default() };
+        assert!(keep_the_last_requests(&mut session, 2) && session.effort_override == Some(Effort::Low) && session.messages.contains(&control));
     }
 
     #[test]
