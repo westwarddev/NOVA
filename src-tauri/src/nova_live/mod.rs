@@ -11,7 +11,7 @@
 
 mod clicks;
 pub mod command;
-mod count;
+pub(crate) mod count;
 mod deeds;
 mod dictate;
 mod names;

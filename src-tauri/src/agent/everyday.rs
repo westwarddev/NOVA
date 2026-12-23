@@ -99,15 +99,32 @@ pub fn timers() -> Vec<Timer> {
 /// Cancels by id, or by part of the label; nothing given means all. Returns how many.
 pub fn cancel_timers(wanted: Option<&str>) -> usize {
     let mut list = timers_list();
-    let before = list.len();
-    match wanted.map(str::trim).filter(|w| !w.is_empty()) {
-        None => list.clear(),
-        Some(wanted) => {
-            let lower = wanted.to_lowercase();
-            list.retain(|t| t.id.to_string() != wanted && !t.label.to_lowercase().contains(&lower));
-        }
+    let gone = meant(&list, wanted.unwrap_or_default());
+    list.retain(|timer| !gone.contains(&timer.id));
+    gone.len()
+}
+
+/// The ids of the timers `wanted` means. One without a name is called "Timer" in the list NOVA
+/// gives the AI, so that name means it, and "Pizza-Timer" is the one called "Pizza".
+fn meant(timers: &[Timer], wanted: &str) -> Vec<u64> {
+    let wanted = wanted.trim().to_lowercase();
+    let ids = |fits: &dyn Fn(&Timer) -> bool| timers.iter().filter(|timer| fits(timer)).map(|timer| timer.id).collect::<Vec<_>>();
+    if matches!(wanted.as_str(), "" | "all" | "alle" | "alles" | "all timers" | "alle timer") {
+        return ids(&|_| true);
     }
-    before - list.len()
+    let nameless = matches!(wanted.as_str(), "timer" | "the timer" | "der timer" | "den timer" | "wecker" | "alarm");
+    let mut found = ids(&|timer| timer.id.to_string() == wanted);
+    if found.is_empty() {
+        found = ids(&|timer| timer.label.to_lowercase().contains(&wanted) || (nameless && timer.label.is_empty()));
+    }
+    if found.is_empty() {
+        found = ids(&|timer| timer.label.chars().count() > 2 && wanted.contains(&timer.label.to_lowercase()));
+    }
+    // "Brich den Timer ab" with one running can only mean that one.
+    if found.is_empty() && nameless && timers.len() == 1 {
+        found = ids(&|_| true);
+    }
+    found
 }
 
 /// The ✕ on a timer's card.
@@ -163,17 +180,26 @@ fn run_shutdown(arguments: &[String]) -> Result<bool, String> {
     command.status().map(|status| status.success()).map_err(|e| format!("Windows antwortet nicht: {e}"))
 }
 
+/// Tells Windows to go down in `seconds`. It takes only one such order, so the one NOVA gave before
+/// is called off first: "doch erst in zwei Stunden" was refused, and the PC went down at the old time.
+fn plan_shutdown(flag: &str, seconds: u64, planned: bool, mut run: impl FnMut(&[String]) -> Result<bool, String>) -> Result<bool, String> {
+    if planned {
+        run(&["/a".to_string()])?;
+    }
+    run(&[flag.to_string(), "/t".to_string(), seconds.to_string()])
+}
+
 /// Shuts down or restarts after `seconds` (at least half a minute, so it can be
 /// called off), or sleeps or locks right away. Returns when it happens, if later.
 pub fn power(action: Power, seconds: u64) -> Result<Option<i64>, String> {
     let schedule = |flag: &str| -> Result<Option<i64>, String> {
         let seconds = seconds.clamp(SHORTEST_SHUTDOWN, LONGEST_SHUTDOWN);
-        if !run_shutdown(&[flag.to_string(), "/t".to_string(), seconds.to_string()])? {
+        let done = plan_shutdown(flag, seconds, planned().is_some(), run_shutdown)?;
+        *GOING_DOWN.lock().unwrap_or_else(|p| p.into_inner()) = done.then(|| (now_millis() + seconds as i64 * 1000, action));
+        if !done {
             return Err("Windows hat abgelehnt. Vielleicht ist schon etwas geplant; brich das erst ab.".into());
         }
-        let at = now_millis() + seconds as i64 * 1000;
-        *GOING_DOWN.lock().unwrap_or_else(|p| p.into_inner()) = Some((at, action));
-        Ok(Some(at))
+        Ok(planned().map(|(at, _)| at))
     };
     match action {
         Power::Shutdown => schedule("/s"),
@@ -397,6 +423,35 @@ mod tests {
         assert_eq!(cancel_timers(Some("3")), 1);
         assert_eq!(cancel_timers(None), 1);
         assert!(timers().is_empty());
+    }
+
+    #[test]
+    fn a_timer_is_meant_by_the_name_nova_gave_it() {
+        let timer = |id, label: &str| Timer { id, label: label.into(), ends_at: 0, stops_music: false };
+        let timers = [timer(1, "Pizza"), timer(2, ""), timer(12, "Runde 1")];
+        // The list calls the one without a name "Timer", and cancelling "Timer" found nothing.
+        assert_eq!(meant(&timers, "Timer"), [2]);
+        assert_eq!(meant(&timers, "Pizza-Timer"), [1]);
+        assert_eq!(meant(&timers, "1"), [1], "an id is only that one");
+        assert_eq!(meant(&timers, "Runde"), [12]);
+        assert_eq!(meant(&timers, "alle"), [1, 2, 12]);
+        assert_eq!(meant(&timers[..1], "timer"), [1], "there is no other");
+        assert!(meant(&timers, "Nudeln").is_empty());
+    }
+
+    #[test]
+    fn a_new_shutdown_time_replaces_the_old_one() {
+        let ordered = |planned: bool| {
+            let mut orders = Vec::new();
+            let done = plan_shutdown("/s", 7200, planned, |order| {
+                orders.push(order.join(" "));
+                Ok(true)
+            });
+            assert_eq!(done, Ok(true));
+            orders
+        };
+        assert_eq!(ordered(true), ["/a", "/s /t 7200"], "Windows takes only one at a time");
+        assert_eq!(ordered(false), ["/s /t 7200"], "what someone else planned isn't NOVA's to call off");
     }
 
     #[test]

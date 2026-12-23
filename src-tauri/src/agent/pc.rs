@@ -283,9 +283,16 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
         Some(window) => Some(window),
         None => window_by_title(windows, &wanted)?,
     };
-    let window = found.ok_or_else(|| format!("Kein offenes Fenster passt zu „{wanted}“. Läuft die App nicht, startet open_app sie."))?;
+    let window = found.ok_or_else(|| format!("{NO_SUCH_WINDOW} zu „{wanted}“. Läuft die App nicht, startet open_app sie."))?;
     let name: String = window.title.chars().take(60).collect();
     Ok(Target { hwnd: window.hwnd, pid: window.pid, label: format!("{name} ({})", window.process) })
+}
+
+const NO_SUCH_WINDOW: &str = "Kein offenes Fenster passt";
+
+/// Whether no open window is meant by this. Several aren't none.
+pub fn no_such_window(windows: &[WindowInfo], wanted: &str) -> bool {
+    pick_window(windows, wanted).is_err_and(|why| why.starts_with(NO_SUCH_WINDOW))
 }
 
 /// By title: the exact one, one starting with it, or one containing it, as long
@@ -2518,6 +2525,7 @@ mod tests {
         assert_eq!(pick_window(&windows, "rechnung").unwrap().hwnd, 10);
         assert_eq!(pick_window(&windows, "WINWORD.exe").unwrap().hwnd, 10);
         assert!(pick_window(&windows, "spotify").is_err());
+        assert!(no_such_window(&windows, "spotify") && !no_such_window(&windows, "opera"));
         let windows = [window(10, "Bibliothek", "steam"), window(20, "Bild.png - paint.net 5.0", "paintdotnet"), window(30, "Unbenannt - Paint", "mspaint"), window(40, "Startseite / X – Opera", "opera"), window(50, "Aufnahme", "obs64")];
         assert!(pick_window(&windows, "EA").is_err(), "it isn't open; it is only a part of Steam's name");
         assert_eq!((pick_window(&windows, "Paint").unwrap().hwnd, pick_window(&windows, "paint.net").unwrap().hwnd), (30, 20));
@@ -2535,6 +2543,12 @@ mod tests {
         assert_eq!(pick_window(&windows, "#77 Unbenannt – Paint (mspaint)").unwrap().hwnd, 20, "opened again since");
         assert!(pick_window(&windows, " ").is_err(), "nothing isn't the topmost window");
         assert!(pick_window(&windows, "#").is_err());
+    }
+
+    #[test]
+    fn no_window_and_several_are_not_the_same() {
+        let two = [window(1, "Paint lernen", "opera"), window(2, "Paint lernen", "chrome")];
+        assert!(!no_such_window(&two, "Paint lernen"), "several isn't none");
     }
 
     #[test]

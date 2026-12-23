@@ -42,7 +42,7 @@ pub fn video_id(text: &str) -> Option<String> {
     if is_video_id(text) {
         return Some(text.to_string());
     }
-    let url = url::Url::parse(text).ok()?;
+    let url = url::Url::parse(text).or_else(|_| url::Url::parse(&format!("https://{text}"))).ok()?;
     let host = url.host_str()?.trim_start_matches("www.").trim_start_matches("m.").to_string();
     let id = match host.as_str() {
         "youtu.be" => url.path_segments()?.next().map(str::to_string),
@@ -162,7 +162,7 @@ fn fetch(address: &str) -> Result<String, String> {
 }
 
 fn search_page(query: &str) -> Result<Value, String> {
-    page_data(&fetch(&format!("https://www.youtube.com/results?search_query={}", crate::shell::encode_query(query)))?).ok_or_else(|| "Die Seite von YouTube sieht anders aus, als NOVA sie kennt.".to_string())
+    page_data(&fetch(&results_url(query))?).ok_or_else(|| "Die Seite von YouTube sieht anders aus, als NOVA sie kennt.".to_string())
 }
 
 /// The videos YouTube finds for `query`, best first.
@@ -207,16 +207,26 @@ fn same_title(reported: &str, wanted: &str) -> bool {
     !reported.is_empty() && (reported.contains(&start) || (reported.chars().count() * 2 >= wanted.chars().count() && wanted.contains(&reported)))
 }
 
+/// Stands in for a title that couldn't be read.
+pub const UNTITLED: &str = "YouTube";
+
+/// The page with YouTube's own results.
+pub fn results_url(query: &str) -> String {
+    format!("https://www.youtube.com/results?search_query={}", crate::shell::encode_query(query))
+}
+
 /// Opens the video in the browser, with whatever else plays paused first, and
 /// says whether Windows reports it playing. False can mean that an ad runs first.
 pub fn play(video: &Video) -> Result<bool, String> {
-    crate::media::platform::pause_all(None)?;
+    // A player that won't be asked is no reason not to start the video.
+    let _ = crate::media::platform::pause_all(None);
     crate::shell::open_url(&watch_url(&video.id))?;
     let started = Instant::now();
     while started.elapsed() < STARTING {
         std::thread::sleep(Duration::from_millis(500));
         let press = started.elapsed() >= AUTOPLAY_WAIT;
-        if crate::media::platform::find_playing(&|title| same_title(title, &video.title), press)? == Some(true) {
+        // Everything else was paused, so with an unknown title whatever plays is this one.
+        if crate::media::platform::find_playing(&|title| video.title == UNTITLED || same_title(title, &video.title), press) == Ok(Some(true)) {
             return Ok(true);
         }
     }
@@ -266,6 +276,7 @@ mod tests {
         assert_eq!(video_id("https://www.youtube.com/watch?list=x&v=dQw4w9WgXcQ&t=3").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("https://youtu.be/dQw4w9WgXcQ?si=abc").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("https://m.youtube.com/shorts/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(video_id("youtube.com/watch?v=dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
         assert_eq!(video_id("https://evil.example/watch?v=dQw4w9WgXcQ"), None);
         assert_eq!(video_id("https://www.youtube.com/watch?v=../../x"), None);
         assert_eq!(video_id("Rick Astley"), None);

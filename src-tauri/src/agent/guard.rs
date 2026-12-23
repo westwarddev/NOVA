@@ -621,6 +621,19 @@ mod tests {
     }
 
     #[test]
+    fn the_addresses_the_ai_is_told_to_open_are_no_question() {
+        let tools = super::super::tools::definitions();
+        let told = tools.iter().find(|tool| tool.name == "open_website").unwrap().description;
+        let addresses: Vec<&str> = told.split_whitespace().filter(|word| word.starts_with("https://")).map(|word| word.trim_end_matches(',')).collect();
+        assert_eq!(addresses.len(), 5, "{addresses:?}");
+        for address in addresses {
+            assert!(!asks(Action::OpenUrl(address.into()), &just_read()), "{address}");
+        }
+        // What it is told to leave out stays one.
+        assert!(asks(Action::OpenUrl("https://www.porsche.com/germany/".into()), &just_read()));
+    }
+
+    #[test]
     fn nothing_leaves_in_an_address_nova_wrote() {
         let result = |name: &str, content: &str| Part::ToolResult { id: "1".into(), name: name.into(), content: content.into(), is_error: false, image: None };
         let found = json!([
