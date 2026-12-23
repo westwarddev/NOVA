@@ -237,6 +237,12 @@ impl Area {
         (self.left + (i as i32) % self.width, self.top + (i as i32) / self.width)
     }
 
+    /// Whether so much of it is bare that it is worth telling: of a hair there is no inside to speak of.
+    pub fn is_bare(&self, picture: &Picture, colour: Rgb) -> bool {
+        let covered = self.covered(picture, colour);
+        covered < 0.85 && self.size() as f64 * (1.0 - covered) > 40.0
+    }
+
     /// How much of it has that colour.
     pub fn covered(&self, picture: &Picture, colour: Rgb) -> f64 {
         let (mut hit, mut all) = (0u32, 0u32);
@@ -1011,6 +1017,12 @@ mod tests {
             assert!(spilled < outside.size() / 60, "{spilled} pixels outside");
         }
         assert_eq!(hatch(&ring(), 11.0).len(), 1, "a rectangle needs one stroke");
+        // Bare is a surface, not the ragged edge of a needle.
+        let (needle, empty) = (Area::within(&[(150, 60), (156, 60), (153, 200), (150, 60)], 2), sheet(320, 220));
+        assert!(needle.size() > 40 && Area::within(&ring(), 6).is_bare(&empty, RED) && needle.is_bare(&empty, RED));
+        let mut ragged = empty;
+        along(&[(153, 60), (153, 75)], 1.0).into_iter().for_each(|spot| round(&mut ragged, spot, 1));
+        assert!(needle.covered(&ragged, RED) < 0.85 && !needle.is_bare(&ragged, RED), "{} of {}", needle.covered(&ragged, RED), needle.size());
         // Two towers with a gap between them: nothing lands in the gap.
         let towers = vec![(150, 60), (200, 60), (200, 160), (250, 160), (250, 60), (300, 60), (300, 200), (150, 200), (150, 60)];
         let mut picture = sheet(320, 220);
