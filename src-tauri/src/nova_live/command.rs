@@ -467,16 +467,20 @@ fn paints(text: &str) -> bool {
 }
 
 /// What can be about the picture as well while that is in front, and then is: "Mach es kleiner",
-/// "Heller", "Schieb das Haus nach links", "Alles weg". Not where the window or the screen is named.
+/// "Heller", "Schieb das Haus nach links", "Alles weg", "Zurück". Not where the window or the screen is named.
 pub fn fits_a_picture(text: &str, command: &Command) -> bool {
-    const OTHERS: &[&str] = &["fenster", "bildschirm", "monitor", "display", "helligkeit", "bildschirmhelligkeit", "desktop", "zoom", "seite", "ansicht", "app", "programm"];
-    if normalize(text).split(' ').any(|w| OTHERS.contains(&w) || w.starts_with("minimier") || w.starts_with("maximier")) {
+    const OTHERS: &[&str] = &["fenster", "bildschirm", "monitor", "display", "helligkeit", "bildschirmhelligkeit", "desktop", "zoom", "seite", "ansicht", "app", "programm", "browser", "tab"];
+    // "Die Fenster" are those of the house: the program has one.
+    if normalize(text).replace("die fenster", "").split(' ').any(|w| OTHERS.contains(&w) || w.starts_with("minimier") || w.starts_with("maximier")) {
         return false;
     }
     match command {
         Command::Window { how, .. } => matches!(how, WindowMove::Minimize | WindowMove::Maximize | WindowMove::LeftHalf | WindowMove::RightHalf | WindowMove::Desktop),
-        Command::Press { keys, .. } => matches!(keys.as_str(), "ctrl+numplus" | "ctrl+numminus"),
+        // The last one is "Nächstes Bild".
+        Command::Press { keys, did } => matches!((keys.as_str(), did.as_str()), ("ctrl+numplus" | "ctrl+numminus", _) | ("right", "Weiter")),
         Command::Brightness(Level::By(_)) => true,
+        // The browser behind Paint would come up and leave its page.
+        Command::Browser(BrowserMove::Back) => true,
         _ => false,
     }
 }
@@ -1337,13 +1341,13 @@ mod tests {
         assert_eq!(fast("Mal runter"), Command::Scroll(Scroll::Down));
         assert_eq!(fast("Mal den Ton lauter"), Command::Volume(Level::By(10)));
         // What can be meant either way: with NOVA's drawing in front it is the drawing.
-        for said in ["Mach es kleiner", "Mach das größer", "Größer", "Mach das Haus größer", "Mach das heller", "Dunkler", "Schieb das Haus nach links", "Alles weg"] {
+        for said in ["Mach es kleiner", "Mach das größer", "Größer", "Mach das Haus größer", "Mach das heller", "Dunkler", "Schieb das Haus nach links", "Alles weg", "Zurück", "Geh zurück", "Mach die Fenster größer", "Nächstes Bild"] {
             assert!(match parse(said) {
                 Parsed::Fast(command) => fits_a_picture(said, &command),
                 parsed => parsed == Parsed::Ai,
             }, "{said}");
         }
-        for said in ["Mach das Fenster kleiner", "Minimier das", "Maximieren", "Mach den Bildschirm heller", "Helligkeit runter", "Zeig den Desktop", "Alles minimieren", "Lauter", "Runter", "Vollbild", "Neuer Tab", "Zoom rein"] {
+        for said in ["Mach das Fenster kleiner", "Minimier das", "Maximieren", "Mach den Bildschirm heller", "Helligkeit runter", "Zeig den Desktop", "Alles minimieren", "Lauter", "Runter", "Vollbild", "Neuer Tab", "Zoom rein", "Geh eine Seite zurück", "Pfeil rechts"] {
             assert!(!fits_a_picture(said, &fast(said)), "{said}");
         }
         assert!(about_sound("Spiel Lofi auf YouTube") && !about_sound("Mal eine Katze"));

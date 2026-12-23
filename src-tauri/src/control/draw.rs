@@ -550,7 +550,7 @@ struct Coming {
 
 static COMING: Mutex<Option<Coming>> = Mutex::new(None);
 /// So long Paint may take to come up on a slow PC, and where another of its windows would do as well.
-const COMES_UP: Duration = Duration::from_secs(12);
+const COMES_UP: Duration = Duration::from_secs(15);
 const ANOTHER_COMES_UP: Duration = Duration::from_secs(3);
 
 impl Coming {
@@ -1125,7 +1125,7 @@ mod tests {
         assert_eq!((picked(&open, None), picked(&open[..2], None), picked(&open[..1], None)), (Some(3), Some(2), None), "the one in front, else the nearest");
         // "Öffne Paint und mal ein Haus": its window isn't there yet, and must not come up a second time.
         let coming = |known: &[isize], ago: Duration| Coming { since: Instant::now().checked_sub(ago).unwrap(), known: known.to_vec() };
-        assert!(coming(&[], Duration::from_secs(5)).may_come() && !coming(&[], Duration::from_secs(13)).may_come());
+        assert!(coming(&[], Duration::from_secs(5)).may_come() && !coming(&[], Duration::from_secs(16)).may_come());
         assert_eq!(picked(&open, Some(&coming(&[2], Duration::from_secs(1)))), Some(3), "the new one, whatever is in front");
         assert_eq!(picked(&open, Some(&coming(&[2, 3], Duration::from_secs(1)))), None, "not the old ones while it comes");
         assert_eq!(picked(&open, Some(&coming(&[2, 3], Duration::from_secs(5)))), Some(3), "it didn't, so one of those");
