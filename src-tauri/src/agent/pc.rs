@@ -800,6 +800,22 @@ fn names_a_search(name: &str) -> bool {
     })
 }
 
+/// Whether to stop looking for a window's search field after `looked` so long. Browsers and apps made
+/// of web pages only build what others can read once someone has asked. But a page whose links are
+/// there and that shows no search field yet has none: an article, where the search hides behind a
+/// button. Whoever says "Such nach …" there waited for nothing.
+fn has_no_search(looked: Duration, is_browser: bool, page_is_there: impl FnOnce() -> bool) -> bool {
+    let (soon, longest) = if is_browser { (400, 1600) } else { (700, 700) };
+    looked > Duration::from_millis(longest) || (looked > Duration::from_millis(soon) && page_is_there())
+}
+
+/// How long to wait before keys go to a window. One that has just been brought to the front, or in
+/// which something was clicked or typed a moment ago, may not take them yet. One that lay there all
+/// along takes them at once: "Nächster Tab" has nothing to wait for.
+fn before_keys(quiet_for: Duration) -> Duration {
+    Duration::from_millis(120).saturating_sub(quiet_for)
+}
+
 #[cfg(windows)]
 mod win {
     use std::collections::HashSet;
@@ -1117,6 +1133,7 @@ mod win {
             let asked = Instant::now();
             while asked.elapsed() < Duration::from_millis(320) {
                 if there() {
+                    touched();
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -1128,6 +1145,21 @@ mod win {
             return Err("Das Fenster ist gesperrt: Das Programm wartet in einem anderen Fenster auf eine Antwort.".into());
         }
         Err("Windows hat NOVA das Fenster nicht nach vorn holen lassen, darum wurde nichts getippt. Klick es einmal an.".into())
+    }
+
+    /// When NOVA last did something in another window without mouse or keys: brought it to the front,
+    /// pressed a button, filled a field or gave it the keyboard. Programs, browsers above all, get to that a moment later.
+    static TOUCHED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+    fn touched() {
+        *crate::agent::lock(&TOUCHED) = Some(Instant::now());
+    }
+
+    /// How long ago something was done last: a key, a click or a movement of the mouse, the user's
+    /// or NOVA's, or what `touched` stands for.
+    fn quiet_for() -> Duration {
+        let input = Duration::from_millis(crate::wake::mic::input_idle_ms().into());
+        crate::agent::lock(&TOUCHED).map_or(input, |at| input.min(at.elapsed()))
     }
 
     /// When NOVA last pressed keys in another window.
@@ -1500,8 +1532,7 @@ mod win {
             return Err(ABOVE_NOVA.replace("{}", &target.label));
         }
         bring_to_front(window)?;
-        // The app needs a moment before it takes keys.
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(super::before_keys(quiet_for()));
         // SECURITY: a terminal window holds several tabs (Windows Terminal); what is typed
         // goes to the tab in front, so that must still be the one NOVA picked.
         let terminal = super::is_terminal(&target.label);
@@ -1816,6 +1847,7 @@ mod win {
     /// A press that takes long has arrived all the same: many programs only answer once the dialog
     /// it opened is closed again. Taken for a failure, it would be pressed a second time.
     fn given(pressed: windows::core::Result<()>) -> windows::core::Result<()> {
+        touched();
         pressed.or_else(|problem| if problem.code().0 as u32 == UIA_E_TIMEOUT { Ok(()) } else { Err(problem) })
     }
 
@@ -2235,6 +2267,7 @@ mod win {
             let field = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50004)).map_err(fail)?;
             let list = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50003)).map_err(fail)?;
             let fields = automation.CreateOrCondition(&field, &list).map_err(fail)?;
+            let link = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant(50005)).map_err(fail)?;
             let wanted = automation.CreateCacheRequest().map_err(fail)?;
             for property in [UIA_NamePropertyId, UIA_IsPasswordPropertyId, UIA_IsOffscreenPropertyId, UIA_IsEnabledPropertyId] {
                 wanted.AddProperty(property).map_err(fail)?;
@@ -2243,7 +2276,7 @@ mod win {
                 // In a browser only the page itself: its address bar is a "Suchleiste" too.
                 let root = if is_browser { page_root(&automation, window).ok().flatten() } else { automation.ElementFromHandle(window).ok() };
                 let mut best: Option<(bool, SearchField)> = None;
-                if let Some(all) = root.and_then(|root| root.FindAllBuildCache(TreeScope_Descendants, &fields, &wanted).ok()) {
+                if let Some(all) = root.as_ref().and_then(|root| root.FindAllBuildCache(TreeScope_Descendants, &fields, &wanted).ok()) {
                     for index in 0..all.Length().unwrap_or(0).min(300) {
                         let Ok(element) = all.GetElement(index) else { continue };
                         let name = element.CachedName().map(|n| n.to_string()).unwrap_or_default();
@@ -2262,8 +2295,9 @@ mod win {
                 if let Some((_, found)) = best {
                     return Ok(found);
                 }
-                // Browsers and apps made of web pages only build this once someone has asked.
-                if asked.elapsed() > Duration::from_millis(if is_browser { 1600 } else { 700 }) {
+                // One that NOVA opened a moment ago may still be putting itself together.
+                let page_is_there = || is_browser && !crate::shell::opened_within(Duration::from_secs(6)) && root.as_ref().is_some_and(|root| root.FindFirst(TreeScope_Descendants, &link).is_ok());
+                if super::has_no_search(asked.elapsed(), is_browser, page_is_there) {
                     return Err(NONE.into());
                 }
                 std::thread::sleep(Duration::from_millis(150));
@@ -2292,6 +2326,7 @@ mod win {
     fn give_the_keyboard(field: &IUIAutomationElement, name: &str) -> Result<(), String> {
         // SAFETY: a COM call on an interface owned by the caller.
         let _ = unsafe { field.SetFocus() };
+        touched();
         let until = Instant::now() + Duration::from_millis(400);
         while !has_the_keyboard(field) {
             if Instant::now() > until {
@@ -2833,6 +2868,23 @@ mod tests {
 
     fn window(hwnd: isize, title: &str, process: &str) -> WindowInfo {
         WindowInfo { hwnd, title: title.into(), process: process.into(), pid: hwnd as u32, app_pid: hwnd as u32, hung: false, minimized: false, foreground: false }
+    }
+
+    #[test]
+    fn keys_wait_only_for_a_window_that_came_up_or_was_touched_a_moment_ago() {
+        assert_eq!(before_keys(Duration::from_secs(1)), Duration::ZERO, "it lay there all along");
+        assert_eq!(before_keys(Duration::from_millis(50)), Duration::from_millis(70), "a click 50 ms ago");
+        assert_eq!(before_keys(Duration::ZERO), Duration::from_millis(120), "brought to the front just now");
+    }
+
+    #[test]
+    fn a_page_that_is_there_and_has_no_search_field_is_not_waited_for() {
+        let ms = Duration::from_millis;
+        assert!(has_no_search(ms(450), true, || true));
+        assert!(!has_no_search(ms(450), true, || false), "the browser is still building it");
+        assert!(!has_no_search(ms(150), true, || true), "and may have only begun");
+        assert!(has_no_search(ms(1700), true, || false));
+        assert!(!has_no_search(ms(450), false, || true) && has_no_search(ms(750), false, || false), "a program like before");
     }
 
     #[test]

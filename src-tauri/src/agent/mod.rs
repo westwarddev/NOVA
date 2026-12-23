@@ -792,7 +792,8 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     let hands_free = crate::nova_live::on() && phone(app).is_none();
     let done = if hands_free { crate::nova_live::done_ahead(&text) } else { None };
     let about_the_screen = hands_free && (done.is_some() || crate::nova_live::command::about_the_screen(&text));
-    let screen = if about_the_screen && !has_image { live_picture(app, false).await } else { None };
+    let to_see = done.as_ref().is_none_or(|(_, to_see)| *to_see);
+    let screen = if about_the_screen && to_see && !has_image { live_picture(app, false).await } else { None };
     if screen.is_some() {
         log_action(app, "look_at_screen", "Deinen Bildschirm ansehen", Risk::Confirm, "done", "NOVA Live, ohne zu fragen");
     }
@@ -828,7 +829,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
         // newer ones came (`forget_old_pictures`), the user's words stay.
         let words = format!("{}[{stamp}] {text}{direct}", memory::recall_block(&recalled));
         // What Live did or tried names buttons and windows: nor are those the user's words.
-        let done = done.map(|note| Part::Text(format!("[{TRIED}: {note}]")));
+        let done = done.map(|(note, _)| Part::Text(format!("[{TRIED}: {note}]")));
         if live || done.is_some() {
             parts.push(Part::Text(words));
             parts.extend(done);

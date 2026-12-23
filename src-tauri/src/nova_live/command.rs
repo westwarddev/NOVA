@@ -1024,10 +1024,7 @@ fn not_now(said: &str) -> bool {
 /// "Öffne Paint und mal ein Haus": what opens is done at once, the AI gets the rest. The
 /// opening, if the phrase begins with one and goes on.
 pub fn lead(text: &str) -> Option<Command> {
-    const BREAKS: &[&str] = &[" und dann ", " und ", " dann ", ", ", ". ", "! ", "? "];
-    // Lower case for these letters only, so every place stays where it is.
-    let lower = text.to_ascii_lowercase();
-    let at = BREAKS.iter().filter_map(|b| lower.find(b)).min()?;
+    let at = the_first_break(text)?;
     // The rest has to say something ("Öffne Paint, bitte" is the opening alone).
     if normalize(text.get(at + 1..)?).chars().count() < 3 {
         return None;
@@ -1041,6 +1038,21 @@ pub fn lead(text: &str) -> Option<Command> {
         Parsed::Fast(command @ Command::Open(_)) => Some(command),
         _ => None,
     }
+}
+
+/// Where the first part of what was said ends.
+fn the_first_break(text: &str) -> Option<usize> {
+    const BREAKS: &[&str] = &[" und dann ", " und ", " dann ", ", ", ". ", "! ", "? "];
+    // Lower case for these letters only, so every place stays where it is.
+    let lower = text.to_ascii_lowercase();
+    BREAKS.iter().filter_map(|b| lower.find(b)).min()
+}
+
+/// "Öffne Paint und mal ein Haus": the canvas that comes up is empty, and the AI's `draw` waits for
+/// it by itself. So nobody has to, and there is nothing to look at.
+pub fn draws_on_a_new_sheet(text: &str) -> bool {
+    let in_paint = matches!(lead(text), Some(Command::Open(name)) if matches!(name.as_str(), "paint" | "ms paint" | "mspaint" | "microsoft paint"));
+    in_paint && the_first_break(text).is_some_and(|at| paints(&text[at + 1..]) || ["malen", "zeichnen"].iter().any(|verb| normalize(text).ends_with(verb)))
 }
 
 /// "Stopp" also stands for what plays; "Warte" and "Fertig" only for NOVA.
@@ -2727,6 +2739,16 @@ mod tests {
         assert_eq!(fast("Paint öffnen"), Command::Open("paint".into()));
         assert_eq!(fast("Den Rechner starten"), Command::Open("rechner".into()));
         assert_eq!(parse("Datei öffnen"), Parsed::Ai);
+    }
+
+    #[test]
+    fn a_drawing_in_a_paint_that_just_opened_needs_no_look() {
+        for said in ["Öffne Paint und mal ein Haus", "Öffne Paint. Mal ein Haus mit einem Baum daneben.", "Kannst du Paint öffnen und dort ein Haus zeichnen?", "Mach bitte Paint auf und zeichne was", "Öffne Paint und dann mal mir eine Katze"] {
+            assert!(draws_on_a_new_sheet(said), "{said}");
+        }
+        for said in ["Mal ein Haus", "Mal eine Sonne daneben", "Öffne Paint", "Öffne Paint und klick auf den Pinsel", "Öffne Paint und mach es mal größer", "Öffne Paint und such mal ein Bild", "Öffne Word und schreib einen Brief", "Öffne Discord und schreib Max, er soll mal anrufen"] {
+            assert!(!draws_on_a_new_sheet(said), "{said}");
+        }
     }
 
     #[test]
