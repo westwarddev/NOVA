@@ -330,7 +330,7 @@ fn is_editor(label: &str) -> bool {
 
 /// Programs that are for writing: wherever the keyboard is in them, letters are text.
 pub fn is_for_writing(label: &str) -> bool {
-    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "wordpad", "sublime_text"])
+    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "sublime_text"])
 }
 
 /// A terminal or command line: Enter runs what was typed.

@@ -92,7 +92,7 @@ fn other_in_front() -> Option<pc::Target> {
     let (pid, class) = win::about(hwnd)?;
     let title = crate::capture::title_of(hwnd).unwrap_or_default();
     let ours = pid == std::process::id();
-    if (ours && matches!(title.as_str(), crate::island::TITLE | crate::dock::TITLE | "NOVA AI")) || is_taskbar(hwnd) {
+    if (ours && matches!(title.as_str(), crate::island::TITLE | crate::dock::TITLE | crate::assistant::PANEL_TITLE)) || is_taskbar(hwnd) {
         let below = pc::windows().iter().find(|w| !w.minimized).map(labelled)?;
         return pc::window_action(&below, pc::WindowVerb::Focus).is_ok().then_some(below);
     }

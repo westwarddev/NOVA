@@ -2102,8 +2102,6 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
         *last = Some(Instant::now());
         None
     };
-    // Whatever stopped the last request at the PC doesn't hold up this one.
-    crate::control::turn_started();
     let result = run_turn(app, text, false, channel).await;
     wind_up(app, &result).await;
     if let Some(saved) = saved {

@@ -1518,7 +1518,6 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
 
 fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Command) -> Result<Done, String> {
     match command {
-        Command::Stop => Ok(Done::Did("Live beendet".into())),
         Command::Open(name) => open(app, memory, &name),
         Command::Search { query, site } => search(app, memory, &query, site),
         Command::Scroll(how) => deeds::scroll(how),
@@ -1548,7 +1547,7 @@ fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comman
         Command::Timer(seconds) => deeds::timer(app, seconds),
         Command::Screenshot => deeds::screenshot(app),
         // `act` sees to these.
-        Command::Halt | Command::Again(_) => Ok(Done::Ai),
+        Command::Stop | Command::Halt | Command::Again(_) => Ok(Done::Ai),
     }
 }
 
