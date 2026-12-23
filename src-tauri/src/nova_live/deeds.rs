@@ -526,10 +526,29 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
     Ok(Done::Did(did.into()))
 }
 
-/// Whether the program puts a dialog in front of its window within a moment.
+/// The title says that this was never saved ("Unbenannt - Paint", "Dokument1 - Word").
+fn has_no_name(label: &str) -> bool {
+    let title = label.to_lowercase();
+    let title = title.trim_start_matches(['*', ' ']);
+    let counted = ["dokument", "document", "mappe", "book", "präsentation", "presentation", "neu ", "new "];
+    ["unbenannt", "untitled", "ohne titel"].iter().any(|none| title.contains(none)) || counted.iter().any(|name| title.strip_prefix(name).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())))
+}
+
+/// How long a program gets to ask for a name. The first dialog takes it a second or more, so it
+/// gets that time where one has to come, or does as a rule: a browser saves the page that way.
+fn time_to_ask(window: &pc::Target) -> Duration {
+    Duration::from_millis(match window {
+        window if has_no_name(&window.label) => 3000,
+        window if is_browser(window) => 2000,
+        _ => 500,
+    })
+}
+
+/// Whether the program puts a dialog in front of its window.
 fn asks(window: &pc::Target) -> bool {
+    let patience = time_to_ask(window);
     let pressed = Instant::now();
-    while pressed.elapsed() < Duration::from_millis(500) {
+    while pressed.elapsed() < patience {
         if pc::dialog_in_front().is_some_and(|dialog| dialog.hwnd != window.hwnd) {
             return true;
         }
@@ -763,6 +782,18 @@ mod tests {
         assert_eq!(one_before(&[overlay, front, small]), Some(2), "it comes back up");
         assert_eq!(one_before(&[overlay, front]), None);
         assert_eq!(one_before(&[usual, usual]), Some(0), "with the desktop in front the topmost");
+    }
+
+    #[test]
+    fn a_picture_without_a_name_isnt_saved_yet() {
+        for label in ["Unbenannt - Paint (mspaint)", "*Unbenannt – Editor (notepad)", "Untitled - Notepad (notepad)", "Dokument1 - Word (winword)", "Mappe2 - Excel (excel)", "*neu 1 - Notepad++ (notepad++)"] {
+            assert!(has_no_name(label), "{label}");
+        }
+        for label in ["haus.png - Paint (mspaint)", "Dokumente (explorer)", "Neue Ideen.docx - Word (winword)", "Bookmarks - Opera (opera)"] {
+            assert!(!has_no_name(label), "{label}");
+        }
+        let time = |label: &str| time_to_ask(&pc::Target { hwnd: 0, pid: 0, label: label.into() }).as_millis();
+        assert_eq!((time("Unbenannt - Paint (mspaint)"), time("Rezept - Opera (opera)"), time("haus.png - Paint (mspaint)")), (3000, 2000, 500));
     }
 
     #[test]

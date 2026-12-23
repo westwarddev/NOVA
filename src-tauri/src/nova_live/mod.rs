@@ -964,7 +964,8 @@ fn labelled(window: &pc::WindowInfo) -> pc::Target {
 /// A dialog that asks whether to send, delete, buy or run something ("Möchten Sie die Datei
 /// wirklich löschen?"): its "Ja" is the thing itself, and as careful. So is one that doesn't say.
 fn grave(window: &pc::Target) -> bool {
-    if pc::dialog_in_front().is_none_or(|dialog| dialog.hwnd != window.hwnd) {
+    // By the list of main windows, and not by what is in front: that can change in between.
+    if pc::windows().iter().any(|w| w.hwnd == window.hwnd) {
         return false;
     }
     command::careful(&window.label) || pc::controls(window, Duration::from_millis(1500)).map_or(true, |all| asks_gravely(all.iter().map(|c| (c.kind, c.name.as_str()))))
@@ -1063,7 +1064,7 @@ mod tests {
         assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
         assert!(asks_gravely([("text", "Bist du sicher?"), ("button", "Senden"), ("button", "Abbrechen")].into_iter()));
         assert!(!asks_gravely([("text", "Möchten Sie die Änderungen speichern?"), ("button", "Speichern"), ("button", "Nicht speichern")].into_iter()));
-        assert!(!asks_gravely([("list item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
+        assert!(!asks_gravely([("item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
     }
 
     #[test]
