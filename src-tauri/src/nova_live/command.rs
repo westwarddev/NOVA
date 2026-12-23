@@ -414,7 +414,7 @@ fn begins_command(word: &str) -> bool {
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
     ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
-    ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
+    ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
 ];
@@ -2206,6 +2206,7 @@ mod tests {
         assert_eq!(fast("Schließ Paint"), Command::Close("paint".into()));
         assert_eq!(fast("Mach den Browser aus"), Command::Close("browser".into()));
         assert_eq!(fast("Schließt Paint"), Command::Close("paint".into()));
+        assert_eq!(fast("Mach's leiser"), fast("Mach es leiser"));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
         assert_eq!(fast("Beende Spotify"), Command::Close("spotify".into()));
