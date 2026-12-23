@@ -1910,8 +1910,8 @@ fn on_a_button(words: &[&str], at: usize) -> bool {
         "und" => at > 0 && matches!(words.len() - at, 2 | 3) && next.is_some_and(|word| !begins_command(word) && !matches!(word, "und" | "dann" | "danach" | "auf" | "fertig" | "abbrechen" | "okay" | "ok" | "schreib" | "tippe" | "tipp" | "gib" | "sag" | "lies" | "warte" | "nimm" | "tu" | "lass" | "ich")),
         // "Den Chat mit Mama".
         "mit" | "von" if words[..at] == ["chat"] => next.is_some(),
-        // "Weiter mit Google", "Öffnen mit". But "das Video mit der Katze".
-        "mit" => at > 0 && matches!(words[at - 1], "weiter" | "fortfahren" | "öffnen" | "verbinden") && (next.is_some() || words[at - 1] == "öffnen"),
+        // "Öffnen mit". But "das Video mit der Katze", and "Weiter mit Google" logs in.
+        "mit" => at > 0 && words[at - 1] == "öffnen",
         // "Über uns", "Von vorne".
         "über" | "von" => at == 0 && next.is_some(),
         // "Bild einfügen", "Video hochladen". Otherwise it is the one that is on the screen.
@@ -3318,7 +3318,7 @@ mod tests {
         for (said, name) in [
             // This one clicked "Zustimmen" and went on to the next song.
             ("Klick auf Zustimmen und weiter", "zustimmen und weiter"), ("Klick auf Speichern und beenden", "speichern und beenden"), ("Klick auf Alle akzeptieren und schließen", "alle akzeptieren und schließen"),
-            ("Klick auf Netzwerk und Internet", "netzwerk und internet"), ("Klick auf Datenschutz & Sicherheit", "datenschutz und sicherheit"), ("Klick auf Weiter mit Google", "weiter mit google"), ("Klick auf Über uns", "über uns"),
+            ("Klick auf Netzwerk und Internet", "netzwerk und internet"), ("Klick auf Datenschutz & Sicherheit", "datenschutz und sicherheit"), ("Klick auf Über uns", "über uns"),
             ("Klick auf Bild einfügen", "bild einfügen"), ("Klick auf Öffnen mit", "öffnen mit"), ("Klick auf Nicht jetzt", "nicht jetzt"), ("Klick auf Alles auswählen", "alles auswählen"),
             // What a thing is can be a part of its name, unless it is said so.
             ("Klick auf Link kopieren", "link kopieren"), ("Klick auf Neuer Ordner", "neuer ordner"), ("Klick auf den Link Impressum", "impressum"), ("Klick auf den YouTube Tab", "youtube"), ("Klick auf das Lautsprecher Symbol", "lautsprecher"),
@@ -3331,7 +3331,7 @@ mod tests {
         assert_eq!((without_kind("ordner bilder"), without_kind("youtube tab"), without_kind("speichern"), without_kind("tab")), (Some("bilder"), Some("youtube"), None, None));
         // Two wishes, and what only the eye finds.
         assert_eq!(all_fast("Klick auf Weiter und scroll runter").len(), 2);
-        for said in ["Klick auf Weiter und schreib Hallo", "Klick auf das Bild", "Klick auf das Video", "Klick auf das Bild mit dem Hund", "Klick auf die Nachricht von Max", "Klick auf Datei und dann auf Drucken", "Klick auf Zustimmen und zahlen"] {
+        for said in ["Klick auf Weiter und schreib Hallo", "Klick auf das Bild", "Klick auf das Video", "Klick auf das Bild mit dem Hund", "Klick auf die Nachricht von Max", "Klick auf Datei und dann auf Drucken", "Klick auf Zustimmen und zahlen", "Klick auf Weiter mit Google", "Klick auf Weiter mit PayPal"] {
             assert_eq!(parse_all(said), [Parsed::Ai], "{said}");
         }
     }

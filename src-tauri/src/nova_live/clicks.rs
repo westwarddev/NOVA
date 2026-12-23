@@ -114,8 +114,11 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
-    // One click only marks a symbol on the desktop, and that is hardly what was meant.
-    let hand = if front.label == pc::DESKTOP && hand == Hand::Left { Hand::Double } else { hand };
+    // One click only marks a symbol on the desktop, and that is hardly what was meant. Two start it,
+    // and "Setup" or "Start" there can be an installer or a script: Windows hides the ".bat".
+    if front.label == pc::DESKTOP && hand == Hand::Left {
+        return Ok(Done::Ai);
+    }
     let view = View::read(&front, Some(name))?;
     let found = view.named(name);
     let Some(&(mut first)) = found.first() else { return Ok(Done::Ai) };
