@@ -153,6 +153,8 @@ fn spotify_window() -> Option<pc::WindowInfo> {
     pc::windows().into_iter().find(|window| window.process == "spotify")
 }
 
+pub const NOT_READY: &str = "Spotify war nicht rechtzeitig bereit. Bist du dort angemeldet?";
+
 /// Spotify's window, with the app started if it wasn't running. The list of
 /// elements only fills after it has been asked for once, so that's waited for too.
 fn open_spotify() -> Result<Target, String> {
@@ -163,7 +165,7 @@ fn open_spotify() -> Result<Target, String> {
     found.ok_or("Spotify ist nicht rechtzeitig aufgegangen.")?;
     let target = pc::pick_window(&pc::windows(), "spotify")?;
     let ready = wait_for(STARTING, || Ok(glance(&target).iter().any(|(kind, ..)| kind == "slider").then_some(())))?;
-    ready.ok_or("Spotify war nicht rechtzeitig bereit. Bist du dort angemeldet?")?;
+    ready.ok_or(NOT_READY)?;
     Ok(target)
 }
 
@@ -220,6 +222,7 @@ fn fits_search(track: &str, query: &str) -> bool {
 
 /// What Spotify reports through Windows' media controls: the track and whether it
 /// plays. That's all there is; which playlist or album it comes from isn't told.
+/// Asked of Spotify itself: the player Windows shows can be a video paused in the browser.
 #[derive(Debug, Clone, PartialEq)]
 struct Now {
     track: String,
@@ -229,7 +232,7 @@ struct Now {
 /// None too when Windows can't say: between two songs it now and then can't for a moment, and a
 /// song that had just begun was reported as failed, and started a second time.
 fn spotify_now() -> Option<Now> {
-    crate::media::platform::state().ok()?.filter(|state| state.describe().contains("Spotify")).map(|state| Now { track: state.track(), playing: state.is_playing() })
+    crate::media::platform::state_from("spotify").ok()?.map(|state| Now { track: state.track(), playing: state.is_playing() })
 }
 
 /// How Spotify changed from before the press to now.
@@ -354,7 +357,7 @@ fn confirm_playing(before: Option<&Now>, asked: &Asked) -> Result<Played, String
     let (how, mut track) = judge(&change, query)?;
     if let Change::Paused(_) = change {
         // The press paused what was already on; play it on from where it is.
-        crate::media::platform::control("play").map_err(|e| format!("{track} lief schon und ist jetzt angehalten; weiterspielen ging nicht: {e}"))?;
+        crate::media::platform::control_from("spotify", "play").map_err(|e| format!("{track} lief schon und ist jetzt angehalten; weiterspielen ging nicht: {e}"))?;
         if let Some(now) = wait_for(Duration::from_secs(3), || Ok(spotify_now().filter(|now| now.playing)))? {
             track = now.track;
         }
