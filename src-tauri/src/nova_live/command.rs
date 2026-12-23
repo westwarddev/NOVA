@@ -414,7 +414,7 @@ fn begins_command(word: &str) -> bool {
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
     ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
-    ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
+    ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("zoome", "zoom"), ("zoomt", "zoom"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
 ];
@@ -560,6 +560,10 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
                 merged.pop();
                 merged.push(Command::Search { query, site: Some(site) });
                 continue;
+            }
+            // "Öffne Spotify und such Drake": in Spotify, not in the web.
+            if !["browser", "chrome", "firefox", "edge", "opera", "brave", "vivaldi"].iter().any(|browser| name.contains(browser)) {
+                return vec![Parsed::Ai];
             }
         }
         // Said twice, to be sure: once is enough.
@@ -1100,10 +1104,10 @@ fn fixed(said: &str) -> Option<Command> {
         "nächste seite" => press("pagedown", "Nächste Seite"),
         "nächste folie" | "nächstes bild" | "nächste bild" => press("right", "Weiter"),
         "vorherige folie" | "vorige folie" | "letzte folie" | "vorheriges bild" | "voriges bild" | "vorherige bild" => press("left", "Zurück"),
-        "zoom rein" | "zoom ran" | "reinzoomen" | "ranzoomen" | "hineinzoomen" | "mach die schrift größer" | "schrift größer" | "seite größer" | "text größer" | "mach das größer" | "mach das hier größer" | "mach es größer" | "mach größer" | "größer" | "größer machen" | "noch größer" | "etwas größer" | "bisschen größer" | "ein bisschen größer" => press("ctrl+numplus", "Größer"),
+        "zoom rein" | "zoom ran" | "reinzoomen" | "ranzoomen" | "hineinzoomen" | "mach die schrift größer" | "schrift größer" | "seite größer" | "text größer" | "mach das größer" | "mach das hier größer" | "mach es größer" | "mach größer" | "größer" | "größer machen" | "noch größer" | "viel größer" | "etwas größer" | "bisschen größer" | "ein bisschen größer" => press("ctrl+numplus", "Größer"),
         "zoom raus" | "rauszoomen" | "herauszoomen" | "mach die schrift kleiner" | "schrift kleiner" | "seite kleiner" | "text kleiner" | "mach das kleiner" | "mach das hier kleiner" | "mach es kleiner" | "mach kleiner" | "kleiner" | "kleiner machen" | "noch kleiner" | "etwas kleiner" | "bisschen kleiner" | "ein bisschen kleiner" => press("ctrl+numminus", "Kleiner"),
         "zoom zurücksetzen" | "zoom zurück" | "zoom normal" | "normaler zoom" | "zoom 100 prozent" | "zoom auf 100 prozent" => press("ctrl+0", "Normale Größe"),
-        "screenshot" | "screenshot machen" | "mach screenshot" | "screen shot" | "mach einen screenshot vom bildschirm" | "mach ein foto vom bildschirm" | "mach noch einen screenshot" | "mach einen screenshot davon" | "mach einen screenshot" | "mach ein screenshot" | "bildschirmfoto" | "mach ein bildschirmfoto" | "bildschirmfoto machen" => Command::Screenshot,
+        "screenshot" | "screenshot machen" | "mach screenshot" | "screen shot" | "mach einen screenshot vom bildschirm" | "mach einen screenshot vom ganzen bildschirm" | "mach ein foto vom bildschirm" | "mach noch einen screenshot" | "mach einen screenshot davon" | "mach einen screenshot" | "mach ein screenshot" | "bildschirmfoto" | "mach ein bildschirmfoto" | "bildschirmfoto machen" => Command::Screenshot,
         // `normalize` cuts "mal" off the end: "noch mal" arrives as "noch".
         "nochmal" | "nochmals" | "noch" | "noch einmal" | "noch eins" | "wiederholen" | "wiederhol" | "wiederhol das" | "mach es nochmal" | "mach nochmal" | "mach das nochmal" | "das nochmal" | "das gleiche nochmal" => again(None),
         "noch mehr" | "mehr" | "noch weiter" | "noch ein stück" | "noch ein bisschen" | "ein bisschen mehr" | "noch etwas" | "scroll weiter" | "scroll noch weiter" | "weiter scrollen" => again(Some(Command::Scroll(Scroll::Down))),
@@ -1432,7 +1436,7 @@ fn is_program(name: &str) -> bool {
 /// Words that are in no program's name: with one of them, more was said than a name.
 const NO_NAME: &[&str] = &[
     "und", "oder", "dann", "in", "im", "ins", "mit", "ohne", "von", "vom", "für", "auf", "bei", "zu", "zum", "zur", "nach", "an", "am", "ab", "wie", "was", "wer", "wo", "wann", "warum", "dass", "nein", "nicht", "nichts", "nix", "ist", "sind", "kann", "ich", "du", "er", "wir", "ihr", "mich", "dich", "sich", "mir", "dir", "uns",
-    "euch", "voll", "ganz", "weit", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
+    "euch", "voll", "ganz", "weit", "schnell", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
 ];
 /// What stands on the screen or in the room rather than being a program or a window. Apps are
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
@@ -2228,6 +2232,7 @@ mod tests {
         assert_eq!(fast("Drück runter"), fast("Drück Pfeil runter"));
         assert_eq!(all_fast("Drück dreimal runter"), all_fast("Drück dreimal Pfeil runter"));
         assert_eq!(fast("Mach mal Enter"), fast("Drück Enter"));
+        assert_eq!(fast("Zoome rein"), fast("Zoom rein"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
@@ -2472,7 +2477,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Such mir was Schönes", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
