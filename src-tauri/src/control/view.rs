@@ -538,6 +538,18 @@ mod tests {
     }
 
     #[test]
+    fn controls_asked_for_while_the_wish_was_said_count_for_the_same_page_only() {
+        let Some(before) = Instant::now().checked_sub(Duration::from_millis(500)) else { return };
+        let ahead = |since: Instant| Asked { front: window(1, "chrome", true, false), label: String::new(), since, patience: PATIENCE, found: mpsc::channel().1 };
+        let (front, long) = (window(1, "chrome", true, false), Duration::from_secs(60));
+        assert!(still_so(&ahead(before), &front, long));
+        assert!(!still_so(&ahead(before), &window(2, "discord", true, false), long));
+        assert!(!still_so(&ahead(before), &pc::WindowInfo { title: "Ein anderer Tab".into(), ..front.clone() }, long));
+        assert!(!still_so(&ahead(before), &front, Duration::from_millis(100)), "scrolled since");
+        assert!(Instant::now().checked_sub(Duration::from_secs(5)).is_none_or(|long_ago| !still_so(&ahead(long_ago), &front, long)));
+    }
+
+    #[test]
     fn a_long_list_leaves_room_for_the_buttons() {
         let mut all: Vec<Thing> = (0..400).map(|i| thing("item", &format!("Datei {i}"), (10, i * 3, 200, 20))).collect();
         all.push(thing("button", "Öffnen", (600, 600, 80, 30)));
@@ -548,18 +560,6 @@ mod tests {
 
     fn window(hwnd: isize, process: &str, foreground: bool, minimized: bool) -> pc::WindowInfo {
         pc::WindowInfo { hwnd, title: format!("Fenster {hwnd}"), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized, foreground }
-    }
-
-    #[test]
-    fn controls_asked_for_while_the_wish_was_said_count_for_the_same_page_only() {
-        let Some(before) = Instant::now().checked_sub(Duration::from_millis(500)) else { return };
-        let ahead = |since: Instant| Asked { front: window(1, "chrome", true, false), label: String::new(), since, patience: PATIENCE, found: mpsc::channel().1 };
-        let (front, long) = (window(1, "chrome", true, false), Duration::from_secs(60));
-        assert!(still_so(&ahead(before), &front, long));
-        assert!(!still_so(&ahead(before), &window(2, "discord", true, false), long));
-        assert!(!still_so(&ahead(before), &pc::WindowInfo { title: "Ein anderer Tab".into(), ..front.clone() }, long));
-        assert!(!still_so(&ahead(before), &front, Duration::from_millis(100)), "scrolled since");
-        assert!(Instant::now().checked_sub(Duration::from_secs(5)).is_none_or(|long_ago| !still_so(&ahead(long_ago), &front, long)));
     }
 
     #[test]
