@@ -562,7 +562,7 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
                 continue;
             }
             // "Öffne Spotify und such Drake": in Spotify, not in the web.
-            if !["browser", "chrome", "firefox", "edge", "opera", "brave", "vivaldi"].iter().any(|browser| name.contains(browser)) {
+            if ["spotify", "discord", "steam", "explorer", "store", "einstellungen", "whatsapp", "telegram", "teams", "outlook", "epic", "roblox", "downloads", "fotos", "kalender", "notizen"].iter().any(|own| name.contains(own)) {
                 return vec![Parsed::Ai];
             }
         }
@@ -1436,7 +1436,7 @@ fn is_program(name: &str) -> bool {
 /// Words that are in no program's name: with one of them, more was said than a name.
 const NO_NAME: &[&str] = &[
     "und", "oder", "dann", "in", "im", "ins", "mit", "ohne", "von", "vom", "für", "auf", "bei", "zu", "zum", "zur", "nach", "an", "am", "ab", "wie", "was", "wer", "wo", "wann", "warum", "dass", "nein", "nicht", "nichts", "nix", "ist", "sind", "kann", "ich", "du", "er", "wir", "ihr", "mich", "dich", "sich", "mir", "dir", "uns",
-    "euch", "voll", "ganz", "weit", "schnell", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
+    "euch", "voll", "ganz", "weit", "schnell", "sagt", "geht", "klappt", "funktioniert", "der", "die", "das", "den", "dem", "des", "einen", "einem", "einer", "eine", "ein", "dieses", "diesen", "diese", "dieser", "alles", "alle", "allen", "etwas", "irgendwas", "es", "hier", "da", "dort", "nochmal", "wieder", "doch", "links", "rechts", "neben", "oben", "unten", "neu", "durch", "frei", "beide", "beides", "ihn", "ihm", "ihnen", "sie", "this", "the", "please",
 ];
 /// What stands on the screen or in the room rather than being a program or a window. Apps are
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
@@ -1551,7 +1551,8 @@ fn switch(said: &str) -> Option<String> {
             let rest = said.strip_prefix(verb)?;
             [" nach vorne", " nach vorn", " in den vordergrund", " wieder vor", " her"].iter().find_map(|end| rest.strip_suffix(end)).or_else(|| rest.strip_suffix(" zurück").filter(|name| is_program(bare_name(name).0)))
         }))
-        .or_else(|| said.strip_suffix(" nach vorne").or_else(|| said.strip_suffix(" nach vorn")))
+        // "Vielleicht hol Discord nach vorne" names no window so.
+        .or_else(|| said.strip_suffix(" nach vorne").or_else(|| said.strip_suffix(" nach vorn")).filter(|name| name.split(' ').count() <= 2 || is_program(bare_name(name).0)))
         .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))?;
     let name = name.strip_prefix("mir ").unwrap_or(name);
     window_name(name).filter(|name| !name.is_empty() && site(name).is_none())
@@ -2234,6 +2235,8 @@ mod tests {
         assert_eq!(fast("Mach mal Enter"), fast("Drück Enter"));
         assert_eq!(fast("Zoome rein"), fast("Zoom rein"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
+        assert_ne!(parse("Vielleicht hol Discord nach vorne"), Parsed::Fast(Command::SwitchTo("vielleicht hol discord".into())));
+        assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", None)]);
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
