@@ -619,6 +619,11 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if parts.iter().any(|part| matches!(part, Command::Search { .. })) && parts.contains(&Command::Media("play")) {
         return vec![Parsed::Ai];
     }
+    // "Such ein Video über Vulkane und mach es groß": the video is to be big, not the list of them.
+    let bigger = |part: &Command| matches!(part, Command::Window { name, how: WindowMove::Maximize | WindowMove::FullScreen } if name.is_empty());
+    if parts.iter().any(|part| matches!(part, Command::Search { site: Some(site), .. } if site.name == "YouTube")) && parts.iter().any(bigger) && !said.contains("fenster") {
+        return vec![Parsed::Ai];
+    }
     // "Öffne Pinterest und such nach …": straight to Pinterest's search.
     let mut merged: Vec<Command> = Vec::new();
     for part in parts {
@@ -1073,11 +1078,24 @@ pub fn stops_sound(text: &str) -> bool {
 pub fn about_the_screen(text: &str) -> bool {
     const SAYS_SO: &[&str] = &[
         "klick", "drück", "drueck", "zeichn", "male", "tipp", "wähl", "markier", "zieh", "verschieb", "füll", "bildschirm", "button", "knopf", "schaltfläche", "siehst", "schau", "guck", "hier", "oben", "unten", "links", "rechts",
+        "fett", "kursiv", "unterstr", "schriftart", "schriftgr", "überschrift", "absatz", "untertitel", "überspring",
     ];
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // "Mal ein Haus" is the verb, "Mach mal lauter" isn't.
-    words.iter().any(|w| SAYS_SO.iter().any(|s| w.starts_with(s))) || words.windows(2).any(|pair| pair[0] == "mal" && (ARTICLES.contains(&pair[1]) || matches!(pair[1], "mir" | "noch" | "darin" | "da")))
+    words.iter().any(|w| SAYS_SO.iter().any(|s| w.starts_with(s))) || words.windows(2).any(|pair| pair[0] == "mal" && (ARTICLES.contains(&pair[1]) || matches!(pair[1], "mir" | "noch" | "darin" | "da"))) || points_at_it(&words)
+}
+
+/// "Was steht da?", "Welcher Film ist das?", "Lies das vor", "Fass die Seite zusammen", "Antworte ihm",
+/// "Schick das ab": what is meant is what the user has in front of them. Only right behind the verb,
+/// and nothing that may be meant without a look ("Lösch die Datei Rechnung.pdf"): once a stranger's
+/// page was in the picture, guard.rs asks about more.
+fn points_at_it(words: &[&str]) -> bool {
+    const DOES: &[&str] = &["lies", "lese", "übersetz", "fass", "erklär", "lösch", "entfern", "schick", "send", "speicher", "druck", "antwort", "beantwort", "kopier"];
+    const BETWEEN: &[&str] = &["mir", "uns", "mal", "bitte", "doch", "jetzt", "den", "die", "der", "diesen", "diese"];
+    const IT: &[&str] = &["das", "dies", "dieses", "es", "ihm", "ihr", "ihnen", "alles", "seite", "webseite", "text", "artikel", "chat"];
+    let asks = matches!(words, [.., "steht" | "stehen", "da" | "dort" | "drauf" | "drin"] | [_, .., "ist" | "sind", "das"]);
+    asks || words.iter().enumerate().any(|(at, word)| DOES.iter().any(|does| word.starts_with(does)) && words[at + 1..].iter().find(|next| !BETWEEN.contains(next)).is_some_and(|next| IT.contains(next)))
 }
 
 /// "Mal" as the verb ("Mal ein Haus", "Mal weiter"), not the little word ("Mal lauter").
@@ -2815,7 +2833,11 @@ mod tests {
         for said in ["Mal ein Haus", "Zeichne eine Sonne daneben", "Klick auf Anmelden", "Drück mal auf den Knopf", "Öffne Paint und mal mir ein Haus", "Was siehst du?"] {
             assert!(about_the_screen(said), "{said}");
         }
-        for said in ["Wie wird das Wetter morgen?", "Mach mal lauter", "Stell einen Timer auf fünf Minuten", "Erinner mich mal an Mathe"] {
+        // It would ask for the picture first, a round of two seconds.
+        for said in ["Was steht da?", "Welcher Film ist das?", "Wer ist das?", "Lies mir das mal vor", "Lies den Text vor", "Fass die Seite zusammen", "Übersetz das ins Englische", "Antworte ihm, dass ich später komme", "Schick das ab", "Lösch das", "Speicher das als Rechnung", "Druck das aus", "Mach den Text fett", "Überspring die Werbung"] {
+            assert!(about_the_screen(said), "{said}");
+        }
+        for said in ["Wie wird das Wetter morgen?", "Mach mal lauter", "Stell einen Timer auf fünf Minuten", "Erinner mich mal an Mathe", "Schreib Max auf WhatsApp, dass ich später komme", "Schreib Lena, dass sie kommen soll", "Lies mir die Mail von Max vor", "Übersetz Guten Morgen ins Spanische", "Schick Max das Bild", "Bestell mir eine Pizza", "Wie steht es bei Bayern?", "Ist das wahr", "Lösch die Datei Rechnung.pdf", "Antworte Lena, dass sie kommen soll"] {
             assert!(!about_the_screen(said), "{said}");
         }
     }
@@ -3197,7 +3219,7 @@ mod tests {
     fn a_search_that_goes_on_with_something_else_is_for_the_ai() {
         // Another site than eBay, and no word to look for there.
         assert!(!matches!(search("such auf ebay kleinanzeigen nach einem fahrrad"), Some((_, Some(query))) if query.contains("kleinanzeigen")));
-        for said in ["Such nach Katzen und klick auf das erste Ergebnis", "Such nach Katzen und spiel das erste Video ab", "Such auf YouTube nach Lofi und spiel es ab", "Such mir einen Flug nach Rom und buch ihn", "Such Kopfhörer auf Amazon und sortier nach Preis", "Such nach Salz und dann nach Pfeffer"] {
+        for said in ["Such nach Katzen und klick auf das erste Ergebnis", "Such nach Katzen und spiel das erste Video ab", "Such auf YouTube nach Lofi und spiel es ab", "Such ein Video über Vulkane und mach es groß", "Such mir einen Flug nach Rom und buch ihn", "Such Kopfhörer auf Amazon und sortier nach Preis", "Such nach Salz und dann nach Pfeffer"] {
             assert_eq!(parse_all(said), vec![Parsed::Ai], "{said}");
         }
     }
