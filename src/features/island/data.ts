@@ -32,8 +32,10 @@ export interface IslandData {
 
 /** NOVA Live as the island shows it. */
 export interface IslandLive extends LiveView {
-  /** When `did` came new (ms): it shows for a moment from then. */
+  /** When `did` or `problem` came new (ms): it shows for a moment from then. */
   didAt: number | null;
+  /** When Live last handed a phrase to NOVA AI (ms): that takes a moment to begin. */
+  handedAt?: number | null;
   /** The microphone's level (0–1) for a picture of its own (Studio, tests); the island's window writes `--live` on the pill instead. */
   level?: number;
 }

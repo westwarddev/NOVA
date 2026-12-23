@@ -141,11 +141,15 @@ pub fn run(command: &str) -> Result<Ran, String> {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break (status.code(), false);
         }
-        if started.elapsed() > TIMEOUT {
+        let stopped = crate::control::input::stopped();
+        if stopped || started.elapsed() > TIMEOUT {
             // The whole tree: programs the command started go too.
             let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
             let _ = child.kill();
             let _ = child.wait();
+            if stopped {
+                return Err("Angehalten. Was der Befehl bis dahin getan hat, bleibt.".into());
+            }
             break (None, true);
         }
         std::thread::sleep(Duration::from_millis(50));

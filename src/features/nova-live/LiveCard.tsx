@@ -1,7 +1,9 @@
 import { Radio } from "lucide-react";
-import { useState } from "react";
-import { SettingCard } from "@/components/settings-kit";
+import { useEffect, useState } from "react";
+import { SettingCard, SettingLine } from "@/components/settings-kit";
 import { Button } from "@/components/ui/Button";
+import { Switch } from "@/components/ui/Switch";
+import { callNative } from "@/lib/native";
 import { startLive, stopLive, useLiveState } from "./live";
 
 /** What can be said in Live, the way it is said. */
@@ -72,6 +74,53 @@ export function LiveCard() {
           </p>
         )}
       </div>
+      <FaultLog />
     </SettingCard>
+  );
+}
+
+/** The log for finding faults (`faultlog.rs`): off until switched on, and it stays on this PC. */
+function FaultLog() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let here = true;
+    callNative<boolean>("fault_log_status").then(
+      (now) => here && setOn(now === true),
+      () => {},
+    );
+    return () => {
+      here = false;
+    };
+  }, []);
+  const run = async (work: () => Promise<void>) => {
+    setProblem(null);
+    try {
+      await work();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    }
+  };
+  return (
+    <>
+      <SettingLine
+        label="Protokoll für die Fehlersuche"
+        description="NOVA schreibt mit, was sie in Live versteht, was sie tut und was dabei schiefgeht. Die Datei bleibt auf diesem PC. Diktiertes und Getipptes steht nicht darin. Ausschalten löscht sie."
+      >
+        <div className="flex items-center gap-2">
+          {on && (
+            <Button size="sm" variant="secondary" onClick={() => void run(() => callNative<void>("fault_log_show"))}>
+              Datei zeigen
+            </Button>
+          )}
+          <Switch label="Protokoll für die Fehlersuche" checked={on ?? false} disabled={on === null} onChange={(next) => void run(async () => setOn((await callNative<boolean>("fault_log_set", { on: next })) === true))} />
+        </div>
+      </SettingLine>
+      {problem && (
+        <p role="alert" className="text-[12.5px] text-danger">
+          {problem}
+        </p>
+      )}
+    </>
   );
 }

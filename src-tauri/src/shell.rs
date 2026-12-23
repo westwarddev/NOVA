@@ -65,6 +65,19 @@ pub fn with_com<T>(apartment_threaded: bool, f: impl FnOnce() -> Result<T, Strin
     result
 }
 
+static OPENED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Windows says at once that something was started; its window comes seconds later.
+#[cfg(windows)]
+fn just_opened() {
+    *OPENED.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+}
+
+/// Whether NOVA opened something within this time, so that its window may still be on the way.
+pub fn opened_within(time: std::time::Duration) -> bool {
+    OPENED.lock().unwrap_or_else(|p| p.into_inner()).is_some_and(|at| at.elapsed() < time)
+}
+
 /// As `with_com(true, …)`, also from a thread that has the other kind of COM already, as NOVA
 /// Live's have: Windows' shell and what hooks into it may need this one, so there `f` gets a thread
 /// of its own.
@@ -112,7 +125,9 @@ fn execute(target: &windows::core::HSTRING, arguments: &str) -> Result<(), u32> 
         ..Default::default()
     };
     // SAFETY: `info` and the strings it points to live for the whole call.
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|error| error.code().0 as u32 & 0xFFFF)
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|error| error.code().0 as u32 & 0xFFFF)?;
+    just_opened();
+    Ok(())
 }
 
 /// ERROR_CANCELLED: a no to Windows' administrator question.
