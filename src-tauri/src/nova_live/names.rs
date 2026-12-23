@@ -87,6 +87,22 @@ fn words(name: &str) -> Vec<String> {
     name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(word).collect()
 }
 
+/// The words of a name that was said: "O B S" and "G T A 5" are "OBS" and "GTA 5".
+fn said_words(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut spelled = false;
+    // Before "V" becomes a 5: "V L C".
+    for word in name.split_whitespace() {
+        let letter = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+        match out.last_mut() {
+            Some(last) if letter && spelled => last.push_str(word),
+            _ => out.push(word.to_string()),
+        }
+        spelled = letter;
+    }
+    words(&out.join(" "))
+}
+
 fn fit(wanted: &[String], name: &str) -> Option<Fit> {
     let name = words(name);
     if wanted.is_empty() || name.is_empty() {
@@ -143,7 +159,7 @@ fn fit(wanted: &[String], name: &str) -> Option<Fit> {
 /// Which of the names is meant by `wanted`, and how sure that is. Of two that fit as well, the
 /// shorter: "Paint" before "Paint 3D".
 pub fn installed<'a>(wanted: &str, names: impl Iterator<Item = &'a str>) -> Option<(Fit, usize)> {
-    let wanted = words(wanted);
+    let wanted = said_words(wanted);
     names.enumerate().filter_map(|(at, name)| Some((fit(&wanted, name)?, name.chars().count(), at))).min().map(|(fit, _, at)| (fit, at))
 }
 
@@ -170,7 +186,7 @@ pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option
     if process == "explorer" && title == "Program Manager" {
         return None;
     }
-    let wanted = words(wanted);
+    let wanted = said_words(wanted);
     let sure = |name: &str| fit(&wanted, name).is_some_and(|fit| !matches!(fit, Fit::Within | Fit::Initials));
     let known = RUNS_AS.iter().find(|(runs, _)| *runs == process).map(|(_, name)| *name);
     if sure(known.unwrap_or(process)) || (known.is_some() && wanted.concat() == process) {
@@ -181,6 +197,10 @@ pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option
     }
     let title = title.replace(['–', '—', '|', '·'], " - ");
     let mut parts = title.split(" - ").map(str::trim).filter(|part| !part.is_empty());
+    // A game's title is its name and nothing else: "GTA 5" is "Grand Theft Auto V".
+    if !browser && !title.contains(" - ") && fit(&wanted, &title) == Some(Fit::Initials) {
+        return Some(Called::Program);
+    }
     if browser {
         let site = super::command::site_in_title(&format!("{title} ({process})"));
         let page = super::command::site(&wanted.join(" ")).or_else(|| page(&wanted.join(" ")));
@@ -438,7 +458,7 @@ mod tests {
         for (said, name) in [
             ("rechner", "Rechner"), ("taschenrechner", "Rechner"), ("microsoft word", "Word"), ("microsoft excel", "Excel"), ("power point", "PowerPoint"), ("spotify app", "Spotify"), ("google chrome browser", "Google Chrome"), ("chrome", "Google Chrome"), ("microsoft edge browser", "Microsoft Edge"), ("edge browser", "Microsoft Edge"),
             ("editor", "Editor"), ("notepad plus plus", "Notepad++"), ("notepad", "Notepad++"), ("notepad++", "Notepad++"), ("datei explorer", "File Explorer"), ("explorer", "File Explorer"), ("windows explorer", "File Explorer"), ("dateien", "File Explorer"), ("systemsteuerung", "Control Panel"), ("taskmanager", "Task Manager"), ("vs code", "Visual Studio Code"), ("visual studio", "Visual Studio 2022"),
-            ("vlc player", "VLC media player"), ("vlc", "VLC media player"), ("obs", "OBS Studio (64bit)"), ("teams", "Microsoft Teams"), ("team", "Microsoft Teams"), ("whats app", "WhatsApp"), ("battle.net", "Battle.net"), ("battlenet", "Battle.net"), ("paint", "Paint"), ("paint 3d", "Paint 3D"), ("paint.net", "paint.net"), ("windows paint", "Paint"), ("ea app", "EA"), ("epic games", "Epic Games Launcher"),
+            ("vlc player", "VLC media player"), ("vlc", "VLC media player"), ("v l c", "VLC media player"), ("o b s", "OBS Studio (64bit)"), ("obs", "OBS Studio (64bit)"), ("teams", "Microsoft Teams"), ("team", "Microsoft Teams"), ("whats app", "WhatsApp"), ("battle.net", "Battle.net"), ("battlenet", "Battle.net"), ("paint", "Paint"), ("paint 3d", "Paint 3D"), ("paint.net", "paint.net"), ("windows paint", "Paint"), ("ea app", "EA"), ("epic games", "Epic Games Launcher"),
             ("minecraft", "Minecraft Launcher"), ("photoshop", "Adobe Photoshop 2024"), ("windows sicherheit", "Windows-Sicherheit"), ("smartphone link", "Smartphone-Link"), ("blender", "Blender 4.2"), ("roblox", "Roblox Player"), ("windows media player", "Medienwiedergabe"), ("wecker", "Uhr"), ("office", "LibreOffice"), ("acrobat", "Adobe Acrobat"), ("sieben zip", "7-Zip File Manager"), ("mspaint.exe", "Paint"),
         ] {
             assert_eq!(opens(said, GERMAN_11).map(|(name, _)| name), Some(name), "{said}");
@@ -496,6 +516,7 @@ mod tests {
             ("youtube", "Lofi - YouTube - Google Chrome", "chrome", true, Some(Page)), ("amazon", "Amazon.de: sneaker - Google Chrome", "chrome", true, Some(Page)), ("whatsapp", "WhatsApp - Google Chrome", "chrome", true, Some(Page)),
             // Only letters or a word in it.
             ("ab", "Labor", "winword", false, None), ("mund", "Rotmund.docx - Word", "winword", false, None), ("team", "Steam", "steam", false, None), ("word", "WordPress installieren - Google Chrome", "chrome", true, None), ("discord", "Discord herunterladen - Google Suche - Google Chrome", "chrome", true, None),
+            ("gta", "Grand Theft Auto V", "gta5", false, Some(Program)), ("g t a 5", "Grand Theft Auto V", "gta5", false, Some(Program)), ("o b s", "OBS 30.1", "obs64", false, Some(Program)), ("sie", "Super Idle Empire", "game", false, None),
             ("explorer", "Program Manager", "explorer", false, None), ("explorer", "Downloads - Datei-Explorer", "explorer", false, Some(Program)),
             ("sie", "Sie haben Post - Word", "winword", false, None), ("video", "Video.mp4 - VLC media player", "vlc", false, None), ("spotify", "Freunde - Discord", "discord", false, None),
         ] {
