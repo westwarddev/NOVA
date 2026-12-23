@@ -695,7 +695,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if numbers && elsewhere {
             clicks::hide_numbers(app);
         }
-        // "Öffne Spotify und such nach Daft Punk": the search is for what just opened. "Such nach
+        // "Öffne Discord und such nach Max": the search is for what just opened. "Such nach
         // Katzen und scroll runter": in the page with what was found.
         if let Some((name, before)) = opening.take_if(|_| elsewhere && !matches!(command, Command::Open(_) | Command::Search { site: Some(_), .. })) {
             match name {

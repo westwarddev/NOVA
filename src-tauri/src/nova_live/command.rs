@@ -280,7 +280,8 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     let mut merged: Vec<Parsed> = Vec::new();
     for part in parts.drain(..) {
         if let (Some(Parsed::Fast(Command::Open(name))), Parsed::Fast(Command::Search { query, site: None })) = (merged.last(), &part) {
-            if let Some(site) = site(name).filter(|s| s.search.is_some()) {
+            // Spotify as well: its search opens it.
+            if let Some(site) = site(name).or_else(|| (name == "spotify").then(|| place_to_search(name))?).filter(|s| s.search.is_some()) {
                 let query = query.clone();
                 merged.pop();
                 merged.push(Parsed::Fast(Command::Search { query, site: Some(site) }));
@@ -1590,6 +1591,9 @@ mod tests {
     #[test]
     fn several_commands_in_one_breath() {
         assert_eq!(parse_all("Öffne Pinterest und such nach einem Porsche"), vec![Parsed::Fast(Command::Search { query: "porsche".into(), site: site("pinterest") })]);
+        let spotify = |query: &str| vec![Parsed::Fast(Command::Search { query: query.into(), site: place_to_search("spotify") })];
+        assert_eq!(parse_all("Öffne Spotify und such nach Daft Punk"), spotify("daft punk"));
+        assert_eq!(parse_all("Starte die App Spotify und such nach Daft Punk"), spotify("daft punk"));
         assert_eq!(parse_all("Neuer Tab und dann öffne YouTube"), vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)), Parsed::Fast(Command::Open("youtube".into()))]);
         // "und" inside a search is part of the words.
         assert_eq!(parse_all("Such nach Tom und Jerry"), vec![Parsed::Fast(Command::Search { query: "tom und jerry".into(), site: None })]);
