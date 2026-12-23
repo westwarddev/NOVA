@@ -104,6 +104,11 @@ const ELSEWHERE: &[&str] = &[
 const PROGRAMS: &[&str] = &["discord", "whatsapp", "teams", "slack", "telegram", "instagram", "signal", "skype", "steam"];
 /// "Schreib Hallo dazu", "… drüber", "Schreib Milch auf": where to, seen on the screen only.
 const WHERE_TO: &[&str] = &["dazu", "daneben", "darunter", "darüber", "drunter", "drüber", "drauf", "darauf", "dahinter", "davor", "hinterher", "hin", "auf", "oben", "unten", "links", "rechts", "nochmal", "nochmals"];
+/// The same for questions: "Schreib Können wir das morgen machen?"
+const ASKS: &[&str] = &[
+    "kann", "kannst", "können", "könnte", "könntest", "könnten", "hast", "habe", "haben", "hab", "bist", "bin", "sind", "willst", "wollen", "soll", "sollen", "sollte", "sollten", "darf", "dürfen", "muss", "musst", "müssen", "kommst", "kommen", "gehst", "gehen", "gehe", "machst", "machen", "treffen", "weißt", "magst", "möchtest", "brauchst", "spielst", "spielen",
+    "bringst", "holst", "schaffst", "schaffen", "würdest", "sehen", "hattest", "warst", "wirst", "werden",
+];
 /// First words of a text that are no name: "Schreib Hallo, ich bin da".
 const NO_NAMES: &[&str] = &[
     "hallo", "hi", "hey", "na", "danke", "ja", "nein", "nee", "klar", "okay", "ok", "super", "sorry", "gut", "moin", "servus", "schade", "cool", "perfekt", "oh", "ach", "tja", "stimmt", "genau", "leider", "entschuldigung", "heute", "morgen", "gestern", "später", "gleich", "jetzt", "dann", "da", "hier", "vielleicht", "natürlich", "alles", "prima", "toll", "wow", "was", "wie", "wo", "wann", "wenn", "ob", "dass", "weil", "und", "ich", "wir", "du", "es", "das",
@@ -113,6 +118,8 @@ const NO_NAMES: &[&str] = &[
 /// named, and whether it was said so plainly that only typing can be meant.
 struct Opening {
     verb: Verb,
+    /// Right behind the verb: "bitte", "mal" may stand there.
+    behind: usize,
     from: usize,
     place: bool,
     sure: bool,
@@ -140,6 +147,7 @@ fn opening(said: &[Word]) -> Option<Opening> {
     };
     let mut sure = matches!(verb, Verb::Type | Verb::Dictate);
     at += 1;
+    let behind = at;
     while said.get(at).is_some_and(|(.., w)| SOFT.contains(&w.as_str())) {
         // "Schreib hier …", "Schreib da …"
         sure |= matches!(said[at].2.as_str(), "hier" | "da" | "dort");
@@ -151,13 +159,19 @@ fn opening(said: &[Word]) -> Option<Opening> {
     if verb == Verb::Write && !matches!(heard, "schreib" | "schreibe") && place.is_none() && !PLACES_BEHIND.iter().any(|place| ends_with(said, place)) {
         return None;
     }
-    Some(Opening { verb, from: at + here + place.map_or(0, |place| place.len()), place: place.is_some(), sure: sure || place.is_some() })
+    Some(Opening { verb, behind, from: at + here + place.map_or(0, |place| place.len()), place: place.is_some(), sure: sure || place.is_some() })
 }
 
 /// "Tippe Hallo Welt", "Schreib hier rein: Bin gleich da", "Gib Berlin ein".
 pub fn typed(text: &str) -> Option<Typed> {
     let said = words(text);
-    let Opening { verb, from: mut at, place, mut sure } = opening(&said)?;
+    let Opening { verb, behind, from: mut at, place, mut sure } = opening(&said)?;
+    // "Schreib Bitte melde dich": with a capital it is the first word of the text.
+    let capital = (behind..at).find(|i| !place && text[said[*i].0..].starts_with(char::is_uppercase));
+    if let Some(capital) = capital {
+        at = capital;
+        sure = matches!(verb, Verb::Type | Verb::Dictate);
+    }
     if let Some(quote) = QUOTES.iter().find(|quote| begins_with(&said[at..], quote)) {
         // "Schreib den Satz: Ich bin da". But "Schreib den Text neu", "Schreib das Wort nochmal".
         at += quote.len();
@@ -225,7 +239,7 @@ pub fn typed(text: &str) -> Option<Typed> {
         return None;
     }
     let made_up = verb == Verb::Dictate && NOT_WORDS.contains(&first) && a_message(rest);
-    if made_up || to_think_up(text, rest, quoted, verb == Verb::Give) || !sure && (NOT_WORDS.contains(&first) && !a_saying(rest) || a_message(rest) || to_somebody(text, rest)) {
+    if made_up || to_think_up(text, rest, quoted, verb == Verb::Give) || !sure && (NOT_WORDS.contains(&first) && capital.is_none() && !a_saying(rest) || a_message(rest) || to_somebody(text, rest)) {
         return None;
     }
     if !quoted && rest.len() > 1 && how_it_looks(text, rest) {
@@ -400,7 +414,7 @@ fn a_message(rest: &[Word]) -> bool {
 /// Max", "Schreib der Oma Hallo". A name shows by its capital, and by what follows it.
 fn to_somebody(text: &str, rest: &[Word]) -> bool {
     let first = &text[rest[0].0..rest[0].1];
-    let named = first.chars().next().is_some_and(char::is_uppercase) && !NO_NAMES.contains(&rest[0].2.as_str());
+    let named = first.chars().next().is_some_and(char::is_uppercase) && !NO_NAMES.contains(&rest[0].2.as_str()) && !ASKS.contains(&rest[0].2.as_str());
     let goes_on = rest.get(1).is_some_and(|(.., w)| matches!(w.as_str(), "ich" | "wir" | "du" | "wann" | "wo" | "wie" | "was" | "warum" | "kannst" | "bitte" | "hallo" | "hi" | "hey" | "danke" | "vielen" | "viele" | "alles" | "guten" | "gute" | "ja" | "nein" | "ok" | "okay"));
     let to_her = rest.len() <= 4 && matches!(rest[0].2.as_str(), "der" | "dem" | "den") && rest.get(1).is_some_and(|(at, ..)| text[*at..].starts_with(char::is_uppercase));
     let addressed = rest.len() > 1 && first.ends_with(':');
@@ -912,6 +926,8 @@ mod tests {
             ("Schreib das Wort Haus", "Haus", true),
             ("Schreib die Zahl 5", "5", true),
             ("Schreib Hallo Max bitte rein", "Hallo Max", true),
+            ("Schreib Bitte melde dich", "Bitte melde dich", false),
+            ("Schreib Können wir das morgen machen?", "Können wir das morgen machen?", false),
             ("Schreib Hallo Max rein, bitte.", "Hallo Max", true),
             ("Tippe den Code 1234 ein", "1234", true),
             ("Tippe max@web.de ist meine neue Adresse", "max@web.de ist meine neue Adresse", true),
