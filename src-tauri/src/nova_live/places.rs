@@ -17,6 +17,8 @@ pub enum Place {
     Browser,
     /// A page of Windows' settings: its link and its name.
     Setting(&'static str, &'static str),
+    /// "Laufwerk D", by its letter.
+    Drive(char),
     /// NOVA's window, at this page or where it was.
     Nova(Option<&'static str>),
 }
@@ -48,6 +50,21 @@ const PLACES: &[(&[&str], Place)] = &[
     (&["wlan", "w lan", "wifi"], Place::Setting("ms-settings:network-wifi", "WLAN")),
     (&["drucker"], Place::Setting("ms-settings:printers", "Drucker & Scanner")),
     (&["autostart"], Place::Setting("ms-settings:startupapps", "Autostart")),
+    (&["lautstärkemixer", "lautstärke mixer"], Place::Setting("ms-settings:apps-volume", "Lautstärkemixer")),
+    (&["energieoptionen"], Place::Setting("ms-settings:powersleep", "Energie & Akku")),
+];
+
+/// Pages of the settings by words the search doesn't know them by. The AI has no way to a page but
+/// to click through the settings, which takes it many seconds.
+const SETTINGS: &[(&[&str], Place)] = &[
+    // "Systemeinstellungen" are all of them, not "Info zu diesem PC".
+    (&["system"], Place::Setting("ms-settings:", "Einstellungen")),
+    (&["display"], Place::Setting("ms-settings:display", "Bildschirm")),
+    (&["grafik"], Place::Setting("ms-settings:display-advancedgraphics", "Grafik")),
+    (&["taskleiste", "taskleisten"], Place::Setting("ms-settings:taskbar", "Taskleiste")),
+    (&["sperrbildschirm"], Place::Setting("ms-settings:lockscreen", "Sperrbildschirm")),
+    (&["hotspot"], Place::Setting("ms-settings:network-mobilehotspot", "Mobiler Hotspot")),
+    (&["spielmodus"], Place::Setting("ms-settings:gaming-gamemode", "Spielmodus")),
 ];
 
 /// Windows' own programs, should they not be in the Start menu by a name NOVA knows.
@@ -81,15 +98,24 @@ pub fn place(name: &str) -> Option<Place> {
             other => of(PLACES, other).filter(|place| matches!(place, Place::Folder(_) | Place::Screenshots)),
         };
     }
-    setting(name)
+    drive(name).or_else(|| setting(name))
 }
 
 /// "Bluetooth Einstellungen", "Einstellungen für Bluetooth", "Bildschirmeinstellungen".
 fn setting(name: &str) -> Option<Place> {
     let about = ["einstellungen für ", "einstellungen von ", "einstellung für ", "einstellungen zu ", "einstellungen "].iter().find_map(|start| name.strip_prefix(start)).or_else(|| name.strip_suffix("einstellungen"))?.trim();
     let about = ["die ", "das ", "den ", "der ", "dem ", "windows "].iter().find_map(|a| about.strip_prefix(a)).unwrap_or(about);
-    let (link, name) = find::setting(about)?;
-    Some(Place::Setting(link, name))
+    // "Benachrichtigungseinstellungen", "Sicherheitseinstellungen".
+    let page = || find::setting(about).or_else(|| find::setting(about.strip_suffix('s')?));
+    of(SETTINGS, about).or_else(|| page().map(|(link, name)| Place::Setting(link, name)))
+}
+
+/// "Laufwerk D", "D Laufwerk", "Festplatte D".
+fn drive(name: &str) -> Option<Place> {
+    let letter = ["laufwerk ", "festplatte "].iter().find_map(|kind| name.strip_prefix(kind)).or_else(|| name.strip_suffix(" laufwerk"))?;
+    let mut letters = letter.trim_end_matches(':').chars();
+    let first = letters.next().filter(char::is_ascii_alphabetic)?;
+    letters.next().is_none().then_some(Place::Drive(first.to_ascii_uppercase()))
 }
 
 /// For a name nothing was found by.
@@ -109,8 +135,11 @@ mod tests {
         ] {
             assert_eq!(place(said), Some(place_meant), "{said}");
         }
+        for said in ["laufwerk d", "laufwerk d:", "d laufwerk", "festplatte d"] {
+            assert_eq!(place(said), Some(Place::Drive('D')), "{said}");
+        }
         // An app of that name, a folder of the user's own, the word alone.
-        for said in ["musik", "fotos", "projekte ordner", "ordner", "ordner schule", "discord", "google chrome", ""] {
+        for said in ["laufwerk", "laufwerk mit den fotos", "festplatte 2", "festplatte für spiele", "musik", "fotos", "projekte ordner", "ordner", "ordner schule", "discord", "google chrome", ""] {
             assert_eq!(place(said), None, "{said}");
         }
     }
@@ -120,6 +149,12 @@ mod tests {
         for (said, link) in [
             ("bluetooth einstellungen", "ms-settings:bluetooth"), ("einstellungen für bluetooth", "ms-settings:bluetooth"), ("wlan einstellungen", "ms-settings:network-wifi"), ("soundeinstellungen", "ms-settings:sound"), ("bildschirmeinstellungen", "ms-settings:display"), ("anzeigeeinstellungen", "ms-settings:display"), ("mauseinstellungen", "ms-settings:mousetouchpad"),
             ("windows update", "ms-settings:windowsupdate"), ("update einstellungen", "ms-settings:windowsupdate"), ("einstellungen für die maus", "ms-settings:mousetouchpad"), ("spracheinstellungen", "ms-settings:regionlanguage"), ("autostart einstellungen", "ms-settings:startupapps"),
+        ] {
+            assert!(matches!(place(said), Some(Place::Setting(found, _)) if found == link), "{said}: {:?}", place(said));
+        }
+        for (said, link) in [
+            ("systemeinstellungen", "ms-settings:"), ("system einstellungen", "ms-settings:"), ("display einstellungen", "ms-settings:display"), ("grafikeinstellungen", "ms-settings:display-advancedgraphics"), ("benachrichtigungseinstellungen", "ms-settings:notifications"), ("sicherheitseinstellungen", "ms-settings:privacy"), ("taskleisteneinstellungen", "ms-settings:taskbar"),
+            ("lautstärkemixer", "ms-settings:apps-volume"),
         ] {
             assert!(matches!(place(said), Some(Place::Setting(found, _)) if found == link), "{said}: {:?}", place(said));
         }

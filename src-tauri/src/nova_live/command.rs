@@ -625,7 +625,7 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     // "Öffne Pinterest und such nach …": straight to Pinterest's search.
     let mut merged: Vec<Command> = Vec::new();
     for part in parts {
-        if let (Some(Command::Open(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
+        if let (Some(Command::Open(name) | Command::SwitchTo(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
             // Spotify as well: its search opens it.
             if let Some(site) = site(name).or_else(|| (name == "spotify").then(|| place_to_search(name))?).filter(|s| s.search.is_some()) {
                 let query = query.clone();
@@ -703,6 +703,7 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
             // "Öffne Paint und Word", "Schließ Discord und Spotify."
             Parsed::Ai if is_program(part) && !careful(part) => match known.last()? {
                 Command::Open(_) => known.push(Command::Open(part.clone())),
+                Command::SwitchTo(_) => known.push(Command::SwitchTo(part.clone())),
                 Command::Close(name) if !name.is_empty() => known.push(Command::Close(part.clone())),
                 // "Minimier Discord und Spotify."
                 Command::Window { name, how: how @ (WindowMove::Minimize | WindowMove::Maximize) } if !name.is_empty() => {
@@ -1769,7 +1770,7 @@ const PROGRAMS: &[&str] = &[
 /// What the last word of a program's name often is: "Epic Games Launcher", "Wallpaper Engine".
 const PROGRAM_KINDS: &[&str] = &["launcher", "browser", "player", "mediaplayer", "explorer", "dateiexplorer", "editor", "manager", "rechner", "taschenrechner", "kalender", "app", "studio", "engine", "client", "store", "tool"];
 
-fn is_program(name: &str) -> bool {
+pub fn is_program(name: &str) -> bool {
     name.split(' ').count() <= 4 && (PROGRAMS.contains(&name) || site(name).is_some() || (name.split(' ').next_back().is_some_and(|last| PROGRAM_KINDS.contains(&last)) && !name.split(' ').next().is_some_and(begins_command)))
 }
 
@@ -1903,7 +1904,9 @@ fn switch(said: &str) -> Option<String> {
         }))
         // "Vielleicht hol Discord nach vorne" names no window so.
         .or_else(|| said.strip_suffix(" nach vorne").or_else(|| said.strip_suffix(" nach vorn")).filter(|name| name.split(' ').count() <= 2 || is_program(bare_name(name).0)))
-        .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))?;
+        .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))
+        // "Zeig mir Word" with Word open means that one, not another empty one.
+        .or_else(|| said.strip_prefix("zeig mir ").filter(|name| is_program(name)))?;
     let name = name.strip_prefix("mir ").unwrap_or(name);
     // "Geh zu Discord zurück."
     let name = name.strip_suffix(" zurück").unwrap_or(name);
@@ -3050,6 +3053,12 @@ mod tests {
         assert_eq!(fast("Minimiere Discord"), Command::Window { name: "discord".into(), how: WindowMove::Minimize });
         assert_eq!(fast("Wechsel zu Discord"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Hol Spotify nach vorne"), Command::SwitchTo("spotify".into()));
+        // Word that is open, not another one with nothing in it. A site isn't a window.
+        assert_eq!(fast("Zeig mir Word"), Command::SwitchTo("word".into()));
+        assert_eq!(fast("Zeig mir YouTube"), Command::Open("youtube".into()));
+        assert_eq!(parse("Zeig mir die Fotos"), Parsed::Ai);
+        assert_eq!(parse_all("Wechsel zu Discord und such nach Max"), [Parsed::Ai], "in Discord, not at Google");
+        assert_eq!(all_fast("Zeig mir Discord und Spotify"), [Command::SwitchTo("discord".into()), Command::SwitchTo("spotify".into())]);
         // "Das" is the window in front, never one with "das" in its title.
         for said in ["Mach das zu", "Schließ das", "Mach zu", "Fenster zu", "Mach das Fenster zu"] {
             assert_eq!(fast(said), Command::Close(String::new()), "{said}");
