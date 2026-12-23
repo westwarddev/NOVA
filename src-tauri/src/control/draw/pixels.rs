@@ -440,7 +440,15 @@ impl Inside {
             let s = self.side(b, c);
             let (nu, nv) = ((-u.1 * s, u.0 * s), (-v.1 * s, v.0 * s));
             let same = nu.0 * nv.0 + nu.1 * nv.1;
-            let spots = if (u.0 * v.1 - u.1 * v.0) * s >= -0.2 {
+            let whole = |p: (f64, f64)| (p.0 as i32, p.1 as i32);
+            let (one, two) = (self.ends((whole(a), whole(b))), self.ends((whole(b), whole(c))));
+            let spots = if one != two {
+                // Where the shape meets the edge of the canvas: along that edge, as far as it takes.
+                let (way, off) = if one { (u, nv) } else { (v, nu) };
+                let turn = way.0 * off.0 + way.1 * off.1;
+                let far = by / turn.abs().max(0.06) * turn.signum();
+                vec![(b.0 + way.0 * far, b.1 + way.1 * far)]
+            } else if (u.0 * v.1 - u.1 * v.0) * s >= -0.2 {
                 let far = by / (1.0 + same).max(0.06);
                 vec![(b.0 + (nu.0 + nv.0) * far, b.1 + (nu.1 + nv.1) * far)]
             } else {
@@ -800,8 +808,8 @@ pub fn pieces(path: &[Spot], (left, top, right, bottom): (i32, i32, i32, i32)) -
         }
         on = to >= 1.0;
     }
-    // Of a closed one the end goes on with the beginning.
-    if on && out.len() > 1 && path.first() == path.last() {
+    // Of a closed one the end goes on with the beginning, unless that lies on the edge and left there.
+    if on && out.len() > 1 && path.first() == path.last() && out[0].first() == path.first() {
         let first = out.remove(0);
         out.last_mut().into_iter().for_each(|last| last.extend(&first[1..]));
     }
@@ -1143,6 +1151,9 @@ mod tests {
         // A sky reaches the edge of the canvas: there it stays, only its lower side moves.
         let sky = Inside::of(&[(101, 51), (398, 51), (398, 150), (101, 150), (101, 51)], CANVAS);
         assert_eq!(sky.inset(5.0).unwrap(), [(101, 51), (398, 51), (398, 145), (101, 145), (101, 51)]);
+        // A round hill or a cloud, cut off there: along the edge as far as it goes.
+        let cloud = Inside::of(&[(150, 51), (350, 51), (300, 80), (200, 80), (150, 51)], CANVAS).inset(3.0).unwrap();
+        assert_eq!((cloud[0], cloud[1]), ((156, 51), (344, 51)));
     }
 
     #[test]
@@ -1157,6 +1168,9 @@ mod tests {
         assert!(pieces(&[(150, 20), (100, 50), (150, 80)], BOX).is_empty());
         // A closed one that began inside is one piece, not two.
         assert_eq!(pieces(&[(80, 50), (120, 50), (120, 20), (40, 20), (80, 50)], BOX), [[(100, 20), (40, 20), (80, 50), (100, 50)]]);
+        // One that began on the edge and left right there: no line from its end to where it comes back.
+        assert_eq!(pieces(&[(60, 100), (40, 150), (40, 20), (80, 20), (60, 100)], BOX), [[(40, 100), (40, 20), (80, 20), (60, 100)]]);
+        assert_eq!(pieces(&[(60, 100), (40, 150), (40, 20), (150, 20), (150, 60), (60, 100)], BOX), [vec![(40, 100), (40, 20), (100, 20)], vec![(100, 82), (60, 100)]]);
         assert_eq!(cut(&[(-100, 100), (50, 25), (200, 100), (-100, 100)], BOX), [(0, 50), (50, 25), (100, 50), (100, 100), (0, 100), (0, 50)]);
         // Out on the right, around a corner out there and back in below: no line up the edge.
         assert_eq!(cut(&[(50, 50), (130, 50), (130, 10), (150, 10), (150, 90), (50, 90), (50, 50)], BOX), [(50, 50), (100, 50), (100, 90), (50, 90), (50, 50)]);
