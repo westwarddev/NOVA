@@ -1939,11 +1939,14 @@ mod tests {
             if from == colour {
                 return Ok(());
             }
-            let mut open = vec![(at.0 - AT.0, at.1 - AT.1)];
-            while let Some((x, y)) = open.pop() {
-                if self.now.at((x + AT.0, y + AT.1)) == Some(from) {
-                    self.set(x, y, colour);
-                    open.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
+            let (width, pixels) = (self.now.width as usize, &mut self.now.rgba);
+            let mut open = vec![(at.1 - AT.1) as usize * width + (at.0 - AT.0) as usize];
+            while let Some(i) = open.pop() {
+                if pixels[i * 4..i * 4 + 3] == from {
+                    pixels[i * 4..i * 4 + 3].copy_from_slice(&colour);
+                    let beside = [(i % width + 1 < width, 1), (i % width > 0, -1), (true, width as isize), (i >= width, -(width as isize))];
+                    let next = beside.into_iter().filter(|(there, _)| *there).map(|(_, by)| i.wrapping_add_signed(by));
+                    open.extend(next.filter(|n| pixels.get(n * 4..n * 4 + 3).is_some_and(|c| *c == from)));
                 }
             }
             Ok(())
@@ -2075,7 +2078,8 @@ mod tests {
                 let area = Area::within(&ring, 0);
                 assert!(Area::within(&ring, 1).bare(&fake.now, named("red")) <= 2, "{shape} at {scale}: {} bare", Area::within(&ring, 1).bare(&fake.now, named("red")));
                 // And it is no bigger than it was meant to be.
-                let red = (0..fake.now.width * fake.now.height).map(|i| (AT.0 + i % fake.now.width, AT.1 + i / fake.now.width)).filter(|spot| fake.now.at(*spot).is_some_and(|c| apart(c, named("red")) < 60.0));
+                let colour = named("red");
+                let red = (0..fake.now.width * fake.now.height).map(|i| (AT.0 + i % fake.now.width, AT.1 + i / fake.now.width)).filter(|spot| fake.now.at(*spot).is_some_and(|c| apart(c, colour) < 60.0));
                 let far = red.filter(|spot| !area.has(*spot)).map(|spot| ring.windows(2).map(|p| pixels::aside(spot, p[0], p[1])).fold(f64::MAX, f64::min)).fold(0.0, f64::max);
                 assert!(far <= 3.0, "{shape} at {scale}: {far} beyond its outline");
             }
@@ -2101,7 +2105,8 @@ mod tests {
             let star: Vec<_> = [(724, 518), (727, 527), (737, 525), (731, 533), (737, 540), (727, 539), (724, 548), (721, 539), (711, 540), (717, 533), (711, 525), (721, 527)].iter().map(|(x, y)| json!([500.0 + f64::from(x - 724) * size, 300.0 + f64::from(y - 533) * size])).collect();
             let drawn = fake.draw(json!([{ "polygon": star, "fill": "red", "color": "red", "width": if size > 1.0 { 14 } else { 4 } }]));
             let middle = (-4..=4).flat_map(|x| (-4..=4).map(move |y| (AT.0 + 500 + x, AT.1 + 300 + y)));
-            let bare: Vec<_> = middle.filter(|spot| fake.now.at(*spot).is_some_and(|c| apart(c, named("red")) > 60.0)).collect();
+            let red = named("red");
+            let bare: Vec<_> = middle.filter(|spot| fake.now.at(*spot).is_some_and(|c| apart(c, red) > 60.0)).collect();
             assert!(bare.is_empty() && drawn[0].1.is_none(), "{pen}, {size}: {drawn:?}, {bare:?}");
         }
     }
@@ -2124,13 +2129,14 @@ mod tests {
             assert!(drawn[0].1.is_none(), "{shape}: {drawn:?}");
             let ring = sheet.path(&read_shape(&shape).unwrap().paths[0]);
             let inside = Inside::of(&ring, fake.canvas().1);
+            let (red, white) = (named("red"), named("white"));
             for spot in (0..fake.now.width * fake.now.height).map(|i| (AT.0 + i % fake.now.width, AT.1 + i / fake.now.width)) {
                 let (now, far) = (fake.now.at(spot).unwrap(), ring.windows(2).map(|p| pixels::aside(spot, p[0], p[1])).fold(f64::MAX, f64::min));
                 if far > width.max(2.0) / 2.0 + 1.0 {
                     if inside.has(spot) {
-                        assert!(apart(now, named("red")) < 40.0 || far < width / 2.0 + 1.5, "{shape}: {now:?} at {spot:?}");
+                        assert!(apart(now, red) < 40.0 || far < width / 2.0 + 1.5, "{shape}: {now:?} at {spot:?}");
                     } else {
-                        assert!(apart(now, named("white")) < 40.0, "{shape}: {now:?} at {spot:?}");
+                        assert!(apart(now, white) < 40.0, "{shape}: {now:?} at {spot:?}");
                     }
                 }
             }
