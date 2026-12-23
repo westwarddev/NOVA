@@ -303,6 +303,10 @@ pub struct Paint {
     /// look up.
     blind: bool,
     pace: Pace,
+    /// How long this Paint takes until a new tool or colour is in hand, beyond the usual.
+    settles: Duration,
+    /// The last stroke came too soon for its tool or colour; it needn't be slower for that.
+    soon: bool,
     /// Colours that come out otherwise than the palette shows them, and how.
     taught: Vec<(Rgb, Rgb)>,
 }
@@ -365,7 +369,7 @@ impl Paint {
             return Err("Die Zeichenfläche in Paint ist nicht zu sehen.".into());
         }
         let colours = palette(&controls, &found.colours);
-        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, taught: Vec::new() };
+        let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, settles: Duration::ZERO, soon: false, taught: Vec::new() };
         paint.ready();
         Ok(paint)
     }
@@ -405,7 +409,7 @@ impl Paint {
             }
         }
         self.colour = Some(at);
-        Ok(())
+        input::pause(self.settles)
     }
 
     /// Whether "Colour 1" has that colour now.
@@ -445,7 +449,7 @@ impl Paint {
             }
         }
         self.tool = Some(tool);
-        input::pause(Duration::from_millis(16))
+        input::pause(Duration::from_millis(16) + self.settles)
     }
 
     /// With the mouse, as a person would: for what doesn't take an order from outside. In its upper
@@ -574,6 +578,7 @@ impl Hands for Paint {
         self.thick(width)?;
         self.pick(colour)?;
         self.mine(*from)?;
+        let calm = calm && !std::mem::take(&mut self.soon);
         if calm {
             // Not quite as fast any more from now on: a stroke that gets lost takes longer than ten.
             self.pace = Pace { speed: (self.pace.speed * 0.6).max(CALM.speed), turn: (self.pace.turn * 3 / 2).min(CALM.turn) };
@@ -616,6 +621,10 @@ impl Hands for Paint {
 
     fn redo(&mut self) -> Result<(), String> {
         press(&self.target, "ctrl+y")
+    }
+
+    fn too_soon(&mut self) {
+        (self.settles, self.soon) = ((self.settles * 2).clamp(Duration::from_millis(80), Duration::from_millis(320)), true);
     }
 
     fn again(&mut self) -> Result<(), String> {

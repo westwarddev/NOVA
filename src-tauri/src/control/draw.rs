@@ -549,6 +549,9 @@ trait Hands {
     fn redo(&mut self) -> Result<(), String>;
     /// Looks up pens and colours anew: something didn't work as expected.
     fn again(&mut self) -> Result<(), String>;
+    /// All of the stroke came, but from the tool or in the colour of before: they take longer here
+    /// than NOVA waited. The next try needn't be a slow one for that.
+    fn too_soon(&mut self) {}
     /// This colour comes out like that, whatever the palette shows: strokes in it look so from now on.
     fn comes_out(&mut self, _colour: Rgb, _like: Rgb) {}
     /// Takes the pointer off the canvas: apps show what the pen would draw under it.
@@ -673,6 +676,9 @@ fn draw_line(hands: &mut dyn Hands, path: &[Spot], colour: Rgb, width: f64, seen
                 return Err(format!("{LOST} ({:.0} % nach {tries} Versuchen). Vielleicht liegt etwas darüber, oder dort ist gerade ein anderes Werkzeug aktiv.", share * 100.0));
             }
             return Ok((left + u32::from(changed), Some(format!("only {:.0} % of a stroke is there", share * 100.0))));
+        }
+        if tries == 1 && (flooded || share(path, &now) < ENOUGH && arrived(path, None, own, seen, &now) >= ENOUGH) {
+            hands.too_soon();
         }
         // Undo only what is there to undo: the step before belongs to another shape.
         if changed {
@@ -1521,6 +1527,10 @@ impl Hands for Counted<'_> {
         self.hands.again()
     }
 
+    fn too_soon(&mut self) {
+        self.hands.too_soon();
+    }
+
     fn comes_out(&mut self, colour: Rgb, like: Rgb) {
         self.hands.comes_out(colour, like);
     }
@@ -1694,12 +1704,14 @@ mod tests {
         held: Option<usize>,
         /// The mouse is the user's from this stroke on.
         stopped: Option<usize>,
+        /// How often a stroke came before its tool or colour was in hand.
+        soon: usize,
     }
 
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, soon: 0 }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -1725,6 +1737,10 @@ mod tests {
         fn mix(&self, colour: Rgb) -> Option<Rgb> {
             let known = |colour: Rgb| self.taught.iter().find(|(of, _)| *of == colour).map_or(colour, |(_, comes)| *comes);
             (!self.blind).then(|| known(COLOURS.iter().map(|(_, c)| *c).min_by(|a, b| apart(*a, colour).total_cmp(&apart(*b, colour))).unwrap()))
+        }
+
+        fn too_soon(&mut self) {
+            self.soon += 1;
         }
 
         fn comes_out(&mut self, colour: Rgb, like: Rgb) {
@@ -2070,6 +2086,20 @@ mod tests {
         // A thick line that covers a lot is none.
         assert!(fake.draw(json!([{ "line": [[100, 500], [900, 500]], "color": "red", "width": 40 }]))[0].1.is_none());
         assert_eq!(fake.strokes, 6);
+    }
+
+    #[test]
+    fn a_tool_that_comes_late_is_told_from_a_stroke_that_gets_lost() {
+        let mut fake = Fake::new(1000, 600);
+        (fake.poured, fake.lost, fake.holed) = (vec![0], vec![2], vec![4]);
+        let line = |y: i32| json!({ "line": [[100, y], [600, y]], "color": "red", "width": 6 });
+        fake.draw(json!([line(100)]));
+        assert_eq!((fake.strokes, fake.soon), (2, 1), "the bucket was still in hand");
+        fake.draw(json!([line(200), line(300)]));
+        assert_eq!((fake.strokes, fake.soon), (6, 1), "these didn't arrive, or not all of them");
+        fake.off = Some((named("green"), [90, 120, 90]));
+        fake.draw(json!([{ "line": [[100, 400], [600, 400]], "color": "green", "width": 6 }]));
+        assert_eq!(fake.soon, 2, "another colour, but all of it");
     }
 
     #[test]
