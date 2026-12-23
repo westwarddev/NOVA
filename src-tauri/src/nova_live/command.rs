@@ -355,7 +355,11 @@ pub fn normalize(text: &str) -> String {
         }
         // "Scroll dann runter"; "Drück nochmal Enter", "Klick wieder auf Weiter".
         let presses = matches!(words[0], "klick" | "doppelklick" | "rechtsklick" | "drück");
-        while words.len() > 2 && (words[1] == "dann" || (presses && matches!(words[1], "nochmal" | "wieder" | "auch" | "noch")) || (words[1] == "nochmal" && matches!(words[0], "geh" | "zeig" | "wechsel" | "scroll"))) {
+        // "Klick auf Weiter drauf."
+        if presses && words.len() > 3 && words[1] == "auf" && words.last() == Some(&"drauf") {
+            words.pop();
+        }
+        while words.len() > 2 && (words[1] == "dann" || (presses && (matches!(words[1], "nochmal" | "wieder" | "auch" | "noch") || (matches!(words[1], "da" | "hier" | "dort") && words[2] == "auf"))) || (words[1] == "nochmal" && matches!(words[0], "geh" | "zeig" | "wechsel" | "scroll"))) {
             words.remove(1);
         }
         // "Lad die Seite nochmal neu", "Mach nochmal lauter"; "Spiel das Lied nochmal ab" is from its start.
@@ -468,7 +472,7 @@ const ASKING: &[&str] = &["könnste ", "kannst du ", "könntest du ", "kannste "
 const AS_COMMAND: &[(&str, &str, &str)] = &[
     ("öffnen", "öffne", ""), ("starten", "starte", ""), ("aufmachen", "mach", " auf"), ("suchen", "such", ""), ("raussuchen", "such", ""), ("heraussuchen", "such", ""), ("googeln", "google", ""),
     ("zeigen", "zeig mir", ""), ("schließen", "schließ", ""), ("zumachen", "mach", " zu"), ("beenden", "beende", ""), ("klicken", "klick", ""), ("drücken", "drück", ""), ("minimieren", "minimier", ""), ("maximieren", "maximier", ""), ("wechseln", "wechsel", ""),
-    ("machen", "mach", ""), ("anmachen", "mach", " an"), ("ausmachen", "mach", " aus"), ("anschalten", "schalt", " an"), ("einschalten", "schalt", " an"), ("ausschalten", "schalt", " aus"), ("stellen", "stell", ""), ("drehen", "dreh", ""), ("runterdrehen", "dreh", " runter"), ("hochdrehen", "dreh", " hoch"), ("aufdrehen", "dreh", " auf"), ("draufklicken", "klick", " drauf"), ("spielen", "spiel", ""), ("abspielen", "spiel", " ab"), ("weiterspielen", "spiel", " weiter"),
+    ("machen", "mach", ""), ("anmachen", "mach", " an"), ("ausmachen", "mach", " aus"), ("anschalten", "schalt", " an"), ("einschalten", "schalt", " an"), ("ausschalten", "schalt", " aus"), ("stellen", "stell", ""), ("drehen", "dreh", ""), ("runterdrehen", "dreh", " runter"), ("hochdrehen", "dreh", " hoch"), ("aufdrehen", "dreh", " auf"), ("draufklicken", "klick", " drauf"), ("anklicken", "klick", ""), ("antippen", "klick", ""), ("spielen", "spiel", ""), ("abspielen", "spiel", " ab"), ("weiterspielen", "spiel", " weiter"),
     ("pausieren", "pausier", ""), ("stoppen", "stopp", ""), ("anhalten", "halt", " an"), ("überspringen", "überspring", ""), ("scrollen", "scroll", ""), ("runterscrollen", "scroll", " runter"), ("hochscrollen", "scroll", " hoch"), ("gehen", "geh", ""), ("zurückgehen", "geh", " zurück"), ("laden", "lad", ""), ("aktualisieren", "aktualisier", ""),
     ("kopieren", "kopier", ""), ("speichern", "speicher", ""), ("einfügen", "füg", " ein"), ("markieren", "markier", ""), ("auswählen", "wähl", " aus"), ("verschieben", "verschieb", ""), ("schieben", "schieb", ""), ("holen", "hol", ""), ("anzeigen", "zeig", " an"), ("ausblenden", "blend", " aus"), ("einblenden", "blend", " ein"), ("vergrößern", "mach", " größer"), ("verkleinern", "mach", " kleiner"),
     ("erhöhen", "erhöh", ""), ("verringern", "verringer", ""), ("reduzieren", "reduzier", ""), ("senken", "senk", ""),
@@ -2321,6 +2325,9 @@ mod tests {
         assert_eq!(all_fast("Öffne Paint, sorry, Word"), [Command::Open("word".into())]);
         assert_eq!(fast("Klick noch einmal auf Weiter"), fast("Klick auf Weiter"));
         assert_eq!(fast("Drück Enter noch einmal"), fast("Drück Enter"));
+        for said in ["Kannst du Weiter anklicken?", "Klick da auf Weiter", "Klick auf Weiter drauf"] {
+            assert_eq!(fast(said), fast("Klick auf Weiter"), "{said}");
+        }
         assert_eq!(fast("Klick nochmal"), Command::Again(None));
         assert_eq!(parse("Drück Tab, Tab, Enter"), Parsed::Ai);
         assert_eq!(all_fast("Minimier Discord und Spotify"), [Command::Window { name: "discord".into(), how: WindowMove::Minimize }, Command::Window { name: "spotify".into(), how: WindowMove::Minimize }]);
