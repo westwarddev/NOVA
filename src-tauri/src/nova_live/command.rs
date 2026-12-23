@@ -685,10 +685,15 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if parts.iter().any(|part| matches!(part, Command::Search { site: Some(site), .. } if site.name == "YouTube")) && parts.iter().any(bigger) && !said.contains("fenster") {
         return vec![Parsed::Ai];
     }
-    // "Öffne Pinterest und such nach …": straight to Pinterest's search.
+    // "Öffne Pinterest und such nach …": straight to Pinterest's search. "Geh auf YouTube und
+    // google Lofi" means YouTube's as well.
+    let there = |place: Option<Site>| place.is_none() || place == site("google") && said.contains(" und google ");
     let mut merged: Vec<Command> = Vec::new();
     for part in parts {
-        if let (Some(Command::Open(name) | Command::SwitchTo(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
+        if let Some((name, query)) = match (merged.last(), &part) {
+            (Some(Command::Open(name) | Command::SwitchTo(name)), Command::Search { query, site }) if there(*site) => Some((name, query)),
+            _ => None,
+        } {
             // Spotify as well: its search opens it.
             if let Some(site) = site(name).or_else(|| (name == "spotify").then(|| place_to_search(name))?).filter(|s| s.search.is_some()) {
                 let query = query.clone();
@@ -1477,7 +1482,7 @@ fn fixed(said: &str) -> Option<Command> {
         "nächster tab" | "nächsten tab" | "nächsten tab öffnen" | "öffne nächsten tab" | "auf nächsten tab" | "in nächsten tab" | "ein tab weiter" | "tab vor" | "einen tab weiter" | "tab nach rechts" | "tab weiter" | "nächstes tab" | "tab wechseln" | "wechsel den tab" | "wechsel tab" | "anderer tab" | "next tab" => Command::Browser(NextTab),
         "vorheriger tab" | "vorherigen tab" | "auf vorherigen tab" | "in vorherigen tab" | "auf letzten tab" | "einen tab zurück" | "ein tab zurück" | "tab nach links" | "voriger tab" | "vorigen tab" | "letzter tab" | "letzten tab" | "tab zurück" | "vorheriges tab" | "previous tab" => Command::Browser(PreviousTab),
         "tab zu" | "seite zu" | "tab schließen" | "den tab schließen" | "diesen tab schließen" | "tab weg" | "mach diesen tab zu" | "schließ den tab wieder" | "schließ diesen tab wieder" | "schließ den tab" | "schließe den tab" | "schließ tab" | "schließ diesen tab" | "mach den tab zu" | "close tab" => Command::Browser(CloseTab),
-        "tab wieder auf" | "tab wiederherstellen" | "letzten tab wiederherstellen" | "öffne letzten geschlossenen tab" | "tab wieder öffnen" | "den tab wieder öffnen" | "letzten tab wieder öffnen" | "den letzten tab wieder öffnen" | "mach den letzten tab wieder auf" | "öffne den geschlossenen tab" | "öffne den geschlossenen tab wieder" | "öffne den tab nochmal" | "letzten tab wieder auf" | "öffne den letzten tab wieder" | "öffne den tab wieder" | "mach den tab wieder auf" | "geschlossenen tab öffnen" => Command::Browser(ReopenTab),
+        "tab wieder auf" | "tab wiederherstellen" | "letzten tab wiederherstellen" | "öffne letzten geschlossenen tab" | "tab wieder öffnen" | "den tab wieder öffnen" | "letzten tab wieder öffnen" | "den letzten tab wieder öffnen" | "mach den letzten tab wieder auf" | "öffne den geschlossenen tab" | "öffne den geschlossenen tab wieder" | "öffne den tab nochmal" | "letzten tab wieder auf" | "öffne den letzten tab wieder" | "öffne den tab wieder" | "mach den tab wieder auf" | "mach tab wieder auf" | "mach letzten tab wieder auf" | "mach den geschlossenen tab wieder auf" | "geschlossenen tab öffnen" => Command::Browser(ReopenTab),
         "zurück" | "geh zurück" | "wieder zurück" | "geh wieder zurück" | "nochmal zurück" | "noch zurück" | "vorherige seite" | "geh auf vorherige seite" | "auf vorherige seite" | "zurück zur vorherigen seite" | "zurück zur letzten seite" | "einmal zurück" | "geh einmal zurück" | "geh eine seite zurück" | "gehe zurück" | "eine seite zurück" | "seite zurück" | "back" | "go back" => Command::Browser(Back),
         "vor" | "vorwärts" | "geh vor" | "wieder vor" | "einmal vor" | "geh eine seite vor" | "eine seite vor" | "forward" => Command::Browser(Forward),
         "neu laden" | "aktualisieren" | "aktualisier" | "aktualisier die seite" | "aktualisier diese seite" | "refresh" | "lad nochmal neu" | "lad das neu" | "lad diese seite neu" | "lad den tab neu" | "tab neu laden" | "nochmal neu laden" | "lad neu" | "seite neu laden" | "lad die seite neu" | "seite aktualisieren" | "reload" => Command::Browser(Reload),
@@ -2477,11 +2482,10 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         words.remove(0);
     }
     let query = corrected(&words.join(" "));
-    // "Google" alone opens Google; "Such" alone is still being said.
-    if query.is_empty() {
-        return Some((site_named.or_else(|| googles.then(|| site("google")).flatten()), None));
-    }
-    Some((site_named, Some(query)))
+    // "Google Pizza" is a wish for Google, whatever page or app is in front: with YouTube open it
+    // went into YouTube's search. "Google" alone opens it; "Such" alone is still being said.
+    let site_named = site_named.or_else(|| googles.then(|| site("google")).flatten());
+    Some((site_named, Some(query).filter(|query| !query.is_empty())))
 }
 
 /// "youtube nach katzen" → YouTube and "nach katzen": the longest name, so that "google maps" isn't Google.
@@ -2785,7 +2789,10 @@ mod tests {
         assert_eq!(fast("Such nach einem Porsche"), Command::Search { query: "porsche".into(), site: None });
         assert_eq!(fast("Such auf YouTube nach Lofi Musik"), Command::Search { query: "lofi musik".into(), site: site("youtube") });
         assert_eq!(fast("such rote Sneaker auf Pinterest"), Command::Search { query: "rote sneaker".into(), site: site("pinterest") });
-        assert_eq!(fast("Google Wetter Berlin"), Command::Search { query: "wetter berlin".into(), site: None });
+        // With YouTube or Discord in front that is still a wish for Google, not for their search.
+        for said in ["Google Wetter Berlin", "Google mal Wetter Berlin", "Kannst du mal Wetter Berlin googeln?"] {
+            assert_eq!(fast(said), Command::Search { query: "wetter berlin".into(), site: site("google") }, "{said}");
+        }
         assert_eq!(fast("Such bei Amazon nach einer Maus"), Command::Search { query: "maus".into(), site: site("amazon") });
         assert_eq!(fast("Such auf YouTube"), Command::Open("youtube".into()));
         assert_eq!(search_url(site("youtube"), "lofi musik"), "https://www.youtube.com/results?search_query=lofi+musik");
@@ -2796,7 +2803,7 @@ mod tests {
         assert_eq!(search("such nach einem"), Some((None, None)));
         assert_eq!(search("öffne youtube"), None);
         // Typed along only once it is clear that it is for the page in front.
-        for (said, typed) in [("such nach por", Some("por")), ("such rote sneaker", Some("rote sneaker")), ("such auf", None), ("such auf you", None), ("such auf youtube nach lo", None), ("such in dis", None), ("such bei", None), ("such", None)] {
+        for (said, typed) in [("such nach por", Some("por")), ("such rote sneaker", Some("rote sneaker")), ("such auf", None), ("such auf you", None), ("such auf youtube nach lo", None), ("such in dis", None), ("such bei", None), ("such", None), ("google mal wet", None)] {
             assert_eq!(to_type_along(said).as_deref(), typed, "{said}");
         }
         // In an app or a file: no words for Google.
@@ -3100,14 +3107,15 @@ mod tests {
         assert_eq!(fast("Google öffnen"), Command::Open("google".into()));
         assert_eq!(fast("Google Chrome öffnen"), Command::Open("google chrome".into()));
         assert_eq!(fast("Google Drive bitte öffnen"), Command::Open("google drive".into()));
-        assert_eq!(fast("Google Dosen öffnen"), search_for("dosen öffnen", None));
+        assert_eq!(fast("Google Dosen öffnen"), search_for("dosen öffnen", Some("google")));
         assert_eq!(all_fast("Geh auf YouTube und such da nach roten Schuhen"), [search_for("roten schuhen", Some("youtube"))]);
         assert_eq!(parse("Öffne eine leere Seite"), Parsed::Ai);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_ne!(parse("Vielleicht hol Discord nach vorne"), Parsed::Fast(Command::SwitchTo("vielleicht hol discord".into())));
-        assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", None)]);
+        assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", Some("google"))]);
+        assert_eq!(all_fast("Geh auf YouTube und google Lofi"), all_fast("Such auf YouTube nach Lofi"));
         for said in ["Könntest du vielleicht mal Paint öffnen?", "Kannst du Paint vielleicht öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint", "Öffne mein Paint", "Öffne Paint, los!", "Öffne Paint, aber schnell!"] {
             assert_eq!(fast(said), Command::Open("paint".into()), "{said}");
         }
@@ -3176,6 +3184,9 @@ mod tests {
         assert_eq!(fast("Runter."), Command::Scroll(Scroll::Down));
         assert_eq!(fast("Ganz nach oben!"), Command::Scroll(Scroll::Top));
         assert_eq!(fast("Neuer Tab"), Command::Browser(BrowserMove::NewTab));
+        for said in ["Tab wieder aufmachen", "Den Tab wieder aufmachen", "Letzten Tab wieder aufmachen", "Mach den geschlossenen Tab wieder auf"] {
+            assert_eq!(fast(said), Command::Browser(BrowserMove::ReopenTab), "{said}");
+        }
         assert_eq!(fast("Nächster Tab"), Command::Browser(BrowserMove::NextTab));
         assert_eq!(fast("Zurück"), Command::Browser(BrowserMove::Back));
         assert_eq!(fast("Lauter"), Command::Media("volume_up"));
