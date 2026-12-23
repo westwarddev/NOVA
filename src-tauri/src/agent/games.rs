@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::nova_live::names::{self, Fit};
+
 const LONGEST_VALUE: usize = 200;
 /// What the model gets of one file; Fortnite's alone is over 30 KB.
 const LONGEST_LISTING: usize = 14_000;
@@ -227,20 +229,30 @@ pub fn library() -> Vec<Installed> {
     games
 }
 
+/// The games `wanted` stands for as well as any other, with how well.
+pub fn alike<'a>(games: &'a [Installed], wanted: &str) -> Vec<(Fit, &'a Installed)> {
+    let fits = |wanted: &str, name: &str| names::installed(wanted, std::iter::once(name)).map(|(fit, _)| fit);
+    let mut found: Vec<(Fit, &Installed)> = games.iter().filter_map(|game| Some((fits(wanted, &game.name)?, game))).collect();
+    if found.is_empty() {
+        // "Fortnite Battle Royale", "das Spiel Portal": the name is in what was said, as whole words.
+        found = games.iter().filter(|game| letters(&game.name).chars().count() >= 4).filter_map(|game| Some((fits(&game.name, wanted).filter(|fit| *fit <= Fit::Inside)?, game))).collect();
+    }
+    let best = found.iter().map(|(fit, _)| *fit).min();
+    found.retain(|(fit, _)| Some(*fit) == best);
+    found
+}
+
 pub fn pick_installed(games: &[Installed], wanted: &str) -> Result<Installed, String> {
-    let wanted = letters(wanted);
-    if wanted.is_empty() {
+    if letters(wanted).is_empty() {
         return Err("Es fehlt, welches Spiel".into());
     }
-    if let Some(exact) = games.iter().find(|g| letters(&g.name) == wanted) {
-        return Ok(exact.clone());
-    }
-    let matches: Vec<&Installed> = games.iter().filter(|g| letters(&g.name).contains(&wanted) || wanted.contains(&letters(&g.name))).collect();
-    match matches.as_slice() {
-        [one] => Ok((*one).clone()),
+    match alike(games, wanted).as_slice() {
+        [(_, one)] => Ok((*one).clone()),
         [] if games.is_empty() => Err("Auf diesem PC sind keine Spiele von Epic oder Steam. Andere startet open_app.".into()),
         [] => Err(format!("Das Spiel ist nicht über Epic oder Steam installiert. Da sind: {}. Andere startet open_app.", games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
-        several => Err(format!("Das könnte eins von diesen sein: {}.", several.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))),
+        // The same game from Epic and from Steam.
+        [(Fit::Exact, first), ..] => Ok((*first).clone()),
+        several => Err(format!("Das könnte eins von diesen sein: {}.", several.iter().map(|(_, g)| g.name.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
 
@@ -493,6 +505,14 @@ mod tests {
         assert_eq!(pick_installed(&games, "dark souls iii").unwrap().name, "Dark Souls III");
         assert!(pick_installed(&games, "dark souls").unwrap_err().contains("könnte eins"));
         assert!(pick_installed(&games, "tetris").unwrap_err().contains("Da sind: Fortnite"));
+        // As they are said, and nothing that only has the letters in it.
+        let games = [game("Factorio"), game("Grand Theft Auto V Legacy"), game("Portal"), game("Portal 2"), game("Counter-Strike 2")];
+        for (said, name) in [("gta 5", "Grand Theft Auto V Legacy"), ("Portal", "Portal"), ("portal zwei", "Portal 2"), ("cs 2", "Counter-Strike 2"), ("Counter Strike", "Counter-Strike 2"), ("das Spiel Factorio", "Factorio")] {
+            assert_eq!(pick_installed(&games, said).unwrap().name, name, "{said}");
+        }
+        for said in ["Tor", "Kundenportal", "es"] {
+            assert!(pick_installed(&games, said).is_err(), "{said}");
+        }
     }
 
     #[test]

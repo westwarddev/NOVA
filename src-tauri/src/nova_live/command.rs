@@ -4,6 +4,7 @@
 
 use super::count;
 use super::dictate::{self, Typed};
+use super::{names, places};
 
 /// A web site NOVA Live knows by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +28,10 @@ const SITES: &[(&[&str], Site)] = &[
     (&["reddit", "redit"], Site { name: "Reddit", home: "https://www.reddit.com/", search: Some("https://www.reddit.com/search/?q={}") }),
     (&["netflix"], Site { name: "Netflix", home: "https://www.netflix.com/", search: Some("https://www.netflix.com/search?q={}") }),
     (&["tiktok", "tik tok", "tick tock"], Site { name: "TikTok", home: "https://www.tiktok.com/", search: Some("https://www.tiktok.com/search?q={}") }),
-    (&["instagram", "insta"], Site { name: "Instagram", home: "https://www.instagram.com/", search: None }),
+    (&["instagram", "insta"], Site { name: "Instagram", home: "https://www.instagram.com/", search: Some("https://www.instagram.com/explore/search/keyword/?q={}") }),
     (&["github", "git hub"], Site { name: "GitHub", home: "https://github.com/", search: Some("https://github.com/search?q={}") }),
-    (&["twitter", "x com"], Site { name: "X", home: "https://x.com/", search: Some("https://x.com/search?q={}") }),
-    (&["gmail", "google mail"], Site { name: "Gmail", home: "https://mail.google.com/", search: None }),
+    (&["twitter", "x", "x com"], Site { name: "X", home: "https://x.com/", search: Some("https://x.com/search?q={}") }),
+    (&["gmail", "google mail"], Site { name: "Gmail", home: "https://mail.google.com/", search: Some("https://mail.google.com/mail/u/0/#search/{}") }),
     (&["chatgpt", "chat gpt"], Site { name: "ChatGPT", home: "https://chatgpt.com/", search: None }),
     (&["store", "microsoft store", "windows store", "app store", "ms store"], Site { name: "Microsoft Store", home: "ms-windows-store://home", search: Some("ms-windows-store://search/?query={}") }),
     (&["google bilder", "bildersuche"], Site { name: "Google Bilder", home: "https://images.google.com/", search: Some("https://www.google.com/search?udm=2&q={}") }),
@@ -43,6 +44,16 @@ pub fn site(name: &str) -> Option<Site> {
     let host = name.strip_prefix("www.").unwrap_or(name);
     let here = |home: &str| host.contains('.') && home.strip_prefix("https://").is_some_and(|home| home.strip_prefix("www.").unwrap_or(home).trim_end_matches('/') == host);
     SITES.iter().find(|(names, site)| names.contains(&name) || here(site.home)).map(|(_, site)| *site)
+}
+
+pub fn site_names() -> impl Iterator<Item = &'static str> {
+    SITES.iter().map(|(names, _)| names[0])
+}
+
+/// Where a search can go by name: the sites, and pages that are apps as well ("Such auf Spotify nach …").
+fn place_to_search(name: &str) -> Option<Site> {
+    let name = page_name(name);
+    site(name).or_else(|| names::page(name)).filter(|site| site.search.is_some() || self::site(name).is_some())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,7 +610,8 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     let mut merged: Vec<Command> = Vec::new();
     for part in parts {
         if let (Some(Command::Open(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
-            if let Some(site) = site(name).filter(|s| s.search.is_some()) {
+            // Spotify as well: its search opens it.
+            if let Some(site) = site(name).or_else(|| (name == "spotify").then(|| place_to_search(name))?).filter(|s| s.search.is_some()) {
                 let query = query.clone();
                 merged.pop();
                 merged.push(Command::Search { query, site: Some(site) });
@@ -773,10 +785,26 @@ fn times(said: &str) -> Option<Vec<Parsed>> {
     }
 }
 
-/// The site a browser window shows, by its title ("Porsche – Pinterest – Opera").
+/// The site a browser window shows, by its title ("Porsche – Pinterest – Opera"). Pages say what
+/// they belong to at the beginning or at the end; "Amazon baut ein Rechenzentrum" is a newspaper's.
 pub fn site_in_title(title: &str) -> Option<Site> {
-    let title = title.to_lowercase();
-    SITES.iter().map(|(_, site)| *site).find(|site| title.contains(&site.name.to_lowercase()) && site.name.len() > 2)
+    const BROWSERS: &[&str] = &["google chrome", "microsoft edge", "opera", "opera gx", "mozilla firefox", "firefox", "brave", "vivaldi", "arc"];
+    // The label's "(chrome)", and the zero-width space Edge has in its name.
+    let title = title.to_lowercase().replace('\u{200b}', "");
+    let title = title.rfind(" (").filter(|_| title.ends_with(')')).map_or(title.as_str(), |at| &title[..at]);
+    let mut parts: Vec<&str> = title.split(['–', '—', '|', '·']).flat_map(|p| p.split(" - ")).map(str::trim).filter(|p| !p.is_empty()).collect();
+    // Edge names the profile too: "… - Persönlich - Microsoft Edge".
+    let browser = parts.iter().rposition(|p| BROWSERS.contains(p));
+    if let Some(at) = browser.filter(|at| *at > 0) {
+        let edge = parts[at] == "microsoft edge";
+        parts.truncate(at);
+        if edge && parts.len() > 1 && (parts.last().is_some_and(|p| matches!(*p, "persönlich" | "personal" | "arbeit" | "work" | "inprivate") || p.starts_with("profil"))) {
+            parts.pop();
+        }
+    }
+    let ends = |part: &str, name: &str| part.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ':']) || matches!(rest, " suche" | " search" | " shopping"));
+    let named = |part: &str| SITES.iter().map(|(_, site)| *site).chain(names::pages()).filter(|site| site.name.len() > 2 && ends(part, &site.name.to_lowercase())).max_by_key(|site| site.name.len());
+    parts.last().and_then(|part| named(part)).or_else(|| parts.first().and_then(|part| named(part)))
 }
 
 pub fn parse(text: &str) -> Parsed {
@@ -2062,6 +2090,13 @@ fn goes_on_with_more(query: &str) -> bool {
     elsewhere || query.contains(" und dann ") || query.split(" und ").skip(1).any(|rest| rest.split(' ').next().is_some_and(|w| THEN.contains(&w)))
 }
 
+/// What goes into the search field of the page in front while it is still being said. Not "auf
+/// YouT…" and "in Dis…": where to search, and that is no search on this page.
+pub fn to_type_along(said: &str) -> Option<String> {
+    let (None, Some(query)) = search(said)? else { return None };
+    (!matches!(query.split(' ').next(), Some("auf" | "bei" | "in" | "im" | "nach" | "mir" | "mal"))).then_some(query)
+}
+
 /// "such nach X", "such auf YouTube nach X", "such X auf Pinterest", "google X":
 /// the site if one is named, and the words (none yet: still being said).
 pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
@@ -2245,11 +2280,6 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
     Some((site_named, Some(query)))
 }
 
-/// Where a search can go by name.
-fn place_to_search(name: &str) -> Option<Site> {
-    site(name)
-}
-
 /// "youtube nach katzen" → YouTube and "nach katzen": the longest name, so that "google maps" isn't Google.
 fn leading_site(text: &str) -> Option<(Site, &str)> {
     (1..=3).rev().find_map(|count| {
@@ -2295,7 +2325,57 @@ fn game(said: &str) -> Option<String> {
     GAMES.contains(&name).then(|| name.to_string())
 }
 
-const OPEN_VERBS: &[&str] = &["öffne", "öffnen", "oeffne", "starte", "start", "geh auf", "geh zu", "geh in", "zeig mir", "zeig", "open", "go to", "mach"];
+
+
+const OPEN_VERBS: &[&str] = &["öffne mir", "öffne", "öffnen", "oeffne", "offne", "starte mir", "starte", "start", "geh auf", "gehe auf", "geh zu", "gehe zu", "geh in", "gehe in", "geh ins", "gehe ins", "zeig mir", "zeige mir", "ruf", "rufe", "lass uns", "lass", "open", "go to", "mach mir", "mach"];
+/// Said before the name and no part of it.
+const BEFORE_A_NAME: &[&str] = &["mir", "uns", "nochmal", "noch mal", "noch einmal", "wieder", "erstmal", "erst mal", "dann", "auch", "auch noch", "noch", "mal", "doch", "lieber", "stattdessen", "gerade", "jetzt", "für mich", "einfach", "schnell", "kurz", "bitte"];
+/// The page or the app of that name; "den Ordner …" is looked at by whoever opens it.
+const WHAT_IS_NAMED: &[&str] = &[
+    "seite von", "webseite von", "website von", "homepage von", "internetseite von", "startseite von", "app von", "seite", "webseite", "website", "homepage", "internetseite", "app", "programm", "spiel", "anwendung", "software",
+];
+/// A new tab is what a page opens in anyway.
+const IN_A_NEW_TAB: &[&str] = &[" in einem neuen tab", " in einem neuen fenster", " im neuen tab", " in neuem tab", " in einem tab"];
+
+/// "YouTube Seite", "YouTube-Webseite": the page's name.
+fn page_name(name: &str) -> &str {
+    ["seite", "webseite", "website", "homepage", "app", "programm"].iter().find_map(|end| name.strip_suffix(end)?.strip_suffix(' ')).filter(|name| is_program(name) || names::page(name).is_some()).unwrap_or(name)
+}
+
+/// The name in "mir nochmal die Seite von YouTube".
+fn name_said(said: &str) -> Option<String> {
+    let mut name = said.trim();
+    loop {
+        let shorter = BEFORE_A_NAME.iter().chain(ARTICLES).find_map(|w| name.strip_prefix(w)?.strip_prefix(' '));
+        match shorter {
+            Some(shorter) if !shorter.is_empty() => name = shorter.trim(),
+            _ => break,
+        }
+    }
+    let after_kind = WHAT_IS_NAMED.iter().find_map(|w| name.strip_prefix(w)?.strip_prefix(' ')).map(|rest| ARTICLES.iter().find_map(|a| rest.strip_prefix(a)?.strip_prefix(' ')).unwrap_or(rest));
+    let mut name = after_kind.unwrap_or(name);
+    for end in [" nochmal", " noch mal", " noch einmal", " noch", " wieder", " für mich", " auch", " gerade", " stattdessen"].iter().chain(IN_A_NEW_TAB) {
+        name = name.strip_suffix(end).unwrap_or(name);
+    }
+    // "Öffne Paint Paint": said twice, or heard twice.
+    let twice: Vec<&str> = name.split(' ').collect();
+    if twice.len() % 2 == 0 && twice[..twice.len() / 2] == twice[twice.len() / 2..] {
+        name = &name[..name.len() / 2];
+    }
+    // "Einen YouTube-Tab", "ein Chrome-Fenster".
+    name = name.strip_suffix(" tab").filter(|name| site(name).is_some()).or_else(|| name.strip_suffix(" fenster").filter(|name| PROGRAMS.contains(name))).unwrap_or(name);
+    // "Meine Downloads", "meinen Browser", "mein YouTube", "mein Spotify": NOVA knows which. "Mein
+    // Projekt" the AI finds, and "meine Fotos" are pictures rather than the app.
+    let own = ["meinen ", "meinem ", "meiner ", "meine ", "mein ", "unsere ", "unseren "].iter().find_map(|w| name.strip_prefix(w));
+    if own.is_some() && places::place(name).is_some() {
+        return Some(name.to_string());
+    }
+    if let Some(rest) = own {
+        let program = (PROGRAMS.contains(&rest) || names::page(rest).is_some()) && !matches!(rest, "fotos" | "kalender" | "mail");
+        return (program || places::place(rest).is_some() || site(page_name(rest)).is_some()).then(|| page_name(rest).to_string());
+    }
+    Some(page_name(name).to_string())
+}
 
 /// "Paint öffnen", "Discord starten": the verb at the end.
 fn opened_last(said: &str) -> Option<String> {
@@ -2303,45 +2383,68 @@ fn opened_last(said: &str) -> Option<String> {
     if let Some(name) = said.strip_suffix(" auf") {
         return (site(name).is_some() || is_program(name)).then(|| name.to_string());
     }
-    let name = [" öffnen", " starten", " aufmachen"].iter().find_map(|verb| said.strip_suffix(verb))?;
-    let (name, _) = bare_name(name);
-    (is_name(name) && name.split(' ').count() <= 3).then(|| name.to_string())
+    let name = [" öffnen", " starten", " aufmachen", " aufrufen"].iter().find_map(|verb| said.strip_suffix(verb))?.trim();
+    let name = name_said(name)?;
+    // "Datei öffnen" is about something in the app in front.
+    let vague = matches!(name.as_str(), "datei" | "ordner" | "fenster" | "link" | "bild" | "projekt" | "das" | "es" | "das hier" | "neu");
+    (!vague && is_a_name(&name) && (is_name(&name) || places::place(&name).is_some())).then_some(name)
 }
 
-/// "öffne Pinterest", "geh auf YouTube", "mach Spotify auf", "starte Discord".
+/// Short enough for a name, and without the words that make it a sentence.
+fn is_a_name(name: &str) -> bool {
+    const SENTENCES: &[&str] = &["und", "oder", "dann", "wie", "was", "wo", "wenn", "dass", "nicht", "von", "vom", "aus", "ich", "du", "mal", "male", "zeichne", "schreib", "schreibe", "such", "suche", "mach", "klick", "spiele"];
+    // "Einstellungen für die Maus".
+    if places::place(name).is_some() {
+        return true;
+    }
+    let words: Vec<&str> = name.split(' ').collect();
+    let someones = ["mein", "dein", "sein", "unser"].iter().any(|w| words[0].starts_with(w));
+    // "Red Dead Redemption 2" has four words, "Paint ein Haus malen" as well.
+    !name.is_empty() && words.len() <= 4 && !someones && !words.iter().any(|w| SENTENCES.contains(w)) && !ARTICLES.contains(&words[0]) && (words.len() < 4 || !words.iter().any(|w| ARTICLES.contains(w)))
+}
+
+/// "öffne Pinterest", "geh auf YouTube", "mach Spotify auf", "starte Discord", "ruf Gmail auf".
 fn open(said: &str) -> Option<String> {
-    let Some((verb, name)) = OPEN_VERBS.iter().find_map(|v| Some((*v, said.strip_prefix(v)?.strip_prefix(' ')?))) else { return opened_last(said) };
-    let known = |name: &str| is_program(name) || address(name).is_some();
+    let Some(verb) = OPEN_VERBS.iter().find(|v| said.starts_with(&format!("{v} "))) else { return opened_last(said) };
+    let mut name = said[verb.len()..].trim();
+    match *verb {
+        // "Mach mal YouTube an" is said too; "Mach das Licht an" is none of NOVA's pages.
+        "mach" | "mach mir" => {
+            let on = || name.strip_suffix(" an").filter(|name| name_said(name).is_some_and(|n| is_program(&n) || names::page(&n).is_some()));
+            name = name.strip_suffix(" auf").or_else(on)?.trim();
+        }
+        "ruf" | "rufe" => name = name.strip_suffix(" auf")?.trim(),
+        "lass" | "lass uns" => return opened_last(name),
+        _ => {}
+    }
+    let name = name.strip_suffix(" auf").unwrap_or(name).trim();
     // Sites open in a new tab anyway.
     let name = name.strip_prefix("einen neuen tab mit ").unwrap_or(name);
-    if verb == "mach" {
-        // "Mach Spotify an" too, but not "Mach das Licht an".
-        if let Some(name) = name.strip_suffix(" an") {
-            let (name, _) = bare_name(name);
-            return is_program(name).then(|| name.to_string());
-        }
-        let (name, article) = bare_name(name.strip_suffix(" auf")?);
-        // "Mach die Tür auf" is said to somebody else.
-        return (is_name(name) && (!article || known(name)) && name.split(' ').count() <= 3).then(|| name.to_string());
+    let bare = name_said(name)?;
+    if !is_a_name(&bare) {
+        return None;
     }
-    let (name, _) = bare_name(name.strip_suffix(" auf").unwrap_or(name));
-    // "Öffne noch schnell Word."
-    let name = name.strip_prefix("schnell ").unwrap_or(name);
-    // "Öffne mein Spotify", "meinen Browser". "Meine Fotos" are pictures, not the app.
-    let name = ["mein ", "meine ", "meinen ", "unser ", "unseren "].iter().find_map(|mine| name.strip_prefix(mine)).filter(|name| is_program(name) && !matches!(*name, "fotos" | "kalender" | "mail")).unwrap_or(name);
-    // "Öffne Paint Paint": said twice, or heard twice.
-    let twice: Vec<&str> = name.split(' ').collect();
-    let name = if twice.len() % 2 == 0 && twice[..twice.len() / 2] == twice[twice.len() / 2..] { &name[..name.len() / 2] } else { name };
-    // "Öffne einen YouTube-Tab", "ein Chrome-Fenster".
-    let name = name.strip_suffix(" tab").filter(|name| site(name).is_some()).or_else(|| name.strip_suffix(" fenster").filter(|name| is_program(name))).unwrap_or(name);
-    // "Geh auf Einstellungen", "Zeig mir Katzen": only a place NOVA knows, the rest is on the
-    // screen or in the user's head.
-    let sure = match verb {
-        "geh zu" | "geh in" => site(name).is_some() || address(name).is_some(),
-        "geh auf" | "zeig" | "zeig mir" => known(name) && name != "einstellungen" && name != "mail",
-        _ => (is_name(name) && name.split(' ').count() <= 4) || address(name).is_some_and(|_| name.contains(" punkt ")),
-    };
-    sure.then(|| name.to_string())
+    let known = site(&bare).is_some();
+    // What stands on the screen or in the room, and who is somewhere else, is no app.
+    let in_the_browser = bare.strip_suffix(" im browser").is_some_and(|name| site(name).is_some() || names::page(name).is_some());
+    let found = known || in_the_browser || names::page(&bare).is_some() || places::place(&bare).is_some() || address(&bare).is_some() || is_file(&bare) || (is_program(&bare) && is_name(&bare));
+    let goes = ["geh auf", "gehe auf", "geh zu", "gehe zu", "geh in", "gehe in", "geh ins", "gehe ins"].contains(verb);
+    if !found && (goes || verb.starts_with("zeig") || !is_name(&bare)) {
+        return None;
+    }
+    if verb.starts_with("zeig") && !known {
+        // "Zeig mir die Datei von gestern", "Zeig mir Bilder" are no names; "zeig mir meine Bilder" is.
+        let own = name.starts_with("mein");
+        let place = places::place(&bare);
+        if (ARTICLES.contains(&name.split(' ').next()?) && place.is_none()) || (!own && place.is_some_and(places::Place::is_also_a_word)) {
+            return None;
+        }
+    }
+    // "Geh auf Videos" is a tab of the page in front rather than a folder.
+    if matches!(*verb, "geh auf" | "gehe auf") && places::place(&bare).is_some_and(places::Place::is_also_a_word) {
+        return None;
+    }
+    Some(bare)
 }
 
 const CLOSE_VERBS: &[&str] = &["schließ", "beende", "close"];
@@ -2365,6 +2468,7 @@ fn close(said: &str) -> Option<Command> {
         said.strip_suffix(" zu").filter(|name| matches!(*name, "fenster" | "das fenster") || (is_program(name) && !in_front(name)))?
     };
     let name = name.trim();
+    let name = ["die app ", "das programm ", "das spiel "].iter().find_map(|kind| name.strip_prefix(kind)).unwrap_or(name);
     // A page is a tab: the browser stays.
     if matches!(name, "die seite" | "seite" | "diese seite" | "die webseite" | "den tab" | "tab" | "den reiter" | "diesen tab" | "diesen reiter") {
         return Some(Command::Browser(BrowserMove::CloseTab));
@@ -2372,12 +2476,32 @@ fn close(said: &str) -> Option<Command> {
     window_name(name).map(Command::Close)
 }
 
-/// A spoken web address: "heise.de", "heise punkt de".
+/// Endings of files, which look like those of web addresses: "Rechnung.pdf" is no page.
+const FILE_ENDINGS: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "bmp", "webp", "heic", "svg", "wav", "flac", "mkv", "avi", "mov", "zip", "rar", "exe", "msi", "iso", "csv", "json", "xml", "html", "psd", "blend", "log", "ini", "bat", "lnk"];
+
+/// "Rechnung.pdf": the name of a file rather than of an app or a page.
+pub fn is_file(name: &str) -> bool {
+    name.replace(" punkt ", ".").rsplit_once('.').is_some_and(|(before, end)| !before.is_empty() && (FILE_ENDINGS.contains(&end) || matches!(end, "mp3" | "mp4" | "7z")))
+}
+
+/// A spoken web address: "heise.de", "heise punkt de", "heise de".
 pub fn address(name: &str) -> Option<String> {
-    let joined = name.replace(" punkt ", ".").replace(' ', "");
+    let mut joined = name.replace(" punkt ", ".").replace(" .", ".").replace(". ", ".");
+    // The full stop isn't always written. Only endings that aren't words as well.
+    if !joined.contains('.') {
+        let (host, tld) = joined.split_once(' ').filter(|(_, tld)| matches!(*tld, "de" | "com" | "net" | "org" | "at" | "ch"))?;
+        joined = format!("{host}.{tld}");
+    }
+    // "Mein Schiff.de" is one name; "web.de Mail" is more than an address.
+    let last = joined.rsplit(' ').next()?;
+    if !last.contains('.') || is_file(name) {
+        return None;
+    }
+    let joined = joined.replace(' ', "");
     let (host, tld) = joined.rsplit_once('.')?;
-    let fine = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') && (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic());
-    fine.then(|| format!("https://{joined}/"))
+    let fine = !host.is_empty() && host.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.') && (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_alphabetic());
+    // Umlauts are written another way in addresses ("müller.de").
+    fine.then(|| url::Url::parse(&format!("https://{joined}/")).ok()).flatten().map(String::from)
 }
 
 /// Names the recognizer gets wrong now and then (heard with NOVA's own voice: "Minecraft" →
@@ -2403,7 +2527,9 @@ pub fn corrected(query: &str) -> String {
 pub fn search_url(site: Option<Site>, query: &str) -> String {
     let template = site.and_then(|s| s.search).unwrap_or("https://www.google.com/search?q={}");
     let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    template.replace("{}", &encoded)
+    // A plus is a space only behind a web page's "?": in a path and in the Store's links it stays one.
+    let in_a_query = template.starts_with("https://") && template.split_once("{}").is_some_and(|(before, _)| before.contains('?') && !before.contains('#'));
+    template.replace("{}", &if in_a_query { encoded } else { encoded.replace('+', "%20") })
 }
 
 #[cfg(test)]
@@ -2458,6 +2584,87 @@ mod tests {
         assert_eq!(search("such nach"), Some((None, None)));
         assert_eq!(search("such nach einem"), Some((None, None)));
         assert_eq!(search("öffne youtube"), None);
+        // Typed along only once it is clear that it is for the page in front.
+        for (said, typed) in [("such nach por", Some("por")), ("such rote sneaker", Some("rote sneaker")), ("such auf", None), ("such auf you", None), ("such auf youtube nach lo", None), ("such in dis", None), ("such bei", None), ("such", None)] {
+            assert_eq!(to_type_along(said).as_deref(), typed, "{said}");
+        }
+        // In an app or a file: no words for Google.
+        for said in ["Such in Discord nach Max", "Such in der Datei nach Preis", "Such bei Steam in der Bibliothek nach Portal"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+    }
+
+    #[test]
+    fn programs_everybody_knows_are_told_from_what_is_ones_own() {
+        for name in ["spotify", "discord", "chrome", "firefox", "word", "paint", "whatsapp"] {
+            assert_eq!(name_said(&format!("mein {name}")).as_deref(), Some(name));
+        }
+        for name in ["projekt", "code", "team", "konto", "haus", "studio", "player", "brief", "ordner", "fotos"] {
+            assert_eq!(name_said(&format!("mein {name}")), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_name_is_found_in_what_is_said_around_it() {
+        for (said, name) in [
+            ("Öffne die YouTube-Seite", "youtube"), ("Öffne die Webseite von YouTube", "youtube"), ("Geh auf die Seite von Amazon", "amazon"), ("Öffne nochmal YouTube", "youtube"), ("Öffne wieder Discord", "discord"), ("Öffne erstmal Paint", "paint"), ("Öffne auch noch Paint", "paint"), ("Öffne lieber YouTube", "youtube"), ("Öffne für mich Paint", "paint"), ("Öffne Discord gerade", "discord"), ("Öffne YouTube nochmal", "youtube"), ("Öffne Paint noch mal", "paint"), ("Öffne Paint Paint", "paint"), ("Öffne mein Spotify", "spotify"), ("Öffne einen YouTube-Tab", "youtube"), ("Öffne ein Chrome-Fenster", "chrome"), ("Mach mir YouTube auf", "youtube"), ("Ruf YouTube auf", "youtube"), ("Lass uns YouTube öffnen", "youtube"),
+            ("Mach mal YouTube an", "youtube"), ("Öffne YouTube in einem neuen Tab", "youtube"), ("Öffne die Spotify App", "spotify"), ("Starte das Spiel Fortnite", "fortnite"), ("Öffne meine Downloads", "downloads"), ("Öffne den Ordner Downloads", "ordner downloads"), ("Zeig mir meine Bilder", "bilder"), ("Zeig mir den Papierkorb", "papierkorb"), ("Starte Red Dead Redemption 2", "red dead redemption 2"),
+            ("Öffne die Einstellungen für die Maus", "einstellungen für die maus"), ("Öffne X", "x"), ("Öffne die Webseite heise.de", "heise.de"),
+        ] {
+            assert_eq!(fast(said), Command::Open(name.into()), "{said}");
+        }
+        // Another wish in it, somebody's something, the page in front, talk.
+        for said in ["Öffne Paint und zeichne", "Öffne mein Projekt", "Öffne die Datei von gestern", "Geh auf Videos", "Zeig mir Bilder", "Mach das Licht an", "Geh zu deinem Bruder", "Lass uns gehen", "Ruf Mama an"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_no_web_page() {
+        for (said, page) in [("heise de", "https://heise.de/"), ("web.de", "https://web.de/"), ("mein schiff.de", "https://meinschiff.de/"), ("müller.de", "https://xn--mller-kva.de/"), ("www.heise.de", "https://www.heise.de/")] {
+            assert_eq!(address(said).as_deref(), Some(page), "{said}");
+        }
+        for said in ["rechnung.pdf", "rechnung punkt pdf", "setup.exe", "web.de mail", "urlaub.jpg", "lied.mp3", "paint 3d", "google chrome"] {
+            assert_eq!(address(said), None, "{said}");
+        }
+        assert!(is_file("rechnung.pdf") && is_file("lied.mp3") && !is_file("heise.de") && !is_file("paint.net") && !is_file(".pdf"));
+    }
+
+    #[test]
+    fn only_the_words_to_search_for_are_searched() {
+        let on = |query: &str, name: Option<&str>| Command::Search { query: query.into(), site: name.map(|name| place_to_search(name).unwrap()) };
+        for (said, meant) in [
+            ("Such mir ein Rezept für Pfannkuchen", on("rezept für pfannkuchen", None)), ("Such im Internet nach Kino Köln", on("kino köln", Some("google"))), ("Such online nach Schuhen", on("schuhen", Some("google"))), ("Such Schuhe im Internet", on("schuhe", Some("google"))), ("Such hier nach dem Preis", on("preis", None)),
+            ("Such auf YouTube Lofi", on("lofi", Some("youtube"))), ("Such auf Spotify nach Daft Punk", on("daft punk", Some("spotify"))), ("Such Daft Punk bei Spotify", on("daft punk", Some("spotify"))), ("Such bei Kleinanzeigen nach einem Fahrrad", on("fahrrad", Some("kleinanzeigen"))), ("Such auf Google Maps Pizzeria", on("pizzeria", Some("google maps"))),
+            ("Schau mal bei Amazon nach Schuhen", on("schuhen", Some("amazon"))), ("Zeig mir auf YouTube Katzenvideos", on("katzenvideos", Some("youtube"))), ("Such auf Instagram nach Katzen", on("katzen", Some("instagram"))), ("Such nach Hänsel und Gretel", on("hänsel und gretel", None)),
+        ] {
+            assert_eq!(fast(said), meant, "{said}");
+        }
+        // On this PC, no words yet, a question, and more than a search: for the AI.
+        for said in ["Such nach der Datei Rechnung", "Such meine Fotos vom Urlaub", "Such im Explorer nach Rechnung", "Such auf meinem PC nach Rechnungen", "Such weiter", "Such was", "Such nochmal", "Finde heraus, wie alt der Papst ist", "Such auf YouTube nach Lofi und spiel das erste Video ab", "Schau mal nach dem Wetter"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+        assert_eq!(search("such meine fotos"), None, "nothing is typed along either");
+    }
+
+    #[test]
+    fn a_search_goes_into_an_address_as_it_belongs_there() {
+        assert_eq!(search_url(site("google maps"), "pizza köln"), "https://www.google.com/maps/search/pizza%20k%C3%B6ln");
+        assert_eq!(search_url(site("store"), "paint 3d"), "ms-windows-store://search/?query=paint%203d");
+        assert_eq!(search_url(site("gmail"), "von max"), "https://mail.google.com/mail/u/0/#search/von%20max");
+        assert_eq!(search_url(place_to_search("spotify"), "daft punk"), "spotify:search:daft%20punk");
+        assert_eq!(search_url(site("amazon"), "usb kabel"), "https://www.amazon.de/s?k=usb+kabel");
+    }
+
+    #[test]
+    fn the_page_in_front_is_told_from_the_browser_around_it() {
+        for (title, name) in [
+            ("Amazon.de: sneaker - Google Chrome (chrome)", Some("Amazon")), ("Sneaker | eBay - Google Chrome (chrome)", Some("eBay")), ("Rocket League - Twitch - Google Chrome (chrome)", Some("Twitch")), ("pizza köln - Google Maps - Google Chrome (chrome)", Some("Google Maps")), ("porsche - Google Suche - Google Chrome (chrome)", Some("Google")),
+            ("Lofi - YouTube – Persönlich – Microsoft\u{200b} Edge (msedge)", Some("YouTube")), ("(3) Lofi - YouTube - Opera (opera)", Some("YouTube")), ("Porsche – Pinterest — Mozilla Firefox (firefox)", Some("Pinterest")), ("YouTube - Google Chrome (chrome)", Some("YouTube")),
+            ("Neuer Tab - Google Chrome (chrome)", None), ("Amazon baut ein Rechenzentrum | heise online - Google Chrome (chrome)", None), ("Rechnung.pdf (acrobat)", None),
+        ] {
+            assert_eq!(site_in_title(title).map(|s| s.name), name, "{title}");
+        }
     }
 
     #[test]
@@ -2654,6 +2861,9 @@ mod tests {
         assert_eq!(parse_all("Ich mach das Fenster zu"), [Parsed::Ai]);
         assert_eq!(all_fast("Geh auf YouTube such nach Lofi"), all_fast("Such auf YouTube nach Lofi"));
         assert_eq!(parse_all("Öffne Pinterest und such nach einem Porsche"), vec![Parsed::Fast(Command::Search { query: "porsche".into(), site: site("pinterest") })]);
+        let spotify = |query: &str| vec![Parsed::Fast(Command::Search { query: query.into(), site: place_to_search("spotify") })];
+        assert_eq!(parse_all("Öffne Spotify und such nach Daft Punk"), spotify("daft punk"));
+        assert_eq!(parse_all("Starte die App Spotify und such nach Daft Punk"), spotify("daft punk"));
         assert_eq!(parse_all("Neuer Tab und dann öffne YouTube"), vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)), Parsed::Fast(Command::Open("youtube".into()))]);
         // "und" inside a search is part of the words.
         assert_eq!(parse_all("Such nach Tom und Jerry"), vec![Parsed::Fast(Command::Search { query: "tom und jerry".into(), site: None })]);
@@ -2884,7 +3094,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Such da oben", "Lass uns gleich eine Runde Fortnite spielen", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Such da oben", "Lass uns gleich eine Runde Fortnite spielen", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);

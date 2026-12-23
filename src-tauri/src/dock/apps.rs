@@ -289,7 +289,7 @@ struct StartIndex {
 fn start_index() -> Result<std::sync::MutexGuard<'static, StartIndex>, String> {
     static INDEX: std::sync::OnceLock<Mutex<StartIndex>> = std::sync::OnceLock::new();
     let index = INDEX.get_or_init(|| {
-        let (entries, paths) = crate::apps::scan_start_menu();
+        let ((entries, paths), _) = crate::apps::scan_start_menu();
         let mut index = StartIndex::default();
         let _ = crate::shell::with_com(true, || {
             for entry in &entries {
