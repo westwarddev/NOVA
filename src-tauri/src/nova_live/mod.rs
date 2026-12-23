@@ -2645,6 +2645,10 @@ mod tests {
         say("Mal ein Dorf.");
         wait(9_300);
         assert!(lock(&STATE).problem.is_some());
+        // It is loaded once more for that (`load_page_again`), and says so when it is there.
+        assert!(!crate::assistant::page_ready(&handle));
+        let page = app.get_webview_window(crate::assistant::PANEL_LABEL).unwrap();
+        tauri::async_runtime::block_on(crate::assistant::assistant_panel_ready(handle.clone(), page)).unwrap();
         wait(2_000);
         TAKES.store(50, Ordering::SeqCst);
         say("Mal ein Dorf.");
