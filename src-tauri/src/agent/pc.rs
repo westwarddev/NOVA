@@ -1084,6 +1084,15 @@ mod win {
     /// When NOVA last pressed keys in another window.
     static PRESSED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
+    fn pressed() {
+        *crate::agent::lock(&PRESSED) = Some(Instant::now());
+    }
+
+    /// Whether a slow program may still have some of these keys ahead of it.
+    fn just_pressed() -> bool {
+        crate::agent::lock(&PRESSED).is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+    }
+
     /// Puts text where the cursor is in one piece, if that is one of Windows' own text fields (its
     /// editor, forms of older programs). They take it as one step to undo, and no character gets
     /// lost on the way as with keys. False: it isn't one, or it didn't take it.
@@ -1091,7 +1100,7 @@ mod win {
         const EM_REPLACESEL: u32 = 0x00C2;
         // It overtakes keys that a slow program has yet to get to: a new line would come behind the
         // text, and what was to be taken back would go from its end. Typed, it waits its turn.
-        if crate::agent::lock(&PRESSED).is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
+        if just_pressed() {
             return Ok(false);
         }
         let wide: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).collect();
@@ -1425,7 +1434,7 @@ mod win {
                     return Err(format!("Nach {sent} Tasten angehalten: In {} kam ein anderer Tab nach vorn", target.label));
                 }
                 send(&combo_events(combo))?;
-                *crate::agent::lock(&PRESSED) = Some(Instant::now());
+                pressed();
                 sent += 1;
                 std::thread::sleep(Duration::from_millis(70));
                 settle(window);
@@ -1487,6 +1496,7 @@ mod win {
                         send(&typed(c.encode_utf8(&mut [0; 4])))?;
                         std::thread::sleep(Duration::from_millis(8));
                     }
+                    pressed();
                 }
             }
             // Whatever comes next (reading it back, more keys) comes after the app has taken this in.
@@ -1522,7 +1532,7 @@ mod win {
             let now = left.min(10);
             let events: Vec<INPUT> = (0..now).flat_map(|_| [key(VK_BACK, 0, KEYBD_EVENT_FLAGS(0)), key(VK_BACK, 0, KEYEVENTF_KEYUP)]).collect();
             send(&events)?;
-            *crate::agent::lock(&PRESSED) = Some(Instant::now());
+            pressed();
             left -= now;
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -2290,6 +2300,23 @@ mod win {
     /// The text right in front of the cursor, so many characters at most; less where the text begins.
     /// None: the app doesn't tell, or it is a password.
     pub fn before_cursor(most: usize, patience: Duration) -> Option<String> {
+        let mut seen = seen_before_cursor(most, patience)?;
+        // In the middle of what is being taken back stands half a sentence: only what stays counts.
+        for _ in 0..10 {
+            if !just_pressed() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            let now = seen_before_cursor(most, patience)?;
+            if now == seen {
+                break;
+            }
+            seen = now;
+        }
+        Some(seen)
+    }
+
+    fn seen_before_cursor(most: usize, patience: Duration) -> Option<String> {
         use windows::Win32::UI::Accessibility::{TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character};
         if let Some(field) = plain_field() {
             return if field.secret { None } else { plain_text(most) };
