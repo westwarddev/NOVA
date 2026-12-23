@@ -4,15 +4,19 @@ pub mod tools {
     use serde_json::Value;
     use tauri::{AppHandle, Runtime};
 
+    pub enum Action {
+        OpenApp { name: String },
+    }
+
     pub struct Prepared {
-        pub action: (),
+        pub action: Action,
     }
 
     pub fn prepare<R: Runtime>(_: &AppHandle<R>, _: &str, _: &Value) -> Result<Prepared, String> {
         Err("nothing is opened here".into())
     }
 
-    pub fn execute<R: Runtime>(_: &AppHandle<R>, _: &()) -> Result<(), String> {
+    pub fn execute<R: Runtime>(_: &AppHandle<R>, _: &Action) -> Result<(), String> {
         Err("nothing is opened here".into())
     }
 }
@@ -75,6 +79,10 @@ pub mod pc {
 
     pub fn is_dialog(_: isize) -> bool {
         false
+    }
+
+    pub fn open_windows() -> Vec<WindowInfo> {
+        windows()
     }
 
     pub fn pick_window(_: &[WindowInfo], _: &str) -> Result<Target, String> {

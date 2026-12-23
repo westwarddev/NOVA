@@ -288,6 +288,14 @@ pub fn site_in_title(title: &str) -> Option<Site> {
 }
 
 pub fn parse(text: &str) -> Parsed {
+    match understood(text) {
+        // "Mal weiter" is no next song, and "Mal ein neues Fenster" belongs to a house.
+        Parsed::Fast(command) if paints(text) && (matches!(command, Command::Window { .. } | Command::Press { .. } | Command::Tab(_) | Command::Tabs(_) | Command::Again(Some(_))) || fits_a_picture(text, &command)) => Parsed::Ai,
+        parsed => parsed,
+    }
+}
+
+fn understood(text: &str) -> Parsed {
     let said = normalize(text);
     if said.is_empty() || said.chars().count() < 2 {
         return Parsed::Nothing;
@@ -452,6 +460,42 @@ pub fn about_the_screen(text: &str) -> bool {
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // "Mal ein Haus" is the verb, "Mach mal lauter" isn't.
     words.iter().any(|w| SAYS_SO.iter().any(|s| w.starts_with(s))) || words.windows(2).any(|pair| pair[0] == "mal" && (ARTICLES.contains(&pair[1]) || matches!(pair[1], "mir" | "noch" | "darin" | "da")))
+}
+
+/// "Mal" as the verb ("Mal ein Haus", "Mal weiter"), not the little word ("Mal lauter").
+fn paints(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !matches!(*w, "hey" | "nova" | "ok" | "okay" | "und" | "dann" | "jetzt" | "bitte" | "ja" | "also"));
+    match words.next() {
+        Some("male" | "zeichne") => true,
+        Some("mal") => words.next().is_some_and(|next| ARTICLES.contains(&next) || matches!(next, "mir" | "uns" | "weiter")),
+        _ => false,
+    }
+}
+
+/// What can be about the picture as well while that is in front, and then is: "Mach es kleiner",
+/// "Heller", "Schieb das Haus nach links", "Alles weg", "Zurück". Not where the window or the screen is named.
+pub fn fits_a_picture(text: &str, command: &Command) -> bool {
+    const OTHERS: &[&str] = &["fenster", "bildschirm", "monitor", "display", "helligkeit", "bildschirmhelligkeit", "desktop", "zoom", "seite", "ansicht", "app", "programm", "browser", "tab"];
+    // "Die Fenster" are those of the house: the program has one.
+    if normalize(text).replace("die fenster", "").split(' ').any(|w| OTHERS.contains(&w) || w.starts_with("minimier") || w.starts_with("maximier")) {
+        return false;
+    }
+    match command {
+        Command::Window { how, .. } => matches!(how, WindowMove::Minimize | WindowMove::Maximize | WindowMove::LeftHalf | WindowMove::RightHalf | WindowMove::Desktop),
+        // The last one is "Nächstes Bild".
+        Command::Press { keys, did } => matches!((keys.as_str(), did.as_str()), ("ctrl+numplus" | "ctrl+numminus", _) | ("right", "Weiter")),
+        Command::Brightness(Level::By(_)) => true,
+        // The browser behind Paint would come up and leave its page.
+        Command::Browser(BrowserMove::Back) => true,
+        _ => false,
+    }
+}
+
+/// "Weiter" after such a wish means the song.
+pub fn about_sound(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
 }
 
 /// "Stopp", "Halt", "Hör auf": what NOVA is doing right now, not Live itself.
@@ -1005,8 +1049,14 @@ pub fn unfinished(text: &str) -> bool {
     /// No sentence ends with one of these. ("Mach das zu", "Ton an" do end so, and stay out.)
     const GO_ON: &[&str] = &["und", "oder", "dann", "nach", "bei", "mit", "für", "von", "vom", "beim", "zum", "zur", "im", "am", "einem", "einen", "einer", "ein", "eine", "dem", "den", "des", "dass", "wenn", "weil", "mein", "meine", "meinen", "meinem", "sowie"];
     let lower = text.to_lowercase();
-    let last = lower.split(|c: char| !c.is_alphanumeric()).rfind(|w| !w.is_empty()).unwrap_or_default().to_string();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let last = words.last().copied().unwrap_or_default();
     let said = normalize(text);
+    // "Öffne Paint und mal …": what to paint is still to come. (`normalize` cuts that "mal" off.)
+    let part = words[words.iter().rposition(|w| matches!(*w, "und" | "dann" | "nova")).map_or(0, |at| at + 1)..].join(" ");
+    if words.len() <= 14 && matches!(part.as_str(), "mal" | "mal mir" | "male" | "male mir" | "zeichne" | "zeichne mir") {
+        return true;
+    }
     if said.is_empty() || is_halt(text) || is_stop(&said) {
         return false;
     }
@@ -1016,7 +1066,7 @@ pub fn unfinished(text: &str) -> bool {
     }
     // A question ends in "von"? ("Was hältst du davon" doesn't.) Short ones only: a sentence
     // from a video that breaks off is nothing to wait for.
-    GO_ON.contains(&last.as_str()) && fixed(&said).is_none() && said.split(' ').count() <= 14
+    GO_ON.contains(&last) && fixed(&said).is_none() && said.split(' ').count() <= 14
 }
 
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
@@ -1058,6 +1108,7 @@ pub fn asks_back(text: &str) -> Option<&'static str> {
         "schließ" | "schließe" => "Was soll ich schließen?",
         "spiel" | "spiele" => "Was soll ich spielen?",
         "wechsel" => "Wohin soll ich wechseln?",
+        "male" => "Was soll ich malen?",
         "timer" => "Wie lange soll der Timer laufen?",
         "lautstärke" => "Wie laut soll es sein?",
         "stell" if said.contains("timer") => "Wie lange soll der Timer laufen?",
@@ -1071,7 +1122,7 @@ pub fn without_dangling(text: &str) -> &str {
     let trimmed = text.trim().trim_end_matches(['.', ',', '!', '?', '…', ' ']);
     let lower = trimmed.to_lowercase();
     // Only where lower case didn't change any length ("ẞ"), so the place is the same.
-    [" und dann", " und", " oder", " dann"].iter().find(|end| lower.len() == trimmed.len() && lower.ends_with(**end)).map_or(text, |end| &trimmed[..trimmed.len() - end.len()])
+    [" und mal", " und mal mir", " und male", " und zeichne", " und dann", " und", " oder", " dann"].iter().find(|end| lower.len() == trimmed.len() && lower.ends_with(**end)).map_or(text, |end| &trimmed[..trimmed.len() - end.len()])
 }
 
 /// What can be done beside NOVA's work without getting in its way: the sound and the clock.
@@ -1338,6 +1389,28 @@ mod tests {
     }
 
     #[test]
+    fn talk_about_a_picture_is_no_command_for_windows_and_songs() {
+        for said in ["Mal weiter", "Mal bitte weiter", "Male weiter", "Mal ein neues Fenster", "Mal das Fenster größer", "Mal das nächste Bild", "Mal einen Tab", "Mal mir das kleiner"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+        // The little word stays one.
+        assert_eq!(fast("Mal lauter"), Command::Media("volume_up"));
+        assert_eq!(fast("Mal runter"), Command::Scroll(Scroll::Down));
+        assert_eq!(fast("Mal den Ton lauter"), Command::Volume(Level::By(10)));
+        // What can be meant either way: with NOVA's drawing in front it is the drawing.
+        for said in ["Mach es kleiner", "Mach das größer", "Größer", "Mach das Haus größer", "Mach das heller", "Dunkler", "Schieb das Haus nach links", "Alles weg", "Zurück", "Geh zurück", "Mach die Fenster größer", "Nächstes Bild"] {
+            assert!(match parse(said) {
+                Parsed::Fast(command) => fits_a_picture(said, &command),
+                parsed => parsed == Parsed::Ai,
+            }, "{said}");
+        }
+        for said in ["Mach das Fenster kleiner", "Minimier das", "Maximieren", "Mach den Bildschirm heller", "Helligkeit runter", "Zeig den Desktop", "Alles minimieren", "Lauter", "Runter", "Vollbild", "Neuer Tab", "Zoom rein", "Geh eine Seite zurück", "Pfeil rechts"] {
+            assert!(!fits_a_picture(said, &fast(said)), "{said}");
+        }
+        assert!(about_sound("Spiel Lofi auf YouTube") && !about_sound("Mal eine Katze"));
+    }
+
+    #[test]
     fn names_the_recognizer_mishears_are_set_right() {
         assert_eq!(fast("Suche nach Minikraft"), Command::Search { query: "minecraft".into(), site: None });
         assert_eq!(fast("Such im Store nach Minicraft"), Command::Search { query: "minecraft".into(), site: site("store") });
@@ -1530,7 +1603,7 @@ mod tests {
 
     #[test]
     fn a_breath_in_the_middle_is_not_the_end() {
-        for said in ["Such nach", "Such auf YouTube nach", "Öffne", "Öffne Paint und", "Such nach einem", "Stell einen Timer auf", "Klick auf", "Schreib", "Kannst du", "Mach mal"] {
+        for said in ["Such nach", "Such auf YouTube nach", "Öffne", "Öffne Paint und", "Such nach einem", "Stell einen Timer auf", "Klick auf", "Schreib", "Kannst du", "Mach mal", "Mal", "Öffne Paint und mal", "Öffne Paint und mal mir", "Öffne Paint und zeichne"] {
             assert!(unfinished(said), "{said}");
         }
         for said in ["Mach das zu", "Ton an", "Öffne Paint", "Runter", "Stopp", "Live aus", "Minimieren", "Pause", "Such nach Katzen", "Klick", "Geh zurück", ""] {
@@ -1538,6 +1611,8 @@ mod tests {
         }
         assert_eq!(fast(&joined("Such auf YouTube nach.", "Lofi Musik.")), Command::Search { query: "lofi musik".into(), site: site("youtube") });
         assert_eq!(fast(without_dangling("Öffne Paint und.")), Command::Open("paint".into()));
+        assert_eq!(fast(without_dangling("Öffne Paint und mal …")), Command::Open("paint".into()));
+        assert!(!unfinished(&joined("Öffne Paint und mal", "ein Haus.")) && !unfinished("Mal ein Haus") && !unfinished("Schau mal"));
         assert_eq!(asks_back("Öffne"), Some("Was soll ich öffnen?"));
         assert_eq!(asks_back("Kannst du"), None);
     }

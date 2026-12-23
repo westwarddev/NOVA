@@ -443,7 +443,7 @@ fn hands<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, inbox: Receiver<Hear
 /// A finished phrase: part of a dictation, the rest of a sentence, half of one, or a wish.
 fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, text: &str) {
     // A cough, a chair: nothing was said, and a sentence that waits goes on waiting.
-    if command::normalize(text).is_empty() {
+    if command::normalize(text).is_empty() && !command::unfinished(text) {
         update(app, |state| state.phase = Phase::Listening);
         return;
     }
@@ -705,6 +705,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         let wish = wish.clone();
         return ask_ai(app, memory, &wish);
     }
+    if about_the_ais_work(memory, text, &commands) {
+        return over_to_ai(app, memory, text, &[], None);
+    }
     update(app, |state| state.phase = Phase::Doing);
     let mut did = Vec::new();
     for command in commands {
@@ -752,6 +755,26 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         }
     }
     show(app, Some(did.join(" · ")), None);
+}
+
+/// "Rückgängig", "Mach es kleiner", "Weiter" right after the AI did something mean that: the
+/// drawing that is still in front, not one stroke of it, its window or the next song.
+fn about_the_ais_work(memory: &Hands, text: &str, commands: &[Command]) -> bool {
+    use crate::control::draw;
+    let [command] = commands else { return false };
+    match command {
+        Command::Press { keys, .. } if keys == "ctrl+z" => draw::as_nova_left_it(),
+        Command::Again(Some(or)) => match &memory.last {
+            Some(deeds::Last::Asked(wish)) => match or.as_ref() {
+                Command::Media(_) => !command::about_sound(wish) && lock(&ENDED).is_some_and(|at| at.elapsed() < Duration::from_secs(90)),
+                _ => draw::drew_in_front(),
+            },
+            _ => false,
+        },
+        // "Mach Discord kleiner" names a program, whatever is in front.
+        Command::Window { name, .. } if !name.is_empty() && deeds::runs(name) => false,
+        command => command::fits_a_picture(text, command) && draw::drew_in_front(),
+    }
 }
 
 /// The AI finds another way, or works out what was meant. It is told what is done already, and

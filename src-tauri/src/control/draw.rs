@@ -17,7 +17,7 @@ mod watch;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tauri::{AppHandle, Runtime};
@@ -884,6 +884,23 @@ struct Drawn {
 }
 
 static LAST: Mutex<Option<Drawn>> = Mutex::new(None);
+/// Where on the screen its canvas was: left, top, right, bottom.
+static WHERE: Mutex<(i32, i32, i32, i32)> = Mutex::new((0, 0, 0, 0));
+
+/// NOVA drew something in the window that is in front now.
+pub fn drew_in_front() -> bool {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| !drawn.shapes.is_empty() && input::foreground() == Some(drawn.window))
+}
+
+/// And it still looks as NOVA left it: the last step in there is NOVA's, not the user's.
+pub fn as_nova_left_it() -> bool {
+    let (left, top, right, bottom) = *WHERE.lock().unwrap_or_else(|e| e.into_inner());
+    let (width, height) = (right - left, bottom - top);
+    let _left_out = crate::capture::leave_out_all_of_nova();
+    let Some(rgba) = drew_in_front().then(|| crate::capture::grab(left, top, width, height).ok()).flatten() else { return false };
+    let now = Picture { left, top, width, height, rgba }.small();
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| now.same_as(&drawn.after))
+}
 
 /// One drawing at a time: the one before may still be letting go of the mouse.
 static DRAWING: Mutex<()> = Mutex::new(());
@@ -924,6 +941,61 @@ impl Place {
 fn is_paint(window: &pc::WindowInfo) -> bool {
     // Its dialogs have no canvas.
     window.process == "mspaint" && !pc::is_dialog(window.hwnd)
+}
+
+/// Paint itself, not paint.net or Paint 3D.
+fn is_paints_name(app: &str) -> bool {
+    matches!(app.trim().to_lowercase().as_str(), "paint" | "mspaint" | "mspaint.exe" | "ms paint" | "microsoft paint")
+}
+
+/// Paint was told to open a moment ago.
+struct Coming {
+    since: Instant,
+    /// Its windows that were open before.
+    known: Vec<isize>,
+}
+
+static COMING: Mutex<Option<Coming>> = Mutex::new(None);
+/// So long Paint may take to come up on a slow PC, and where another of its windows would do as well.
+const COMES_UP: Duration = Duration::from_secs(15);
+const ANOTHER_COMES_UP: Duration = Duration::from_secs(3);
+
+impl Coming {
+    /// It may still come up.
+    fn may_come(&self) -> bool {
+        self.since.elapsed() < if self.known.is_empty() { COMES_UP } else { ANOTHER_COMES_UP }
+    }
+}
+
+/// Starts an app. If it is Paint, a drawing right after that ("Öffne Paint und mal ein Haus")
+/// waits for this window, instead of opening Paint once more because none is there yet.
+pub fn opening(name: &str, open: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let known = is_paints_name(name).then(|| pc::open_windows().iter().filter(|w| is_paint(w)).map(|w| w.hwnd).collect());
+    open()?;
+    if let Some(known) = known {
+        *COMING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Coming { since: Instant::now(), known });
+    }
+    Ok(())
+}
+
+/// Paint is still on its way up.
+fn is_coming() -> bool {
+    COMING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(Coming::may_come)
+}
+
+/// The Paint window to draw in. None: there is none (yet).
+fn paint_window() -> Option<pc::Target> {
+    let windows = pc::open_windows();
+    paint_among(&windows, COMING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) })
+}
+
+/// The one that was just told to open, else the one in front, else the one nearest to it.
+fn paint_among<'a>(windows: &'a [pc::WindowInfo], coming: Option<&Coming>) -> Option<&'a pc::WindowInfo> {
+    let paints = || windows.iter().filter(|w| is_paint(w));
+    match coming.filter(|coming| coming.may_come()) {
+        Some(coming) => paints().find(|w| !coming.known.contains(&w.hwnd)),
+        None => paints().find(|w| w.foreground).or_else(|| paints().next()),
+    }
 }
 
 /// Reads what the AI wants, and where. Nothing is drawn yet.
@@ -1299,8 +1371,7 @@ fn place(input: &Value) -> Result<Place, String> {
         (None, None) => area.is_none() || windows.iter().any(|w| w.foreground && is_paint(w)),
     };
     if in_paint {
-        let front = windows.iter().find(|w| w.foreground && is_paint(w)).or_else(|| windows.iter().find(|w| is_paint(w)));
-        return Ok(Place::Paint(wanted.or_else(|| front.map(target))));
+        return Ok(Place::Paint(wanted.or_else(paint_window)));
     }
     let Some(area) = area else {
         return Err(format!("In {} findet NOVA die Zeichenfläche nicht selbst: Es braucht area, [x, y, width, height] der freien Fläche im letzten Screenshot. Stift und Farbe vorher mit mouse wählen.", wanted.map_or_else(String::new, |other| other.label)));
@@ -1326,6 +1397,8 @@ fn place(input: &Value) -> Result<Place, String> {
 /// Draws it, shape by shape as they come, and shows how it turned out.
 fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item = Shape>) -> Result<(Done, Drew), String> {
     let _one_at_a_time = DRAWING.lock().unwrap_or_else(|e| e.into_inner());
+    // Called off before it began: the mouse stays the user's.
+    input::check()?;
     super::take_over(app);
     #[cfg(debug_assertions)]
     let since = std::time::Instant::now();
@@ -1334,11 +1407,12 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
     let _left_out = crate::capture::leave_out_all_of_nova();
     crate::shell::with_com(false, || {
         let mut hands: Box<dyn Hands> = match &job.place {
-            Place::Paint(Some(target)) => Box::new(paint::Paint::open(target.clone())?),
-            Place::Paint(None) => Box::new(paint::Paint::open(paint::start(app)?)?),
+            Place::Paint(Some(target)) if !is_coming() => Box::new(paint::Paint::open(target.clone())?),
+            Place::Paint(_) => Box::new(paint::Paint::open(paint::start(app)?)?),
             Place::Area(target, area) => Box::new(paint::Pen::new(target.clone(), *area)?),
         };
         let (window, canvas) = hands.canvas();
+        *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = canvas;
         let sheet = Sheet::on(canvas);
         let mut seen = hands.look()?;
         let empty = seen.blank().is_some();
@@ -1374,11 +1448,14 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
                 drawn.shapes.push((before, steps));
             }
         }
-        let How { done, entry, problems, stopped, begun } = one_by_one(&mut *hands, &sheet, shapes, &mut seen, &mut drawn);
+        let How { done, entry, problems, mut stopped, begun } = one_by_one(&mut *hands, &sheet, shapes, &mut seen, &mut drawn);
         if stopped.is_none() {
-            hands.aside()?;
-            seen = watch::still(&mut *hands)?;
-        } else if let Ok(now) = hands.glance() {
+            match hands.aside().and_then(|()| watch::still(&mut *hands)) {
+                Ok(now) => seen = now,
+                Err(why) => stopped = Some(why),
+            }
+        }
+        if let Some(now) = stopped.as_ref().and_then(|_| hands.glance().ok()) {
             seen = now;
         }
         drawn.after = seen.small();
@@ -2038,6 +2115,8 @@ mod tests {
 
     /// Everything put into one drawing, as `run` does it.
     fn all(fake: &mut Fake, shapes: Value) -> (Drawn, Picture, (usize, Vec<String>, Option<String>)) {
+        // NOVA's hands count as busy meanwhile (`at_it`), which other tests ask about.
+        let _one = input::tests::FLAGS.lock().unwrap_or_else(|e| e.into_inner());
         let sheet = Sheet::on(fake.canvas().1);
         let mut seen = fake.look().unwrap();
         let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small() };
@@ -2232,6 +2311,23 @@ mod tests {
         fake.now.rgba.chunks_exact_mut(4).for_each(|c| c[..3].copy_from_slice(&[0, 162, 232]));
         seen = fake.look().unwrap();
         assert_eq!((emptied(&mut fake, &mut seen), seen.blank()), (Ok(1), Some([255; 3])));
+    }
+
+    #[test]
+    fn paint_that_was_just_told_to_open_is_waited_for() {
+        let window = |hwnd: isize, process: &str, foreground: bool| pc::WindowInfo { hwnd, title: "Unbenannt – Paint".into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground };
+        let picked = |windows: &[pc::WindowInfo], coming: Option<&Coming>| paint_among(windows, coming).map(|w| w.hwnd);
+        let open = [window(1, "opera", false), window(2, "mspaint", false), window(3, "mspaint", true)];
+        assert_eq!((picked(&open, None), picked(&open[..2], None), picked(&open[..1], None)), (Some(3), Some(2), None), "the one in front, else the nearest");
+        // "Öffne Paint und mal ein Haus": its window isn't there yet, and must not come up a second time.
+        let coming = |known: &[isize], ago: Duration| Coming { since: Instant::now().checked_sub(ago).unwrap(), known: known.to_vec() };
+        assert!(coming(&[], Duration::from_secs(5)).may_come() && !coming(&[], Duration::from_secs(16)).may_come());
+        assert_eq!(picked(&open, Some(&coming(&[2], Duration::from_secs(1)))), Some(3), "the new one, whatever is in front");
+        assert_eq!(picked(&open, Some(&coming(&[2, 3], Duration::from_secs(1)))), None, "not the old ones while it comes");
+        assert_eq!(picked(&open, Some(&coming(&[2, 3], Duration::from_secs(5)))), Some(3), "it didn't, so one of those");
+        for (name, is) in [("Paint", true), (" mspaint.exe ", true), ("Microsoft Paint", true), ("paint.net", false), ("Paint 3D", false), ("Paint-Tipps – Opera", false)] {
+            assert_eq!(is_paints_name(name), is, "{name}");
+        }
     }
 
     #[test]
