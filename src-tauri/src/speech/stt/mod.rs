@@ -9,9 +9,11 @@
 //! behind them.
 
 pub mod dictation;
+pub mod echo;
 pub mod live;
 pub mod parakeet;
 pub mod vad;
+pub mod words;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -48,6 +50,27 @@ impl SpeechDetector for vad::Vad {
     fn reset(&mut self) {
         vad::Vad::reset(self)
     }
+}
+
+/// Audio kept from before the detector was sure of speech. It needs up to a fifth of a second
+/// for that, and an "Ö" or an "L" begins softly before it.
+pub const PRE_ROLL_MS: u32 = 400;
+
+/// A phrase as Parakeet reads it best: 16 kHz, at a steady level whatever the microphone gives,
+/// with a moment of silence around it so the first and the last sound count.
+pub fn prepared(audio: &[f32], rate: u32) -> Vec<f32> {
+    let audio = crate::speech::wav::resample(audio, rate, 16_000);
+    let peak = audio.iter().fold(0f32, |most, sample| most.max(sample.abs())).max(0.001);
+    // Limited: amplifying near-silence only makes noise.
+    let gain = (0.5 / peak).min(12.0);
+    let quiet = std::iter::repeat_n(0.0, 16_000 / 5);
+    quiet.clone().chain(audio.iter().map(|sample| sample * gain)).chain(quiet).collect()
+}
+
+/// The last `count` samples of a phrase: the quiet it ended with, in case the next one follows
+/// at once. Only the quiet, or its last word would be read twice.
+pub fn quiet_end(audio: &[f32], count: usize) -> std::collections::VecDeque<f32> {
+    audio[audio.len().saturating_sub(count)..].iter().copied().collect()
 }
 
 /// Parakeet and the VAD in NOVA's speech process. Two handles on one session,
@@ -331,13 +354,19 @@ pub static WITH_SPOTTER: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 
 /// Loads the recognizer in the background (NOVA woke up and will listen).
 pub fn warm<R: Runtime>(app: &AppHandle<R>) {
-    if !use_local(app) || lock(&state(app).stt).is_some() || WITH_SPOTTER.load(std::sync::atomic::Ordering::SeqCst) {
+    // In memory, or a turn has it. A slot says neither: it stays behind, empty, when a turn's
+    // recognizer broke down, and then nothing was loaded until the user spoke.
+    fn there<R: Runtime>(app: &AppHandle<R>) -> bool {
+        let helper = &state(app).helpers.recognizer;
+        helper.running() && !helper.unused()
+    }
+    if !use_local(app) || there(app) || WITH_SPOTTER.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _loading = lock(&LOADING);
-        if lock(&state(&app).stt).is_none() {
+        if !there(&app) {
             if let Ok(recognizer) = open(&app) {
                 give_back(&app, recognizer);
             }
@@ -360,6 +389,15 @@ mod tests {
 
     /// A quick PC with both recognizers working and nothing chosen.
     const BOTH: Situation = Situation { pref: SttPref::Auto, mode: Mode::Auto, downloaded: true, fast: true, room: true, windows_listens: true };
+
+    #[test]
+    fn prepares_any_level_for_reading() {
+        let audio = prepared(&[0.01, -0.02], 16_000);
+        assert_eq!(audio.len(), 2 + 2 * 3200);
+        assert!((audio[3201] - -0.24).abs() < 0.001, "amplified, but limited");
+        assert!((prepared(&[0.8, -0.2], 16_000)[3200] - 0.5).abs() < 0.001, "brought down too");
+        assert_eq!(prepared(&[], 16_000).len(), 2 * 3200);
+    }
 
     #[test]
     fn auto_takes_the_offline_recognizer_where_it_keeps_up() {

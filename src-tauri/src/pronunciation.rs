@@ -505,13 +505,15 @@ fn hear_word<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     if !stt::ready(app) {
         return Err(NEEDS_RECOGNIZER.into());
     }
-    // "Hey NOVA" and the clap detector let go of the microphone meanwhile.
+    // NOVA Live would take the word for a wish. "Hey NOVA" and the clap detector let go of the
+    // microphone meanwhile.
+    crate::nova_live::end_for_a_turn(app);
     crate::wake::pause_for_dictation(app, true);
     let outcome = crate::shell::with_com(false, || {
         let mut recognizer = stt::take(app).map_err(|e| format!("NOVAs Offline-Erkennung startet nicht: {e}"))?;
         let heard = record_word(&mut recognizer).and_then(|recording| {
             let Some((audio, rate)) = recording else { return Err(NOTHING_HEARD.to_string()) };
-            let phrase = crate::speech::wav::resample(&audio, rate, 16_000);
+            let phrase = stt::prepared(&audio, rate);
             drop(audio);
             let text = recognizer.asr.transcribe(&phrase);
             drop(phrase);
