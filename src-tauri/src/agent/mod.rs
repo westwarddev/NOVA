@@ -506,9 +506,10 @@ impl<R: Runtime> Drop for RunGuard<'_, R> {
 }
 
 /// A request as if the AI worked on it for `long`, for tests of what goes on around it (without
-/// the end of the mouse work, which needs a desktop). How it ended: None if it never began.
+/// the end of the mouse work, which needs a desktop). Stopped, it needs `lets_go` to end. How it
+/// ended: None if it never began.
 #[cfg(all(test, feature = "companion-e2e"))]
-pub(crate) fn pretend_to_work<R: Runtime>(app: &AppHandle<R>, said: &str, long: Duration) -> Option<&'static str> {
+pub(crate) fn pretend_to_work<R: Runtime>(app: &AppHandle<R>, said: &str, long: Duration, lets_go: Duration) -> Option<&'static str> {
     let cancelled = Arc::new(AtomicBool::new(false));
     *lock(&state(app).run) = Some(Run { cancelled: cancelled.clone(), cancel: Arc::new(Notify::new()), confirmations: HashMap::new(), read_outside: false, read_strangers: false, wish_used: false, read_mail: false, said: said.into(), origin: Origin::Desktop });
     crate::control::turn_started();
@@ -519,7 +520,11 @@ pub(crate) fn pretend_to_work<R: Runtime>(app: &AppHandle<R>, said: &str, long: 
         while started.elapsed() < long && !cancelled.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        Some(if cancelled.load(Ordering::SeqCst) { "stopped" } else { "done" })
+        let stopped = cancelled.load(Ordering::SeqCst);
+        if stopped {
+            std::thread::sleep(lets_go);
+        }
+        Some(if stopped { "stopped" } else { "done" })
     };
     *lock(&state(app).run) = None;
     crate::nova_live::work_done();
@@ -610,21 +615,38 @@ fn only_looks_up(action: &Action) -> bool {
     }
 }
 
+/// So long NOVA waits after "Stopp" for something that isn't only a lookup. Most of it ends within
+/// a second. But Windows may be asking whether a program may start, or a program hangs, and every
+/// later wish would wait behind that for ever. Mouse and keyboard are out of its reach by then.
+const LETS_GO_WITHIN: Duration = Duration::from_secs(8);
+
 /// Runs a prepared action off the async runtime.
 async fn run_action<R: Runtime>(app: &AppHandle<R>, action: Action) -> Result<tools::Outcome, String> {
-    let cancel = lock(&state(app).run).as_ref().filter(|_| only_looks_up(&action)).map(|run| run.cancel.clone());
+    let cancel = lock(&state(app).run).as_ref().map(|run| run.cancel.clone());
+    let patience = if only_looks_up(&action) { Duration::ZERO } else { LETS_GO_WITHIN };
     let handle = app.clone();
     // "Stopp" ends it for good, however long it takes to notice (control/input.rs).
     let errand = crate::control::input::errand();
     let task = tauri::async_runtime::spawn_blocking(move || errand.run(|| tools::execute(&handle, &action)));
     let Some(cancel) = cancel else { return task.await.map_err(|e| e.to_string())? };
-    let stopped = cancel.notified();
-    if cancelled(app) {
-        return Err("Angehalten".into());
-    }
+    until_stopped(task, &cancel, || cancelled(app), patience).await.map_err(|e| e.to_string())?
+}
+
+/// What `task` comes to; stopped, it has `patience` to end.
+async fn until_stopped<T: Send + 'static>(mut task: tauri::async_runtime::JoinHandle<Result<T, String>>, cancel: &Notify, cancelled: impl Fn() -> bool, patience: Duration) -> tauri::Result<Result<T, String>> {
+    let stopped = async {
+        let stopped = cancel.notified();
+        tokio::pin!(stopped);
+        // From here on no stop is missed.
+        stopped.as_mut().enable();
+        if !cancelled() {
+            stopped.await;
+        }
+        tokio::time::sleep(patience).await;
+    };
     tokio::select! {
-        done = task => done.map_err(|e| e.to_string())?,
-        _ = stopped => Err("Angehalten".into()),
+        done = &mut task => done,
+        _ = stopped => Ok(Err("Angehalten".into())),
     }
 }
 
@@ -2345,6 +2367,24 @@ pub async fn assistant_clear_history<R: Runtime>(app: AppHandle<R>) -> CommandRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopp_does_not_wait_for_ever_for_a_program_that_hangs() {
+        let takes = |ms: u64| tauri::async_runtime::spawn_blocking(move || { std::thread::sleep(Duration::from_millis(ms)); Ok::<_, String>("done") });
+        tauri::async_runtime::block_on(async {
+            let (cancel, never) = (Notify::new(), || false);
+            assert_eq!(until_stopped(takes(50), &cancel, never, Duration::ZERO).await.unwrap(), Ok("done"), "nobody stopped it");
+            let started = Instant::now();
+            assert!(until_stopped(takes(4_000), &cancel, || true, Duration::from_millis(100)).await.unwrap().is_err(), "it hangs");
+            assert!(started.elapsed() < Duration::from_secs(3));
+            // What lets go in time is waited for: it may have the mouse.
+            let (done, ()) = tokio::join!(until_stopped(takes(300), &cancel, never, Duration::from_secs(3)), async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                cancel.notify_waiters();
+            });
+            assert_eq!(done.unwrap(), Ok("done"));
+        });
+    }
 
     #[test]
     fn prefs_are_sanitized() {

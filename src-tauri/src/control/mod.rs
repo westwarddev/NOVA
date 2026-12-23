@@ -246,6 +246,10 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn take_over<R: Runtime>(app: &AppHandle<R>) {
+    // Work that was stopped and comes to this only now: nobody would give the mouse back after it.
+    if input::called_off().is_err() {
+        return;
+    }
     // Before the watch begins: it judges by it.
     let live = crate::nova_live::on();
     input::set_quick(live);

@@ -798,7 +798,7 @@ mod win {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, IsWindowEnabled, SendInput, VkKeyScanExW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSEINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumChildWindows, EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetLastActivePopup, GetTopWindow, GW_ENABLEDPOPUP, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-        PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, ES_PASSWORD, ES_READONLY, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_NULL,
+        PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOT, GUITHREADINFO, SMTO_ABORTIFHUNG, SHOW_WINDOW_CMD, ES_PASSWORD, ES_READONLY, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, SET_WINDOW_POS_FLAGS, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_NULL,
         WINDOW_EX_STYLE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_THICKFRAME,
     };
 
@@ -1189,7 +1189,8 @@ mod win {
         let size = || rect_of(window).map(|(_, _, width, height)| (width, height)).ok_or_else(|| format!("{} wurde inzwischen geschlossen", target.label));
         let place = |(x, y, width, height): (i32, i32, i32, i32)| {
             // SAFETY: a plain call on a handle that was just checked.
-            let moved = unsafe { SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) };
+            // (One that hangs is only told to, as in `show`: this would wait for as long as it hangs.)
+            let moved = unsafe { SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | if IsHungAppWindow(window).as_bool() { SWP_ASYNCWINDOWPOS } else { SET_WINDOW_POS_FLAGS(0) }) };
             moved.map_err(|e| if out_of_reach(id) { ABOVE_NOVA.replace("{}", &target.label) } else { format!("Windows hat das Fenster nicht bewegt: {e}") })
         };
         let (there, scaling) = (fit(size()?), scaling_of(id));
