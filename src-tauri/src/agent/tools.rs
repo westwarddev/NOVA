@@ -341,7 +341,7 @@ pub fn definitions() -> Vec<ToolSpec> {
                 "type": "object",
                 "properties": {
                     "window": string("Window id from list_windows, program name, or part of the title."),
-                    "keys": { "type": "array", "items": { "type": "string" }, "description": "Key combinations in order, e.g. ['ctrl+w'], ['ctrl+l'], ['alt+f4'], ['enter']." },
+                    "keys": { "type": "array", "items": { "type": "string" }, "description": "Key combinations in order, e.g. ['ctrl+w'], ['ctrl+l'], ['alt+f4'], ['enter']. A German Word has its own: bold is ctrl+shift+f, italic ctrl+shift+k, underlined ctrl+shift+u (ctrl+b justifies the paragraph there)." },
                     "repeat": { "type": "integer", "description": "How often to send the keys, e.g. the number of tabs to close. 1 if left out, at most 200." },
                     "text": string("Text to type after the keys."),
                     "submit": { "type": "boolean", "description": "Press Enter after the text, to send a message or run a command. false if left out." },
@@ -359,7 +359,7 @@ pub fn definitions() -> Vec<ToolSpec> {
                     "element": string("The element's name as read_window showed it."),
                     "kind": { "type": "string", "enum": ["button", "checkbox", "dropdown", "input", "link", "item", "menu", "radio", "slider", "tab", "text", "tree", "cell", "document"], "description": "The element's kind, when the name alone is ambiguous." },
                     "index": { "type": "integer", "description": "Which match, counted from 0, when several have that name." },
-                    "text": string("Fill the field with this text instead of pressing it."),
+                    "text": string("Fill the field with this text instead of pressing it. It takes the place of what is in there; to write on behind that, use send_input."),
                 },
                 "required": ["window", "element"],
             }),
@@ -540,7 +540,7 @@ pub fn definitions() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "mouse",
-            description: "Use the mouse for the user, visibly, when they ask you to do it yourself (\"klick das an\"): click, double_click, right_click, middle_click, move, drag (to to_x/to_y or to_element) or scroll (amount notches, positive = up). The spot: x and y in pixels of your last look_at_screen picture, or element and window (exact for normal apps). The user confirms clicks unless their mode allows it; while NOVA works the mouse a banner shows it, and the user's own mouse movement or any key stops it. Not into NOVA itself or games with anti-cheat, and no right or middle click in terminals (that pastes and runs the clipboard). Look at the screen afterwards to check what happened. Several things in a row whose places you already see go into one call as steps (up to 40, x and y from the same picture): much faster than one call each. Drawings are never done with mouse: draw does them.",
+            description: "Use the mouse for the user, visibly, when they ask you to do it yourself (\"klick das an\"): click, double_click, right_click, middle_click, move, drag (to to_x/to_y or to_element) or scroll (amount notches, positive = up). The spot: x and y in pixels of your last look_at_screen picture, or element and window (exact for normal apps). The user confirms clicks unless their mode allows it; while NOVA works the mouse a banner shows it, and the user's own mouse movement or any key stops it. Not into NOVA itself or games with anti-cheat, and no right or middle click in terminals (that pastes and runs the clipboard). Look at the screen afterwards to check what happened, unless a picture came with the result. Several things in a row whose places you already see go into one call as steps (up to 40, x and y from the same picture): much faster than one call each. Drawings are never done with mouse: draw does them.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -847,7 +847,7 @@ pub fn definitions() -> Vec<ToolSpec> {
                     "element": string("The element's name as browser_read showed it."),
                     "kind": { "type": "string", "enum": ["button", "checkbox", "dropdown", "input", "link", "item", "menu", "radio", "tab"], "description": "The element's kind, when the name alone is ambiguous." },
                     "index": { "type": "integer", "description": "Which match, counted from 0, when several have that name." },
-                    "text": string("Fill the field with this text instead of pressing it."),
+                    "text": string("Fill the field with this text instead of pressing it. It takes the place of what is in there; to write on behind that, use send_input."),
                     "submit": { "type": "boolean", "description": "With text: press Enter afterwards, as in a search field." },
                 },
                 "required": ["element"],
@@ -1671,7 +1671,20 @@ const WINDOW_COMES_WITHIN: Duration = Duration::from_secs(8);
 /// "Öffne Paint und mach es groß" is two calls in one answer, and the second one came at once and
 /// was told that there is no such window.
 pub fn window_still_coming(input: &Value) -> bool {
-    crate::shell::opened_within(WINDOW_COMES_WITHIN) && input["window"].as_str().map(str::trim).filter(|wanted| !wanted.is_empty() && wanted.trim_start_matches('#').parse::<isize>().is_err()).is_some_and(|wanted| pc::no_such_window(&pc::windows(), wanted))
+    if !crate::shell::opened_within(WINDOW_COMES_WITHIN) {
+        return false;
+    }
+    let wanted = windows_named(input);
+    !wanted.is_empty() && {
+        let windows = pc::windows();
+        wanted.iter().any(|wanted| pc::no_such_window(&windows, wanted))
+    }
+}
+
+/// The windows a call names by their name, those of its `steps` too. An id is there or gone for good.
+fn windows_named(input: &Value) -> Vec<&str> {
+    let steps = input["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    std::iter::once(input).chain(steps).filter_map(|call| call["window"].as_str()).map(str::trim).filter(|wanted| !wanted.is_empty() && wanted.trim_start_matches('#').parse::<isize>().is_err()).collect()
 }
 
 /// Between two looks for that window, and once more when it is there: it still has to draw itself.
@@ -1723,7 +1736,7 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
                 Found::Sure(_, action, title) => safe(action, title),
                 Found::Several(names) => Err(format!("Das könnte eins von diesen sein: {}.", names.join(", "))),
                 Found::Nothing if crate::nova_live::command::perhaps_live(name) => safe(Action::StartLive, "NOVA Live starten".into()),
-                Found::Nothing => Err(format!("Es ist keine App und kein Spiel namens „{name}“ installiert")),
+                Found::Nothing => Err(format!("Es ist keine App und kein Spiel namens „{name}“ installiert. Gibt es das als Webseite, öffnet open_website sie.")),
             }
         }
         "open_website" => {
@@ -3045,7 +3058,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         }
         Action::SearchWeb(query) => {
             crate::shell::open_url(&format!("https://www.google.com/search?q={}", crate::shell::encode_query(query)))?;
-            Ok(Outcome { for_model: format!("Opened a web search for “{query}” in the default browser. You can't see its results."), summary: "In deinem Browser geöffnet".into(), ..Outcome::default() })
+            Ok(Outcome { for_model: format!("Opened a web search for “{query}” in the default browser. The results are on the user's screen; browser_read reads them if you need them."), summary: "In deinem Browser geöffnet".into(), ..Outcome::default() })
         }
         Action::ReadWebpage(url) => {
             let page = super::web::read(url)?;
@@ -3347,11 +3360,13 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
                 sent = pc::send_input(target, keys, *repeat, text.as_deref())?;
             }
             if *submit {
-                sent += pc::send_input(target, &[pc::parse_combo("enter")?], 1, None)?;
+                // Told only what came in between, the AI writes all of it a second time.
+                let written = |problem: String| if text.is_some() { format!("{}. Der Text steht schon da, nur das Enter danach fehlt noch.", problem.trim_end_matches('.')) } else { problem };
+                sent += pc::send_input(target, &[pc::parse_combo("enter")?], 1, None).map_err(written)?;
             }
             let said = format!("Sent {sent} key press(es){}{} to {}", if text.is_some() { " and the text" } else { "" }, if *submit { ", then Enter," } else { "" }, target.label);
             let summary = format!("In {} getippt{}", target.label, if *submit { " und Enter gedrückt" } else { "" });
-            Ok(Outcome { for_model: format!("{said}. Check with read_window if it matters whether the app reacted."), summary, ..Outcome::default() })
+            Ok(Outcome { for_model: format!("{said}.{}", look_yourself(app, "Check with read_window if it matters whether the app reacted.")), summary, ..Outcome::default() })
         }
         Action::UseElement { target, element, kind, index, text } => {
             let used = crate::shell::with_com(false, || pc::use_element(target, element, kind.as_deref(), *index, text.as_deref()));
@@ -3904,9 +3919,15 @@ It works once within 10 minutes; the page itself explains the rest."),
         }
         Action::BrowserUse { target, element, kind, index, text, submit } => {
             let said = crate::shell::with_com(false, || pc::use_page_element(target, element, kind.as_deref(), *index, text.as_deref(), *submit))?;
-            Ok(Outcome { for_model: format!("{said}. Use browser_read to see the result."), summary: said, ..Outcome::default() })
+            Ok(Outcome { for_model: format!("{said}.{}", look_yourself(app, "Use browser_read to see the result.")), summary: said, ..Outcome::default() })
         }
     }
+}
+
+/// How the AI sees what became of it. Not in NOVA Live, where a picture comes along by itself:
+/// told both, it looked once more, another round of a second or two.
+fn look_yourself<R: Runtime>(app: &AppHandle<R>, how: &str) -> String {
+    if crate::nova_live::on() && super::phone(app).is_none() { String::new() } else { format!(" {how}") }
 }
 
 /// Longer than this nobody waits in a conversation; the search goes on and shows on the page.
@@ -4054,6 +4075,13 @@ mod tests {
             assert!(!tool.schema.to_string().contains("additionalProperties"));
             assert!(tool.description.len() > 20);
         }
+    }
+
+    #[test]
+    fn a_window_that_still_comes_up_is_waited_for_in_steps_too() {
+        assert_eq!(windows_named(&json!({ "window": "Paint", "element": "Pinsel" })), ["Paint"]);
+        assert_eq!(windows_named(&json!({ "steps": [{ "element": "Datei", "window": "Word" }, { "x": 1, "y": 2 }, { "element": "Öffnen", "window": " " }] })), ["Word"]);
+        assert!(windows_named(&json!({ "window": "#1234" })).is_empty() && windows_named(&json!({ "action": "click", "x": 1, "y": 2 })).is_empty(), "nothing to wait for");
     }
 
     #[test]
