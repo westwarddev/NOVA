@@ -82,7 +82,7 @@ const PLACES_BEHIND: &[&[&str]] = &[
 ];
 /// "Schreib den Satz Ich bin da": said of the words, and none of them.
 const QUOTES: &[&[&str]] = &[
-    &["das", "wort"], &["den", "satz"], &["den", "text"], &["folgenden", "satz"], &["den", "folgenden", "satz"], &["den", "folgenden", "text"], &["das", "folgende"], &["diesen", "text"], &["diesen", "satz"], &["dieses", "wort"], &["die", "worte"], &["die", "zahl"], &["den", "buchstaben"],
+    &["das", "wort"], &["den", "satz"], &["den", "text"], &["folgenden", "satz"], &["den", "folgenden", "satz"], &["den", "folgenden", "text"], &["das", "folgende"], &["diesen", "text"], &["diesen", "satz"], &["dieses", "wort"], &["die", "worte"], &["die", "zahl"], &["die", "nummer"], &["den", "code"], &["den", "buchstaben"],
 ];
 /// "Komm rein", "Ich schaue mal rein": there the word belongs to the text.
 const GOES_IN: &[&str] = &["komm", "kam", "geh", "ging", "schau", "guck", "pass", "lass", "fall", "regn", "darf", "kann", "will", "muss", "leg", "steck", "bring", "mach"];
@@ -91,7 +91,7 @@ const MANNERS: &[&str] = &["langsam", "langsamer", "schnell", "schneller", "laut
 /// What follows "Schreib" when something is to be made up, sent or drawn: the AI's work.
 const NOT_WORDS: &[&str] = &[
     "ein", "eine", "einen", "einem", "einer", "mir", "uns", "ihm", "ihr", "ihnen", "an", "dem", "was", "etwas", "irgendwas", "weiter", "noch", "darunter", "drunter", "darüber", "drüber", "daneben", "unten", "oben", "links", "rechts", "auf", "in", "ins", "im", "unter", "über", "dazu", "dahinter",
-    "zurück", "mit", "alles", "das", "es", "bitte", "meinen", "meine", "meinem", "meiner", "mehr", "eins", "zwei", "drei", "code", "text",
+    "zurück", "mit", "bei", "alles", "das", "es", "bitte", "meinen", "meine", "meinem", "meiner", "mehr", "eins", "zwei", "drei", "code", "text",
     "nicht", "nichts", "kein", "keine", "keinen", "nochmal", "nochmals", "neu", "um", "fertig", "größer", "kleiner", "schöner", "ordentlicher", "deutlicher", "dir", "euch", "allen", "jemandem", "deinem", "deiner", "seinem", "seiner", "ihrem", "ihrer", "unserem", "unserer", "mama", "papa", "mutti", "vati", "oma", "opa",
 ];
 /// Fields and programs with a name, and a look or a language: whether the keyboard is there, or
@@ -161,8 +161,10 @@ pub fn typed(text: &str) -> Option<Typed> {
     if let Some(quote) = QUOTES.iter().find(|quote| begins_with(&said[at..], quote)) {
         // "Schreib den Satz: Ich bin da". But "Schreib den Text neu", "Schreib das Wort nochmal".
         at += quote.len();
-        let words_begin = said.get(at).is_some_and(|(from, _, w)| text[*from..].starts_with(char::is_uppercase) || quote[quote.len() - 1] == "zahl" && (w.starts_with(|c: char| c.is_ascii_digit()) || super::count::number(w).is_some()) || text[..said[at - 1].1].ends_with([':', ',']) || matches!(w.as_str(), "ich" | "wir" | "du"));
-        if !words_begin {
+        let numbered = matches!(quote[quote.len() - 1], "zahl" | "nummer" | "code");
+        let words_begin = said.get(at).is_some_and(|(from, _, w)| !numbered && text[*from..].starts_with(char::is_uppercase) || numbered && (w.starts_with(|c: char| c.is_ascii_digit()) || super::count::number(w).is_some()) || text[..said[at - 1].1].ends_with([':', ',']) || matches!(w.as_str(), "ich" | "wir" | "du"));
+        // "Gib den Code 1234 ein": into the field of that name.
+        if !words_begin || numbered && verb == Verb::Give {
             return None;
         }
         sure = true;
@@ -265,7 +267,7 @@ fn elsewhere(rest: &[Word]) -> bool {
         let which = named > at + 1 && (super::count::place(word(named)).is_some() || matches!(word(named), "andere" | "anderen" | "nächste" | "nächsten" | "obere" | "obersten" | "untere" | "linke" | "rechte"));
         // "Max auf Discord Hallo". But "Wir sind auf Discord erreichbar".
         let theirs = named == at + 1 && (1..=2).contains(&at) && PROGRAMS.contains(&word(named)) && !rest[..at].iter().any(|(.., w)| NO_NAMES.contains(&w.as_str()) || matches!(w.as_str(), "bin" | "ist" | "sind" | "war" | "geht" | "schreib"));
-        which && matches!(word(named + 1), "" | "feld" | "textfeld" | "zeile" | "spalte" | "und") || ELSEWHERE.contains(&word(named)) && (at == 0 || named + 1 == rest.len()) || theirs
+        which && matches!(word(named + 1), "" | "feld" | "textfeld" | "zeile" | "spalte" | "und") || ELSEWHERE.contains(&word(named)) && (at == 0 || named + 1 == rest.len()) || theirs || word(named) == "zelle" && named + 2 == rest.len()
     })
 }
 
@@ -662,6 +664,10 @@ fn with_marks(text: &str, capital: &mut bool) -> String {
             out.push(sign);
             out.push_str(raw[at + 1].to_lowercase().trim_end_matches(['.', ',']));
             at += 2;
+            // "Die Datei heißt Rechnung Punkt PDF.": that sentence ends there.
+            if at == raw.len() && at > 4 && raw[at - 1].ends_with('.') {
+                out.push('.');
+            }
             said_mark = false;
             continue;
         }
@@ -696,6 +702,11 @@ fn with_marks(text: &str, capital: &mut bool) -> String {
 
 /// "Google punkt de", "max punkt müller at gmail punkt com": the sign that word stands for.
 fn in_an_address(plain: &[String], at: usize) -> Option<char> {
+    // "3 Komma 5"
+    let digits = |at: Option<usize>| at.and_then(|at| plain.get(at)).is_some_and(|w| w.chars().all(|c| c.is_ascii_digit()));
+    if plain.get(at)? == "komma" && digits(at.checked_sub(1)) && digits(Some(at + 1)) {
+        return Some(',');
+    }
     let sign = match plain.get(at)?.as_str() {
         "punkt" => '.',
         "at" | "ät" | "klammeraffe" => '@',
@@ -720,6 +731,10 @@ fn is_a_word(raw: &[&str], plain: &[String], at: usize) -> bool {
         return false;
     }
     let two_before = word(at.checked_sub(2));
+    // "Das Komma fehlt." But "Das Komma was du sagst".
+    if before == "das" && !matches!(after, "" | "was") && (at == 1 || raw[at - 2].ends_with(['.', '?', '!'])) {
+        return true;
+    }
     let to_it = |w: &str| matches!(w, "einem" | "dem" | "keinem" | "diesem" | "jedem" | "welchem" | "am" | "im" | "zum" | "beim" | "vom");
     if !name.ends_with("punkt") {
         // "Lädst du mich ein Fragezeichen" is a question, "Da fehlt ein Fragezeichen" isn't.
@@ -865,6 +880,7 @@ mod tests {
             ("Schreib den Satz: ich bin gleich da", "ich bin gleich da", true),
             ("Schreib das Wort Haus", "Haus", true),
             ("Schreib die Zahl 5", "5", true),
+            ("Tippe den Code 1234 ein", "1234", true),
             ("Tippe max@web.de ist meine neue Adresse", "max@web.de ist meine neue Adresse", true),
             ("Tippe iPhone ist mir zu teuer", "iPhone ist mir zu teuer", true),
             ("Schreib Hallo Welt und dann neue Zeile und dann Max", "Hallo Welt\nMax", false),
@@ -913,7 +929,7 @@ mod tests {
             "Schreib Mama ich komme später", "Schreib Max, wann kommst du", "Schreib Lisa: Bin gleich da", "Schreib Hallo an Max", "Diktiere eine Mail an Luca", "Schreib nichts mehr", "Schreib Hallo und dann schick es ab", "Schreib Hallo und abschicken", "Schreib Hallo, schick es ab", "Schreib Hallo und klick auf OK", "Tippe 500 und bestätige", "Tipp da drauf", "Tippe Enter",
             "Schreibt ihr noch?", "Tippt er schon wieder?", "Schreiben wir morgen eine Arbeit?",
             "Schreib hier eine Entschuldigung rein", "Schreib hier ein kurzes Gedicht über Katzen", "Schreib hier rein: ein Gedicht über Katzen", "Tippe einen Text über Hunde", "Schreib da irgendwas rein", "Schreib da was Schönes rein", "Schreib hier rein, dass ich später komme", "Schreib da oben Hallo rein", "Gib mein Passwort ein", "Gib den Code 1234 ein", "Tippe das Passwort",
-            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal", "Schreib langsamer", "Tippe Hallo und drück Tab", "Tippe Hallo und drück Strg S", "Schreib Hallo Welt, drück Enter und schreib wie geht's", "Schreib hier Hallo und mach das fett", "Schreib Hallo und drück auf Senden", "Schreib nicht so schnell", "Tippe schneller", "Schreib mein Passwort rein", "Schreib Max auf Discord Hallo", "Schreib Max im Teams Chat Hallo",
+            "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal", "Schreib langsamer", "Schreib bei Name Max", "Schreib Hallo in Zelle B2", "Schreib den Code Zeile für Zeile", "Tippe Hallo und drück Tab", "Tippe Hallo und drück Strg S", "Schreib Hallo Welt, drück Enter und schreib wie geht's", "Schreib hier Hallo und mach das fett", "Schreib Hallo und drück auf Senden", "Schreib nicht so schnell", "Tippe schneller", "Schreib mein Passwort rein", "Schreib Max auf Discord Hallo", "Schreib Max im Teams Chat Hallo",
         ] {
             assert_eq!(super::typed(said), None, "{said}");
         }
@@ -1012,10 +1028,13 @@ mod tests {
             ("Geht das Fragezeichen Ausrufezeichen", "Geht das?!"),
             ("Na ja Punkt Punkt Punkt", "Na ja..."),
             ("Ich komme heute späterpunkt, bis dann!", "Ich komme heute später. Bis dann!"),
+            ("Das Komma was du sagst Komma stimmt", "Das, was du sagst, stimmt"),
+            ("Ich brauche 3 Komma 5 Kilo.", "Ich brauche 3,5 Kilo."),
+            ("Die Datei heißt Rechnung Punkt PDF.", "Die Datei heißt Rechnung.pdf."),
         ] {
             assert_eq!(marks(said), written, "{said}");
         }
-        for said in ["Das ist ein wichtiger Punkt.", "Das ist der Punkt.", "Das ist unser Treffpunkt.", "Zu diesem Punkt habe ich eine Frage.", "Wir treffen uns Punkt acht.", "Punkt für Punkt.", "Da fehlt ein Komma.", "Da fehlt ein Fragezeichen.", "Ich habe drei Komma fünf Prozent."] {
+        for said in ["Das ist ein wichtiger Punkt.", "Das ist der Punkt.", "Das ist unser Treffpunkt.", "Zu diesem Punkt habe ich eine Frage.", "Wir treffen uns Punkt acht.", "Punkt für Punkt.", "Da fehlt ein Komma.", "Das Komma fehlt.", "Da fehlt ein Fragezeichen.", "Ich habe drei Komma fünf Prozent."] {
             assert_eq!(marks(said), said);
         }
     }
