@@ -1082,8 +1082,16 @@ fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
     if how == names::Called::Page {
         // One tab of many: the others stay.
         let Some(browser) = windows.iter().find(|w| w.hwnd == window).map(labelled) else { return Ok(Done::Ai) };
+        let title = windows.iter().find(|w| w.hwnd == window).map(|w| w.title.clone());
         pc::send_input(&browser, &[pc::parse_combo("ctrl+w")?], 1, None)?;
-        return Ok(Done::Did(format!("{what} geschlossen")));
+        // The browser may ask first ("Website verlassen?"), and the page stays until then.
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(100));
+            if !pc::windows().iter().any(|w| w.hwnd == window && Some(&w.title) == title.as_ref()) {
+                return Ok(Done::Did(format!("{what} geschlossen")));
+            }
+        }
+        return Ok(Done::Did(format!("{what} ist noch offen, vielleicht fragt der Browser nach")));
     }
     let Ok(prepared) = tools::prepare(app, "window_action", &json!({ "window": window.to_string(), "action": "close" })) else { return Ok(Done::Ai) };
     tools::execute(app, &prepared.action)?;
