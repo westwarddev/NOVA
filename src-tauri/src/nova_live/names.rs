@@ -547,7 +547,7 @@ mod tests {
         const GAMES: &[&str] = &["Counter-Strike 2", "Euro Truck Simulator 2", "Fortnite", "Grand Theft Auto V Legacy", "Red Dead Redemption 2", "Factorio", "Portal", "Rust", "Swords of Legends Online", "Tom Clancy's Rainbow Six Siege", "The Witcher 3: Wild Hunt", "EA SPORTS FC™ 25"];
         for (said, name) in [
             ("gta 5", "Grand Theft Auto V Legacy"), ("gta fünf", "Grand Theft Auto V Legacy"), ("gta", "Grand Theft Auto V Legacy"), ("grand theft auto 5", "Grand Theft Auto V Legacy"), ("cs 2", "Counter-Strike 2"), ("cs2", "Counter-Strike 2"), ("counter strike", "Counter-Strike 2"), ("counter strike zwei", "Counter-Strike 2"), ("red dead redemption zwei", "Red Dead Redemption 2"),
-            ("ets 2", "Euro Truck Simulator 2"), ("rainbow six", "Tom Clancy's Rainbow Six Siege"), ("witcher", "The Witcher 3: Wild Hunt"), ("witcher 3", "The Witcher 3: Wild Hunt"), ("fort nite", "Fortnite"), ("fc25", "EA SPORTS FC™ 25"), ("fc 25", "EA SPORTS FC™ 25"),
+            ("ets 2", "Euro Truck Simulator 2"), ("rainbow six", "Tom Clancy's Rainbow Six Siege"), ("witcher", "The Witcher 3: Wild Hunt"), ("witcher 3", "The Witcher 3: Wild Hunt"), ("the witcher 3", "The Witcher 3: Wild Hunt"), ("fort nite", "Fortnite"), ("fc25", "EA SPORTS FC™ 25"), ("fc 25", "EA SPORTS FC™ 25"),
         ] {
             assert_eq!(opens(said, GAMES).map(|(name, _)| name), Some(name), "{said}");
         }
