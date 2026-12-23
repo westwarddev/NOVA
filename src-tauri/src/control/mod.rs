@@ -310,7 +310,7 @@ impl On {
 
     /// Whether a click at `spot` would hit another window instead, or no screen at all.
     fn covered(&self, (x, y): (i32, i32), windows: &[pc::WindowInfo]) -> bool {
-        !input::on_a_screen(x, y) || under(x, y).is_some_and(|(hwnd, pid)| self.is_under((hwnd, input::owner_of(hwnd), pid), windows))
+        !input::on_a_screen(x, y) || under((x, y), true).is_some_and(|(hwnd, pid)| self.is_under((hwnd, input::owner_of(hwnd), pid), windows))
     }
 
     /// `owner`: the window a dialog belongs to. A menu often names none, so what belongs to
@@ -375,7 +375,7 @@ pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
     // What lies over it now isn't what gets clicked. Only NOVA's panel stays on top of anything
     // that comes up.
     if let Some(on) = point.on.as_ref().filter(|on| on.covered((point.x, point.y), &windows)) {
-        if under(point.x, point.y).is_some_and(|(hwnd, pid)| pid == std::process::id() && input::stays_on_top(hwnd)) {
+        if under((point.x, point.y), true).is_some_and(|(hwnd, pid)| pid == std::process::id() && input::stays_on_top(hwnd)) {
             return Err(ITSELF.into());
         }
         return in_window(on.target.label.clone(), on.target.pid, action);
@@ -384,13 +384,26 @@ pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
 }
 
 /// The window a click there hits. The island lets the mouse through while NOVA has it
-/// (island.rs), so what is behind it counts.
-fn under(x: i32, y: i32) -> Option<(isize, u32)> {
-    let (hwnd, pid) = input::window_at(x, y)?;
-    if pid == std::process::id() && crate::capture::title_of(hwnd).as_deref() == Some(crate::island::TITLE) {
-        return input::window_behind(hwnd, x, y);
+/// (island.rs), so what is behind it counts. The dock does for what lies in a window
+/// (`dock_aside`, then `through_the_dock`), and around its bar there is nothing of it to see,
+/// though its window takes the mouse there while the user's pointer rests on the bar.
+fn under(spot: (i32, i32), through_the_dock: bool) -> Option<(isize, u32)> {
+    let mut there = input::window_at(spot.0, spot.1)?;
+    while there.1 == std::process::id() && looked_through(crate::capture::title_of(there.0).as_deref(), through_the_dock || !crate::dock::shows_at(spot)) {
+        there = input::window_behind(there.0, spot.0, spot.1)?;
     }
-    Some((hwnd, pid))
+    Some(there)
+}
+
+fn looked_through(title: Option<&str>, dock_too: bool) -> bool {
+    title == Some(crate::island::TITLE) || (dock_too && title == Some(crate::dock::TITLE))
+}
+
+/// The dock out of the way of what this is for, until it is done. Not where the dock itself was
+/// picked in a picture (`seen`): there it is the taskbar. A pointer that only moves is in nobody's
+/// way, and may call it.
+fn dock_aside(action: MouseAction, seen: impl IntoIterator<Item = (i32, i32)>) -> Option<crate::dock::Aside> {
+    (action != MouseAction::Move && !seen.into_iter().any(crate::dock::shows_at)).then(crate::dock::step_aside)
 }
 
 fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo]) -> Result<String, String> {
@@ -398,7 +411,7 @@ fn may_click_at(x: i32, y: i32, action: MouseAction, windows: &[pc::WindowInfo])
     if !input::on_a_screen(x, y) {
         return Err("Diese Stelle ist gerade auf keinem Bildschirm (weggescrollt, oder das Fenster ist minimiert).".into());
     }
-    let Some((hwnd, pid)) = under(x, y) else { return Ok("Bildschirm".into()) };
+    let Some((hwnd, pid)) = under((x, y), crate::dock::gives_way()) else { return Ok("Bildschirm".into()) };
     if pid == std::process::id() {
         // The dock is there instead of the taskbar, so NOVA may start things from it. Nothing
         // in it says yes to one of NOVA's own questions.
@@ -559,11 +572,15 @@ impl MouseAction {
 
 /// Clicks, drags or scrolls for the user, visibly.
 pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point, to: Option<&Point>, amount: i32) -> Result<Done, String> {
+    let dock = dock_aside(action, [Some(point), to].into_iter().flatten().filter(|p| p.on.is_none()).map(|p| (p.x, p.y)));
     may_click(point, action)?;
     if let Some(to) = to {
         may_click(to, action)?;
     }
     take_over(app);
+    if let Some(dock) = &dock {
+        dock.wait();
+    }
     let point = &uncovered(point)?;
     let to = to.map(uncovered).transpose()?;
     let to = to.as_ref();
@@ -631,13 +648,20 @@ pub fn has_mouse() -> bool {
 /// NOVA Live's own click, outside any request to the AI: nothing is taken over or shown, and
 /// what an earlier "Stopp" held up doesn't hold up this.
 pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> {
+    // "Klick" is for what the pointer is on, the dock too. All else is a control of some window.
+    let dock = dock_aside(action, input::cursor().filter(|at| *at == (x, y)));
     let window = may_click_at(x, y, action, &pc::windows())?;
     // The browser's tabs lie behind the island, which takes the mouse once the pointer is over it.
     *lock(&CLICKS) = Some(Instant::now() + Duration::from_secs(3));
-    let clicked = input::by_itself(|| match action {
-        MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
-        MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
-        _ => input::click(x, y, input::Button::Left, 1),
+    let clicked = input::by_itself(|| {
+        if let Some(dock) = &dock {
+            dock.wait();
+        }
+        match action {
+            MouseAction::DoubleClick => input::click(x, y, input::Button::Left, 2),
+            MouseAction::RightClick => input::click(x, y, input::Button::Right, 1),
+            _ => input::click(x, y, input::Button::Left, 1),
+        }
     });
     // A slow program looks only a moment later where the click went.
     *lock(&CLICKS) = Some(Instant::now() + Duration::from_millis(200));
@@ -646,8 +670,10 @@ pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> 
 
 /// NOVA Live's own turn of the wheel over a window, where nothing better scrolls it.
 pub fn wheel_now(x: i32, y: i32, notches: i32) -> Result<(), String> {
+    let dock = crate::dock::step_aside();
     may_click_at(x, y, MouseAction::Scroll, &pc::windows())?;
     input::by_itself(|| {
+        dock.wait();
         let before = input::cursor();
         let done = input::scroll(x, y, notches, false);
         // The pointer goes back to where the user had it.
@@ -798,6 +824,10 @@ pub fn mouse_steps<R: Runtime>(app: &AppHandle<R>, steps: &[MouseStep]) -> Resul
     let mut result = Ok(());
     let mut hits: Vec<String> = Vec::new();
     for (i, step) in steps.iter().enumerate() {
+        let dock = dock_aside(step.action, [step.points.first(), step.points.last()].into_iter().flatten().copied().filter(|_| step.on.is_none()));
+        if let Some(dock) = &dock {
+            dock.wait();
+        }
         let (x, y) = match landing(step, i > 0, live) {
             Ok((spot, hit)) => {
                 hits.extend(hit.map(|hit| format!("{}: {hit}", i + 1)));
@@ -1384,6 +1414,38 @@ mod tests {
         assert!(on.is_under((5, 5, std::process::id()), &windows), "NOVA's own window lies over it");
         // Its own dialog, and an open menu, whichever process shows it.
         assert!(!on.is_under((11, 10, 10), &windows) && !on.is_under((30, 30, 10), &windows) && !on.is_under((31, 31, 77), &windows));
+    }
+
+    #[test]
+    fn a_click_goes_through_the_island_and_the_dock_but_not_the_rest_of_nova() {
+        for dock_too in [false, true] {
+            assert!(looked_through(Some(crate::island::TITLE), dock_too));
+            assert_eq!(looked_through(Some(crate::dock::TITLE), dock_too), dock_too, "a click on the dock's bar is for the dock");
+            assert!(!looked_through(Some("NOVA AI"), dock_too) && !looked_through(Some("NOVA"), dock_too) && !looked_through(None, dock_too));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn what_lies_under_the_empty_part_of_the_docks_window_is_clicked() {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
+        let canvas = "Leinwand";
+        // SAFETY: windows of this thread, gone at the end of the test.
+        let made = [(canvas, 0), (crate::dock::TITLE, 100), (crate::island::TITLE, 100)].map(|(title, y)| unsafe {
+            CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Button"), &HSTRING::from(title), WS_POPUP | WS_VISIBLE, 0, y, 200, 200, None, None, None, None)
+        });
+        let title = |found: Option<(isize, u32)>| found.and_then(|(hwnd, _)| crate::capture::title_of(hwnd));
+        let found = [input::window_at(50, 150), under((50, 150), false), under((50, 50), false)].map(title);
+        // Without a desktop there are no windows.
+        let all_there = made.iter().all(Result::is_ok);
+        for window in made.into_iter().flatten() {
+            // SAFETY: as above.
+            let _ = unsafe { DestroyWindow(window) };
+        }
+        if all_there {
+            assert_eq!(found, [Some(crate::island::TITLE.to_string()), Some(canvas.into()), Some(canvas.into())]);
+        }
     }
 
     #[test]

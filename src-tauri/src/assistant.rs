@@ -610,7 +610,9 @@ pub fn ready_for_live<R: Runtime>(app: &AppHandle<R>) {
                 Err(error) => eprintln!("[NOVA] assistant panel unavailable: {error}"),
             }
         }
-        let _ = app.state::<crate::apps::AppCatalog>().scanned(false);
+        // What was installed since NOVA started can be opened by its name too.
+        let apps = app.state::<crate::apps::AppCatalog>();
+        let _ = apps.scanned(apps.older_than(Duration::from_secs(5 * 60)));
     });
 }
 
