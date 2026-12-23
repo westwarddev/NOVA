@@ -769,7 +769,7 @@ pub fn can_be_clicked(kind: &str) -> bool {
 
 /// Whether a field goes by the name of a search ("Suchen", "Wikipedia durchsuchen", "Produktsuche",
 /// "Find or start a conversation"): NOVA Live types into it. A "Grund des Besuchs" is none.
-fn names_a_search(name: &str) -> bool {
+pub fn names_a_search(name: &str) -> bool {
     name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| {
         let other = ["besuch", "versuch", "untersuch", "gesuch", "ersuch"].iter().any(|part| word.contains(part));
         ["such", "search", "find"].iter().any(|start| word.starts_with(start)) || (!other && ["durchsuch", "suche", "search"].iter().any(|part| word.contains(part)))

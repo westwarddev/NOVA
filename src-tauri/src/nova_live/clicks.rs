@@ -115,14 +115,11 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
         return Ok(no);
     }
     // One click only marks a symbol on the desktop, and that is hardly what was meant.
-    if front.label == pc::DESKTOP && hand == Hand::Left {
-        return Ok(Done::Ai);
-    }
+    let hand = if front.label == pc::DESKTOP && hand == Hand::Left { Hand::Double } else { hand };
     let view = View::read(&front, Some(name))?;
     let found = view.named(name);
     let Some(&(mut first)) = found.first() else { return Ok(Done::Ai) };
-    let called = view.controls[first].name.clone();
-    if for_the_ai(&front, &called) || view.asks_gravely(&front) {
+    if for_the_ai(&front, &view.controls[first].name) || view.asks_gravely(&front) {
         return Ok(Done::Ai);
     }
     if found.len() > 1 && !above_the_numbers(&front) {
@@ -131,15 +128,19 @@ pub fn named<R: Runtime>(app: &AppHandle<R>, name: &str, hand: Hand) -> Result<D
         if spots.len() > 1 {
             let count = spots.len();
             let alike = spots.iter().all(|spot| spot.name == spots[0].name);
+            let called = short(&view.controls[first].name);
             stand(app, Shown { id: 0, window: front, rect, spots, view, hand, wanted: Some(name.to_string()), since: Instant::now() }, screen, None);
             // "Speichern unter" and "Speichern und schließen", for "Speichern".
-            return Ok(Done::Did(if alike { format!("„{}“ gibt es {count}-mal. Welche Nummer?", short(&called)) } else { format!("„{name}“ passt auf {count} Knöpfe. Welche Nummer?") }));
+            return Ok(Done::Did(if alike { format!("„{called}“ gibt es {count}-mal. Welche Nummer?") } else { format!("„{name}“ passt auf {count} Knöpfe. Welche Nummer?") }));
         }
-        // The others lie under something.
+        // The others lie under something. This one can be the "Weiter zur Kasse" of two "Weiter".
         first = spots.first().map_or(first, |spot| spot.at);
+        if for_the_ai(&front, &view.controls[first].name) {
+            return Ok(Done::Ai);
+        }
     }
     click_on(&front, &view.controls[first], view.seen[first].rect, hand)?;
-    Ok(did(&format!("„{}“", short(&called)), hand))
+    Ok(did(&format!("„{}“", short(&view.controls[first].name)), hand))
 }
 
 /// Windows draws its Start menu and its search above everything, also above the numbers.
@@ -168,11 +169,12 @@ fn click_on(window: &pc::Target, control: &pc::Control, seen: Rect, hand: Hand) 
     }
     let (x, y) = middle(seen);
     if !within_reach(control, (x, y), &others(window.hwnd)) {
-        return Err(format!("„{}“ liegt gerade unter einem anderen Fenster.", short(&control.name)));
+        // (Without its name: this goes into the log, and a name can be a chat with its last message.)
+        return Err("Das liegt gerade unter einem anderen Fenster.".into());
     }
     // The middle of a card is now and then its button "Kaufen".
-    if let Some(there) = pc::control_at(x, y, Duration::from_millis(400)).filter(|there| for_the_ai(window, &there.name)) {
-        return Err(format!("Dort liegt auch „{}“, und das klicke ich nicht einfach so an.", short(&there.name)));
+    if pc::control_at(x, y, Duration::from_millis(400)).is_some_and(|there| for_the_ai(window, &there.name)) {
+        return Err("Dort liegt auch ein Knopf, den ich nicht einfach so anklicke.".into());
     }
     control::click_now(x, y, action(hand)).map(|_| ())
 }
@@ -427,7 +429,59 @@ fn fits(name: &[String], wanted: &[String], clickable: bool) -> Option<u8> {
     // "Einstellung" for "Einstellungen", "Abo" for "Abos".
     let same = name.len() == wanted.len() && name[..name.len() - 1] == wanted[..wanted.len() - 1];
     let ending = name.last().and_then(|word| word.strip_prefix(last.as_str())).map(|rest| rest.chars().count());
-    (same && last.chars().count() >= 3 && ending.is_some_and(|more| more <= 2) && last.parse::<u32>().is_err()).then_some(4)
+    if same && last.chars().count() >= 3 && ending.is_some_and(|more| more <= 2) && last.parse::<u32>().is_err() {
+        return Some(4);
+    }
+    // "Einstellungen" for Discord's "Benutzereinstellungen". Only long words with a whole one before
+    // them: "Melden" is neither "Anmelden" nor "Abmelden".
+    let compound = |word: &String| word.strip_suffix(last.as_str()).is_some_and(|before| before.chars().count() >= 4);
+    (wanted.len() == 1 && last.chars().count() >= 8 && name.len() <= 3 && name.iter().any(compound)).then_some(5)
+}
+
+/// "Aktivieren" and "Deaktivieren", "Anmelden" and "Abmelden": nearly the same letters, and the opposite.
+fn another_verb(said: &str, read: &str) -> bool {
+    const BEFORE: [&str; 15] = ["", "an", "ab", "auf", "zu", "aus", "ein", "de", "un", "im", "ex", "be", "ent", "vor", "nach"];
+    let rest = |word: &str, before: &str| word.strip_prefix(before).filter(|rest| rest.chars().count() >= 4).map(str::to_string);
+    said != read && BEFORE.iter().any(|a| rest(said, a).is_some_and(|said| BEFORE.iter().any(|b| rest(read, b).as_deref() == Some(said.as_str()))))
+}
+
+/// A field as it is spoken of, whatever the program calls it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Field {
+    /// "Suchen", "YouTube durchsuchen" …
+    Search,
+    /// The browser's own line.
+    Address,
+    /// The only one to write in.
+    Text,
+}
+
+fn field(wanted: &[String]) -> Option<Field> {
+    let [one] = wanted else { return None };
+    match one.as_str() {
+        "suchfeld" | "suchleiste" | "suchzeile" | "suchbalken" | "suche" => Some(Field::Search),
+        "adressleiste" | "adresszeile" | "adressfeld" => Some(Field::Address),
+        "feld" | "textfeld" | "eingabefeld" | "schreibfeld" | "nachrichtenfeld" | "chatfeld" => Some(Field::Text),
+        _ => None,
+    }
+}
+
+/// Where that field is, if it is a clear case. A page's search goes before the browser's "Adress-
+/// und Suchleiste", and one to write in before a list ("Suchen in: Alle Kategorien").
+fn place_of(field: Field, controls: &[Named]) -> Option<usize> {
+    let address = |c: &Named| !c.on_page && c.name.to_lowercase().contains("adress");
+    let mut fields = controls.iter().enumerate().filter(|(_, c)| matches!(c.kind, "input" | "dropdown") && c.rect.2 > 0 && c.rect.3 > 0);
+    match field {
+        Field::Search => fields.filter(|(_, c)| pc::names_a_search(c.name)).min_by_key(|(_, c)| (!c.on_top, !c.on_page, c.kind != "input", c.rect.1)).map(|(i, _)| i),
+        Field::Address => fields.find(|(_, c)| address(c)).map(|(i, _)| i),
+        Field::Text => {
+            // Beside a page or a letter it is that one that is meant, and not the size of the font.
+            let paper = controls.iter().any(|c| c.kind == "document");
+            let mut left = fields.filter(|(_, c)| c.kind == "input" && (c.on_page || !paper) && !address(c) && !pc::names_a_search(c.name));
+            let (at, _) = left.next()?;
+            left.next().is_none().then_some(at)
+        }
+    }
 }
 
 /// The buttons of the window itself: "Schließen" on a page or in a menu comes before the one that
@@ -455,23 +509,42 @@ fn meant(controls: &[Named], name: &str, frame: Option<Rect>) -> Vec<usize> {
             .collect()
     };
     let mut found = by_words(&wanted);
+    if let Some(at) = field(&wanted).filter(|_| !found.iter().any(|(fit, _)| *fit == 0)).and_then(|field| place_of(field, controls)) {
+        return vec![at];
+    }
     if found.is_empty() {
+        // "Ordner Bilder", "YouTube Tab": nothing is called all that.
+        if let Some(rest) = command::without_kind(name) {
+            return meant(controls, rest, frame);
+        }
         // Written as it sounded: "Klick auf Setings". In a long name some word always sounds like it.
         let clickable = controls.iter().filter(|c| pc::can_be_clicked(c.kind) && c.rect.2 > 0 && c.name.split_whitespace().count() <= wanted.len() + 2).map(|c| c.name);
         let Some(meant) = names::closest(name, clickable) else { return Vec::new() };
-        found = by_words(&words(meant));
+        let read = words(meant);
+        if wanted.iter().any(|said| read.iter().any(|read| another_verb(said, read))) {
+            return Vec::new();
+        }
+        found = by_words(&read);
     }
     let order = |fit: u8, i: usize| {
         let c = &controls[i];
         (fit, !pc::can_be_clicked(c.kind), !c.on_top, !c.on_page, in_title_bar(c, frame), area(c.rect))
     };
     let Some(&(fit, best)) = found.iter().min_by_key(|(fit, i)| order(*fit, *i)) else { return Vec::new() };
+    // "Benutzereinstellungen" and "Servereinstellungen": no clear case.
+    if fit == 5 && found.iter().any(|(_, i)| controls[*i].name != controls[best].name) {
+        return Vec::new();
+    }
     let first = &controls[best];
+    let as_large = |c: &Named| (c.rect.2 - first.rect.2).abs() <= 3 && (c.rect.3 - first.rect.3).abs() <= 3;
+    // "Alle akzeptieren" and "Auswahl akzeptieren" are two answers to "Akzeptieren", whichever is the
+    // smaller button. An entry and what lies in it are one.
+    let another = |c: &Named| fit > 0 && words(c.name) != words(first.name) && common(c.rect, first.rect).is_none();
     let mut same: Vec<usize> = found
         .iter()
         .filter(|(other, i)| {
             let c = &controls[*i];
-            *other == fit && c.kind == first.kind && c.on_top == first.on_top && c.on_page == first.on_page && (c.rect.2 - first.rect.2).abs() <= 3 && (c.rect.3 - first.rect.3).abs() <= 3
+            *other == fit && c.kind == first.kind && c.on_top == first.on_top && c.on_page == first.on_page && (as_large(c) || another(c))
         })
         .map(|(_, i)| *i)
         .collect();
@@ -1034,6 +1107,56 @@ mod tests {
     }
 
     #[test]
+    fn what_a_thing_is_can_be_a_part_of_its_name() {
+        let chats = [on(true, "item", "Mama 12:30 Bis später", (0, 200, 300, 60)), on(true, "link", "allgemein (Textkanal)", (80, 300, 200, 30))];
+        assert_eq!(meant(&chats, "chat mit mama", FRAME), [0]);
+        assert_eq!(meant(&chats, "kanal allgemein", FRAME), [1]);
+        // Discord's menu on a message.
+        let menu = [on(true, "menu", "Text kopieren", (0, 0, 180, 30)), on(true, "menu", "Nachrichtenlink kopieren", (0, 30, 180, 30)), on(true, "menu", "Link kopieren", (0, 60, 180, 30))];
+        assert_eq!(found(&menu, "link kopieren"), ["Link kopieren"]);
+        let folders = [on(false, "item", "Neuer Ordner (2)", (0, 0, 180, 30)), on(false, "item", "Neuer Ordner", (0, 30, 180, 30)), on(false, "item", "Bilder", (0, 60, 180, 30))];
+        assert_eq!(found(&folders, "neuer ordner"), ["Neuer Ordner"]);
+        assert_eq!(found(&folders, "ordner bilder"), ["Bilder"]);
+        assert_eq!(found(&[on(false, "tab", "YouTube – Google Chrome", (0, 0, 200, 30))], "youtube tab"), ["YouTube – Google Chrome"]);
+    }
+
+    #[test]
+    fn a_field_is_found_whatever_the_program_calls_it() {
+        let address = on(false, "input", "Adress- und Suchleiste", (200, 40, 900, 30));
+        let video = [address, on(true, "button", "Suchen", (1100, 100, 60, 40)), on(true, "dropdown", "Suchen", (600, 100, 500, 40)), on(true, "link", "Startseite", (0, 200, 60, 20))];
+        for said in ["suchfeld", "suchleiste", "suche"] {
+            assert_eq!(meant(&video, said, FRAME), [2], "{said}");
+        }
+        assert_eq!(meant(&video, "adressleiste", FRAME), [0]);
+        assert_eq!(meant(&video[..1], "suchfeld", FRAME), [0]);
+        // The list of departments beside a shop's search is a search by its name as well.
+        let shop = [address, on(true, "dropdown", "Kategorie, in der du suchen möchtest", (100, 100, 80, 40)), on(true, "input", "Suche Amazon.de", (180, 100, 700, 40))];
+        assert_eq!(meant(&shop, "suchfeld", FRAME), [2]);
+        let chat = [on(true, "input", "Suche", (1500, 40, 200, 30)), on(true, "input", "Nachricht an #allgemein", (400, 980, 900, 44))];
+        assert_eq!(meant(&chat, "textfeld", FRAME), [1]);
+        assert_eq!(meant(&chat, "suche", FRAME), [0]);
+        // Several to write in: the AI sees which.
+        let form = [on(true, "input", "Vorname", (0, 100, 200, 30)), on(true, "input", "Nachname", (0, 140, 200, 30))];
+        assert_eq!(meant(&form, "textfeld", FRAME), Vec::<usize>::new());
+        assert_eq!(meant(&form, "nachname", FRAME), [1]);
+        let letter = [on(false, "input", "Schriftgrad", (300, 60, 60, 24)), on(false, "document", "Seite 1", (400, 200, 800, 800))];
+        assert_eq!(meant(&letter, "textfeld", FRAME), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_long_word_is_found_in_a_longer_one_if_there_is_only_one() {
+        let user = on(true, "button", "Benutzereinstellungen", (300, 1000, 32, 32));
+        let server = on(true, "button", "Servereinstellungen", (300, 100, 32, 32));
+        assert_eq!(meant(&[user], "einstellungen", FRAME), [0]);
+        assert_eq!(meant(&[user, server], "einstellungen", FRAME), Vec::<usize>::new());
+        assert_eq!(meant(&[user, on(true, "button", "Einstellungen", (500, 100, 32, 32))], "einstellungen", FRAME), [1]);
+        // Another verb is another thing.
+        for (name, said) in [("Abmelden", "melden"), ("Deaktivieren", "aktivieren"), ("Aktivieren", "deaktivieren"), ("Abmelden", "anmelden"), ("Daten exportieren", "daten importieren"), ("Abspielen", "spielen"), ("Einschließen", "schließen")] {
+            assert_eq!(meant(&[on(true, "button", name, (0, 0, 90, 30))], said, FRAME), Vec::<usize>::new(), "{said}");
+        }
+    }
+
+    #[test]
     fn the_calculators_buttons_have_words_for_names() {
         let calculator = [on(false, "text", "Anzeige ist 35", (0, 60, 300, 60)), on(false, "button", "Drei", (200, 300, 80, 50)), on(false, "button", "Fünf", (100, 250, 80, 50)), on(false, "button", "Plus", (300, 300, 80, 50))];
         assert_eq!(found(&calculator, "3"), ["Drei"]);
@@ -1081,6 +1204,12 @@ mod tests {
         assert_eq!(meant(&save, "speichern unter", FRAME), [0]);
         // One thing the program names twice.
         assert_eq!(meant(&[below(500), below(502)], "antworten", FRAME).len(), 1);
+        // Two answers of different size: the smaller one was taken.
+        let cookies = [on(true, "button", "Alle akzeptieren", (900, 700, 140, 40)), on(true, "button", "Auswahl akzeptieren", (1060, 700, 160, 40))];
+        assert_eq!(meant(&cookies, "akzeptieren", FRAME), [0, 1]);
+        // A chat and the line in it with the same beginning are one.
+        let chat = [on(true, "item", "Mama, 12:30, Bis später", (0, 200, 300, 60)), on(true, "item", "Mama, Bis später", (60, 205, 200, 40))];
+        assert_eq!(meant(&chat, "mama", FRAME), [1]);
     }
 
     #[test]
