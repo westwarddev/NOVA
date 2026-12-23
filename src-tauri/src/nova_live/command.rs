@@ -180,6 +180,8 @@ const CAREFUL: &[&str] = &[
     "terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung", "befehl", "install", "deinstall", "formatier", "herunterfahren", "neustart", "restart", "abmelden",
     // The same on other buttons: "Absenden", "Einreichen", "Zur Kasse".
     "absend", "abschick", "versend", "weiterleit", "einreich", "submit", "veröffentlich", "publish", "buchen", "kasse", "checkout", "kostenpflichtig", "kündig", "spende", "leeren", "uninstall",
+    // What costs money by other names: a bid counts at once, and so does a rented film.
+    "vorbestell", "gebot", "bieten", "mitbieten", "leihen", "mieten", "purchase", "preorder", "subscribe", "abonnieren", "donate",
 ];
 /// Those of them that count in a search too: "Such nach Autoteilen" buys and shares nothing.
 const COMMAND_LINES: &[&str] = &["terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung"];
@@ -1998,7 +2000,8 @@ pub fn unfinished(text: &str) -> bool {
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
 pub fn careful(name: &str) -> bool {
     let name = normalize(name);
-    name.contains("neu starten") || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
+    let moves_away = ["neu starten", "in den papierkorb", "to trash", "to recycle bin"].iter().any(|words| name.contains(words));
+    moves_away || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
 }
 
 /// After the beginning of a sentence ("Such nach …") something whole of its own: "Öffne YouTube"
@@ -3469,10 +3472,10 @@ mod tests {
 
     #[test]
     fn a_button_that_sends_or_deletes_is_never_clicked_just_so() {
-        for name in ["Nachricht senden", "Endgültig löschen", "Jetzt kaufen", "Installieren", "PowerShell öffnen"] {
+        for name in ["Nachricht senden", "Endgültig löschen", "Jetzt kaufen", "Installieren", "PowerShell öffnen", "Vorbestellen", "Purchase for myself", "Gebot bestätigen", "Film leihen", "In den Papierkorb verschieben", "Jetzt neu starten"] {
             assert!(careful(name), "{name}");
         }
-        for name in ["Speichern", "Weiter", "Einstellungen", "Datei", ""] {
+        for name in ["Speichern", "Weiter", "Einstellungen", "Datei", "", "Papierkorb", "Angebote", "Vermieten und verpachten"] {
             assert!(!careful(name), "{name}");
         }
     }

@@ -131,8 +131,9 @@ static WROTE: Mutex<Option<(Piece, Instant)>> = Mutex::new(None);
 
 /// "Drück Enter" as a sentence of its own, right after NOVA wrote where Enter could start that.
 pub fn enter_runs_it(window: &pc::Target) -> bool {
-    let wrote = lock(&WROTE).as_ref().is_some_and(|(piece, at)| piece.window == window.hwnd && at.elapsed() < Duration::from_secs(60));
-    wrote && pc::may_hold_a_command_line(&window.label) && enter_may_start(cursor(window).0, &window.label)
+    let wrote = lock(&WROTE).as_ref().filter(|(piece, at)| piece.window == window.hwnd && at.elapsed() < Duration::from_secs(60)).map(|(piece, _)| names_a_program(&piece.text));
+    // "Tippe start.bat", "Drück Enter" in "Speichern unter": that makes a program of the file.
+    wrote == Some(true) || wrote.is_some() && pc::may_hold_a_command_line(&window.label) && enter_may_start(cursor(window).0, &window.label)
 }
 
 fn write_behind(window: &pc::Target, field: &str, text: &str, enter: bool) -> Result<(), String> {
@@ -295,6 +296,10 @@ fn note(memory: &mut Hands, parts: Vec<Dictated>) -> Result<Option<String>, Stri
         if no_enter && matches!(part, Dictated::NewLine | Dictated::NewParagraph | Dictated::Enter) {
             return Err(NO_ENTER.into());
         }
+        // The same as in `once`: a file called "start.bat", and a dialog that asks whether to delete.
+        if part == Dictated::Enter && (dictation.names_a_program(window.hwnd) || super::grave(&window)) {
+            return Err(NO_ENTER.into());
+        }
         // Between two parts of one phrase nobody but NOVA writes, and the app may not have told of
         // it yet.
         let seen = || if at == 0 { pc::before_cursor(BEFORE, PATIENCE) } else { None };
@@ -304,6 +309,12 @@ fn note(memory: &mut Hands, parts: Vec<Dictated>) -> Result<Option<String>, Stri
 }
 
 impl Dictation {
+    /// Whether the line written last in that window is the name of a program.
+    fn names_a_program(&self, window: isize) -> bool {
+        let line: String = self.pieces.iter().filter(|piece| piece.window == window).map(|piece| piece.text.as_str()).collect();
+        line.rsplit('\n').next().is_some_and(names_a_program)
+    }
+
     /// The last piece in that window.
     fn last(&self, window: isize) -> Option<usize> {
         self.pieces.iter().rposition(|piece| piece.window == window)
@@ -452,6 +463,16 @@ mod tests {
         assert!(!dictation.untouched(1, "Betreff", None), "another field");
         assert!(dictation.untouched(1, "Seite 2", Some("Hallo Max\n")), "Word calls each page something else");
         assert_eq!((last_word(" Hallo Max."), last_word("Hallo"), last_word("\n")), (6, 0, 0));
+    }
+
+    #[test]
+    fn a_dictated_name_of_a_program_is_known_in_pieces_too() {
+        let piece = |window: isize, text: &str| Piece { window, field: String::new(), text: text.into(), unseen: false };
+        assert!(Dictation { pieces: vec![piece(1, "start"), piece(1, ".bat")] }.names_a_program(1));
+        assert!(!Dictation { pieces: vec![piece(1, "start.bat"), piece(1, " ist der Name")] }.names_a_program(1));
+        assert!(!Dictation { pieces: vec![piece(2, "start.bat"), piece(1, "Hallo Max")] }.names_a_program(1), "that was in another window");
+        assert!(!Dictation { pieces: vec![piece(1, "start.bat"), piece(1, "\n"), piece(1, "Hallo")] }.names_a_program(1), "in a line before");
+        assert!(!Dictation::default().names_a_program(1));
     }
 
     #[test]
