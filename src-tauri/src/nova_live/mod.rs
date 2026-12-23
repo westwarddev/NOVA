@@ -1726,6 +1726,15 @@ fn go_to<R: Runtime>(app: &AppHandle<R>, place: places::Place) -> Result<Done, S
             crate::shell::open_system_link(link)?;
             name
         }
+        // The AI may only open the user's own folders, and "Öffne Laufwerk D" ended there.
+        Place::Drive(letter) => {
+            let path = format!("{letter}:\\");
+            if !std::path::Path::new(&path).is_dir() {
+                return Ok(Done::No(format!("Ein Laufwerk {letter} finde ich nicht.")));
+            }
+            crate::shell::open_path(std::path::Path::new(&path))?;
+            return Ok(Done::Did(format!("Laufwerk {letter} geöffnet")));
+        }
         Place::Desktop => return deeds::window(app, "", command::WindowMove::Desktop),
         Place::StartMenu => {
             pc::press_combo(&pc::parse_combo("ctrl+esc")?)?;
