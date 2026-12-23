@@ -278,7 +278,8 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
         .or_else(|| windows.iter().find(|w| w.process == program))
         // "Paint" is mspaint, even with Paint.NET above it.
         .or_else(|| windows.iter().find(|w| w.process.strip_prefix("ms") == Some(program.as_str())))
-        // "Word" is winword, even with a "WordPress" tab open above it.
+        // "Microsoft Word" and "Word" are winword, even with WordPad or a page about Word above it.
+        .or_else(|| windows.iter().find(|w| names::runs_as(wanted, &w.process)))
         .or_else(|| windows.iter().find(|w| if is_short(&program) { w.process.starts_with(&program) } else { w.process.contains(&program) }));
     let found = match found {
         Some(window) => Some(window),
@@ -289,7 +290,16 @@ pub fn pick_window(windows: &[WindowInfo], wanted: &str) -> Result<Target, Strin
             _ => None,
         }),
     };
-    let window = found.ok_or_else(|| format!("{NO_SUCH_WINDOW} zu „{wanted}“. Läuft die App nicht, startet open_app sie."))?;
+    let window = found.ok_or_else(|| {
+        let mut open: Vec<&str> = Vec::new();
+        for w in windows.iter().filter(|w| !w.process.is_empty()) {
+            if !open.contains(&w.process.as_str()) {
+                open.push(&w.process);
+            }
+        }
+        let open = if open.is_empty() { String::new() } else { format!(" Offen sind: {}.", open.iter().take(12).copied().collect::<Vec<_>>().join(", ")) };
+        format!("{NO_SUCH_WINDOW} zu „{wanted}“.{open} Läuft die App nicht, startet open_app sie.")
+    })?;
     let name: String = window.title.chars().take(60).collect();
     Ok(Target { hwnd: window.hwnd, pid: window.pid, label: format!("{name} ({})", window.process) })
 }
@@ -676,9 +686,10 @@ pub fn page_lines(elements: &[(String, String, Option<String>)]) -> String {
 }
 
 /// A control's name and the words it was asked for by, made alike: "Speichern unter …" and
-/// "&Speichern unter..." are the same.
+/// "&Speichern unter..." are the same, and so are all quotation marks: the list that goes with a
+/// picture (control/view.rs) writes others than the control has.
 fn plain_name(name: &str) -> String {
-    name.replace('&', "").replace(['…', '\u{a0}'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
+    name.replace('&', "").replace(['…', '\u{a0}'], " ").replace(['"', '„', '“', '”', '‚', '‘', '’', '«', '»'], "'").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', ':', ' ']).to_lowercase()
 }
 
 /// `wanted` as words of their own in `text`, not as part of one.
@@ -693,7 +704,8 @@ fn is_short(name: &str) -> bool {
 
 /// How well `name` answers to `wanted` (both as `plain_name` makes them): 0 the same words, 1 with
 /// its keys behind them ("Speichern (Strg+S)"), 2 it begins with them ("Speichern unter"), 3 it has
-/// them somewhere, 4 and 5 the same with part of a word.
+/// them somewhere, 4 and 5 the same with the beginning of a word. Never with its end: "Laden" isn't
+/// "Einladen", nor "Melden" "Abmelden".
 fn closeness(name: &str, wanted: &str) -> Option<u8> {
     if name == wanted {
         return Some(0);
@@ -706,7 +718,7 @@ fn closeness(name: &str, wanted: &str) -> Option<u8> {
     if has_words(name, wanted) {
         return Some(if rest.is_some_and(|rest| !rest.starts_with(char::is_alphanumeric)) { 2 } else { 3 });
     }
-    if is_short(wanted) || !name.contains(wanted) {
+    if is_short(wanted) || !name.match_indices(wanted).any(|(at, _)| !name[..at].ends_with(char::is_alphanumeric)) {
         return None;
     }
     Some(if rest.is_some() { 4 } else { 5 })
@@ -728,7 +740,7 @@ fn closest_name<'a>(names: impl Iterator<Item = (usize, &'a str)>, name: &str, n
 /// "Nachricht senden"), and the question to the user and the guard only had the part. Then it has
 /// to be called by its whole name first. An entry of a list is only chosen, whatever it says
 /// ("Max, kannst du mir das schicken?").
-fn by_its_whole_name(asked: &str, kind: &str, found: &str) -> Result<(), String> {
+pub fn by_its_whole_name(asked: &str, kind: &str, found: &str) -> Result<(), String> {
     if matches!(kind, "item" | "tree" | "cell" | "tab" | "text") {
         return Ok(());
     }
@@ -1898,6 +1910,12 @@ mod win {
             given(pattern.SetValue(&BSTR::from(text))).map_err(|e| format!("„{name}“ ließ sich nicht ausfüllen: {e}"))
         }
     }
+
+    /// For the AI: a field that takes nothing from outside takes keys all the same.
+    fn or_type_it(problem: String) -> String {
+        if problem.ends_with("eintragen") { format!("{problem}. Vielleicht geht es mit send_input.") } else { problem }
+    }
+
     // SAFETY: UI Automation's elements are bound to no thread. NOVA makes and uses them on threads of
     // the multithreaded apartment only (NOVA Live's hands and what watches its numbers).
     unsafe impl Send for Control {}
@@ -2164,7 +2182,7 @@ mod win {
                 break document;
             }
             if asked.elapsed() > Duration::from_secs(5) {
-                return Err("Der Browser zeigt keine Seite, die NOVA lesen kann.".into());
+                return Err("Der Browser zeigt keine Seite, die NOVA lesen kann. Was dort zu sehen ist, zeigt look_at_screen.".into());
             }
             std::thread::sleep(Duration::from_millis(120));
         };
@@ -2229,7 +2247,7 @@ mod win {
             super::by_its_whole_name(name, &kind_found, &name_found)?;
         }
         if let Some(text) = text {
-            fill_in(&element, &name_found, text)?;
+            fill_in(&element, &name_found, text).map_err(or_type_it)?;
             if submit {
                 bring_to_front(check(target)?)?;
                 // SAFETY: a COM call on an interface owned here.
@@ -2241,7 +2259,7 @@ mod win {
             return Ok(format!("„{name_found}“ ausgefüllt"));
         }
         if !press(&element).map_err(|e| format!("„{name_found}“ ließ sich nicht drücken: {e}"))? {
-            return Err(format!("„{name_found}“ lässt sich von außen nicht drücken."));
+            return Err(format!("„{name_found}“ lässt sich von außen nicht drücken. Klick es mit mouse (element und window) an."));
         }
         Ok(format!("„{name_found}“ gedrückt"))
     }
@@ -2693,7 +2711,7 @@ mod win {
             super::by_its_whole_name(name, &kind_found, &name_found)?;
         }
         if let Some(text) = text {
-            fill_in(&element, &name_found, text).map_err(|e| if e.ends_with("eintragen") { format!("{e}. Vielleicht geht es mit send_input.") } else { e })?;
+            fill_in(&element, &name_found, text).map_err(or_type_it)?;
             return Ok(format!("„{name_found}“ ausgefüllt"));
         }
         if !press(&element).map_err(|e| format!("„{name_found}“ ließ sich nicht drücken: {e}"))? {
@@ -2891,6 +2909,16 @@ mod tests {
         assert!(pick_window(&windows, "EA").is_err(), "it isn't open; it is only a part of Steam's name");
         assert_eq!((pick_window(&windows, "Paint").unwrap().hwnd, pick_window(&windows, "paint.net").unwrap().hwnd), (30, 20));
         assert_eq!((pick_window(&windows, "X").unwrap().hwnd, pick_window(&windows, "OBS").unwrap().hwnd), (40, 50));
+        assert_eq!(pick_window(&windows, "Spotify").unwrap_err(), "Kein offenes Fenster passt zu „spotify“. Offen sind: steam, paintdotnet, mspaint, opera, obs64. Läuft die App nicht, startet open_app sie.");
+    }
+
+    #[test]
+    fn a_window_is_found_by_its_programs_full_name() {
+        let windows = [window(5, "Brief - WordPad", "wordpad"), window(6, "Microsoft Word lernen – Opera", "opera"), window(10, "Rechnung - Word", "winword"), window(20, "main.rs - nova - Visual Studio Code", "code"), window(30, "Downloads - Datei-Explorer", "explorer"), window(40, "✳ Claude Code", "windowsterminal"), window(50, "Posteingang - Outlook", "olk"), window(60, "Unbenannt - Paint", "mspaint")];
+        for (wanted, hwnd) in [("Microsoft Word", 10), ("Word", 10), ("WordPad", 5), ("VS Code", 20), ("Visual Studio Code", 20), ("Datei-Explorer", 30), ("Windows Explorer", 30), ("Windows Terminal", 40), ("Microsoft Outlook", 50), ("Microsoft Paint", 60), ("Opera GX", 6), ("Word lernen", 6)] {
+            assert_eq!(pick_window(&windows, wanted).map(|w| w.hwnd), Ok(hwnd), "{wanted}");
+        }
+        assert!(no_such_window(&windows, "Microsoft Excel"), "it has to be started, no other one is meant");
     }
 
     #[test]
@@ -3008,7 +3036,10 @@ mod tests {
         assert_eq!(find("Löschen", &nested), Some(1), "the button, not the entry around it");
         assert_eq!(find("", &nested), None);
         let words = [("link", "Facebook", place(0)), ("button", "Januar", place(100)), ("button", "Maximieren", place(200)), ("item", "Chat mit Max", place(300))];
-        assert_eq!((find("OK", &words), find("Ja", &words), find("Max", &words), find("book", &words)), (None, None, Some(3), Some(0)), "a short name is no part of a word");
+        assert_eq!((find("OK", &words), find("Ja", &words), find("Max", &words), find("book", &words)), (None, None, Some(3), None), "a short name is no part of a word");
+        let words = [("button", "Einladen", place(0)), ("button", "Abmelden", place(100)), ("button", "Mein Chatverlauf", place(200)), ("link", "Video \"Vulkane\" ansehen", place(300))];
+        assert_eq!((find("Laden", &words), find("Melden", &words), find("Chat", &words)), (None, None, Some(2)), "nor is any the end of one: that is another word");
+        assert_eq!((find("Video 'Vulkane' ansehen", &words), find("Video „Vulkane“ ansehen", &words)), (Some(3), Some(3)), "as the list with a picture writes it");
         let toolbar = [("button", "Speichern unter", place(0)), ("button", "Speichern (Strg+S)", place(100))];
         assert_eq!(find("Speichern", &toolbar), Some(1), "its keys behind the name don't make it another one");
         let page = ["Weitere Artikel", "Weiter lesen", "Weiter lesen", "Weiter"];
