@@ -29,7 +29,7 @@ const PROTECTED: &[&str] = &[
 ];
 /// Terminals and command lines: what is typed there runs. Allowed since 1.13.4 (decided
 /// 2026-12-03), shown with the exact text and asked as a high risk (agent/mod.rs).
-const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh"];
+const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm"];
 /// Typing or clicking into these changes Windows itself, which NOVA AI must not do.
 const NO_INPUT: &[&str] = &["regedit", "mmc"];
 
@@ -340,7 +340,7 @@ fn is_editor(label: &str) -> bool {
 
 /// Programs that are for writing: wherever the keyboard is in them, letters are text.
 pub fn is_for_writing(label: &str) -> bool {
-    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "wordpad", "sublime_text"])
+    is_editor(label) || is_process(&label.to_lowercase(), &["excel", "powerpnt", "onenote", "obsidian", "notion", "sublime_text"])
 }
 
 /// A terminal or command line: Enter runs what was typed.
@@ -362,7 +362,7 @@ pub fn is_explorer(process_label: &str) -> bool {
 pub fn may_hold_a_command_line(process_label: &str) -> bool {
     const HOLDERS: &[&str] = &[
         "explorer", "searchhost", "startmenuexperiencehost", "code", "code - insiders", "vscodium", "cursor", "windsurf", "zed", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "clion64", "rustrover64", "goland64", "phpstorm64",
-        "studio64", "sublime_text", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
+        "studio64", "sublime_text", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
         // Assistants that can run commands themselves.
         "claude", "codex", "chatgpt", "copilot",
     ];
@@ -803,7 +803,7 @@ pub fn can_be_clicked(kind: &str) -> bool {
 
 /// Whether a field goes by the name of a search ("Suchen", "Wikipedia durchsuchen", "Produktsuche",
 /// "Find or start a conversation"): NOVA Live types into it. A "Grund des Besuchs" is none.
-fn names_a_search(name: &str) -> bool {
+pub fn names_a_search(name: &str) -> bool {
     name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| {
         let other = ["besuch", "versuch", "untersuch", "gesuch", "ersuch"].iter().any(|part| word.contains(part));
         ["such", "search", "find"].iter().any(|start| word.starts_with(start)) || (!other && ["durchsuch", "suche", "search"].iter().any(|part| word.contains(part)))
@@ -2960,6 +2960,7 @@ mod tests {
         assert!(!accepts_input("Computerverwaltung (mmc)"));
         assert!(is_terminal("Windows PowerShell (powershell)"));
         assert!(is_terminal("✳ Claude Code (windowsterminal)"));
+        assert!(is_terminal("server (putty)") && may_hold_a_command_line("server (putty)"), "\"Drück Enter\" runs a command there as well");
         assert!(!is_terminal("YouTube – Opera (opera)"));
         assert!(is_explorer("Downloads (explorer)"));
         assert!(!is_explorer("Explorer-Tipps – Opera (opera)"));
