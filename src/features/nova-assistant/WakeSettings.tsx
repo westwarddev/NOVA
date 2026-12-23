@@ -68,7 +68,7 @@ export function WakeSettings() {
   const busy = !status || configure.isPending;
   return (
     <SettingsSection id="wake" title={TITLE} description={DESCRIPTION} icon={Ear}>
-      <WakeTest testing={status?.testing ?? false} clap={prefs?.clap ?? false} />
+      <WakeTest testing={status?.testing ?? false} clap={prefs?.clap ?? false} paused={status?.phrase.state === "paused" ? listenerLabel(status.phrase) : null} />
 
       <SettingCard title="„Hey NOVA“" description="Erkannt wird das auf diesem PC, ohne Internet." icon={MessageCircle}>
         <SettingLine label="Mit „Hey NOVA“ wecken" description={<ListenerLine listener={status?.phrase} on={prefs?.phrase} onResume={() => update({ muted: false })} />}>
@@ -207,9 +207,10 @@ const STAGE_LOOK: DotLook = { ...DEFAULT_DOT_LOOK, diameter: 56, idleOpacity: 10
 
 /**
  * Two minutes of "what NOVA hears", on a stage: NOVA's mark follows the microphone and
- * shows when it would have woken, and nothing opens meanwhile.
+ * shows when it would have woken, and nothing opens meanwhile. `paused`: why it hears nothing
+ * right now (NOVA Live has the microphone).
  */
-function WakeTest({ testing, clap }: { testing: boolean; clap: boolean }) {
+function WakeTest({ testing, clap, paused }: { testing: boolean; clap: boolean; paused: string | null }) {
   const client = useQueryClient();
   const [level, setLevel] = useState(0);
   const [log, setLog] = useState<LogLine[]>([]);
@@ -285,8 +286,8 @@ function WakeTest({ testing, clap }: { testing: boolean; clap: boolean }) {
           <div inert className="flex">
             <NovaDot look={STAGE_LOOK} open={false} state={woken ? "completed" : testing ? "listening" : "idle"} level={Math.min(1, Math.sqrt(level))} onToggle={() => {}} onMenu={() => {}} onDragStart={() => {}} />
           </div>
-          <p className={cn("max-w-md text-[13px] leading-relaxed", testing && latest ? TONE_CLASS[latest.tone] : "text-white/75")}>
-            {testing ? (latest?.text ?? "Sag „Hey NOVA“ oder klatsch zweimal. Oder rede und tipp, um zu sehen, was überhört wird.") : "Zwei Minuten lang siehst du hier, was NOVA hört. Dabei öffnet sich nichts."}
+          <p className={cn("max-w-md text-[13px] leading-relaxed", testing && latest && !paused ? TONE_CLASS[latest.tone] : "text-white/75")}>
+            {testing ? (paused ?? latest?.text ?? "Sag „Hey NOVA“ oder klatsch zweimal. Oder rede und tipp, um zu sehen, was überhört wird.") : "Zwei Minuten lang siehst du hier, was NOVA hört. Dabei öffnet sich nichts."}
           </p>
         </div>
         {testing && (
