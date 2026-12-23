@@ -1871,7 +1871,7 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
             return None;
         }
     }
-    if said == "google chrome" {
+    if said == "google chrome" || (googles && ["öffnen und ", "starten und ", "aufmachen und "].iter().any(|then| rest.contains(then))) {
         return None;
     }
     // "Google Maps Berlin", "Google Bilder Katzen."
@@ -1887,7 +1887,7 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
     let mut rest = rest.to_string();
     if !googles {
         // "Such mir ein Rezept raus."
-        while let Some(after) = ["mir ", "uns ", "hier ", "nochmal ", "noch mal ", "noch einmal ", "lieber ", "stattdessen ", "auch ", "noch ", "dann ", "erstmal "].iter().find_map(|start| rest.strip_prefix(start)).or_else(|| rest.strip_prefix("wieder ").filter(|after| ["auf ", "bei ", "in ", "nach "].iter().any(|next| after.starts_with(next)))) {
+        while let Some(after) = ["mir ", "uns ", "hier ", "da ", "dort ", "darauf ", "mal ", "nochmal ", "noch mal ", "noch einmal ", "lieber ", "stattdessen ", "auch ", "noch ", "dann ", "erstmal "].iter().find_map(|start| rest.strip_prefix(start)).filter(|_| rest != "da vinci").or_else(|| rest.strip_prefix("wieder ").filter(|after| ["auf ", "bei ", "in ", "nach "].iter().any(|next| after.starts_with(next)))) {
             rest = after.to_string();
         }
         for end in [" raus", " heraus"] {
@@ -1987,7 +1987,7 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
     query = without_small_words(&query);
     // "Such das auf YouTube", "Such ihn auf Instagram": what was talked about, and only the AI
     // knows that. "Such mir was Schönes" isn't looked for as it is said either.
-    let talked_about = !after_nach && matches!(query.as_str(), "das" | "es" | "ihn" | "sie" | "den" | "die" | "das hier" | "den hier" | "die hier");
+    let talked_about = !after_nach && matches!(query.as_str(), "das" | "es" | "ihn" | "sie" | "den" | "die" | "das hier" | "den hier" | "die hier" | "oben" | "unten" | "drüben" | "drin");
     if talked_about || query.strip_prefix("was ").is_some_and(|what| !what.contains(' ') && what.ends_with("es")) {
         return None;
     }
@@ -2335,6 +2335,7 @@ mod tests {
         assert_eq!(fast("Google Chrome öffnen"), Command::Open("google chrome".into()));
         assert_eq!(fast("Google Drive bitte öffnen"), Command::Open("google drive".into()));
         assert_eq!(fast("Google Dosen öffnen"), search_for("dosen öffnen", None));
+        assert_eq!(all_fast("Geh auf YouTube und such da nach roten Schuhen"), [search_for("roten schuhen", Some("youtube"))]);
         assert_eq!(parse("Öffne eine leere Seite"), Parsed::Ai);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
@@ -2599,7 +2600,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Such da oben", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
