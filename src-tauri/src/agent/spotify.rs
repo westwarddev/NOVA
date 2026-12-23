@@ -139,6 +139,8 @@ fn press(target: &Target, pick: &dyn Fn(&[Element]) -> Option<usize>) -> Result<
 fn wait_for<T>(limit: Duration, mut action: impl FnMut() -> Result<Option<T>, String>) -> Result<Option<T>, String> {
     let started = Instant::now();
     loop {
+        // "Stopp" while Spotify still starts or searches: no song after that.
+        crate::control::input::called_off()?;
         if let Some(found) = action()? {
             return Ok(Some(found));
         }
