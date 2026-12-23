@@ -1830,7 +1830,7 @@ fn open_page(memory: &mut Hands, site: Site) -> Result<Done, String> {
 
 fn start_app<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, action: &tools::Action, title: &str) -> Result<Done, String> {
     // "Öffne Windows Terminal" and what else runs commands stays with the AI, by whatever name.
-    if command::careful(title) {
+    if command::careful_to_start(title) {
         return Ok(Done::Ai);
     }
     let started = tools::execute(app, action);

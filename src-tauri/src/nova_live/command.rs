@@ -184,6 +184,10 @@ const CAREFUL: &[&str] = &[
     "vorbestell", "gebot", "bieten", "mitbieten", "leihen", "mieten", "purchase", "preorder", "subscribe", "abonnieren", "donate",
 ];
 /// Those of them that count in a search too: "Such nach Autoteilen" buys and shares nothing.
+/// Names that only begin like one of those: "Postman", "Kaufland". To open what is called so, or to
+/// move its window, sends, deletes and buys nothing. A button of such a name stays with
+/// the AI (`careful`), and so does each other word of what was said ("Postfach leeren").
+const ONLY_NAMES: &[&str] = &["sendung", "sender", "postman", "posteingang", "postfach", "poster", "postbank", "kaufland", "kaufhaus", "teilnehm", "befehlsblock"];
 const COMMAND_LINES: &[&str] = &["terminal", "konsole", "powershell", "cmd", "kommandozeile", "eingabeaufforderung"];
 
 /// Lower case, letters, digits, dots and spaces; the wake word and politeness cut off.
@@ -931,10 +935,23 @@ fn understood(text: &str) -> Parsed {
     }
     let words: Vec<&str> = said.split(' ').collect();
     let careful = if SEARCH_VERBS.contains(&words[0]) && !words.contains(&"und") { COMMAND_LINES } else { CAREFUL };
-    if words.iter().any(|w| careful.iter().any(|c| w.starts_with(c))) || words.windows(2).any(|pair| pair == ["neu", "starten"]) {
+    if words.windows(2).any(|pair| pair == ["neu", "starten"]) {
         return Parsed::Ai;
     }
-    if let Some(command) = known(&said) {
+    let begins = |w: &str, list: &[&str]| list.iter().any(|c| w.starts_with(c));
+    let (names, acts): (Vec<&str>, Vec<&str>) = words.iter().filter(|w| begins(w, careful)).partition(|w| begins(w, ONLY_NAMES));
+    if !acts.is_empty() {
+        return Parsed::Ai;
+    }
+    let parsed = meant(&said);
+    let harmless = names.is_empty() || matches!(parsed, Parsed::Fast(Command::Open(_) | Command::SwitchTo(_) | Command::Window { .. }));
+    if harmless { parsed } else { Parsed::Ai }
+}
+
+/// What a command means that has nothing in it one has to be careful with.
+fn meant(said: &str) -> Parsed {
+    let words: Vec<&str> = said.split(' ').collect();
+    if let Some(command) = known(said) {
         return Parsed::Fast(command);
     }
     // "Musik ausmachen", "Auf Anmelden klicken", "Nach Katzen suchen": the verb at the end. Only
@@ -953,30 +970,30 @@ fn understood(text: &str) -> Parsed {
             return Parsed::Fast(command);
         }
     }
-    if is_halt(&said) || matches!(said.as_str(), "ende" | "beenden") {
+    if is_halt(said) || matches!(said, "ende" | "beenden") {
         return Parsed::Fast(Command::Halt);
     }
     // Said into the room: nothing to do, and nothing for the AI.
-    if matches!(said.as_str(), "fertig" | "danke schön" | "dankeschön" | "vielen dank" | "danke dir" | "super danke" | "ja danke" | "danke danke" | "super" | "perfekt" | "cool" | "geil" | "nice" | "krass" | "prima" | "sehr gut" | "sehr schön" | "gut gemacht" | "super gemacht") {
+    if matches!(said, "fertig" | "danke schön" | "dankeschön" | "vielen dank" | "danke dir" | "super danke" | "ja danke" | "danke danke" | "super" | "perfekt" | "cool" | "geil" | "nice" | "krass" | "prima" | "sehr gut" | "sehr schön" | "gut gemacht" | "super gemacht") {
         return Parsed::Nothing;
     }
-    if refuses(&said) || not_now(&said) {
+    if refuses(said) || not_now(said) {
         return Parsed::Ai;
     }
     // A click first: "Klick auf Schließen" closes nothing called "klick auf".
-    if let Some(command) = click(&said).or_else(|| window(&said)).or_else(|| close(&said)) {
+    if let Some(command) = click(said).or_else(|| window(said)).or_else(|| close(said)) {
         return Parsed::Fast(command);
     }
-    if let Some(command) = searched(&said) {
+    if let Some(command) = searched(said) {
         return Parsed::Fast(command);
     }
-    if let Some(name) = switch(&said) {
+    if let Some(name) = switch(said) {
         return Parsed::Fast(Command::SwitchTo(name));
     }
-    if let Some(name) = game(&said) {
+    if let Some(name) = game(said) {
         return Parsed::Fast(Command::Open(name));
     }
-    if let Some(name) = open(&said) {
+    if let Some(name) = open(said) {
         return Parsed::Fast(Command::Open(name));
     }
     Parsed::Ai
@@ -2146,10 +2163,19 @@ pub fn unfinished(text: &str) -> bool {
 
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
 pub fn careful(name: &str) -> bool {
+    to_be_careful(name, &[])
+}
+
+/// The same for an app that is to be started: "Postman" is fine, a terminal or an installer never.
+pub fn careful_to_start(title: &str) -> bool {
+    to_be_careful(title, ONLY_NAMES)
+}
+
+fn to_be_careful(name: &str, but: &[&str]) -> bool {
     let name = normalize(name);
     // "DiscordSetup.exe" is one word.
     let anywhere = ["neu starten", "in den papierkorb", "to trash", "to recycle bin", "setup", "install"].iter().any(|words| name.contains(words));
-    anywhere || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)))
+    anywhere || name.split(' ').any(|w| CAREFUL.iter().any(|c| w.starts_with(c)) && !but.iter().any(|fine| w.starts_with(fine)))
 }
 
 /// After the beginning of a sentence ("Such nach …") something whole of its own: "Öffne YouTube"
@@ -2904,6 +2930,29 @@ mod tests {
         // Luffy himself is looked for too.
         assert_eq!(fast("Such auf YouTube nach Luffy Musik"), fast("Such auf YouTube nach Lofi Musik"));
         assert_eq!(fast("Such auf YouTube nach Luffy"), Command::Search { query: "luffy".into(), site: site("youtube") });
+    }
+
+    #[test]
+    fn a_name_that_only_begins_like_sending_is_opened() {
+        assert_eq!(fast("Öffne Postman"), Command::Open("postman".into()));
+        assert_eq!(fast("Postman öffnen"), Command::Open("postman".into()));
+        assert_eq!(fast("Minimier Postman"), Command::Window { name: "postman".into(), how: WindowMove::Minimize });
+        assert_eq!(fast("Wechsel zu Postman"), Command::SwitchTo("postman".into()));
+        assert!(!careful_to_start("Postman öffnen"));
+        // Whatever sends, deletes, buys, installs or takes commands stays with the AI, and so does every
+        // button, also one of such a name.
+        for said in [
+            "Klick auf Sendung", "Klick auf Posteingang", "Sendung anklicken", "Doppelklick auf Postman", "Drück auf Sender", "Schließ Postman", "Postfach leeren", "Öffne das Postfach und lösch alles", "Öffne Postman und sende das ab", "Sende die Sendung", "Kauf ein Poster",
+            "Öffne Setup", "Starte Gaming Setup", "Starte Postman Setup", "Spiel Setup und installier es", "Spiel Discord Installer", "Wechsel zu Setup", "Öffne Postman Terminal", "Starte PowerShell", "Spiel PowerShell", "Spiel das Video an Max senden",
+        ] {
+            assert!(parse_all(said).contains(&Parsed::Ai), "{said}: {:?}", parse_all(said));
+        }
+        for name in ["Postman Setup öffnen", "Windows PowerShell öffnen", "Terminal", "Eingabeaufforderung", "Postbank löschen", "Developer cmd"] {
+            assert!(careful_to_start(name), "{name}");
+        }
+        for name in ["Postman", "Sendung", "Posteingang", "Kaufland"] {
+            assert!(careful(name), "a button {name}");
+        }
     }
 
     #[test]
