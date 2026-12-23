@@ -440,7 +440,7 @@ const ASKING: &[&str] = &["könnste ", "kannst du ", "könntest du ", "kannste "
 const AS_COMMAND: &[(&str, &str, &str)] = &[
     ("öffnen", "öffne", ""), ("starten", "starte", ""), ("aufmachen", "mach", " auf"), ("suchen", "such", ""), ("raussuchen", "such", ""), ("heraussuchen", "such", ""), ("googeln", "google", ""),
     ("zeigen", "zeig mir", ""), ("schließen", "schließ", ""), ("zumachen", "mach", " zu"), ("beenden", "beende", ""), ("klicken", "klick", ""), ("drücken", "drück", ""), ("minimieren", "minimier", ""), ("maximieren", "maximier", ""), ("wechseln", "wechsel", ""),
-    ("machen", "mach", ""), ("anmachen", "mach", " an"), ("ausmachen", "mach", " aus"), ("anschalten", "schalt", " an"), ("einschalten", "schalt", " an"), ("ausschalten", "schalt", " aus"), ("stellen", "stell", ""), ("drehen", "dreh", ""), ("spielen", "spiel", ""), ("abspielen", "spiel", " ab"), ("weiterspielen", "spiel", " weiter"),
+    ("machen", "mach", ""), ("anmachen", "mach", " an"), ("ausmachen", "mach", " aus"), ("anschalten", "schalt", " an"), ("einschalten", "schalt", " an"), ("ausschalten", "schalt", " aus"), ("stellen", "stell", ""), ("drehen", "dreh", ""), ("runterdrehen", "dreh", " runter"), ("hochdrehen", "dreh", " hoch"), ("aufdrehen", "dreh", " auf"), ("draufklicken", "klick", " drauf"), ("spielen", "spiel", ""), ("abspielen", "spiel", " ab"), ("weiterspielen", "spiel", " weiter"),
     ("pausieren", "pausier", ""), ("stoppen", "stopp", ""), ("anhalten", "halt", " an"), ("überspringen", "überspring", ""), ("scrollen", "scroll", ""), ("runterscrollen", "scroll", " runter"), ("hochscrollen", "scroll", " hoch"), ("gehen", "geh", ""), ("zurückgehen", "geh", " zurück"), ("laden", "lad", ""), ("aktualisieren", "aktualisier", ""),
     ("kopieren", "kopier", ""), ("speichern", "speicher", ""), ("einfügen", "füg", " ein"), ("markieren", "markier", ""), ("auswählen", "wähl", " aus"), ("verschieben", "verschieb", ""), ("schieben", "schieb", ""), ("holen", "hol", ""), ("anzeigen", "zeig", " an"), ("ausblenden", "blend", " aus"), ("einblenden", "blend", " ein"), ("vergrößern", "mach", " größer"), ("verkleinern", "mach", " kleiner"),
     ("erhöhen", "erhöh", ""), ("verringern", "verringer", ""), ("reduzieren", "reduzier", ""), ("senken", "senk", ""),
@@ -473,7 +473,8 @@ fn polite(said: &str) -> String {
             _ => break,
         }
     }
-    words.retain(|w| *w != "mal");
+    let searches = matches!(words.last(), Some(&("suchen" | "googeln")));
+    words.retain(|w| *w != "mal" && (searches || !matches!(*w, "vielleicht" | "eventuell")));
     // "Kannst du Paint und Word öffnen?"; anything else with an "und" is more than one thing.
     if said.contains(" und ") || said.contains(" dann ") {
         let Some((&"öffnen" | &"starten", names)) = words.split_last() else { return unchanged() };
@@ -2247,10 +2248,11 @@ mod tests {
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_ne!(parse("Vielleicht hol Discord nach vorne"), Parsed::Fast(Command::SwitchTo("vielleicht hol discord".into())));
         assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", None)]);
-        for said in ["Könntest du vielleicht mal Paint öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint"] {
+        for said in ["Könntest du vielleicht mal Paint öffnen?", "Kannst du Paint vielleicht öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint"] {
             assert_eq!(fast(said), Command::Open("paint".into()), "{said}");
         }
         assert_eq!(fast("Nochmal lauter"), fast("Noch lauter"));
+        assert_eq!(fast("Kannst du die Helligkeit runterdrehen?"), fast("Dreh die Helligkeit runter"));
         assert_eq!(fast("Dreh mal die Mucke auf"), Command::Volume(Level::By(10)));
         assert_eq!(fast("Mach det Fenster zu"), Command::Close(String::new()));
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
