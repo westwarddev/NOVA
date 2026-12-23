@@ -1467,7 +1467,7 @@ fn in_front(name: &str) -> bool {
 /// Programs as people call them. Only for what is said without a verb of its own ("Word" in
 /// "Öffne Paint und Word") or with an article: "der Editor" is one, "der Kreis" is in a picture.
 const PROGRAMS: &[&str] = &[
-    "paint", "paint 3d", "word", "excel", "powerpoint", "power point", "outlook", "onenote", "teams", "discord", "spotify", "steam", "epic games", "chrome", "firefox", "edge", "opera", "opera gx", "brave", "notepad", "notizblock", "wordpad", "mail", "kamera", "fotos", "uhr", "einstellungen", "systemsteuerung", "taskmanager", "whatsapp",
+    "paint", "paint 3d", "word", "excel", "powerpoint", "power point", "outlook", "onenote", "teams", "discord", "spotify", "steam", "epic games", "chrome", "google chrome", "firefox", "edge", "microsoft edge", "opera", "opera gx", "brave", "notepad", "notizblock", "wordpad", "mail", "kamera", "fotos", "uhr", "einstellungen", "systemsteuerung", "taskmanager", "whatsapp",
     "whats app", "telegram", "signal", "skype", "zoom", "slack", "obs", "vlc", "blender", "gimp", "photoshop", "premiere", "after effects", "illustrator", "visual studio", "visual studio code", "vs code", "vscode", "minecraft", "roblox", "fortnite", "valorant", "papierkorb", "itunes", "audacity", "unity", "notion", "obsidian",
     "acrobat", "acrobat reader", "adobe reader", "libre office", "libreoffice", "thunderbird", "xbox", "battle net", "canva", "capcut", "davinci resolve", "da vinci resolve", "fl studio", "figma", "lupe", "bildschirmtastatur",
 ];
@@ -1487,10 +1487,10 @@ const NO_NAME: &[&str] = &[
 /// found by a part of their name too: "Öffne das Bild" was the Bildschirmlupe, "den Link" the
 /// Smartphone-Link.
 const THINGS: &[&str] = &[
-    "startmenü", "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute", "stream", "livestream",
+    "startmenü", "pdf", "präsentation", "tabelle", "datei", "dokument", "programm", "malprogramm", "zeichenprogramm", "schreibprogramm", "app", "anwendung", "irgendein", "irgendeine", "irgendeinen", "bild", "foto", "video", "film", "lied", "song", "musik", "playlist", "link", "seite", "webseite", "website", "internetseite", "tab", "tabs", "reiter", "such", "fenster", "menü", "vollbild", "chat", "nachricht", "nachrichten", "mail", "mails", "projekt", "spiel", "ergebnis", "suche", "suchleiste", "aufnahme", "download", "prozess", "timer", "pc", "computer", "laptop", "handy", "motor", "anruf", "vertrag", "kopfhörer", "lautsprecher", "headset", "boxen", "englisch", "deutsch", "diktat", "auto", "tür", "türe", "tor", "runde", "kiste", "truhe", "inventar", "minute", "stream", "livestream",
     "licht", "augen", "mund", "klappe", "schublade", "kühlschrank", "dose", "flasche", "heizung", "rolladen", "rollladen", "gardinen", "vorhang", "bett", "schule", "arbeit", "hause", "mama", "papa", "oma", "opa", "essen", "bühne", "keinen",
 ];
-const ORDINALS: &[&str] = &["oberste", "obersten", "oberstes", "unterste", "untersten", "unterstes", "mittlere", "mittleren", "erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
+const ORDINALS: &[&str] = &["leere", "leeren", "leeres", "oberste", "obersten", "oberstes", "unterste", "untersten", "unterstes", "mittlere", "mittleren", "erste", "ersten", "erstes", "zweite", "zweiten", "zweites", "dritte", "dritten", "drittes", "vierte", "vierten", "letzte", "letzten", "letztes", "nächste", "nächsten", "nächstes", "vorherige", "vorherigen", "andere", "anderen", "anderes", "neue", "neuen", "neues", "geschlossenen", "aktuelle", "aktuellen"];
 
 /// Whether that can be the name of an app or a window, and nothing else was said.
 fn is_name(name: &str) -> bool {
@@ -1863,6 +1863,15 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         return None;
     }
     let googles = verb.starts_with("goog");
+    // "Google öffnen", "Google Chrome starten", "Google Maps aufmachen": the page or the program itself.
+    if let Some((name, "öffnen" | "starten" | "aufmachen" | "aufrufen" | "auf" | "schließen" | "zumachen" | "beenden" | "zu" | "minimieren" | "maximieren")) = said.rsplit_once(' ').filter(|_| verb == "google") {
+        if is_program(name) || name == "google" {
+            return None;
+        }
+    }
+    if said == "google chrome" {
+        return None;
+    }
     // "Google Maps Berlin", "Google Bilder Katzen."
     if let Some((found, query)) = leading_site(said).filter(|(found, _)| googles && found.name != "Google") {
         let query = ["nach ", "von "].iter().find_map(|w| query.strip_prefix(w)).unwrap_or(query);
@@ -2320,6 +2329,9 @@ mod tests {
         assert_eq!(fast("Such auf YouTube noch Lofi"), search_for("lofi", Some("youtube")));
         assert_eq!(fast("Drück ein Enter"), fast("Drück Enter"));
         assert_eq!(parse("Schließ die Fenster"), Parsed::Ai);
+        assert_eq!(fast("Google öffnen"), Command::Open("google".into()));
+        assert_eq!(fast("Google Chrome öffnen"), Command::Open("google chrome".into()));
+        assert_eq!(parse("Öffne eine leere Seite"), Parsed::Ai);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
