@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Runtime};
 
 use super::command::{self, BrowserMove, Command, Fact, Level, Scroll, WindowMove};
-use super::{capitalized, front_browser, front_window, grave, is_browser, labelled, lock, names, window_to_use, Done};
+use super::{capitalized, front_browser, front_main_window, front_window, grave, is_browser, labelled, lock, names, window_to_use, Done};
 use crate::agent::{everyday, local, pc};
 use crate::control::{self, input, overlay};
 use crate::media::platform as sound;
@@ -220,7 +220,7 @@ pub fn media(action: &str) -> Result<Done, String> {
         "play" | "pause" => {
             let plays = sound::playing()?;
             if !plays {
-                if let Some(player) = front_window().filter(|front| is_app(&front.label, QUIET_PLAYERS)) {
+                if let Some(player) = front_main_window().filter(|front| is_app(&front.label, QUIET_PLAYERS)) {
                     pc::send_input(&player, &[pc::parse_combo("space")?], 1, None)?;
                     return Ok(Done::Did(if action == "play" { "Weiter" } else { "Pause" }.into()));
                 }
@@ -319,14 +319,13 @@ pub fn window<R: Runtime>(app: &AppHandle<R>, name: &str, how: WindowMove) -> Re
     }
     if how == WindowMove::Previous {
         let all = pc::windows();
-        // A dialog in front belongs to the topmost window of its program.
-        let asking = pc::dialog_in_front().and_then(|dialog| all.iter().position(|w| w.pid == dialog.pid));
+        // A dialog and the window it belongs to are one.
+        let front = all.iter().find(|w| w.foreground).map(|w| pc::main_window(w.hwnd));
         let stand: Vec<Stands> = all
             .iter()
-            .enumerate()
-            .map(|(i, w)| {
+            .map(|w| {
                 let (comes_up, floats) = pc::comes_up(w.hwnd);
-                Stands { in_front: w.foreground || Some(i) == asking, minimized: w.minimized, overlay: !comes_up, floats }
+                Stands { in_front: Some(pc::main_window(w.hwnd)) == front, minimized: w.minimized, overlay: !comes_up, floats }
             })
             .collect();
         let Some(before) = one_before(&stand).map(|i| labelled(&all[i])) else {
@@ -506,10 +505,7 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
-    if pc::is_terminal(&front.label) && !TERMINAL_KEYS.contains(&keys) {
-        return Ok(Done::Ai);
-    }
-    if keys != "esc" && grave(&front) {
+    if !goes_there(keys, pc::runs_what_is_typed(&front), pc::is_dialog(front.hwnd)) || (keys != "esc" && grave(&front)) {
         return Ok(Done::Ai);
     }
     match zoom(&front.label, keys, did) {
@@ -524,6 +520,13 @@ pub fn press(keys: &str, did: &str) -> Result<Done, String> {
         return Ok(Done::Did("Wie soll es heißen? Sag „Schreib“ und den Namen, dann „Drück Enter“.".into()));
     }
     Ok(Done::Did(did.into()))
+}
+
+/// Whether Live presses that by itself where what is typed `runs`, or in a `dialog`. Letters and the
+/// space bar are buttons there ("n": Nicht speichern), and what is meant for the window behind it
+/// (Strg+S) is lost. Enter is said to it on purpose, once `grave` has looked at what it asks.
+fn goes_there(keys: &str, runs: bool, dialog: bool) -> bool {
+    TERMINAL_KEYS.contains(&keys) || (!runs && (!dialog || matches!(keys, "enter" | "tab" | "shift+tab")))
 }
 
 /// The title says that this was never saved ("Unbenannt - Paint", "Dokument1 - Word").
@@ -549,7 +552,7 @@ fn asks(window: &pc::Target) -> bool {
     let patience = time_to_ask(window);
     let pressed = Instant::now();
     while pressed.elapsed() < patience {
-        if pc::dialog_in_front().is_some_and(|dialog| dialog.hwnd != window.hwnd) {
+        if front_window().is_some_and(|front| front.hwnd != window.hwnd && pc::is_dialog(front.hwnd)) {
             return true;
         }
         std::thread::sleep(Duration::from_millis(40));
@@ -785,6 +788,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dialog_gets_enter_but_no_letters() {
+        for keys in ["enter", "tab", "esc", "down"] {
+            assert!(goes_there(keys, false, true), "{keys}");
+        }
+        for keys in ["n", "space", "ctrl+s", "delete", "ctrl+v", "alt+f4"] {
+            assert!(!goes_there(keys, false, true), "{keys}");
+            assert!(goes_there(keys, false, false), "{keys}: a window is no dialog");
+        }
+        assert!(!goes_there("enter", true, true) && !goes_there("enter", true, false), "a command would run");
+        assert!(goes_there("esc", true, true));
+    }
+
+    #[test]
     fn a_picture_without_a_name_isnt_saved_yet() {
         for label in ["Unbenannt - Paint (mspaint)", "*Unbenannt – Editor (notepad)", "Untitled - Notepad (notepad)", "Dokument1 - Word (winword)", "Mappe2 - Excel (excel)", "*neu 1 - Notepad++ (notepad++)"] {
             assert!(has_no_name(label), "{label}");
@@ -889,18 +905,32 @@ mod tests {
             let field = FindWindowExW(Some(HWND(editor.1.hwnd as *mut core::ffi::c_void)), None, windows::core::w!("Edit"), windows::core::PCWSTR::null()).unwrap();
             SendMessageW(field, EM_GETFIRSTVISIBLELINE, Some(WPARAM(0)), Some(LPARAM(0))).0
         };
+        // Once it has moved from there and stands still: a loaded PC takes its time with keys.
+        let after = |before: isize| {
+            let asked = Instant::now();
+            let mut last = before;
+            loop {
+                std::thread::sleep(Duration::from_millis(150));
+                let now = first_line();
+                if (now != before && now == last) || asked.elapsed() > Duration::from_secs(5) {
+                    return now;
+                }
+                last = now;
+            }
+        };
         let text: Vec<String> = (0..600).map(|line| format!("Zeile {line} {}", "x".repeat(line % 60))).collect();
         pc::send_input(&editor.1, &[], 1, Some(&text.join("\n"))).unwrap();
+        let end = first_line();
         pc::send_input(&editor.1, &[pc::parse_combo("ctrl+home").unwrap()], 1, None).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(first_line(), 0);
+        assert_eq!(after(end), 0);
         assert_eq!(said(scroll(Scroll::Down)), "Runter");
-        let page = first_line();
+        let page = after(0);
         assert!((10..60).contains(&page), "about a page: {page}");
         assert_eq!(said(scroll(Scroll::Bottom)), "Ganz unten");
-        assert!(first_line() > 500, "one go of the wheel is only 150 lines: {}", first_line());
+        let end = after(page);
+        assert!(end > 500, "one go of the wheel is only 150 lines: {end}");
         assert_eq!(said(scroll(Scroll::Top)), "Ganz oben");
-        assert_eq!(first_line(), 0);
+        assert_eq!(after(end), 0);
     }
 
     #[test]

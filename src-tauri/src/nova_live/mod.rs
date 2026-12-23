@@ -11,7 +11,7 @@
 
 mod clicks;
 pub mod command;
-mod count;
+pub(crate) mod count;
 mod deeds;
 mod dictate;
 mod names;
@@ -102,6 +102,10 @@ fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut LiveState)) {
 /// Done with a phrase: what came of it.
 fn show<R: Runtime>(app: &AppHandle<R>, did: Option<String>, problem: Option<String>) {
     update(app, |state| {
+        // A command that ran on while Live ended: why it ended stays there to be read.
+        if !state.on {
+            return;
+        }
         state.phase = Phase::Listening;
         state.did = did;
         state.problem = problem;
@@ -161,9 +165,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) -> LiveState {
     }
     // The Island shows it off at once; the microphone closes a moment later.
     update(app, |state| {
-        state.on = false;
-        state.phase = Phase::Off;
-        state.level = 0.0;
+        *state = LiveState { heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
     state()
 }
@@ -182,6 +184,7 @@ pub fn end_for_a_turn<R: Runtime>(app: &AppHandle<R>) {
 
 fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
     com();
+    crate::voice::end_for_live(app, stop);
     crate::wake::pause_for_dictation(app, true);
     let outcome = listen(app, stop);
     crate::wake::pause_for_dictation(app, false);
@@ -192,8 +195,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) {
         }
     }
     update(app, |state| {
-        let problem = outcome.err().or_else(|| state.problem.take());
-        *state = LiveState { problem, did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
+        // Off, both only say why it ended by itself: not what the last phrase came to.
+        *state = LiveState { problem: outcome.err(), did: state.did.take(), heard: std::mem::take(&mut state.heard), complete: true, ..OFF };
     });
 }
 
@@ -251,12 +254,18 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
                     update(app, |state| state.level = level);
                 }
             }
+            // Watching NOVA work is no silence.
+            if last_words.elapsed() >= IDLE_END && working(app) {
+                last_words = Instant::now();
+            }
             if last_words.elapsed() >= IDLE_END && !stop.swap(true, Ordering::SeqCst) {
-                update(app, |state| state.did = Some("Nach 10 Minuten Stille beendet".into()));
+                update(app, |state| state.did = Some("Zehn Minuten war es still, darum habe ich NOVA Live beendet.".into()));
             }
         }
-        // NOVA's own voice (a reply read aloud) is not the user's.
-        stt::live::LiveEvent::Partial(_) | stt::live::LiveEvent::Final(_) if crate::wake::nova_speaks(app) => {}
+        // NOVA's own voice (a reply read aloud) is not the user's. "Stopp" and "Live beenden"
+        // count all the same: they are what someone says who has heard enough.
+        stt::live::LiveEvent::Partial(_) if crate::wake::nova_speaks(app) => {}
+        stt::live::LiveEvent::Final(ref text) if crate::wake::nova_speaks(app) && !command::enough(text) => {}
         stt::live::LiveEvent::Partial(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
@@ -270,10 +279,28 @@ fn listen<R: Runtime>(app: &AppHandle<R>, stop: &Arc<AtomicBool>) -> Result<(), 
         stt::live::LiveEvent::Final(text) => {
             last_words = Instant::now();
             let shown = with_held(text.clone());
+            // Before Live is over for the page: outside Live it would listen itself after that.
+            if command::enough(&text) {
+                crate::wake::barge::hush(app);
+            }
+            let writes = lock(&STATE).dictating;
+            // The end of Live doesn't wait behind what the hands do right now: opening an app takes seconds.
+            let over = !writes && command::enough(&text) && !command::is_halt(&text);
             update(app, |state| {
                 state.heard = shown;
                 state.complete = true;
+                if over {
+                    state.did = Some("Live beendet".into());
+                    state.on = false;
+                    state.phase = Phase::Off;
+                }
             });
+            if over {
+                stop.store(true, Ordering::SeqCst);
+                return;
+            }
+            // "Hey Nuba, öffne Paint": called by name all the same. Not in the middle of a sentence.
+            let text = if writes || !lock(&HELD).is_empty() { text } else { crate::wake::without_call(text) };
             let _ = to_hands.send(Heard::Final(text));
         }
     });
@@ -420,6 +447,12 @@ fn phrase<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands,
         update(app, |state| state.phase = Phase::Listening);
         return;
     }
+    // What the phrase before came to is over. Without this, the same twice ("Angehalten", "Was
+    // soll ich öffnen?") would look to the island like the one it has shown already.
+    update(app, |state| {
+        state.did = None;
+        state.problem = None;
+    });
     if memory.writing.is_some() && !writing::heard(app, memory, text) {
         return;
     }
@@ -525,9 +558,16 @@ fn working<R: Runtime>(app: &AppHandle<R>) -> bool {
     crate::agent::busy(app) || lock(&HANDED).is_some_and(|at| at.elapsed() < Duration::from_millis(2500))
 }
 
+fn call_off() {
+    if let Some((_, called_off)) = lock(&HANDED_ON).as_mut() {
+        *called_off = true;
+    }
+}
+
 fn halt<R: Runtime>(app: &AppHandle<R>) {
     lock(&NEXT).clear();
     *lock(&HANDED) = None;
+    call_off();
     crate::agent::cancel_run(app);
     crate::control::stop(app);
 }
@@ -567,6 +607,9 @@ fn heard_at_work<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str)
     let did = if command::is_halt(text) {
         halt(app);
         Some("Angehalten".to_string())
+    } else if let Some(yes) = command::answers(text).filter(|_| crate::agent::asks(app)) {
+        // SECURITY: a no counts, a yes has to be clicked: the microphone hears videos and visitors too.
+        (!yes && crate::agent::answer_pending(app, false)).then(|| "Okay, dann nicht.".to_string())
     } else if let Some(command) = command::beside_work(text) {
         // The sound, the clock: nothing NOVA works on minds.
         match run_command(app, memory, command) {
@@ -612,8 +655,12 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     eprintln!("[NOVA Live] heard{}: {text}", if working(app) { " while working" } else { "" });
     let left = if working(app) { heard_at_work(app, memory, text) } else { Some(text.to_string()) };
     let Some(text) = left.as_deref() else { return };
+    if clicks::numbers_shown() && clicks::not_wanted(text) {
+        clicks::hide_numbers(app);
+        return show(app, Some("Nummern weg".into()), None);
+    }
     // "Zwölf", while numbers stand on the screen.
-    if let Some((number, hand)) = command::picked(text).filter(|_| clicks::numbers_shown()) {
+    if let Some((number, hand)) = clicks::chosen(text).filter(|_| clicks::numbers_shown()) {
         update(app, |state| state.phase = Phase::Doing);
         return match clicks::number(app, number, hand) {
             Ok(clicks::Picked::Done(Done::Did(did))) => show(app, Some(did), None),
@@ -631,7 +678,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
     if parsed.contains(&Parsed::Fast(Command::Stop)) {
         stop.store(true, Ordering::SeqCst);
         update(app, |state| {
-            state.did = Some("Live beendet".into());
+            state.did = None;
             state.on = false;
             state.phase = Phase::Off;
         });
@@ -675,6 +722,7 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
         if command == Command::Halt {
             let since = lock(&ENDED).map(|at| at.elapsed());
             lock(&NEXT).clear();
+            call_off();
             if clicks::numbers_shown() {
                 clicks::hide_numbers(app);
                 did.push("Nummern weg".to_string());
@@ -694,6 +742,11 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
             clicks::hide_numbers(app);
         }
         match run_command(app, memory, command.clone()) {
+            // "Welche Nummer?": what else was said waits for no answer.
+            Ok(Done::Did(what)) if matches!(command, Command::Click { .. }) && clicks::numbers_shown() => {
+                did.push(what);
+                return show(app, Some(did.join(" · ")), None);
+            }
             Ok(Done::Did(what)) => {
                 did.push(what);
                 if deeds::repeats(&command) {
@@ -738,6 +791,16 @@ static AHEAD: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// For the AI: which part of `request` is done, or what of it failed.
 pub fn done_ahead(request: &str) -> Option<String> {
     lock(&AHEAD).take().filter(|(text, _)| text == request.trim()).map(|(_, note)| note)
+}
+
+/// The request on its way from here to the AI, and whether the user said "Stopp" meanwhile.
+static HANDED_ON: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Whether `request` comes from NOVA Live, which opened and searched what it could itself; and
+/// then whether it was called off on the way. The page may take a second or two to pass it on,
+/// and until then there is nothing running that "Stopp" could end.
+pub fn handed_on(request: &str) -> Option<bool> {
+    lock(&HANDED_ON).take_if(|(text, _)| text == request.trim()).map(|(_, called_off)| called_off)
 }
 
 /// An app that was just started: until its window is in front (it is elsewhere than `before`)
@@ -811,6 +874,7 @@ fn ask_ai<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, text: &str) {
         state.did = None;
     });
     *lock(&HANDED) = Some(Instant::now());
+    *lock(&HANDED_ON) = Some((text.trim().to_string(), false));
     crate::assistant::hand_on(app, text.trim().to_string());
     update(app, |state| state.phase = Phase::Listening);
 }
@@ -835,7 +899,7 @@ fn run_command<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comm
         Command::Window { name, how } => deeds::window(app, &name, how),
         Command::Press { keys, did } => deeds::press(&keys, &did),
         Command::Click { name, how } if name.is_empty() => clicks::here(how),
-        Command::Click { name, how } => clicks::named(&name, how),
+        Command::Click { name, how } => clicks::named(app, &name, how),
         Command::Numbers(true) => clicks::show_numbers(app),
         Command::Numbers(false) => {
             clicks::hide_numbers(app);
@@ -911,8 +975,7 @@ fn search(memory: &mut Hands, query: &str, site: Option<Site>) -> Result<String,
         open_link(&command::search_url(Some(site), query))?;
         Ok(format!("Sucht „{query}“ auf {}", site.name))
     };
-    // Not a dialog: the search field of "Speichern unter" finds files.
-    let front = pc::windows().iter().find(|w| w.foreground).map(labelled);
+    let front = front_main_window();
     if let Some(browser) = front.as_ref().filter(|w| is_browser(w)) {
         // Typed along already, or the page's field now; Enter sends it.
         let field = match memory.field.take() {
@@ -961,32 +1024,47 @@ fn labelled(window: &pc::WindowInfo) -> pc::Target {
     pc::Target { hwnd: window.hwnd, pid: window.pid, label: format!("{} ({})", window.title, window.process) }
 }
 
+/// Anything but a program's main window: a dialog ("Speichern unter"), an open menu.
+fn aside(window: isize) -> bool {
+    pc::is_dialog(window) || !pc::open_windows().iter().any(|w| w.hwnd == window)
+}
+
 /// A dialog that asks whether to send, delete, buy or run something ("Möchten Sie die Datei
 /// wirklich löschen?"): its "Ja" is the thing itself, and as careful. So is one that doesn't say.
 fn grave(window: &pc::Target) -> bool {
-    // By the list of main windows, and not by what is in front: that can change in between.
-    if pc::windows().iter().any(|w| w.hwnd == window.hwnd) {
-        return false;
-    }
-    command::careful(&window.label) || pc::controls(window, Duration::from_millis(1500)).map_or(true, |all| asks_gravely(all.iter().map(|c| (c.kind, c.name.as_str()))))
+    aside(window.hwnd) && (command::careful(&window.label) || pc::controls(window, Duration::from_millis(1500)).map_or(true, |all| asks_gravely(all.iter().map(|c| (c.kind, c.name.as_str())))))
 }
 
-/// By what it says and what its buttons are called. Not by the files it lists: a "Rechnung
+/// By what a dialog says and what its buttons are called, not by the files it lists: a "Rechnung
 /// bezahlt.pdf" in "Speichern unter" asks nothing.
 fn asks_gravely<'a>(mut controls: impl Iterator<Item = (&'static str, &'a str)>) -> bool {
     controls.any(|(kind, name)| matches!(kind, "text" | "button") && command::careful(name))
 }
 
+/// Windows' own questions for a password, for more rights and about unknown programs are the
+/// user's alone.
+fn for_the_user(label: &str) -> bool {
+    ["()", "(credentialuibroker)", "(consent)", "(smartscreen)", "(lockapp)", "(logonui)"].iter().any(|app| label.ends_with(app))
+}
+
 /// The window in front, or the dialog a program has in front of it ("Speichern unter"): that is
 /// where keys go and what there is to click.
 fn front_window() -> Option<pc::Target> {
-    pc::windows().iter().find(|w| w.foreground).map(labelled).or_else(pc::dialog_in_front)
+    pc::windows().iter().find(|w| w.foreground).map(labelled).filter(|window| !for_the_user(&window.label))
 }
 
-/// The window in front, or the topmost one where NOVA itself or the desktop is in front.
+/// The window in front, or the topmost one where NOVA itself or the desktop is in front. With a
+/// dialog in front the one it belongs to: that is the one to move, or to make larger.
 fn window_to_use() -> Option<pc::Target> {
     let windows = pc::windows();
-    windows.iter().find(|w| w.foreground).or_else(|| windows.iter().find(|w| !w.minimized && pc::comes_up(w.hwnd).0)).map(labelled)
+    let front = windows.iter().find(|w| w.foreground).map(|w| pc::main_window(w.hwnd));
+    windows.iter().find(|w| Some(w.hwnd) == front).or_else(|| windows.iter().find(|w| !w.minimized && pc::comes_up(w.hwnd).0)).map(labelled)
+}
+
+/// The window in front, unless that is a dialog: the search field of "Speichern unter" finds files,
+/// and a browser's dialog has no tabs.
+fn front_main_window() -> Option<pc::Target> {
+    front_window().filter(|window| !pc::is_dialog(window.hwnd))
 }
 
 fn is_browser(target: &pc::Target) -> bool {
@@ -994,7 +1072,7 @@ fn is_browser(target: &pc::Target) -> bool {
 }
 
 fn front_browser() -> Option<pc::Target> {
-    pc::windows().iter().find(|w| w.foreground).map(labelled).filter(is_browser)
+    front_main_window().filter(is_browser)
 }
 
 fn now_ms() -> i64 {
@@ -1039,6 +1117,20 @@ mod tests {
     }
 
     #[test]
+    fn what_live_hands_on_is_known_once_as_its_own() {
+        *lock(&HANDED_ON) = Some(("Öffne Paint und Foo".into(), false));
+        assert_eq!(handed_on("Öffne Pinterest"), None, "typed meanwhile: that wasn't tried yet");
+        assert_eq!(handed_on(" Öffne Paint und Foo "), Some(false));
+        assert_eq!(handed_on("Öffne Paint und Foo"), None, "typed later it is a new wish");
+        // "Stopp" before the page has passed it on.
+        *lock(&HANDED_ON) = Some(("Mal ein Haus".into(), false));
+        call_off();
+        assert_eq!(handed_on("Mal ein Haus"), Some(true));
+        call_off();
+        assert_eq!(handed_on("Mal ein Haus"), None);
+    }
+
+    #[test]
     fn the_level_goes_out_in_tenths_and_quiet_is_nothing() {
         assert_eq!(level_step(0.0), 0.0);
         // A room's hum is still quiet: no state for it.
@@ -1055,10 +1147,6 @@ mod tests {
         assert!(!is_browser(&target("Opera-Notizen (notepad)")));
     }
 
-    /// Against the browsers open on this PC, changing nothing: does each page offer its
-    /// scroll control and a search field NOVA Live can type into? Prints the program and
-    /// the field's name only. By hand: `cargo test --lib -- --ignored live_hands_on_this_pc --nocapture`.
-    #[cfg(windows)]
     #[test]
     fn the_yes_of_a_dialog_is_as_careful_as_its_question() {
         assert!(asks_gravely([("text", "Möchten Sie diese Datei wirklich löschen?"), ("button", "Ja"), ("button", "Nein")].into_iter()));
@@ -1067,6 +1155,10 @@ mod tests {
         assert!(!asks_gravely([("item", "Bestellung.pdf"), ("button", "Speichern"), ("text", "Dateiname:")].into_iter()), "a file in the list");
     }
 
+    /// Against the browsers open on this PC, changing nothing: does each page offer its
+    /// scroll control and a search field NOVA Live can type into? Prints the program and
+    /// the field's name only. By hand: `cargo test --lib -- --ignored live_hands_on_this_pc --nocapture`.
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn live_hands_on_this_pc() {

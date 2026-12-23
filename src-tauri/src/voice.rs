@@ -101,6 +101,27 @@ pub struct VoiceState {
     prepared: Mutex<Option<win::Prepared>>,
 }
 
+impl VoiceState {
+    /// The turn that runs ends without a word; waits until its microphone is closed, or `stop`.
+    fn make_way(&self, stop: &AtomicBool) {
+        // Ended again already, by a turn that began just now: that one goes on.
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        lock(&self.turns).stop(None, true);
+        let deadline = Instant::now() + WIND_DOWN;
+        while self.microphone.try_lock().is_err() && !stop.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// NOVA Live begins, perhaps by a click while NOVA still listens after a reply: with both
+/// microphones open, everything said would be taken in twice.
+pub fn end_for_live<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool) {
+    app.state::<VoiceState>().make_way(stop);
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum VoiceEvent {
@@ -1118,6 +1139,31 @@ mod tests {
         let loud = level.push(0.001, at(50)).unwrap();
         let after = level.push(0.0, at(100)).unwrap();
         assert!(loud > 0.7 && after < loud && after > loud * 0.7);
+    }
+
+    #[test]
+    fn a_turn_makes_way_for_live_and_live_waits_for_its_microphone() {
+        let state = VoiceState::default();
+        let turn = lock(&state.turns).begin(1);
+        let closed = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let microphone = state.microphone.try_lock().unwrap();
+            let (turn, closed) = (&turn, &closed);
+            scope.spawn(move || {
+                while !turn.discarded() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                closed.store(true, Ordering::SeqCst);
+                drop(microphone);
+            });
+            state.make_way(&AtomicBool::new(false));
+            assert!(closed.load(Ordering::SeqCst), "the microphone is still open");
+        });
+        // Ended again by a turn that began meanwhile: that one stays.
+        let next = lock(&state.turns).begin(2);
+        state.make_way(&AtomicBool::new(true));
+        assert!(!next.stopped());
     }
 
     #[test]

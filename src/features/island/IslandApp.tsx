@@ -11,7 +11,7 @@ import { ENGINE_LABEL, IDLE_ASSISTANT, ISLAND_ASSISTANT_EVENTS, type IslandAssis
 import { type IslandActions, type IslandData, type IslandLive, layoutOf } from "./data";
 import { useDemoLevel, useLevel, useMedia, useNow, useSystemLoad } from "./hooks";
 import { IslandView } from "./IslandView";
-import { showsSomething, useNovaPresence } from "./nova";
+import { isWorking, showsSomething, useNovaPresence } from "./nova";
 import { currentNotice } from "./priority";
 import { SCENE_MODULE, sceneById } from "./scenes";
 import { useTuck } from "./tuck";
@@ -159,7 +159,8 @@ export function IslandApp() {
       return;
     }
     // Said once, then the island is free again.
-    const timer = setTimeout(() => setCalled(called.problem ? null : { ...IDLE_ASSISTANT, active: true, problem: NO_ANSWER }), called.problem ? 8000 : ANSWERS_WITHIN_MS);
+    const said = called.problem !== null || called.line !== null;
+    const timer = setTimeout(() => setCalled(said ? null : { ...IDLE_ASSISTANT, active: true, problem: NO_ANSWER }), said ? 8000 : ANSWERS_WITHIN_MS);
     return () => clearTimeout(timer);
   }, [called, answering]);
   // A new wake opens NOVA again, even if the last turn was closed by hand; what was opened
@@ -201,7 +202,28 @@ export function IslandApp() {
   // NOVA Live: its words and actions render; its level goes straight onto the pill like NOVA's voice.
   const liveView = useLiveState();
   const didAt = useLive((s) => s.didAt);
-  const live: IslandLive | null = useMemo(() => (liveView.on ? { ...liveView, didAt } : null), [liveView, didAt]);
+  const handedAt = useLive((s) => s.handedAt);
+  const live: IslandLive | null = useMemo(() => (liveView.on ? { ...liveView, didAt, handedAt } : null), [liveView, didAt, handedAt]);
+  const wasLive = useRef(false);
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+  useEffect(() => {
+    const ended = wasLive.current && !liveView.on;
+    wasLive.current = liveView.on;
+    if (!ended) return;
+    // An answer from before doesn't open once more because the bubble goes.
+    if (!isWorking(engineRef.current) && !engineRef.current.streaming) setDismissed(true);
+    // It ended by itself (the microphone is gone, ten minutes of quiet): the user is told, or
+    // would go on talking to nobody. Ended by the user, Rust sends neither.
+    const { problem, did } = liveView;
+    if (!problem && !did) return;
+    setDismissed(false);
+    setCalled({ ...IDLE_ASSISTANT, active: true, ...(problem ? { problem: `NOVA Live ist aus. ${problem}` } : { line: did }) });
+  }, [liveView]);
+  // Something new is on its way to NOVA AI: what was sent away before doesn't hide it.
+  useEffect(() => {
+    if (handedAt !== null) setDismissed(false);
+  }, [handedAt]);
 
   const call = calls.find((c) => c.state === "ringing") ?? calls.find((c) => c.state === "active") ?? null;
   const real: IslandData = useMemo(

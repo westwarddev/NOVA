@@ -229,8 +229,8 @@ async fn ask<R: Runtime>(app: &AppHandle<R>, wish: &str, state: &str, past: &[Pa
     }
     let messages = messages(wish, state, past);
     let tools = [tool()];
-    let request = provider::build(&Request { provider, key: &key, model: &model, system: SYSTEM, messages: &messages, tools: &tools, effort: Effort::Low, web: false });
-    let turn = tokio::time::timeout(PATIENCE, read(request, provider)).await.map_err(|_| "Das hat zu lange gedauert. Versuch es nochmal.".to_string())?.map_err(|e| in_german(&e))?;
+    let request = Request { provider, key: &key, model: &model, system: SYSTEM, messages: &messages, tools: &tools, effort: Effort::Low, web: false };
+    let turn = tokio::time::timeout(PATIENCE, ask_once(&request)).await.map_err(|_| "Das hat zu lange gedauert. Versuch es nochmal.".to_string())?.map_err(|e| in_german(&e))?;
     let served = turn.model.clone().unwrap_or_else(|| model.clone());
     let cost = provider::estimate_cost_micros(provider, &served, turn.usage);
     let _ = db.with(|c| storage::usage::record(c, &storage::usage::UsageRecord { provider: provider.id(), model: &served, input_tokens: turn.usage.prompt(), output_tokens: turn.usage.output, cost_micros: cost }));
@@ -244,7 +244,17 @@ async fn ask<R: Runtime>(app: &AppHandle<R>, wish: &str, state: &str, past: &[Pa
     answer(&turn.text, call.and_then(|call| call.input.as_ref().ok()))
 }
 
-pub(super) async fn read(request: reqwest::RequestBuilder, provider: Provider) -> Result<provider::Turn, String> {
+/// Asks, and once more in the way the model wants it if it refused the first (`provider::adapts`).
+pub(super) async fn ask_once(request: &Request<'_>) -> Result<provider::Turn, String> {
+    loop {
+        match read(provider::build(request), request.provider).await {
+            Err(error) if provider::adapts(request.provider, request.model, &error) => {}
+            answer => return answer,
+        }
+    }
+}
+
+async fn read(request: reqwest::RequestBuilder, provider: Provider) -> Result<provider::Turn, String> {
     let mut response = request.timeout(PATIENCE).send().await.map_err(crate::http::describe)?;
     let code = response.status();
     if !code.is_success() {
@@ -260,6 +270,9 @@ pub(super) async fn read(request: reqwest::RequestBuilder, provider: Provider) -
     }
     for event in parser.finish() {
         turn.push(&event)?;
+    }
+    if let Some(problem) = turn.broke_off() {
+        return Err(problem);
     }
     Ok(turn.finish())
 }

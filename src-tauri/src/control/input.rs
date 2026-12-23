@@ -12,6 +12,7 @@
 //! When it is set, every held key and mouse button is let go at once, so nothing keeps
 //! running (a character still walking, a drag still holding a file).
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -42,6 +43,12 @@ enum Held {
 static STOP: AtomicBool = AtomicBool::new(false);
 static WHY: Mutex<String> = Mutex::new(String::new());
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+/// How often NOVA was stopped so far.
+static STOPS: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    /// What STOPS was when the work of this thread was asked for. None: work of no request.
+    static ASKED: Cell<Option<u64>> = const { Cell::new(None) };
+}
 /// What the last "user took over" was (for the log, when a stop surprises someone).
 static TRIGGER: Mutex<String> = Mutex::new(String::new());
 /// NOVA's own events the watch recognized as NOVA's (the real-input test checks it).
@@ -69,11 +76,52 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Work that somebody asked for: a stop after that ends it for good, also when the next request
+/// has begun meanwhile and `reset` freed the hands for that one. An app that answers slowly may
+/// hold a thread for seconds, and it must not go on with the old picture then.
+#[derive(Debug, Clone, Copy)]
+pub struct Errand(u64);
+
+/// Taken where the work is asked for; `run` it on the thread that does it.
+pub fn errand() -> Errand {
+    Errand(STOPS.load(Ordering::SeqCst))
+}
+
+impl Errand {
+    pub fn run<T>(self, work: impl FnOnce() -> T) -> T {
+        struct Before(Option<u64>);
+        impl Drop for Before {
+            fn drop(&mut self) {
+                ASKED.set(self.0);
+            }
+        }
+        let _before = Before(ASKED.replace(Some(self.0)));
+        work()
+    }
+}
+
+/// `Err` once the request this thread works for was stopped. What NOVA does without a request
+/// (Live's own quick commands) isn't held up by an earlier "Stopp".
+pub fn called_off() -> Result<(), String> {
+    if ASKED.get().is_some_and(|asked| asked != STOPS.load(Ordering::SeqCst)) {
+        let why = lock(&WHY).clone();
+        return Err(if why.is_empty() { "Gestoppt.".into() } else { why });
+    }
+    Ok(())
+}
+
+/// Ends the errands that are under way. The hands stay free for what comes next.
+pub fn call_off() {
+    STOPS.fetch_add(1, Ordering::SeqCst);
+    release_all();
+}
+
 /// Stops whatever NOVA does with mouse and keyboard and lets go of everything held.
 pub fn stop(why: &str) {
     if !STOP.swap(true, Ordering::SeqCst) {
         *lock(&WHY) = why.to_string();
     }
+    STOPS.fetch_add(1, Ordering::SeqCst);
     release_all();
 }
 
@@ -93,7 +141,7 @@ pub fn check() -> Result<(), String> {
         let why = lock(&WHY).clone();
         Err(if why.is_empty() { "Gestoppt.".into() } else { why })
     } else {
-        Ok(())
+        called_off()
     }
 }
 
@@ -118,13 +166,27 @@ fn hold(item: Held, down: bool) {
     }
 }
 
+/// Lets go of one key or button, if NOVA still holds it. After a stop it doesn't any more, and
+/// the user may hold it themselves by now: letting go once more would end their own drag.
+fn let_go(item: Held, at: Option<(i32, i32)>) -> Result<(), String> {
+    if !lock(&HELD).contains(&item) {
+        return Ok(());
+    }
+    match item {
+        Held::Key(key) => win::key(key, false),
+        Held::Button(button) => win::button(button, false, at),
+    }?;
+    hold(item, false);
+    Ok(())
+}
+
 /// Lets go of every key and button NOVA still holds.
 pub fn release_all() {
     let held: Vec<Held> = std::mem::take(&mut *lock(&HELD));
     for item in held.into_iter().rev() {
         let _ = match item {
             Held::Key(key) => win::key(key, false),
-            Held::Button(button) => win::button(button, false),
+            Held::Button(button) => win::button(button, false, None),
         };
     }
 }
@@ -155,43 +217,72 @@ pub fn move_to(x: i32, y: i32, glide: Duration) -> Result<(), String> {
 }
 
 pub fn press(button: Button, down: bool) -> Result<(), String> {
-    if down {
-        check()?;
+    press_at(button, down, None)
+}
+
+/// Presses or lets go exactly there. The way there and the button are one: a hand on the mouse
+/// would move the pointer on in between, and the click would land beside what is meant.
+fn press_at(button: Button, down: bool, at: Option<(i32, i32)>) -> Result<(), String> {
+    if !down {
+        return let_go(Held::Button(button), at);
     }
-    win::button(button, down)?;
-    hold(Held::Button(button), down);
+    check()?;
+    win::button(button, true, at)?;
+    hold(Held::Button(button), true);
     Ok(())
+}
+
+/// Makes sure that the pointer can get to (x, y) before a button goes down there. A game may keep
+/// it in its window, and the click would hit whatever lies at the edge.
+fn reach((x, y): (i32, i32)) -> Result<(), String> {
+    /// Pixels. A hand on the mouse moves the pointer on at once; one that is held is far off.
+    const NEAR: i32 = 24;
+    let there = || cursor().is_none_or(|at| (at.0 - x).abs() <= NEAR && (at.1 - y).abs() <= NEAR);
+    for _ in 0..5 {
+        check()?;
+        if there() {
+            return Ok(());
+        }
+        win::let_loose();
+        win::move_absolute(x, y)?;
+        if there() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    Err("Der Mauszeiger kommt gerade nicht dorthin. Vielleicht hält ihn ein Spiel in seinem Fenster fest.".into())
 }
 
 pub fn click(x: i32, y: i32, button: Button, count: u32) -> Result<(), String> {
     move_to(x, y, paced(260))?;
     pause(paced(60))?;
+    reach((x, y))?;
     for i in 0..count.clamp(1, 3) {
         if i > 0 {
             pause(paced(70))?;
         }
-        press(button, true)?;
+        press_at(button, true, Some((x, y)))?;
         std::thread::sleep(Duration::from_millis(35));
-        press(button, false)?;
+        press_at(button, false, Some((x, y)))?;
     }
     Ok(())
 }
 
 pub fn drag(from: (i32, i32), to: (i32, i32)) -> Result<(), String> {
-    held(from, || move_to(to.0, to.1, paced(500)))
+    held(from, to, || move_to(to.0, to.1, paced(500)))
 }
 
 /// Draws along `points` with the button held: a stroke, a curve, an outline. Even speed, so
 /// no corner is cut, and the more there is to draw the faster.
 pub fn stroke(points: &[(i32, i32)]) -> Result<(), String> {
-    let Some(&from) = points.first() else { return Ok(()) };
+    let (Some(&from), Some(&to)) = (points.first(), points.last()) else { return Ok(()) };
     let length = |a: (i32, i32), b: (i32, i32)| f64::from(b.0 - a.0).hypot(f64::from(b.1 - a.1));
     let all: f64 = points.windows(2).map(|pair| length(pair[0], pair[1])).sum();
     let took = paced(300 + (all * 0.6) as u64).min(Duration::from_millis(2500));
     // Pixels between two events, and the time between them.
     let steps = (took.as_millis() as f64 / 8.0).max(1.0);
     let reach = (all / steps).max(1.0);
-    held(from, || {
+    held(from, to, || {
         for pair in points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let count = (length(a, b) / reach).ceil().max(1.0) as i32;
@@ -217,7 +308,8 @@ pub fn trace(points: &[(i32, i32)], speed: f64) -> Result<(), String> {
     let far = cursor().map_or(0.0, |at| f64::from(at.0 - from.0).hypot(f64::from(at.1 - from.1)));
     move_to(from.0, from.1, Duration::from_millis((far / 9.0).clamp(12.0, 60.0) as u64))?;
     pause(Duration::from_millis(8))?;
-    press(Button::Left, true)?;
+    reach(from)?;
+    press_at(Button::Left, true, Some(from))?;
     let travel = || -> Result<(), String> {
         pause(Duration::from_millis(10))?;
         for ((x, y), turns) in beats(points, speed.max(0.1) * BEAT.as_millis() as f64) {
@@ -227,8 +319,8 @@ pub fn trace(points: &[(i32, i32)], speed: f64) -> Result<(), String> {
         pause(Duration::from_millis(8))
     };
     let result = travel();
-    // Always let go, also when stopped halfway.
-    let released = press(Button::Left, false);
+    // Always let go, also when stopped halfway: then wherever it is.
+    let released = press_at(Button::Left, false, points.last().copied().filter(|_| result.is_ok()));
     result.and(released)
 }
 
@@ -271,14 +363,15 @@ fn beats(points: &[(i32, i32)], reach: f64) -> Vec<((i32, i32), bool)> {
     out
 }
 
-/// Goes to `from`, holds the left button while `travel` moves the mouse, and lets go.
-fn held(from: (i32, i32), travel: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+/// Goes to `from`, holds the left button while `travel` moves the mouse, and lets go at `to`.
+fn held(from: (i32, i32), to: (i32, i32), travel: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     move_to(from.0, from.1, paced(220))?;
     pause(paced(80))?;
-    press(Button::Left, true)?;
+    reach(from)?;
+    press_at(Button::Left, true, Some(from))?;
     let result = pause(paced(120)).and_then(|_| travel()).and_then(|_| pause(paced(120)));
-    // Always let go, also when stopped halfway.
-    let released = press(Button::Left, false);
+    // Always let go, also when stopped halfway: then wherever it is.
+    let released = press_at(Button::Left, false, result.is_ok().then_some(to));
     result.and(released)
 }
 
@@ -322,11 +415,12 @@ pub fn hold_button(button: Button, duration: Duration) -> Result<(), String> {
 // Keyboard (scan codes)
 
 pub fn key(key: Key, down: bool) -> Result<(), String> {
-    if down {
-        check()?;
+    if !down {
+        return let_go(Held::Key(key), None);
     }
-    win::key(key, down)?;
-    hold(Held::Key(key), down);
+    check()?;
+    win::key(key, true)?;
+    hold(Held::Key(key), true);
     Ok(())
 }
 
@@ -365,7 +459,7 @@ pub fn remote_move(x: i32, y: i32) -> Result<(), String> {
 }
 
 pub fn remote_button(button: Button, down: bool) -> Result<(), String> {
-    win::button(button, down)
+    win::button(button, down, None)
 }
 
 /// Positive notches go up (or right with `sideways`).
@@ -406,6 +500,96 @@ const MOVE_BURST_MS: u64 = 400;
 static LAST_SENT: AtomicU64 = AtomicU64::new(0);
 /// So long after its last event NOVA's hands still count as busy: between two strokes it looks.
 const HANDS_BUSY_MS: u64 = 250;
+
+/// The pointer is NOVA's right now: a click goes to what lies behind NOVA's island. In Live only
+/// while the hands move; while the AI thinks the user must be able to press the island's "Stopp".
+/// Where NOVA left the pointer is no hand on the island.
+pub fn has_the_mouse() -> bool {
+    if QUICK_CLICK.load(Ordering::SeqCst) {
+        return true;
+    }
+    if !in_takeover() {
+        return false;
+    }
+    let live = QUICK.load(Ordering::SeqCst) && !RELAXED.load(Ordering::SeqCst);
+    !live || hands_busy(since_start_ms()) || cursor().is_some_and(|at| lock(&SENT_TO).last().is_some_and(|sent| sent.0 == at))
+}
+
+fn hands_busy(now_ms: u64) -> bool {
+    AT_IT.load(Ordering::SeqCst) > 0 || LAST_SENT.load(Ordering::Relaxed).checked_add(HANDS_BUSY_MS).is_some_and(|until| now_ms < until)
+}
+
+/// NOVA is in the middle of something (`at_it`).
+static AT_IT: AtomicU32 = AtomicU32::new(0);
+
+/// Work whose parts belong together, like the strokes of one shape: NOVA's hands count as busy all
+/// the way. On a slow PC the look between two strokes takes longer than they would otherwise, and
+/// the user's click to stop would leave a dot in the picture and stop nothing.
+pub fn at_it<T>(work: impl FnOnce() -> T) -> T {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            AT_IT.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    AT_IT.fetch_add(1, Ordering::SeqCst);
+    let _done = Done;
+    work()
+}
+
+/// Live clicks or scrolls by itself, without a request (`by_itself`).
+static QUICK_CLICK: AtomicBool = AtomicBool::new(false);
+
+/// NOVA Live's own click or turn of the wheel: at its pace, and past the island.
+pub fn by_itself<T>(work: impl FnOnce() -> T) -> T {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            QUICK_CLICK.store(false, Ordering::SeqCst);
+        }
+    }
+    reset();
+    set_quick(true);
+    QUICK_CLICK.store(true, Ordering::SeqCst);
+    let _done = Done;
+    work()
+}
+
+/// Where NOVA sent the pointer lately, and when (`since_start_ms`).
+static SENT_TO: Mutex<Vec<((i32, i32), u64)>> = Mutex::new(Vec::new());
+/// On a loaded PC a move of the user's may be looked at so much later than it happened.
+const LATE_MS: u64 = 40;
+
+/// NOVA sends the pointer there.
+fn sent(sent: &mut Vec<((i32, i32), u64)>, to: (i32, i32), now_ms: u64) {
+    if sent.last().is_some_and(|last| last.0 == to) {
+        return;
+    }
+    // Where it was when the oldest of these moves came: one more than the late ones.
+    while sent.get(1).is_some_and(|next| now_ms.saturating_sub(next.1) > LATE_MS) {
+        sent.remove(0);
+    }
+    sent.push((to, now_ms));
+}
+
+/// How far the user's own move goes that would end at `to`; `at`: where the pointer may have been.
+/// Windows adds a move to where the pointer was when the hand moved, and NOVA may have sent it
+/// elsewhere since then: NOVA's own way must not count as the user's.
+fn went(to: (i32, i32), at: [Option<(i32, i32)>; 2], sent: &[((i32, i32), u64)], now_ms: u64) -> f64 {
+    let far = |from: (i32, i32)| f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1));
+    let late = sent.iter().enumerate().filter(|(i, _)| sent.get(i + 1).is_none_or(|next| now_ms.saturating_sub(next.1) <= LATE_MS)).map(|(_, sent)| sent.0);
+    at.into_iter().flatten().chain(late).map(far).min_by(f64::total_cmp).unwrap_or(0.0)
+}
+
+/// When the user last answered one of NOVA's questions (`since_start_ms`).
+static ANSWERED: AtomicU64 = AtomicU64::new(0);
+/// So long after that the hand is still on its way back from the button.
+const HAND_LEAVES_MS: u64 = 900;
+
+/// The user said yes or no to a question, most likely with the mouse.
+pub fn answered() {
+    ANSWERED.store(since_start_ms(), Ordering::Relaxed);
+}
 
 /// The user's own input while NOVA Live works, to tell a wish to take over from a resting hand.
 #[derive(Default)]
@@ -474,20 +658,25 @@ fn in_live(own: &mut Own, event: UserInput, busy: bool, now_ms: u64) -> Verdict 
 fn judge(event: UserInput, now_ms: u64) -> Verdict {
     if QUICK.load(Ordering::SeqCst) && TAKEOVER.load(Ordering::SeqCst) && !RELAXED.load(Ordering::SeqCst) {
         note(event);
-        let busy = now_ms.saturating_sub(LAST_SENT.load(Ordering::Relaxed)) < HANDS_BUSY_MS;
-        return in_live(&mut lock(&OWN), event, busy, now_ms);
+        return in_live(&mut lock(&OWN), event, hands_busy(now_ms), now_ms);
     }
     if on_user_input(event, now_ms) { Verdict::Stop } else { Verdict::Pass }
 }
 
+/// Never near zero: that stands for "never".
 fn since_start_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 60_000
 }
 
 /// The user's own mouse moved: true once that is a real movement.
 fn user_moved(now_ms: u64, by: f64) -> bool {
     let by = by.round().max(0.0) as u32;
+    // Whoever just clicked "Erlauben" takes the hand off the mouse, and NOVA begins at once.
+    if now_ms.saturating_sub(ANSWERED.load(Ordering::Relaxed)) < HAND_LEAVES_MS {
+        MOVE_BURST_START.store(0, Ordering::Relaxed);
+        return false;
+    }
     let start = MOVE_BURST_START.load(Ordering::Relaxed);
     if now_ms.saturating_sub(start) > MOVE_BURST_MS {
         MOVE_BURST_START.store(now_ms, Ordering::Relaxed);
@@ -592,6 +781,11 @@ pub fn in_takeover() -> bool {
     TAKEOVER.load(Ordering::SeqCst)
 }
 
+/// A bot plays, and the user may look around.
+pub fn in_relaxed_takeover() -> bool {
+    in_takeover() && RELAXED.load(Ordering::SeqCst)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waited {
     /// The user clicked inside the marker.
@@ -616,7 +810,7 @@ pub fn wait_for_click(x: i32, y: i32, radius: i32, timeout: Duration) -> Waited 
         if ESCAPED.load(Ordering::SeqCst) {
             break Waited::Escaped;
         }
-        if stopped() {
+        if check().is_err() {
             break Waited::Stopped;
         }
         if Instant::now() >= until {
@@ -648,8 +842,23 @@ pub fn window_behind(above: isize, x: i32, y: i32) -> Option<(isize, u32)> {
     win::window_behind(above, x, y)
 }
 
+/// Whether a window lies over all the others, whichever is in front.
+pub fn stays_on_top(window: isize) -> bool {
+    win::stays_on_top(window)
+}
+
+/// The window a dialog belongs to; any other window is its own.
+pub fn owner_of(window: isize) -> isize {
+    win::owner_of(window)
+}
+
 pub fn foreground() -> Option<isize> {
     win::foreground()
+}
+
+/// Whether a screen shows this point. Windows sends the pointer to the nearest edge otherwise.
+pub fn on_a_screen(x: i32, y: i32) -> bool {
+    win::on_a_screen(x, y)
 }
 
 #[cfg(windows)]
@@ -658,18 +867,18 @@ mod win {
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::Graphics::Gdi::{ClientToScreen, MonitorFromPoint, MONITOR_DEFAULTTONULL};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
         MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
         MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW,
-        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GW_HWNDNEXT, WINDOW_EX_STYLE, WS_EX_TRANSPARENT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL,
-        WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+        CallNextHookEx, ClipCursor, GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW,
+        UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GW_HWNDNEXT, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
 
     use super::{Button, Key, UserInput, HOOK_THREAD, NOVA_INPUT};
@@ -696,7 +905,7 @@ mod win {
         Some((point.x, point.y))
     }
 
-    pub fn move_absolute(x: i32, y: i32) -> Result<(), String> {
+    fn moved_to(x: i32, y: i32) -> Result<INPUT, String> {
         // SAFETY: plain metrics.
         let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
         if vw <= 1 || vh <= 1 {
@@ -704,15 +913,25 @@ mod win {
         }
         let nx = (((x - vx) as f64 + 0.5) * 65536.0 / vw as f64).round() as i32;
         let ny = (((y - vy) as f64 + 0.5) * 65536.0 / vh as f64).round() as i32;
-        send(&[mouse(nx.clamp(0, 65535), ny.clamp(0, 65535), 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)])
+        super::sent(&mut super::lock(&super::SENT_TO), (x, y), super::since_start_ms());
+        Ok(mouse(nx.clamp(0, 65535), ny.clamp(0, 65535), 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK))
+    }
+
+    pub fn move_absolute(x: i32, y: i32) -> Result<(), String> {
+        send(&[moved_to(x, y)?])
     }
 
     pub fn move_relative(dx: i32, dy: i32) -> Result<(), String> {
         send(&[mouse(dx, dy, 0, MOUSEEVENTF_MOVE)])
     }
 
-    pub fn button(button: Button, down: bool) -> Result<(), String> {
-        let flags = match (button, down) {
+    /// `at`: exactly there; nothing can come in between the way there and the button.
+    pub fn button(button: Button, down: bool, at: Option<(i32, i32)>) -> Result<(), String> {
+        // Windows takes "left" for the button on the left of the mouse. For whoever swapped the two
+        // (left-handed) that one is the right click.
+        // SAFETY: a plain metric.
+        let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+        let flags = match (on_the_mouse(button, swapped), down) {
             (Button::Left, true) => MOUSEEVENTF_LEFTDOWN,
             (Button::Left, false) => MOUSEEVENTF_LEFTUP,
             (Button::Right, true) => MOUSEEVENTF_RIGHTDOWN,
@@ -720,7 +939,30 @@ mod win {
             (Button::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
             (Button::Middle, false) => MOUSEEVENTF_MIDDLEUP,
         };
-        send(&[mouse(0, 0, 0, flags)])
+        let press = mouse(0, 0, 0, flags);
+        match at {
+            Some((x, y)) => send(&[moved_to(x, y)?, press]),
+            None => send(&[press]),
+        }
+    }
+
+    pub(super) fn on_the_mouse(button: Button, swapped: bool) -> Button {
+        match (button, swapped) {
+            (Button::Left, true) => Button::Right,
+            (Button::Right, true) => Button::Left,
+            (button, _) => button,
+        }
+    }
+
+    /// Lets the pointer out of the window that keeps it to itself.
+    pub fn let_loose() {
+        // SAFETY: no rectangle: the pointer may go everywhere.
+        let _ = unsafe { ClipCursor(None) };
+    }
+
+    pub fn on_a_screen(x: i32, y: i32) -> bool {
+        // SAFETY: only asks which display a point is on (none: null).
+        !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid()
     }
 
     pub fn wheel(amount: i32, sideways: bool) -> Result<(), String> {
@@ -789,11 +1031,35 @@ mod win {
         None
     }
 
+    pub fn stays_on_top(window: isize) -> bool {
+        // SAFETY: a plain query; a window that has gone away has no style.
+        WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(HWND(window as *mut core::ffi::c_void), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
+    }
+
+    pub fn owner_of(window: isize) -> isize {
+        // SAFETY: a plain query; a window that has gone away has none.
+        let owner = unsafe { GetAncestor(HWND(window as *mut core::ffi::c_void), GA_ROOTOWNER) };
+        if owner.0.is_null() { window } else { owner.0 as isize }
+    }
+
     pub fn foreground() -> Option<isize> {
         // SAFETY: plain query.
         let window = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) };
         (!window.0.is_null()).then_some(window.0 as isize)
     }
+
+    /// Where the user's own last move put the pointer.
+    static PUT: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
+    /// How far this move of the user's goes. The pointer is still where it was, `to` is where the
+    /// move would put it.
+    fn own_way(to: (i32, i32)) -> f64 {
+        let from = [cursor(), *super::lock(&PUT)];
+        super::went(to, from, &super::lock(&super::SENT_TO), super::since_start_ms())
+    }
+
+    /// The user's button whose way up belongs to a press that went nowhere (0: none).
+    static LETTING_GO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
     unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
@@ -803,20 +1069,35 @@ mod win {
             if ours {
                 super::OURS_SEEN.fetch_add(1, Ordering::Relaxed);
             } else {
-                let event = match wparam.0 as u32 {
-                    // The pointer is still where it was, `pt` is where this move would put it.
-                    WM_MOUSEMOVE => Some(UserInput::Move { by: cursor().map_or(0.0, |at| f64::from(info.pt.x - at.0).hypot(f64::from(info.pt.y - at.1))) }),
+                let message = wparam.0 as u32;
+                if matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP) && LETTING_GO.compare_exchange(message, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                    return LRESULT(1);
+                }
+                let event = match message {
+                    WM_MOUSEMOVE => Some(UserInput::Move { by: own_way((info.pt.x, info.pt.y)) }),
                     WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => Some(UserInput::Press { x: info.pt.x, y: info.pt.y }),
                     WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(UserInput::Wheel),
                     _ => None,
                 };
                 if let Some(event) = event {
+                    let pressed = matches!(event, UserInput::Press { .. });
+                    if pressed {
+                        LETTING_GO.store(0, Ordering::Relaxed);
+                    }
+                    // In Live the pointer was NOVA's a moment ago and the user couldn't aim: their
+                    // click means "stop", not another dot in the picture or a poured colour.
+                    let aimless = pressed && super::in_takeover() && super::QUICK.load(Ordering::SeqCst) && !super::in_relaxed_takeover();
                     match super::judge(event, super::since_start_ms()) {
-                        super::Verdict::Pass => {}
+                        super::Verdict::Pass => *super::lock(&PUT) = Some((info.pt.x, info.pt.y)),
                         super::Verdict::Hold => return LRESULT(1),
                         super::Verdict::Stop => {
                             *super::lock(&super::TRIGGER) = format!("mouse {:#x} flags {:#x} extra {:#x}", wparam.0, info.flags, info.dwExtraInfo);
                             super::user_took_over();
+                            if aimless {
+                                // Down and up are neighbours for each button (WM_LBUTTONDOWN + 1 …).
+                                LETTING_GO.store(message + 1, Ordering::Relaxed);
+                                return LRESULT(1);
+                            }
                         }
                     }
                 }
@@ -843,12 +1124,16 @@ mod win {
         unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
 
-    /// Starts the watch thread if it isn't running. Low-level hooks only while needed:
-    /// they sit in the path of every key press on the PC.
     /// A quit was posted to the hook thread and it hasn't ended yet.
     static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// One at a time: a request may end while the next one begins, and the watch must neither be
+    /// taken away from that one nor run twice (every move of the user would count double).
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// Starts the watch thread if it isn't running. Low-level hooks only while needed:
+    /// they sit in the path of every key press on the PC.
     pub fn ensure_hook() {
+        let _one = super::lock(&CHANGING);
         // A watch that is just ending can't be reused: wait for it, then start a new one.
         let since = std::time::Instant::now();
         while QUITTING.load(Ordering::SeqCst) && since.elapsed() < std::time::Duration::from_millis(500) {
@@ -861,6 +1146,10 @@ mod win {
         std::thread::spawn(move || {
             // SAFETY: hooks are installed and removed on this thread, which pumps messages for them.
             unsafe {
+                // Every move of the mouse waits for this thread, the user's and NOVA's, and Windows
+                // drops a watch that is slow to answer: busy cores (speech recognition) must not
+                // keep it waiting.
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
                 let module = GetModuleHandleW(None).ok().map(|m| windows::Win32::Foundation::HINSTANCE(m.0));
                 let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), module, 0);
                 let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0);
@@ -882,6 +1171,7 @@ mod win {
     }
 
     pub fn release_hook_if_idle() {
+        let _one = super::lock(&CHANGING);
         if super::hook_needed() {
             return;
         }
@@ -908,8 +1198,12 @@ mod win {
     pub fn move_relative(_: i32, _: i32) -> Result<(), String> {
         Err(NO.into())
     }
-    pub fn button(_: Button, _: bool) -> Result<(), String> {
+    pub fn button(_: Button, _: bool, _: Option<(i32, i32)>) -> Result<(), String> {
         Err(NO.into())
+    }
+    pub fn let_loose() {}
+    pub fn on_a_screen(_: i32, _: i32) -> bool {
+        true
     }
     pub fn wheel(_: i32, _: bool) -> Result<(), String> {
         Err(NO.into())
@@ -926,6 +1220,12 @@ mod win {
     pub fn window_behind(_: isize, _: i32, _: i32) -> Option<(isize, u32)> {
         None
     }
+    pub fn stays_on_top(_: isize) -> bool {
+        false
+    }
+    pub fn owner_of(window: isize) -> isize {
+        window
+    }
     pub fn foreground() -> Option<isize> {
         None
     }
@@ -934,10 +1234,12 @@ mod win {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    // One test touches the global flags, so they don't race each other.
+    /// Held by every test that touches the global flags, so they don't race each other.
+    pub(crate) static FLAGS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_stroke_reaches_its_corners_and_stays_round() {
         let square = [(0, 0), (100, 0), (100, 50), (0, 50), (0, 0)];
@@ -1001,6 +1303,7 @@ mod tests {
 
     #[test]
     fn the_users_own_input_stops_nova_only_during_a_takeover() {
+        let _one = lock(&FLAGS);
         reset();
         TAKEOVER.store(false, Ordering::SeqCst);
         assert!(!on_user_input(UserInput::Key { vk: 0x41 }, 0));
@@ -1035,6 +1338,99 @@ mod tests {
         assert!(pause(Duration::from_secs(5)).is_err());
         reset();
         assert!(check().is_ok());
+    }
+
+    #[test]
+    fn stopped_work_stays_stopped_when_the_next_request_begins() {
+        let _one = lock(&FLAGS);
+        reset();
+        // An app holds the thread for a while; meanwhile comes "Stopp", and then the next wish.
+        let old = errand();
+        assert!(old.run(check).is_ok());
+        stop("Stopped by test");
+        assert_eq!(old.run(called_off), Err("Stopped by test".into()));
+        reset();
+        assert!(old.run(check).is_err() && old.run(|| pause(Duration::from_secs(5))).is_err(), "the old picture must not go on");
+        assert!(errand().run(check).is_ok(), "the new one may");
+        // "Stopp" twice, and typing in between: the second one counts as well.
+        stop("Stopped by test");
+        let typing = errand();
+        assert!(typing.run(called_off).is_ok());
+        stop("Stopped by test");
+        assert!(typing.run(called_off).is_err());
+        reset();
+        assert!(check().is_ok() && called_off().is_ok(), "so may what nobody's request is behind");
+        // An answer that broke off ends what it began, and the hands stay free.
+        let begun = errand();
+        call_off();
+        assert!(begun.run(check).is_err() && !stopped() && errand().run(check).is_ok());
+    }
+
+    #[test]
+    fn the_hand_that_just_said_yes_may_leave_the_mouse() {
+        let _one = lock(&FLAGS);
+        TAKEOVER.store(true, Ordering::SeqCst);
+        ANSWERED.store(50_000, Ordering::Relaxed);
+        let moves = |from: u64| (0..20).any(|i| on_user_input(UserInput::Move { by: 20.0 }, from + i * 8));
+        assert!(!moves(50_100), "the way back from the button");
+        assert!(on_user_input(UserInput::Press { x: 1, y: 1 }, 50_300), "a click is meant");
+        assert!(moves(50_000 + HAND_LEAVES_MS), "and later the hand is too");
+        ANSWERED.store(0, Ordering::Relaxed);
+        TAKEOVER.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn the_island_can_be_clicked_while_the_ai_thinks() {
+        let _one = lock(&FLAGS);
+        TAKEOVER.store(false, Ordering::SeqCst);
+        assert!(!has_the_mouse());
+        assert!(by_itself(has_the_mouse), "Live's own click goes past it");
+        assert!(!has_the_mouse());
+        TAKEOVER.store(true, Ordering::SeqCst);
+        let sent = LAST_SENT.swap(0, Ordering::Relaxed);
+        lock(&SENT_TO).clear();
+        assert!(!has_the_mouse(), "Live, and the hands rest");
+        LAST_SENT.store(since_start_ms(), Ordering::Relaxed);
+        assert!(has_the_mouse());
+        LAST_SENT.store(0, Ordering::Relaxed);
+        // Between two strokes of a shape NOVA looks, and that may take a while.
+        let click = || judge(UserInput::Press { x: 1, y: 1 }, since_start_ms());
+        assert_eq!((at_it(click), click()), (Verdict::Stop, Verdict::Pass));
+        LAST_SENT.store(sent, Ordering::Relaxed);
+        set_quick(false);
+        assert!(has_the_mouse(), "outside Live it is NOVA's until the request ends");
+        TAKEOVER.store(false, Ordering::SeqCst);
+        // Nothing was done yet: the first moments after the start don't count as busy.
+        assert!(since_start_ms() > HANDS_BUSY_MS);
+    }
+
+    #[test]
+    fn novas_own_jump_is_not_the_users() {
+        let mut way = Vec::new();
+        for (to, at) in [((0, 700), 100), ((100, 100), 900), ((600, 400), 1_000), ((620, 400), 1_010), ((620, 400), 1_020)] {
+            sent(&mut way, to, at);
+        }
+        assert_eq!(way, [((100, 100), 900), ((600, 400), 1_000), ((620, 400), 1_010)]);
+        // The hand moved two pixels, just before NOVA sent the pointer on.
+        assert_eq!(went((102, 100), [Some((620, 400)), None], &way, 1_015), 2.0);
+        assert_eq!(went((600, 402), [Some((620, 400)), None], &way, 1_015), 2.0);
+        assert_eq!(went((620, 402), [Some((600, 400)), None], &way, 1_015), 2.0);
+        // Nobody is that late: the user moves the pointer from where NOVA left it.
+        assert_eq!(went((600, 400), [Some((620, 400)), None], &way, 2_000), 20.0);
+        // Far from where NOVA was, the user's way counts whole.
+        assert_eq!(went((900, 900), [Some((900, 860)), None], &way, 1_015), 40.0);
+        assert_eq!(went((900, 900), [Some((620, 400)), Some((900, 890))], &way, 1_015), 10.0, "and from where they put it last");
+        assert_eq!(went((5, 5), [None, None], &[], 0), 0.0);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_left_click_is_one_for_the_left_handed_too() {
+        assert_eq!((win::on_the_mouse(Button::Left, true), win::on_the_mouse(Button::Right, true)), (Button::Right, Button::Left));
+        for button in [Button::Left, Button::Right, Button::Middle] {
+            assert_eq!(win::on_the_mouse(button, false), button);
+        }
+        assert_eq!(win::on_the_mouse(Button::Middle, true), Button::Middle);
     }
 
     /// Real input on this PC: `cargo test --lib real_input -- --ignored --test-threads=1`.

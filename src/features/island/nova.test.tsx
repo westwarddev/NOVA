@@ -73,7 +73,9 @@ describe("NOVA's views", () => {
   it("keeps a finished reply readable for a while, longer the more there is to read", () => {
     expect(lingerMs(nova({ reply: "" }))).toBeLessThan(lingerMs(nova({ reply: "Ja." })));
     expect(lingerMs(nova({ reply: LONG }))).toBeGreaterThan(lingerMs(nova({ reply: "Ja." })));
-    expect(lingerMs(nova({ reply: LONG.repeat(20) }))).toBeLessThanOrEqual(12_000);
+    // Nobody reads 700 characters in twelve seconds; but it doesn't stay forever either.
+    expect(lingerMs(nova({ reply: LONG.repeat(4) }))).toBeGreaterThan(30_000);
+    expect(lingerMs(nova({ reply: LONG.repeat(20) }))).toBeLessThanOrEqual(60_000);
     expect(lingerMs(nova({ result: { kind: "timer", id: 1, label: "", endsAt: 0 } }))).toBe(12_000);
   });
 
