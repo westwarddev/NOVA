@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fault-log-status"
+description = "Enables the fault_log_status command without any pre-configured scope."
+commands.allow = ["fault_log_status"]
+
+[[permission]]
+identifier = "deny-fault-log-status"
+description = "Denies the fault_log_status command without any pre-configured scope."
+commands.deny = ["fault_log_status"]

@@ -168,6 +168,12 @@ impl Inner {
         self.prefs.enabled || self.guest
     }
 
+    /// Switched off, the window stays up for as long as NOVA has something to show or NOVA Live
+    /// (`live`) is on: nobody's microphone is open without a sign of it on the screen.
+    fn stay_for_nova(&mut self, live: bool) {
+        self.guest = !self.prefs.enabled && (self.nova.shows || live);
+    }
+
     /// Something waits for an answer: a ringing call, or a step NOVA may not do unasked. A
     /// fullscreen app doesn't hide that.
     fn urgent(&self) -> bool {
@@ -391,7 +397,7 @@ fn apply<R: Runtime>(app: &AppHandle<R>, prefs: &IslandPrefs) {
     let needed = {
         let mut inner = state(app).lock();
         // Switched off in the middle of a conversation: the window stays up until NOVA is done.
-        inner.guest = !prefs.enabled && inner.nova.shows;
+        inner.stay_for_nova(crate::nova_live::on());
         inner.guest_word = Some(Instant::now());
         if !prefs.enabled {
             inner.calls.clear();
@@ -534,7 +540,7 @@ pub fn nova_gone<R: Runtime>(app: &AppHandle<R>) {
     let enabled = {
         let mut inner = state(app).lock();
         inner.nova = NovaNeeds::default();
-        inner.guest = false;
+        inner.stay_for_nova(crate::nova_live::on());
         inner.prefs.enabled
     };
     if enabled || app.get_webview_window(ISLAND_LABEL).is_none() {
@@ -705,8 +711,9 @@ fn watch_pointer<R: Runtime>(app: &AppHandle<R>) {
             }
             let pill = pill_now(&app);
             // While NOVA has the mouse, the island is not in its way: a click goes to what is
-            // behind. The user's own hand on the mouse ends that at once (control/input.rs).
-            let now = !crate::control::input::in_takeover()
+            // behind. The user's own hand on the mouse ends that at once, and in Live they can
+            // press "Stopp" here while the AI thinks (control/input.rs).
+            let now = !crate::control::has_mouse()
                 && match (pill, cursor()) {
                     (Some(pill), Some(point)) => contains(pill, point),
                     _ => false,
@@ -1128,6 +1135,22 @@ mod tests {
         inner.guest = false;
         inner.nova = NovaNeeds::default();
         assert!(inner.stands() && inner.urgent(), "switched on, a ringing call comes through");
+    }
+
+    #[test]
+    fn switched_off_the_island_stays_while_nova_live_listens() {
+        let mut inner = Inner { prefs: IslandPrefs { enabled: false, ..IslandPrefs::default() }, ..Inner::default() };
+        inner.stay_for_nova(true);
+        assert!(inner.stands(), "NOVA has nothing to say, but the microphone is open");
+        inner.stay_for_nova(false);
+        assert!(!inner.stands());
+        inner.nova.shows = true;
+        inner.stay_for_nova(false);
+        assert!(inner.stands());
+        // Switched on, it needs nobody's leave.
+        inner.prefs.enabled = true;
+        inner.stay_for_nova(true);
+        assert!(!inner.guest && inner.stands());
     }
 
     #[test]

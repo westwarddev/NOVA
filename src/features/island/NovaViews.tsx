@@ -473,7 +473,7 @@ function Seen({ label, picture }: { label: string; picture: string | null }) {
   );
 }
 
-function Confirm({ nova }: { nova: IslandAssistant }) {
+function Confirm({ nova, live }: { nova: IslandAssistant; live: boolean }) {
   const actions = useIslandActions();
   const confirm = nova.confirm;
   if (!confirm) return null;
@@ -484,7 +484,8 @@ function Confirm({ nova }: { nova: IslandAssistant }) {
       <div className="nova-confirm-top">
         <Orb state="confirm" size={40} />
         <div className="nova-stack">
-          <span className="nova-label">NOVA möchte</span>
+          {/* In Live everything else is said: a spoken yes doesn't count (Rust), so this says what does. */}
+          <span className="nova-label">{live ? "NOVA möchte, klick auf deine Antwort" : "NOVA möchte"}</span>
           <b className="nova-title">{confirm.title}</b>
           {confirm.detail && whole === null && (
             // Beside a picture there is no room for a box: long words scroll in their two lines.
@@ -743,7 +744,7 @@ export function NovaOpen({ nova, view, onTyping, live = false }: { nova: IslandA
     case "reply":
       return <Reply nova={nova} onTyping={onTyping} live={live} />;
     case "confirm":
-      return <Confirm nova={nova} />;
+      return <Confirm nova={nova} live={live} />;
     case "problem":
       return <Problem nova={nova} live={live} />;
     case "loading":

@@ -17,6 +17,7 @@ describe("what NOVA says when something went wrong", () => {
     ["Das waren zu viele Schritte auf einmal. Teil es in kleinere Aufgaben.", /kleinere Aufgaben/, undefined],
     ["Eine Nachricht darf höchstens 20000 Zeichen haben.", /zu viel für eine Nachricht/, undefined],
     ["You exceeded your current quota. Please retry in 21.4s.", /zu viele Anfragen/, undefined],
+    ["Zu viele Anfragen: Rate limit reached for gpt-x in organization org-1 on tokens per min (TPM): Limit 30000, Used 29000. Please try again in 5.2s. You can increase your rate limit by adding a payment method at https://platform.openai.com/account/billing.", /zu viele Anfragen/, undefined],
     ["Your credit balance is too low to access the API", /Guthaben/, "openNova"],
     ["HTTP 429 Too Many Requests", /zu viele Anfragen/, undefined],
     ["Couldn't connect to OpenAI: dns error", /Bist du online/, undefined],
@@ -24,6 +25,8 @@ describe("what NOVA says when something went wrong", () => {
     ['HTTP 529: {"type":"overloaded_error"}', /überlastet/, undefined],
     ["models/gemini-1.0 is not found for API version v1beta", /wähl|Wähl/, "openNova"],
     ["prompt is too long: 210000 tokens", /Gespräch ist zu lang/, "newChat"],
+    ["The input token count (1100000) exceeds the maximum number of tokens allowed (1048576).", /Gespräch ist zu lang/, "newChat"],
+    ["The server had an error while processing your request. Sorry about that! (HTTP 500)", /überlastet/, undefined],
   ])("%s", (raw, says, fix) => {
     const { message, fixes } = aiProblem(raw);
     expect(message).toMatch(says);

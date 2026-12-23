@@ -348,8 +348,8 @@ pub fn parse(text: &str) -> Parsed {
 const LIVE_WORDS: &[&str] = &["live", "life", "leif", "laif", "lajf", "lyfe", "livemodus", "lifemodus"];
 /// Words that may stand around it in a request to start it.
 const LIVE_FILLERS: &[&str] = &[
-    "hey", "hallo", "hi", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "jetzt", "doch", "du", "ich", "will", "möchte", "würde", "gern", "gerne", "kannst", "könntest", "den", "die", "das", "dem", "der", "einen", "in", "im", "zum", "zur", "modus", "mode", "an", "ein", "starte", "start", "starten", "aktiviere", "aktivieren", "mach", "mache", "machen", "schalte", "schalten", "einschalten", "geh", "gehe", "gehen", "go", "wechsel", "wechsle", "wechseln", "geht", "los", "lass", "uns", "nach", "auf", "äh", "ähm", "also", "und",
-    "öffne", "öffnen", "oeffne", "anmachen", "anschalten", "beginne", "beginnen",
+    "hey", "hallo", "hi", "ok", "okay", "nova", "heinova", "hainova", "heynova", "bitte", "mal", "jetzt", "doch", "du", "ich", "will", "möchte", "würde", "gern", "gerne", "kannst", "könntest", "den", "die", "das", "dem", "der", "einen", "in", "im", "zum", "zur", "modus", "mode", "an", "ein", "starte", "start", "starten", "aktiviere", "aktivieren", "mach", "mache", "machen", "schalt", "schalte", "schalten", "einschalten", "geh", "gehe", "gehen", "go", "wechsel", "wechsle", "wechseln", "geht", "los", "lass", "uns", "nach", "auf", "äh", "ähm", "also", "und",
+    "öffne", "öffnen", "oeffne", "anmachen", "anschalten", "beginne", "beginnen", "mir", "dich",
 ];
 
 /// "Live", "Hey NOVA, live", "Starte bitte den Live-Modus", "Kannst du in den Live-Modus gehen":
@@ -357,7 +357,7 @@ const LIVE_FILLERS: &[&str] = &[
 /// or "Zeig mir Live-Videos" are something else and go on as usual.
 pub fn is_live_start(text: &str) -> bool {
     let lower = text.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let words = live_words(&lower);
     if words.is_empty() || words.len() > 8 {
         return false;
     }
@@ -366,12 +366,19 @@ pub fn is_live_start(text: &str) -> bool {
     plain || live_misheard(&words)
 }
 
+/// The words of a phrase in lower case. "Novalive", "NovaLive": the recognizer also writes both
+/// words as one.
+fn live_words(lower: &str) -> Vec<&str> {
+    let apart = |word| ["nova", "nowa", "nofa"].iter().find(|name| str::strip_prefix(word, **name).is_some_and(|live| LIVE_WORDS.contains(&live))).map_or(["", word], |name| [name, &word[name.len()..]]);
+    lower.split(|c: char| !c.is_alphanumeric()).flat_map(apart).filter(|w| !w.is_empty()).collect()
+}
+
 /// What "NOVA" becomes in front of "Live" (measured 2026-12-21 with NOVA's own voice: "Öffne nur
 /// live", "Öffnen nur bei live", "Öffne Manova Live"; Luca heard "kann ich nicht öffnen" then).
 const NAME_MISHEARD: &[&str] = &["nur", "nora", "noah", "noa", "nover", "nower", "nowa", "nofa", "nuva", "nova", "novar", "nowar", "norwa", "nava", "manova", "innova", "inova", "genova"];
 const OPENS: &[&str] = &["öffne", "öffnen", "öffnet", "offne", "offen", "oeffne", "starte", "start", "starten", "aktiviere", "mach"];
 /// About NOVA Live, or to end it: not to start it.
-const NOT_NOW: &[&str] = &["nicht", "nie", "kein", "keine", "ohne", "aus", "zu", "beende", "beenden", "stopp", "stop", "schließ", "schließe", "schließen", "was", "wie", "wann", "wo", "wer", "warum", "wieso", "ist", "war", "hat", "über", "von", "erzähl", "erklär", "what", "how", "about", "is"];
+const NOT_NOW: &[&str] = &["nicht", "nie", "kein", "keine", "ohne", "aus", "zu", "beende", "beenden", "stopp", "stop", "stoppe", "schließ", "schließe", "schließen", "verlasse", "was", "wie", "wann", "wo", "wer", "warum", "wieso", "ist", "war", "hat", "über", "von", "erzähl", "erklär", "what", "how", "about", "is"];
 
 /// "Öffne manu live", "Öffnen nur wir live": something to open that is "live" and that nobody
 /// knows. Only asked once no site, app or game has that name; then NOVA Live is what was meant.
@@ -455,6 +462,12 @@ pub fn is_halt(text: &str) -> bool {
     matches!(words.join(" ").as_str(), "stopp" | "stop" | "stoppen" | "halt" | "halt stopp" | "halt stop" | "halt an" | "anhalten" | "warte" | "abbrechen" | "abbruch" | "brich ab" | "brich das ab" | "hör auf" | "hör auf damit" | "aufhören" | "lass das" | "lass es" | "vergiss es" | "vergiss das" | "schluss" | "aus")
 }
 
+/// "Stopp", "Live beenden": NOVA is to be quiet, also in the middle of a reply it reads aloud.
+pub fn enough(text: &str) -> bool {
+    // "Tschüss!" may as well be NOVA's own voice, out of the speakers.
+    is_halt(text) || (parse_all(text) == [Parsed::Fast(Command::Stop)] && normalize(text).split(' ').any(|w| matches!(w, "live" | "mikrofon")))
+}
+
 /// What words heard while NOVA works on something are for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Meanwhile {
@@ -480,7 +493,7 @@ pub fn meanwhile(text: &str) -> Meanwhile {
     let said = text.to_lowercase();
     let mut words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     // "Tschüss" is said to people as well; Live and the microphone are NOVA's own.
-    let is_live = words.iter().any(|w| LIVE_WORDS.contains(w) || matches!(*w, "mikrofon" | "mikro" | "zuhören" | "zuzuhören"));
+    let is_live = live_words(&said).iter().any(|w| LIVE_WORDS.contains(w) || matches!(*w, "mikrofon" | "mikrophon" | "mikro" | "zuhören" | "zuzuhören"));
     if is_live && is_stop(&normalize(text)) {
         return Meanwhile::End;
     }
@@ -510,6 +523,28 @@ pub fn meanwhile(text: &str) -> Meanwhile {
         (false, false) if more => Meanwhile::After,
         (false, _) => Meanwhile::Nothing,
     }
+}
+
+/// Words around an answer that change nothing about it.
+const AROUND_AN_ANSWER: &[&str] = &[
+    "hey", "nova", "bitte", "danke", "mal", "doch", "jetzt", "aber", "und", "also", "dann", "einfach", "lieber", "ruhig", "es", "das", "sie", "ihn", "ihm", "ihr", "die", "den", "mail", "nachricht", "bild", "ich", "du", "will", "möchte", "auf", "fall", "darfst", "ab", "los", "raus",
+];
+
+/// Said while a question of NOVA's waits for a click: yes, no, or nothing of the kind. "Ja, schick
+/// sie ab" is an answer and no wish for afterwards.
+pub fn answers(text: &str) -> Option<bool> {
+    let said = text.to_lowercase();
+    let (mut yes, mut no) = (false, false);
+    for word in said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        match word {
+            "ja" | "jo" | "jap" | "jep" | "jawohl" | "klar" | "genau" | "gern" | "gerne" | "ok" | "okay" | "passt" | "richtig" => yes = true,
+            "nein" | "nee" | "ne" | "nö" | "nicht" | "keinen" | "ablehnen" | "abgelehnt" | "niemals" => no = true,
+            "mach" | "machs" | "tu" | "tus" | "schick" | "schicke" | "schicken" | "abschicken" | "senden" | "sende" | "absenden" | "erlaub" | "erlaube" | "erlauben" | "erlaubt" | "bestätige" | "bestätigen" => yes = true,
+            word if AROUND_AN_ANSWER.contains(&word) => {}
+            _ => return None,
+        }
+    }
+    if no { Some(false) } else { yes.then_some(true) }
 }
 
 /// What was said, from its word number `skip` on.
@@ -595,9 +630,13 @@ pub fn hushes(text: &str) -> bool {
     matches!(words.join(" ").as_str(), "sei still" | "sei ruhig" | "sei leise" | "still" | "ruhe" | "halt den mund" | "halt die klappe" | "nicht vorlesen" | "lies nicht vor" | "hör auf zu reden" | "hör auf zu sprechen" | "hör auf vorzulesen" | "hör auf zu lesen")
 }
 
-/// "Nein" to something NOVA asks before it goes on.
-pub fn declines(text: &str) -> bool {
-    matches!(normalize(text).as_str(), "nein" | "nee" | "nö" | "nein nein" | "nein danke" | "nein nicht" | "nicht" | "nein lieber nicht" | "lieber nicht" | "doch nicht" | "auf keinen fall" | "ablehnen" | "nicht erlauben")
+/// Said while a question of NOVA's waits, and no answer (`answers`): may this wish still be about
+/// it? "Ja, und danach mal einen Baum", "Schick Max die Mail", "Klick auf Erlauben": then it takes
+/// nothing back.
+pub fn about_the_question(text: &str) -> bool {
+    let said = normalize(text);
+    let first = said.split(' ').find(|w| !matches!(*w, "nova" | "hey" | "bitte" | "dann")).unwrap_or_default();
+    matches!(first, "ja" | "jo" | "klar" | "okay" | "ok" | "genau" | "gern" | "gerne") || ["schick", "send", "erlaub", "bestätig"].iter().any(|w| first.starts_with(w)) || matches!(parse(text), Parsed::Fast(Command::Click { .. }))
 }
 
 /// "Auf YouTube": where, said a moment after what to search for.
@@ -618,11 +657,33 @@ pub fn more_to_look_for(text: &str) -> bool {
 /// Ends NOVA Live: by its name, the microphone's, or a goodbye. A bare "Stopp" is about what
 /// NOVA does (`is_halt`): said a moment after it was done, it used to end Live.
 fn is_stop(said: &str) -> bool {
-    matches!(
+    let said = said.strip_prefix("danke ").unwrap_or(said);
+    ends_live(said) || matches!(
         said,
         "live aus" | "live beenden" | "live stopp" | "live stop" | "live stoppen" | "live ende" | "live schließen" | "live ausschalten" | "live ausmachen" | "beende live" | "stopp live" | "stop live" | "schließ live" | "mach live aus" | "schalt live aus" | "live modus aus" | "live modus beenden" | "beende den live modus"
-            | "livemodus aus" | "livemodus beenden" | "beende nova live" | "beende den livemodus" | "mikrofon aus" | "mikro aus" | "mach das mikrofon aus" | "mach das mikro aus" | "hör auf zuzuhören" | "hör nicht mehr zu" | "nicht mehr zuhören" | "tschüss" | "tschüs" | "das wars" | "das war s" | "das war es" | "das wars für heute" | "schluss für heute"
+            | "livemodus aus" | "livemodus beenden" | "beende nova live" | "beende den livemodus" | "mikrofon aus" | "mikro aus" | "mach das mikrofon aus" | "mach das mikro aus" | "hör auf zuzuhören" | "hör nicht mehr zu" | "nicht mehr zuhören" | "tschüss" | "tschüs" | "das wars" | "das war s" | "das war es" | "das war alles" | "das wars für heute" | "schluss für heute" | "ciao" | "tschau" | "auf wiedersehen"
     )
+}
+
+/// "Mach NOVA Live aus", "Schließ NOVA Live", "Schalt dich aus", "Life beenden", "Du kannst
+/// aufhören zuzuhören": a short request to end it, in whatever words, and nothing else that
+/// means something ("Beende das Spiel live").
+fn ends_live(said: &str) -> bool {
+    const ENDS: &[&str] = &["aus", "beende", "beenden", "beendet", "stopp", "stop", "stoppe", "stoppen", "ende", "schließ", "schließe", "schließen", "ausschalten", "abschalten", "ausmachen", "zumachen", "verlasse", "verlassen"];
+    const MICROPHONE: &[&str] = &["mikrofon", "mikrophon", "mikro"];
+    const HEARS: &[&str] = &["zuhören", "zuzuhören", "mithören", "mitzuhören", "lauschen"];
+    // "Live" once more, as the recognizer writes it right behind the name ("Öffne Nova Leibe").
+    const NEARLY: &[&str] = &["leben", "lebe", "leib", "leibe", "liebe", "lief"];
+    const BESIDE: &[&str] = &["wieder", "mehr", "nicht", "zu", "ab", "raus", "hör", "höre", "aufhören", "brauchst", "musst", "sofort"];
+    let words = live_words(said);
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let nearly = words.windows(2).any(|pair| pair[0] == "nova" && NEARLY.contains(&pair[1]));
+    let only_that = words.len() <= 8 && words.iter().all(|w| [ENDS, MICROPHONE, HEARS, BESIDE, LIVE_WORDS, LIVE_FILLERS, NAME_MISHEARD].iter().any(|list| list.contains(w)) || (nearly && NEARLY.contains(w)));
+    // "Geh zu Live" isn't "Mach Live zu".
+    let ends = has(ENDS) || words.last() == Some(&"zu");
+    // "Schließ dich an" is something else.
+    let dich = words.contains(&"dich") && !has(&["schließ", "schließe"]);
+    only_that && ((ends && (has(LIVE_WORDS) || has(MICROPHONE) || nearly || dich)) || (dich && words.last() == Some(&"ab")) || (has(HEARS) && has(&["auf", "aufhören", "nicht", "stopp", "stop"])))
 }
 
 /// "Mach die Musik aus" and "Spiel das nächste Lied" are "Musik aus" and "nächste Lied".
@@ -1006,6 +1067,7 @@ fn switch(said: &str) -> Option<String> {
 const CLICK_VERBS: &[(&str, Hand)] = &[
     ("mach einen doppelklick auf ", Hand::Double), ("doppelklick auf ", Hand::Double), ("doppelklick ", Hand::Double), ("klick doppelt auf ", Hand::Double),
     ("mach einen rechtsklick auf ", Hand::Right), ("rechtsklick auf ", Hand::Right), ("rechtsklick ", Hand::Right), ("klick rechts auf ", Hand::Right),
+    ("rechtsklicke auf ", Hand::Right), ("klick mit rechts auf ", Hand::Right), ("klick mit der rechten maustaste auf ", Hand::Right), ("klick nochmal auf ", Hand::Left), ("klick noch einmal auf ", Hand::Left),
     ("klick auf ", Hand::Left), ("klick in ", Hand::Left), ("klick ", Hand::Left), ("drück auf ", Hand::Left), ("drück ", Hand::Left), ("tipp auf ", Hand::Left), ("tippe auf ", Hand::Left), ("wähl ", Hand::Left),
 ];
 /// Words of a place or a look: what is meant shows only on the screen, and the AI sees it.
@@ -1478,6 +1540,23 @@ mod tests {
         for said in ["Live beenden", "Live aus", "Mach Live aus", "Mikrofon aus", "Tschüss!", "Das wars"] {
             assert_eq!(fast(said), Command::Stop, "{said}");
         }
+        for said in [
+            "Mach Nova Live aus.", "Schließ Nova Live", "Schließe bitte Nova Live.", "Mach Nova Live zu", "Schalt Nova Live aus", "Schalte den Live-Modus aus", "Stopp Nova Live", "Stoppe Nova Live", "Beende den Nova Live Modus", "Kannst du bitte Nova Live ausmachen?", "Novalive beenden", "NovaLive aus", "Life beenden", "Leif aus.",
+            "Nova Life aus", "Beende Nova Leben", "Live wieder aus", "Live verlassen", "Raus aus dem Live-Modus", "Schalt dich aus", "Schalte dich ab", "Beende dich", "Schalt das Mikrofon aus", "Hör auf mitzuhören", "Du kannst aufhören zuzuhören", "Danke, das war's.", "Ciao Nova",
+        ] {
+            assert_eq!(parse_all(said), vec![Parsed::Fast(Command::Stop)], "{said}");
+            assert!(!is_live_start(said), "{said}");
+        }
+        for said in ["Beende das Spiel live", "Livestream beenden", "Beende Paint", "Mach das Licht aus", "Nova, Licht aus", "Mach aus", "Zieh dich aus", "Schließ dich an", "Geh zu Nova Live", "Es geht live ab", "Kannst du mir zuhören?", "Leben beenden", "Schließ das Fenster", "Hör auf", "Mach die Musik aus"] {
+            assert_ne!(parse_all(said), vec![Parsed::Fast(Command::Stop)], "{said}");
+        }
+        // Also while NOVA reads something aloud, unlike what its own voice may say.
+        for said in ["Stopp.", "Halt", "NOVA, stopp!", "Live beenden", "Nova Live aus", "Mikrofon aus"] {
+            assert!(enough(said), "{said}");
+        }
+        for said in ["Tschüss!", "Öffne Paint", "Stopp die Musik", "Morgen scheint die Sonne.", ""] {
+            assert!(!enough(said), "{said}");
+        }
         // Said into the room.
         assert_eq!(parse("Fertig."), Parsed::Nothing);
         assert!(stops_sound("Stopp!") && !stops_sound("Warte"));
@@ -1554,6 +1633,8 @@ mod tests {
         assert_eq!(fast("Klick mal auf den Knopf Weiter"), click("weiter", Hand::Left));
         assert_eq!(fast("Doppelklick auf Papierkorb"), click("papierkorb", Hand::Double));
         assert_eq!(fast("Rechtsklick"), click("", Hand::Right));
+        assert_eq!(fast("Klick mit der rechten Maustaste auf Bilder"), click("bilder", Hand::Right));
+        assert_eq!(fast("Klick nochmal auf Weiter"), click("weiter", Hand::Left));
         assert_eq!(fast("Zeig Nummern"), Command::Numbers(true));
         assert_eq!(fast("Nummern weg"), Command::Numbers(false));
         // What only the eye finds, and what sends or deletes, is the AI's.
@@ -1629,6 +1710,9 @@ mod tests {
         assert_eq!(meanwhile("Nein, mal lieber eine Katze!"), Meanwhile::Instead("mal lieber eine Katze!".into()));
         assert_eq!(meanwhile("Stopp, mach das Dach blau."), Meanwhile::Instead("mach das Dach blau.".into()));
         assert_eq!(meanwhile("Nein, öffne example.com"), Meanwhile::Instead("öffne example.com".into()));
+        for said in ["Mach Nova Live aus.", "Novalive beenden", "Schalt das Mikrofon aus"] {
+            assert_eq!(meanwhile(said), Meanwhile::End, "{said}");
+        }
         assert_eq!(meanwhile("Live beenden"), Meanwhile::End);
         assert_eq!(meanwhile("Mikrofon aus"), Meanwhile::End);
         assert_eq!(meanwhile("Tschüss!"), Meanwhile::Nothing, "to somebody else, perhaps");
@@ -1704,9 +1788,31 @@ mod tests {
     }
 
     #[test]
-    fn no_is_an_answer_and_a_site_is_where() {
-        assert!(declines("Nein!") && declines("Nein, lieber nicht.") && !declines("Nein, mal eine Katze") && !declines("Ja"));
+    fn what_may_be_about_the_question_takes_nothing_back() {
+        for said in ["Ja, und danach mal einen Baum", "Schick Max die Mail", "Klick auf Erlauben", "Klick auf Ja", "Erlaube das"] {
+            assert!(about_the_question(said), "{said}");
+        }
+        for said in ["Mal eine Blume", "Öffne YouTube", "Mach das Dach rot", "Nein, mal lieber eine Katze"] {
+            assert!(!about_the_question(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_site_is_where() {
         assert!(elsewhere("Auf YouTube.") && elsewhere("bei Amazon") && !elsewhere("auf dem Tisch") && !elsewhere("YouTube"));
+    }
+
+    #[test]
+    fn an_answer_to_a_question_is_no_wish_for_afterwards() {
+        for said in ["Ja", "Ja, schick sie ab.", "Okay, mach das.", "Ja, schick die Mail ab", "Mach das", "Erlauben", "Klar, mach ruhig"] {
+            assert_eq!(answers(said), Some(true), "{said}");
+        }
+        for said in ["Nein", "Nein, danke.", "Nee, lieber nicht", "Schick es nicht ab", "Mach das nicht", "Ablehnen", "Auf keinen Fall!"] {
+            assert_eq!(answers(said), Some(false), "{said}");
+        }
+        for said in ["Mach danach Musik an", "Nein, schreib lieber Hallo", "Nicht schlecht", "Ja, und öffne YouTube", "Schick Max das Bild von gestern", "Das ist das Bild", ""] {
+            assert_eq!(answers(said), None, "{said}");
+        }
     }
 
     #[test]
