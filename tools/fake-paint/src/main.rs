@@ -15,8 +15,9 @@ fn main() {
     use fake_paint::window::{self, Slow, H, W};
     use serde_json::json;
 
-    /// Pixels that may differ: a rounder corner, a softer edge.
+    /// Pixels that may differ: a rounder corner, a softer edge (along every line, with soft pens).
     const FEW: usize = 3000;
+    const SOFT: usize = 5000;
     let house = json!([
         { "rect": [0, 0, 1000, 420], "fill": "light_blue" },
         { "rect": [0, 420, 1000, 180], "fill": "green" },
@@ -78,7 +79,7 @@ fn main() {
         println!("   back in {:.1?}: {left} pixels and {steps} steps left: {back}", since.elapsed());
         std::fs::write(file("-back.log"), window::take_log()).expect("room for a log");
         input::end_takeover();
-        wrong += usize::from(off > FEW || left > 0 || !said.starts_with("10 shapes drawn, every stroke"));
+        wrong += usize::from(off > if slow.zoom > 0 { SOFT } else { FEW } || left > 0 || !said.starts_with("10 shapes drawn, every stroke"));
     }
     println!("{wrong} went wrong");
     std::process::exit(i32::from(wrong > 0));
