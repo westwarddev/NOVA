@@ -37,6 +37,19 @@ pub mod control {
     pub fn take_over<R: Runtime>(_: &AppHandle<R>) {}
 }
 
+/// There is no dock in the way here.
+pub mod dock {
+    pub struct Aside;
+
+    pub fn step_aside() -> Aside {
+        Aside
+    }
+
+    impl Aside {
+        pub fn wait(&self) {}
+    }
+}
+
 pub mod nova_live {
     pub fn on() -> bool {
         true

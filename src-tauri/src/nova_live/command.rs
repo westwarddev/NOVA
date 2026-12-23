@@ -1147,7 +1147,9 @@ pub fn meanwhile(text: &str) -> Meanwhile {
     if words.len() < 2 || ["mal sehen", "mal gucken", "mal schauen", "mal kucken", "mach weiter", "mach mal weiter", "mach schnell", "mach hin", "mach ruhig", "sag mal", "geht "].iter().any(|idle| rest.starts_with(idle)) {
         return Meanwhile::Nothing;
     }
-    let wish = WISHES.iter().any(|w| words[0].starts_with(w)) || ["kannst du ", "könntest du ", "kannste ", "ich will ", "ich möchte ", "ich hätte gern", "mit einem ", "mit einer ", "ohne "].iter().any(|w| rest.starts_with(w));
+    // "Stellt euch vor, …", "Spielt er heute?": talk between people.
+    let of_others = words[0].ends_with('t') && !WISHES.contains(&words[0]) && matches!(words[1], "er" | "ihr" | "du" | "man" | "euch");
+    let wish = (!of_others && WISHES.iter().any(|w| words[0].starts_with(w))) || ["kannst du ", "könntest du ", "kannste ", "ich will ", "ich möchte ", "ich hätte gern", "mit einem ", "mit einer ", "ohne "].iter().any(|w| rest.starts_with(w));
     // "Nächster Tab", "YouTube öffnen": a command whatever it begins with.
     match (wish || is_command(&rest), no) {
         // As it was said: "Nein, schreib Hallo Max", "Nein, öffne example.com".
@@ -3333,7 +3335,7 @@ mod tests {
         for said in ["Und daneben noch ein Baum.", "Und eine Sonne.", "Noch einen Baum dazu", "Das Dach soll rot sein.", "Nächster Tab", "YouTube öffnen", "Zeig Nummern"] {
             assert_eq!(meanwhile(said), Meanwhile::After, "{said}");
         }
-        for said in ["Und ein weiterer Punkt ist die Kälte.", "Das sieht aber toll aus.", "Ganz oben", "Noch mehr", "Und eine Frage habe ich noch an euch da draußen vor den Bildschirmen."] {
+        for said in ["Stellt euch vor, das war gestern.", "Spielt er heute?", "Liest du das?", "Und ein weiterer Punkt ist die Kälte.", "Das sieht aber toll aus.", "Ganz oben", "Noch mehr", "Und eine Frage habe ich noch an euch da draußen vor den Bildschirmen."] {
             assert_eq!(meanwhile(said), Meanwhile::Nothing, "{said}");
         }
         assert_eq!(meanwhile("Nein, nächster Tab"), Meanwhile::Instead("nächster Tab".into()));

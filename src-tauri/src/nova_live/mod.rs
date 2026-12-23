@@ -740,9 +740,9 @@ fn with_the_rest(held: &Held, text: &str) -> String {
 /// Whether more may come after this, so that it is worth a short wait: a wish for the AI, or
 /// words to write down. Everything else NOVA does the moment it is said.
 fn may_go_on<R: Runtime>(app: &AppHandle<R>, text: &str) -> bool {
-    use crate::agent::local::{self, Intent};
     let a_number = || clicks::numbers_shown() && (clicks::chosen(text).is_some() || clicks::not_wanted(text));
-    let at_once = || matches!(local::parse(text), Intent::YouTube(_) | Intent::Spotify(_));
+    // "Spiel es ab". But "Spiel Lofi" may go on with "auf YouTube".
+    let at_once = || wanted(text) == Some(Wanted::Start);
     // What is said to NOVA's work stops it, turns it round or is nothing: all at once.
     let to_its_work = || working(app) && command::meanwhile(text) != command::Meanwhile::After;
     command::may_have_more(text) && !a_number() && !at_once() && !to_its_work()
@@ -1964,6 +1964,9 @@ mod tests {
         for other in ["Öffne YouTube", "Lauter", "Stopp", "Stopp, das ist falsch!", "Live beenden"] {
             assert!(!goes_with(&house, other), "{other}");
         }
+        let music = held("Spiel Lofi.", Waiting::More, 0);
+        assert!(goes_with(&music, "auf YouTube"));
+        assert_eq!(wanted(&with_the_rest(&music, "auf YouTube")), Some(Wanted::Video("lofi".into())));
         // What is written down keeps its full stops.
         let letter = held("Schreib Hallo Max.", Waiting::More, 0);
         assert_eq!(with_the_rest(&letter, "Wie geht es dir?"), "Schreib Hallo Max. Wie geht es dir?");
