@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -37,7 +38,8 @@ type Catalog = (Vec<AppEntry>, HashMap<String, PathBuf>);
 
 #[derive(Default)]
 pub struct AppCatalog {
-    scanned: Mutex<Option<Catalog>>,
+    /// With when it was read; none if Windows kept something back, so that it is read again.
+    scanned: Mutex<Option<(Catalog, Option<Instant>)>>,
 }
 
 /// Stable 64-bit FNV-1a hash, used to derive ids that survive restarts.
@@ -111,12 +113,12 @@ fn is_package_id(id: &str) -> bool {
     id.contains('!') && !id.contains('\\') && !id.contains('/') && !id.contains(':')
 }
 
-/// The Store apps Windows lists, with what starts them.
+/// The Store apps Windows lists, with what starts them; none if it didn't tell.
 #[cfg(windows)]
-fn packaged_apps() -> Vec<(AppEntry, PathBuf)> {
+fn packaged_apps() -> Option<Vec<(AppEntry, PathBuf)>> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHGetKnownFolderItem, BHID_EnumItems, KF_FLAG_DEFAULT, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY};
-    let scanned = shell::with_com(true, || {
+    let scanned = shell::in_shell(|| {
         // SAFETY: COM is initialized for this closure; each string Windows hands out is
         // copied and freed right away, and the out array holds the one item asked for.
         unsafe {
@@ -141,38 +143,54 @@ fn packaged_apps() -> Vec<(AppEntry, PathBuf)> {
             Ok(found)
         }
     });
-    scanned.unwrap_or_else(|error| {
-        eprintln!("[NOVA] couldn't list the Store apps: {error}");
-        Vec::new()
-    })
+    scanned.map_err(|error| eprintln!("[NOVA] couldn't list the Store apps: {error}")).ok()
 }
 
 #[cfg(not(windows))]
-fn packaged_apps() -> Vec<(AppEntry, PathBuf)> {
-    Vec::new()
+fn packaged_apps() -> Option<Vec<(AppEntry, PathBuf)>> {
+    Some(Vec::new())
 }
 
-pub fn scan_start_menu() -> Catalog {
+/// The apps, and whether Windows told all of them.
+pub fn scan_start_menu() -> (Catalog, bool) {
     let mut found = Vec::new();
     for root in start_menu_roots() {
         scan_dir(&root, &root, 0, &mut found);
     }
-    found.extend(packaged_apps());
+    let packaged = packaged_apps();
+    let whole = packaged.is_some();
+    found.extend(packaged.unwrap_or_default());
     // The same app often has a shortcut in both roots; keep one per name.
     let mut seen = std::collections::HashSet::new();
     found.retain(|(entry, _)| seen.insert(entry.name.to_lowercase()));
     found.sort_by_key(|(entry, _)| entry.name.to_lowercase());
     let paths = found.iter().map(|(e, p)| (e.id.clone(), p.clone())).collect();
-    (found.into_iter().map(|(e, _)| e).collect(), paths)
+    ((found.into_iter().map(|(e, _)| e).collect(), paths), whole)
 }
 
 impl AppCatalog {
     pub(crate) fn scanned(&self, refresh: bool) -> CommandResult<Catalog> {
         let mut guard = self.scanned.lock().map_err(|_| "Die Liste der Apps ist gerade gesperrt".to_string())?;
         if refresh || guard.is_none() {
-            *guard = Some(scan_start_menu());
+            let (catalog, whole) = scan_start_menu();
+            *guard = Some((catalog, whole.then(Instant::now)));
         }
-        Ok(guard.clone().unwrap_or_default())
+        Ok(guard.clone().unwrap_or_default().0)
+    }
+
+    /// Whether the list is as old as `age`: an app that isn't in it may have been installed since.
+    pub(crate) fn older_than(&self, age: Duration) -> bool {
+        self.scanned.lock().is_ok_and(|scanned| scanned.as_ref().is_some_and(|(_, at)| at.is_none_or(|at| at.elapsed() >= age)))
+    }
+
+    /// Every app, and the ones the user added.
+    pub(crate) fn with_own(&self, db: &Database, refresh: bool) -> CommandResult<Vec<AppEntry>> {
+        let (mut apps, _) = self.scanned(refresh)?;
+        // Custom shortcuts are listed even if storage is degraded for scanning.
+        if let Ok(custom) = db.with(storage::shortcuts::list) {
+            apps.extend(custom.into_iter().map(|s| AppEntry { id: s.id, name: s.name, category: "Eigene".into(), source: "custom" }));
+        }
+        Ok(apps)
     }
 
     pub(crate) fn resolve(&self, db: &Database, id: &str) -> CommandResult<PathBuf> {
@@ -192,12 +210,7 @@ pub async fn apps_list(
 ) -> CommandResult<Vec<AppEntry>> {
     // A Start menu scan reads a few hundred directory entries (milliseconds);
     // async commands already run off the UI thread.
-    let (mut apps, _) = catalog.scanned(refresh)?;
-    // Custom shortcuts are listed even if storage is degraded for scanning.
-    if let Ok(custom) = db.with(storage::shortcuts::list) {
-        apps.extend(custom.into_iter().map(|s| AppEntry { id: s.id, name: s.name, category: "Eigene".into(), source: "custom" }));
-    }
-    Ok(apps)
+    catalog.with_own(&db, refresh)
 }
 
 #[tauri::command]
@@ -262,7 +275,19 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn finds_the_store_apps_of_this_pc() {
-        assert!(packaged_apps().iter().all(|(entry, path)| entry.source == "store" && path.starts_with(PACKAGED_PREFIX)));
+        assert!(packaged_apps().unwrap_or_default().iter().all(|(entry, path)| entry.source == "store" && path.starts_with(PACKAGED_PREFIX)));
+    }
+
+    #[test]
+    fn a_list_that_is_old_or_not_whole_is_read_again_for_an_app_it_lacks() {
+        let catalog = AppCatalog::default();
+        assert!(!catalog.older_than(Duration::ZERO), "it wasn't read yet, so it will be");
+        *catalog.scanned.lock().unwrap() = Some((Catalog::default(), Some(Instant::now())));
+        assert!(!catalog.older_than(Duration::from_secs(60)));
+        assert!(catalog.older_than(Duration::ZERO));
+        // The Store's apps were missing: nobody waits a minute for the calculator.
+        *catalog.scanned.lock().unwrap() = Some((Catalog::default(), None));
+        assert!(catalog.older_than(Duration::from_secs(60)));
     }
 
     #[test]
@@ -283,7 +308,7 @@ mod tests {
 
     #[test]
     fn scan_finds_unique_named_apps() {
-        let (apps, paths) = scan_start_menu();
+        let ((apps, paths), _) = scan_start_menu();
         let mut names: Vec<_> = apps.iter().map(|a| a.name.to_lowercase()).collect();
         let total = names.len();
         names.dedup();
