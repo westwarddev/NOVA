@@ -504,18 +504,16 @@ fn openai_messages(messages: &[Message]) -> Vec<Value> {
             Role::User => {
                 let mut tool_images = Vec::new();
                 for part in &message.parts {
-                    if let Part::ToolResult { id, content, image, .. } = part {
+                    if let Part::ToolResult { id, name, content, image, .. } = part {
                         out.push(json!({ "role": "tool", "tool_call_id": id, "content": content }));
                         if let Some((media_type, data)) = image {
+                            // Whose picture it is: the sheet that `draw` returns has other coordinates than a screenshot.
+                            tool_images.push(json!({ "type": "text", "text": format!("Picture returned by the {name} tool:") }));
                             tool_images.push(json!({ "type": "image_url", "image_url": { "url": data_url(media_type, data) } }));
                         }
                     }
                 }
-                let mut content: Vec<Value> = Vec::new();
-                if !tool_images.is_empty() {
-                    content.push(json!({ "type": "text", "text": "Screenshot returned by the look_at_screen tool:" }));
-                    content.extend(tool_images);
-                }
+                let mut content: Vec<Value> = tool_images;
                 for part in &message.parts {
                     match part {
                         Part::Text(t) if !t.is_empty() => content.push(json!({ "type": "text", "text": t })),
@@ -827,6 +825,9 @@ impl Accumulator {
     /// The input of a call of `tool` that is just being written, if it is the first call of this
     /// answer: nothing else has to happen before it.
     pub fn writing(&self, tool: &str) -> Option<&str> {
+        if self.provider == Provider::Openai {
+            return self.openai_calls.values().next().filter(|(_, name, _)| name == tool).map(|(_, _, arguments)| arguments.as_str());
+        }
         let first = self.blocks.iter().position(|block| block["type"] == "tool_use")?;
         (self.blocks[first]["name"] == tool).then(|| self.partial_json.get(&first).map(String::as_str))?
     }
@@ -1271,6 +1272,32 @@ mod tests {
         assert_eq!(turn.usage, Usage { input: 80, output: 12, ..Usage::default() });
         assert_eq!(turn.calls[0].input, Ok(json!({ "name": "Spotify" })));
         assert_eq!(turn.model.as_deref(), Some("gpt-x"));
+    }
+
+    #[test]
+    fn a_call_can_be_followed_while_it_is_written() {
+        let call = |index: u32, name: &str, arguments: &str| json!({ "choices": [{ "delta": { "tool_calls": [{ "index": index, "id": format!("call_{index}"), "function": { "name": name, "arguments": arguments } }] } }] }).to_string();
+        let mut acc = Accumulator::new(Provider::Openai);
+        let mut push = |data: String| {
+            acc.push(&SseEvent { event: None, data }).unwrap();
+            acc.writing("draw").map(str::to_string)
+        };
+        assert_eq!(push(json!({ "choices": [{ "delta": { "content": "Okay." } }] }).to_string()), None);
+        assert_eq!(push(call(0, "draw", "{\"clear\": true, ")).as_deref(), Some("{\"clear\": true, "));
+        assert_eq!(push(call(0, "", "\"shapes\": [")).as_deref(), Some("{\"clear\": true, \"shapes\": ["));
+        // Only what comes first: something else has to happen before a second call.
+        let mut acc = Accumulator::new(Provider::Openai);
+        acc.push(&SseEvent { event: None, data: call(0, "open_app", "{}") }).unwrap();
+        acc.push(&SseEvent { event: None, data: call(1, "draw", "{") }).unwrap();
+        assert_eq!(acc.writing("draw"), None);
+    }
+
+    #[test]
+    fn a_picture_says_which_tool_it_came_from() {
+        let result = |name: &str| Part::ToolResult { id: name.into(), name: name.into(), content: "Done".into(), is_error: false, image: Some(("image/jpeg".into(), "AAAA".into())) };
+        let body = Value::Array(openai_messages(&[Message::user(vec![result("look_at_screen"), result("draw")])]));
+        let words: Vec<&str> = body[2]["content"].as_array().unwrap().iter().filter_map(|part| part["text"].as_str()).collect();
+        assert_eq!(words, ["Picture returned by the look_at_screen tool:", "Picture returned by the draw tool:"]);
     }
 
     #[test]

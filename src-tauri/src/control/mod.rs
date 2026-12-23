@@ -228,6 +228,7 @@ pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
     }
     input::release_all();
     input::end_takeover();
+    view::forget();
     pointer::hide();
     *lock(&GAME_SINCE) = None;
     hud::answer_keys(app, false);
@@ -497,6 +498,8 @@ pub fn guide<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str, step: O
     let anchor = overlay::anchor_at(point.x, point.y);
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: step.map(str::to_string), kind: MarkKind::Guide, anchor }, false);
     if !wait {
+        // The close-up is of what is marked, not of NOVA's island lying over it.
+        let _left_out = crate::capture::leave_out_nova(app);
         return Ok(Done {
             text: format!("Marker shown at {} with the label “{label}”. The attached close-up shows the marked spot (red ring): if it isn't on the right thing, call show_on_screen again with corrected x/y. When it is right, call it with wait: true to wait for the user's click.", point.what),
             image: zoom(point).ok().map(|png| ("image/png".into(), png)),

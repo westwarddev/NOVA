@@ -153,6 +153,12 @@ fn open_window(name: &str) -> Option<pc::Target> {
     })
 }
 
+/// Whether a program by that name has a window.
+pub fn runs(name: &str) -> bool {
+    let program = pc::stem(name);
+    pc::windows().iter().any(|w| w.process.contains(&program))
+}
+
 /// "Wechsel zu Discord": none if it isn't open.
 pub fn switch_to(name: &str) -> Result<Option<Done>, String> {
     let Some(window) = open_window(name) else { return Ok(None) };

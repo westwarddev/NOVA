@@ -490,6 +490,9 @@ struct RunGuard<'a, R: Runtime> {
 
 impl<R: Runtime> Drop for RunGuard<'_, R> {
     fn drop(&mut self) {
+        // An answer that was cut off or declined leaves the drawing that began with it without an
+        // end, and the next one would have got its result.
+        crate::control::draw::abandon();
         *lock(&state(self.app).run) = None;
         // Mouse, keyboard and markers go back to the user with the end of every request.
         crate::control::turn_ended(self.app);
@@ -939,6 +942,13 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
                 continue;
             }
             results.push(handle_call(app, call, channel, &mut opened).await);
+            // NOVA Live began to draw while this call was being written, and it was turned down.
+            if call.name == "draw" {
+                let left = tauri::async_runtime::spawn_blocking(crate::control::draw::leave_off).await.ok().flatten();
+                if let (Some(note), Some(Part::ToolResult { content, .. })) = (left, results.last_mut()) {
+                    content.push_str(&format!(" {note}"));
+                }
+            }
         }
         // What it looks like now, with the results: the next step needs it, and asking for it
         // would take another round.
@@ -985,15 +995,15 @@ async fn live_picture<R: Runtime>(app: &AppHandle<R>, acted: bool) -> Option<(St
     use crate::control::view;
     let handle = app.clone();
     let (shot, strangers, controls, changed) = tauri::async_runtime::spawn_blocking(move || {
+        let _left_out = crate::capture::leave_out_nova(&handle);
         if acted {
-            view::settle();
+            view::settle(&handle);
         }
         let asked = view::ask();
         let target = crate::capture::current_target(&handle);
         let shot = crate::capture::capture(&handle, &target).ok()?;
-        let geometry = crate::capture::last_geometry();
-        let changed = geometry.as_ref().and_then(view::changed);
-        let controls = geometry.as_ref().map(|geometry| view::controls(geometry, asked)).unwrap_or_default();
+        let changed = view::changed(&handle, &shot.geometry);
+        let controls = view::controls(&shot.geometry, asked);
         Some((shot, guard::strangers_on_screen(&handle, &target), controls, changed))
     })
     .await
@@ -1349,37 +1359,16 @@ impl Opened {
     }
 }
 
-/// What NOVA Live drew of this call while the AI was still writing it, where the call as a whole
-/// turns out not to work.
-async fn drawn_along<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall) -> Option<Result<crate::control::Done, String>> {
-    if call.name != "draw" {
-        return None;
-    }
-    let drawn = tauri::async_runtime::spawn_blocking(crate::control::draw::drawn_along).await.ok()??;
-    // As with every drawing: the picture is of the canvas NOVA drew on (`guard::brings`).
-    note_read_outside(app, false);
-    Some(drawn)
-}
-
-/// The AI has to know, or it draws all of it again on top.
-fn drawn_anyway(call: &provider::ToolCall, problem: &str, drawn: Result<crate::control::Done, String>) -> Part {
-    let (content, is_error, image) = match drawn {
-        Ok(done) => (format!("{problem}. But every shape that could be read was drawn already while you wrote: {} Don't draw those again, add only what is missing (without clear).", done.text), false, done.image),
-        Err(why) => (format!("{problem}. What could be read was begun already while you wrote, but: {why}"), true, None),
-    };
-    Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content, is_error, image }
-}
-
 async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, channel: &Channel<AgentEvent>, opened: &mut Opened) -> Part {
     let error = |content: String| Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content, is_error: true, image: None };
     let input = match &call.input {
         Ok(input) => input.clone(),
-        Err(raw) => {
-            return match drawn_along(app, call).await {
-                Some(drawn) => drawn_anyway(call, "The input wasn't valid JSON", drawn),
-                None => error(json!({ "INVALID_JSON": raw }).to_string()),
-            }
-        }
+        // A bracket too few in a list of thirty shapes: what is whole of it is drawn (and is on
+        // the canvas already, in NOVA Live).
+        Err(raw) => match Some(raw).filter(|_| call.name == "draw").and_then(|raw| crate::control::draw::mended(raw)) {
+            Some(input) => input,
+            None => return error(json!({ "INVALID_JSON": raw }).to_string()),
+        },
     };
     if tools::window_still_coming(&input) {
         while tools::window_still_coming(&input) && !cancelled(app) {
@@ -1390,14 +1379,10 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     let mut prepared = match tools::prepare(app, &call.name, &input) {
         Ok(p) => p,
         Err(e) => {
-            if let Some(drawn) = drawn_along(app, call).await {
-                emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: drawn.is_ok(), summary: if drawn.is_ok() { "Gezeichnet".into() } else { e.clone() }, card: None });
-                return drawn_anyway(call, &e, drawn);
-            }
             let card = (e == tools::OUTSIDE_FOLDERS).then(|| json!({ "kind": "finderHint", "hits": [] }));
             emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: false, summary: e.clone(), card });
             // A button that isn't there: NOVA Live shows what is.
-            if matches!(call.name.as_str(), "mouse" | "use_element" | "browser_use" | "send_input" | "window_action") {
+            if matches!(call.name.as_str(), "mouse" | "use_element" | "browser_use" | "send_input" | "window_action" | "draw") {
                 opened.changed = Changed::Screen;
             }
             return error(e);
@@ -1413,7 +1398,8 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         opened.is_up().await;
         // Right after a click the menu isn't there yet.
         if opened.changed == Changed::Screen {
-            let _ = tauri::async_runtime::spawn_blocking(crate::control::view::settle).await;
+            let handle = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || crate::control::view::settle(&handle)).await;
         }
     }
     // Working through a site takes many steps; the user is asked once per message.
@@ -1610,7 +1596,8 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
 
 /// Runs an allowed tool call, and keeps in mind what that did to the screen.
 async fn do_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, prepared: tools::Prepared, channel: &Channel<AgentEvent>, unasked: Option<&str>, opened: &mut Opened) -> Part {
-    let changed = changes(&prepared.action);
+    let mut changed = changes(&prepared.action);
+    let draws = matches!(prepared.action, Action::Draw(_));
     let front = crate::control::input::foreground();
     let result = finish_call(app, call, prepared, channel, unasked).await;
     let worked = matches!(result, Part::ToolResult { is_error: false, .. });
@@ -1618,7 +1605,12 @@ async fn do_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, prep
         if changed == Changed::App {
             opened.coming = Some((front, Instant::now()));
         }
-    } else if let Ok(input) = &call.input {
+    } else if draws {
+        // `draw` brings its own picture. When it doesn't get through (a dialog is open in Paint,
+        // something lies over it), the AI has to see what is in the way.
+        changed = Changed::Screen;
+    }
+    if let (false, Ok(input)) = (worked, &call.input) {
         opened.failed(&format!("{}:{input}", call.name));
     }
     // Clicking after opening counts more; an app that didn't open changed nothing, a click that
