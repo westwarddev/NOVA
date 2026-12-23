@@ -322,18 +322,29 @@ pub fn trace(points: &[(i32, i32)], pace: Pace) -> Result<(), String> {
     press_at(Button::Left, true, Some(from))?;
     let travel = || -> Result<(), String> {
         pause(pace.turn / 2)?;
-        let mut due = Instant::now();
-        for ((x, y), turns) in beats(points, pace.speed.max(0.1) * BEAT.as_millis() as f64) {
+        let way = beats(points, pace.speed.max(0.1) * BEAT.as_millis() as f64);
+        let (mut due, mut at) = (Instant::now(), 0);
+        for (i, ((x, y), turns)) in way.iter().copied().enumerate() {
             due += BEAT;
             // On a PC that is busy each move takes a multiple of that. Straight on none is missed:
             // the app draws the line to the next one by itself.
             if !turns && Instant::now() > due {
                 continue;
             }
-            win::move_absolute(x, y)?;
-            pause(if turns { pace.turn } else { BEAT })?;
             if turns {
-                due = Instant::now();
+                let share = sharp(from, &way, i);
+                // An app that takes every move draws the curve rounder for the points in between.
+                let (along, there) = between(points, at, (x, y));
+                let along = if share < 1.0 { along } else { Vec::new() };
+                let each = pace.turn.mul_f64(share / (along.len() + 1) as f64);
+                for spot in along.into_iter().chain([(x, y)]) {
+                    win::move_absolute(spot.0, spot.1)?;
+                    pause(each)?;
+                }
+                (due, at) = (Instant::now(), there);
+            } else {
+                win::move_absolute(x, y)?;
+                pause(BEAT)?;
             }
         }
         pause(pace.turn / 2)
@@ -381,6 +392,42 @@ fn beats(points: &[(i32, i32)], reach: f64) -> Vec<((i32, i32), bool)> {
         out.push((pair[1], true));
     }
     out
+}
+
+/// The points of a path from its `at`th to its next turn, no nearer to each other than whole pixels
+/// are good for, and which one that turn is.
+fn between(points: &[(i32, i32)], at: usize, turn: (i32, i32)) -> (Vec<(i32, i32)>, usize) {
+    const NEAR: f64 = 7.0;
+    let far = |p: (i32, i32), q: (i32, i32)| f64::from(p.0 - q.0).hypot(f64::from(p.1 - q.1)) >= NEAR;
+    let there = (at + 1..points.len()).find(|i| points[*i] == turn).unwrap_or(at);
+    let mut out = vec![points[at]];
+    for p in points[at..there].iter().skip(1) {
+        if far(*p, out[out.len() - 1]) && far(*p, turn) {
+            out.push(*p);
+        }
+    }
+    (out.split_off(1), there)
+}
+
+/// How much of the time for a turn the one at `way[at]` needs: all of it (1.0) at a corner. A circle
+/// has forty small ones, and where the app takes only some of them it stays as round: so much less
+/// time at each that what is cut off between two pictures stays about a pixel.
+fn sharp(from: (i32, i32), way: &[((i32, i32), bool)], at: usize) -> f64 {
+    /// The cosine of a bend up to which it is a curve.
+    const CURVE: f64 = 0.82;
+    let turn = |spot: &&((i32, i32), bool)| spot.1;
+    let before = way[..at].iter().rev().find(turn).map_or(from, |w| w.0);
+    let Some(&(after, _)) = way[at + 1..].iter().find(turn) else { return 1.0 };
+    let line = |a: (i32, i32), b: (i32, i32)| (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+    let (u, v) = (line(before, way[at].0), line(way[at].0, after));
+    let (long, on) = (u.0.hypot(u.1) * v.0.hypot(v.1), u.0 * v.0 + u.1 * v.1);
+    if on <= long * CURVE {
+        return 1.0;
+    }
+    // How far the turn lies beside the line that leaves it out. (Twice as many left out cut off four
+    // times as much.)
+    let beside = (u.0 * v.1 - u.1 * v.0).abs() / (u.0 + v.0).hypot(u.1 + v.1).max(1.0);
+    (beside.sqrt() / 2.0).clamp(0.25, 1.0)
 }
 
 /// Goes to `from`, holds the left button while `travel` moves the mouse, and lets go at `to`.
@@ -1282,6 +1329,36 @@ pub(crate) mod tests {
             }
         }
         assert!(beats(&[(5, 5)], 16.0).is_empty());
+    }
+
+    #[test]
+    fn a_pen_waits_at_corners_and_hurries_round_a_curve() {
+        let waits = |points: &[(i32, i32)]| {
+            let way = beats(points, 70.0);
+            (0..way.len()).filter(|i| way[*i].1).map(|i| sharp(points[0], &way, i)).collect::<Vec<f64>>()
+        };
+        // Corners, the end of a line, a line back on itself, and a small step: all of the time.
+        for corners in [&[(0, 0), (300, 0), (300, 200), (0, 200), (0, 0)][..], &[(0, 0), (50, 0), (20, 0)], &[(0, 0), (4, 0), (4, 4), (0, 4)], &[(0, 0), (200, 0), (300, 100)]] {
+            assert!(waits(corners).iter().all(|share| *share == 1.0), "{corners:?}: {:?}", waits(corners));
+        }
+        // Of a curve that crosses itself each piece goes on from where the last one ended.
+        let eight: Vec<(i32, i32)> = (0..=90).map(|i| f64::from(i) / 90.0 * std::f64::consts::TAU).map(|a| ((400.0 + 200.0 * a.sin()).round() as i32, (300.0 + 150.0 * (2.0 * a).sin()).round() as i32)).collect();
+        let (mut at, mut went) = (0, vec![eight[0]]);
+        for (turn, _) in beats(&eight, 500.0) {
+            let (along, there) = between(&eight, at, turn);
+            assert!(there > at, "{turn:?}");
+            went.extend(along.into_iter().chain([turn]));
+            at = there;
+        }
+        let far = |way: &[(i32, i32)]| way.windows(2).map(|p| f64::from(p[1].0 - p[0].0).hypot(f64::from(p[1].1 - p[0].1))).sum::<f64>();
+        assert!(at == 90 && (far(&went) - far(&eight)).abs() < 8.0 && went.windows(2).all(|p| far(p) < 60.0), "{went:?}");
+        // Round a cat's head what lies between two pictures is about a pixel off at most, and it takes a
+        // third less.
+        let (rx, ry) = (173.0, 138.0);
+        let head: Vec<(i32, i32)> = (0..=72).map(|i| f64::from(i) / 72.0 * std::f64::consts::TAU).map(|a| ((600.0 + rx * a.cos()).round() as i32, (400.0 + ry * a.sin()).round() as i32)).collect();
+        let shares = waits(&head);
+        let all: f64 = shares.iter().sum();
+        assert!(all < shares.len() as f64 * 0.75 && all > std::f64::consts::TAU / (2.0 * (1.0 - 1.25 / rx).acos()), "{all} of {}", shares.len());
     }
 
     #[test]

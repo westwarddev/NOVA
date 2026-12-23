@@ -868,7 +868,9 @@ fn fill_in(hands: &mut dyn Hands, ring: &[Spot], fill: Rgb, outline: Option<(f64
     let peeps = line.is_some_and(|line| {
         let near = Area::within(ring, within + pixels::INSET);
         let odd = |c: Rgb| apart(c, look) > 60.0 && ink.is_none_or(|ink| apart(c, ink) > 100.0);
-        Area::within(ring, within.max((line / 2.0) as i32)).spots().filter(|spot| !near.has(*spot) && seen.at(*spot).is_some_and(odd)).count() > 12
+        let long: f64 = ring.windows(2).map(|p| f64::from(p[1].0 - p[0].0).hypot(f64::from(p[1].1 - p[0].1))).sum();
+        // (Where another line only goes across, a few specks of it are left.)
+        Area::within(ring, within.max((line / 2.0) as i32)).spots().filter(|spot| !near.has(*spot) && seen.at(*spot).is_some_and(odd)).count() as f64 > (long * 0.07).max(12.0)
     });
     // A pen that stays as it is may have drawn a rim as thick as the outline: that hides nothing.
     if peeps || !line.is_some_and(|line| !fixed.is_some_and(|pen| pen + 1.0 >= line)) {
