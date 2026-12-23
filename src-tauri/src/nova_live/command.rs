@@ -2067,6 +2067,14 @@ pub fn without_dangling(text: &str) -> &str {
     [" und mal", " und mal mir", " und male", " und zeichne", " und dann", " und", " oder", " dann"].iter().find(|end| lower.len() == trimmed.len() && lower.ends_with(**end)).map_or(text, |end| &trimmed[..trimmed.len() - end.len()])
 }
 
+/// Counts even if it sounded like the PC itself: "Stopp", and what one calls out into a video that
+/// drowns it ("Leiser", "Pause"). A video says that of all things next to never, and it does no harm.
+/// `writes`: in a dictation those are words like any other.
+pub fn said_to_a_video(text: &str, writes: bool) -> bool {
+    let to_the_sound = || matches!(beside_work(text), Some(Command::Media("volume_up" | "volume_down" | "mute" | "unmute" | "pause") | Command::Volume(Level::By(_))));
+    is_halt(text) || says_stop(text) || !writes && to_the_sound()
+}
+
 /// What can be done beside NOVA's work without getting in its way: the sound and the clock.
 pub fn beside_work(text: &str) -> Option<Command> {
     // One of these alone is as likely talk in the room.
@@ -3075,6 +3083,18 @@ mod tests {
         for said in ["Weiter", "Runter", "Next", "Öffne YouTube", "Mach das Dach blau", "Mehr"] {
             assert_eq!(beside_work(said), None, "{said}");
         }
+    }
+
+    #[test]
+    fn what_is_called_into_a_loud_video_counts() {
+        for said in ["Stopp!", "Pause.", "Leiser!", "Mach mal leiser.", "Mach das ein bisschen leiser.", "Lauter.", "Ton aus."] {
+            assert!(said_to_a_video(said, false), "{said}");
+        }
+        // Volle Lautstärke only from the user, and everything else a video may say too.
+        for said in ["Volle Lautstärke.", "Öffne Paint.", "Weiter.", "Nächstes Video.", "Schließ das.", "Die Musik wurde immer leiser.", "Wir machen eine Pause."] {
+            assert!(!said_to_a_video(said, false), "{said}");
+        }
+        assert!(said_to_a_video("Stopp", true) && !said_to_a_video("Leiser", true), "in a dictation that is a word");
     }
 
     fn search_for(query: &str, place: Option<&str>) -> Command {

@@ -121,7 +121,8 @@ struct Ended {
     number: u64,
     began: Instant,
     sure: u32,
-    /// It sounded like what the PC plays: only a "Stopp" counts, in case it wasn't.
+    /// It sounded like what the PC plays: only what one says to a video counts ("Stopp",
+    /// "Leiser"), in case it wasn't.
     the_pc: bool,
 }
 
@@ -188,7 +189,7 @@ impl Reading {
         self.understood = Some(ended.number);
         set_began(ended.began);
         let text = said(text.trim(), ended.sure, writes());
-        let counts = !ended.the_pc || crate::nova_live::command::is_halt(&text) || crate::nova_live::command::says_stop(&text);
+        let counts = !ended.the_pc || crate::nova_live::command::said_to_a_video(&text, writes());
         if !text.is_empty() && !counts {
             crate::faultlog::note("Ohr", || format!("kam aus dem PC selbst, nicht beachtet: {}", crate::nova_live::for_the_log(&text)));
         }
@@ -340,7 +341,7 @@ pub fn listen_to(
                             let now = echo.now();
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
-                                let only_the_pc = echo.is_the_pc(now - pause, now);
+                                let only_the_pc = echo.only_the_pc(pause);
                                 if !only_the_pc {
                                     phrase.somebody = true;
                                 } else if phrase.somebody {
@@ -712,6 +713,9 @@ mod tests {
         };
         assert_eq!(told("Stopp!", 900), vec![LiveEvent::Final("Stopp!".into())]);
         assert_eq!(told("Hör auf damit.", 1_500), vec![LiveEvent::Final("Hör auf damit.".into())]);
+        // A loud video drowns a single word: these are said to it.
+        assert_eq!(told("Leiser.", 600), vec![LiveEvent::Final("Leiser.".into())]);
+        assert_eq!(told("Pause.", 600), vec![LiveEvent::Final("Pause.".into())]);
         assert_eq!(told("Öffne Paint.", 900), vec![LiveEvent::Nothing]);
         assert_eq!(told("Stopp sagte sie und ging", 4_000), vec![LiveEvent::Nothing]);
     }
