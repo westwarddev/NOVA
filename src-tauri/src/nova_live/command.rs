@@ -631,6 +631,8 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
                 _ => return None,
             },
             // "Stopp, öffne Paint" stops first; "Öffne Paint und warte" stops nothing.
+            // "Klick auf Weiter und Fertig", "… und Abbrechen": there these are buttons.
+            Parsed::Fast(Command::Halt) | Parsed::Nothing if matches!(known.last(), Some(Command::Click { name, .. }) if !name.is_empty()) && matches!(part.as_str(), "fertig" | "abbrechen" | "okay") => return None,
             Parsed::Fast(Command::Halt) if !known.is_empty() => {}
             Parsed::Nothing => {}
             Parsed::Fast(command) => known.push(command),
@@ -1093,7 +1095,7 @@ fn fixed(said: &str) -> Option<Command> {
         "rückgängig" | "mach das wieder rückgängig" | "mach es wieder rückgängig" | "wieder rückgängig" | "letztes rückgängig machen" | "mach das letzte rückgängig" | "nochmal rückgängig" | "mach das rückgängig" | "mach es rückgängig" | "mach rückgängig" | "das rückgängig machen" | "rückgängig machen" | "undo" => press("ctrl+z", "Rückgängig"),
         "redo" | "wiederherstellen" | "stell das wieder her" => press("ctrl+y", "Wiederhergestellt"),
         "alles markieren" | "markier alles" | "alles auswählen" | "wähl alles aus" | "select all" => press("ctrl+a", "Alles markiert"),
-        "speichern" | "speicher" | "speicher ab" | "speicher das" | "speicher die datei" | "speicher das dokument" | "datei speichern" | "dokument speichern" | "speicher es" | "das speichern" | "abspeichern" | "speicher das ab" | "save" => press("ctrl+s", "Gespeichert"),
+        "speichern" | "speicher" | "speicher ab" | "speicher das" | "speicher die datei" | "speicher das dokument" | "datei speichern" | "dokument speichern" | "speicher es" | "das speichern" | "abspeichern" | "speicher das ab" | "speicher es ab" | "save" => press("ctrl+s", "Gespeichert"),
         "neues fenster" | "öffne ein neues fenster" | "mach ein neues fenster auf" | "neues fenster öffnen" => press("ctrl+n", "Neues Fenster"),
         "nächste seite" => press("pagedown", "Nächste Seite"),
         "nächste folie" | "nächstes bild" | "nächste bild" => press("right", "Weiter"),
@@ -1297,6 +1299,14 @@ fn duration(words: &[&str]) -> Option<u64> {
 
 /// "Drück Enter", "Drück Steuerung S", "Strg C", "Drück F5", "Pfeil runter".
 fn keys(said: &str) -> Option<Command> {
+    // "Mach mal Enter", "Mach Strg Z."
+    if let Some(pressed) = said.strip_prefix("mach ").filter(|rest| matches!(rest.split(' ').next(), Some("enter" | "escape" | "leertaste" | "strg" | "steuerung"))) {
+        return keys(&format!("drück {pressed}"));
+    }
+    // "Drück dreimal runter": the arrow, there is no button of that name.
+    if let Some(arrow) = said.strip_prefix("drück ").filter(|rest| matches!(*rest, "runter" | "hoch" | "links" | "rechts")) {
+        return keys(&format!("drück pfeil {arrow}"));
+    }
     let words: Vec<&str> = said.split(' ').collect();
     // "Enter-Taste", "Pfeiltaste runter": named so, it can only be the key.
     let asked = matches!(words[0], "drück" | "press") || (words.len() == 2 && words[1] == "taste") || (matches!(words[0], "pfeiltaste" | "entertaste") && words.len() <= 3);
@@ -2215,6 +2225,10 @@ mod tests {
         assert_eq!(fast("Mach den Browser aus"), Command::Close("browser".into()));
         assert_eq!(fast("Schließt Paint"), Command::Close("paint".into()));
         assert_eq!(fast("Mach's leiser"), fast("Mach es leiser"));
+        assert_eq!(fast("Drück runter"), fast("Drück Pfeil runter"));
+        assert_eq!(all_fast("Drück dreimal runter"), all_fast("Drück dreimal Pfeil runter"));
+        assert_eq!(fast("Mach mal Enter"), fast("Drück Enter"));
+        assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
