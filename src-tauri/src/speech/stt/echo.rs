@@ -33,8 +33,6 @@ const EVEN: f32 = 4.5;
 /// Louder by so many decibels than the PC can be: somebody speaks, if it is so for this many looks.
 const MORE: f32 = 6.0;
 const SAYS_SOMETHING: usize = 6;
-/// So much earlier than the detector was sure of it, a word may have begun (a fifth of a second).
-const BEFORE: usize = 12;
 /// Louder than the PC was heard until now, by so many decibels.
 const LOUDER: f32 = 7.0;
 /// So much of the time a microphone hears only its own noise: that is where its floor is. (With a
@@ -178,17 +176,8 @@ impl Echo {
         self.now() < from + ENOUGH && (from as isize - DELAYS.end..self.now() as isize).any(|look| self.played.at(look).iter().any(|loud| *loud >= PLAYS))
     }
 
-    /// Whether a phrase came from the PC, and nobody spoke.
+    /// Whether what was heard between two moments came from the PC, and nobody spoke.
     pub fn is_the_pc(&mut self, from: usize, to: usize) -> bool {
-        self.explains(from, to, BEFORE)
-    }
-
-    /// Whether only the PC was heard in the last so many looks.
-    pub fn only_the_pc(&mut self, looks: usize) -> bool {
-        self.explains(self.now().saturating_sub(looks), self.now(), 0)
-    }
-
-    fn explains(&mut self, from: usize, to: usize, before: usize) -> bool {
         let from = from.max(self.heard.gone);
         let heard: Vec<Loudness> = (from..to).map(|look| self.heard.at(look as isize).map(level)).collect();
         // In half a second many things are alike by chance: only with the delay that is known by now.
@@ -224,9 +213,6 @@ impl Echo {
         self.way.as_ref().is_some_and(|way| {
             /// Also when it has just stopped.
             const LATELY: usize = 32;
-            // The detector needs a moment to notice a voice: a short word is half over by then.
-            let from = from.saturating_sub(before).max(self.heard.gone);
-            let heard: Vec<Loudness> = (from..to).map(|look| self.heard.at(look as isize).map(level)).collect();
             let played = self.fading(from as isize - way.delay - LATELY as isize, to.max(from) as isize - way.delay);
             played.iter().flatten().any(|loud| *loud > level(PLAYS)) && more(&heard, &played[LATELY..], &way.softer, &self.noise()) < SAYS_SOMETHING
         })
@@ -469,19 +455,6 @@ pub(super) mod tests {
         let user = in_the_room(&talk(2, 6.0), 0, 1.0);
         let given_back: Vec<f32> = std::iter::repeat_n(0.0, 48 * 16).chain(user.iter().map(|sample| sample * 0.5)).take(user.len()).collect();
         assert!(!listen(&user, &given_back).is_the_pc(100, 300));
-    }
-
-    #[test]
-    fn a_word_counts_that_was_noticed_when_it_was_half_over() {
-        let video = talk(4, 6.0);
-        let mut room = in_the_room(&video, 60, 0.05);
-        for (i, said) in talk(9, 0.3).iter().take(4_000).enumerate() {
-            room[5 * 16_000 + i] += said * 0.3;
-        }
-        let mut echo = listen(&room, &video);
-        assert!(echo.is_the_pc(100, 300), "how the video sounds here");
-        // The word is over after 16 looks. The detector says so from the twelfth on.
-        assert!(!echo.is_the_pc(324, 332));
     }
 
     #[test]

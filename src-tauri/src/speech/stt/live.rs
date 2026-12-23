@@ -341,12 +341,14 @@ pub fn listen_to(
                             let now = echo.now();
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
-                                let only_the_pc = echo.only_the_pc(pause);
-                                if !only_the_pc {
+                                if !echo.is_the_pc(now - pause, now) {
                                     phrase.somebody = true;
                                 } else if phrase.somebody {
+                                    /// A fifth of a second. A short word may have begun before the look back
+                                    /// that found it, and what was left of it alone was too little.
+                                    const AROUND: usize = 12;
                                     pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS));
-                                    let the_pc = echo.is_the_pc(phrase.from, now - pause);
+                                    let the_pc = echo.is_the_pc(phrase.from.saturating_sub(AROUND), now - pause + AROUND);
                                     // The last sound may reach a little into what was looked at.
                                     phrase.audio.truncate(phrase.audio.len().saturating_sub(samples(ms_of(pause) - 150)));
                                     (phrase.early, phrase.words) = (None, None);
@@ -645,15 +647,15 @@ mod tests {
     }
 
     /// What is made of 6 s that the PC plays and the microphone hears from the loudspeakers, and
-    /// of somebody who says something of 400 ms at `user`, all of it read as `words`. The microphone
-    /// makes everything `quieter` by so much.
-    fn beside_a_video(user: Option<usize>, quieter: f32, words: &'static str) -> Vec<LiveEvent> {
+    /// of somebody who says something at `user` (from there on, so many ms, so loud), all of it
+    /// read as `words`. The microphone makes everything `quieter` by so much.
+    fn beside_a_video(user: Option<(usize, usize, f32)>, quieter: f32, words: &'static str) -> Vec<LiveEvent> {
         use super::super::echo::tests::{in_the_room, talk};
         let video = talk(4, 6.0);
         let mut room = in_the_room(&video, 60, 0.2);
-        for (i, said) in talk(9, 0.4).iter().take(6_400).enumerate() {
-            if let Some(at) = user {
-                room[at * 16 + i] += said * 3.0;
+        if let Some((at, ms, loud)) = user {
+            for (heard, said) in room[at * 16..].iter_mut().zip(&talk(9, 0.4)[..ms * 16]) {
+                *heard += said * loud;
             }
         }
         room.iter_mut().for_each(|sample| *sample /= quieter);
@@ -694,9 +696,19 @@ mod tests {
         // Also with a microphone that makes everything quiet.
         for quieter in [1.0, 20.0] {
             assert_eq!(beside_a_video(None, quieter, "Öffne Paint."), vec![], "{quieter}");
-            let mut events = beside_a_video(Some(3_000), quieter, "Öffne Paint.");
+            let mut events = beside_a_video(Some((3_000, 400, 3.0)), quieter, "Öffne Paint.");
             events.retain(|event| matches!(event, LiveEvent::Final(_)));
             assert_eq!(events, vec![LiveEvent::Final("Öffne Paint.".into())], "{quieter}");
+        }
+    }
+
+    #[test]
+    fn a_short_word_into_a_video_counts_whenever_it_is_said() {
+        // What was heard is looked at half a second at a time. A word at the edge of that was half
+        // in one look and half in the next: too little in both.
+        for at in (3_000..3_600).step_by(40) {
+            let events = beside_a_video(Some((at, 130, 3.0)), 1.0, "Öffne Paint.");
+            assert!(events.contains(&LiveEvent::Final("Öffne Paint.".into())), "at {at} ms");
         }
     }
 
