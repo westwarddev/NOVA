@@ -507,6 +507,9 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if let Some((name, how)) = open_where(&said) {
         return vec![Parsed::Fast(Command::Open(name)), Parsed::Fast(Command::Window { name: String::new(), how })];
     }
+    if let Some(all) = one_verb(&said) {
+        return all;
+    }
     // "Öffne Paint, nein, Word": only the second is still wanted.
     if let Some((first, rest)) = taken_back(text) {
         let rest_said = normalize(rest);
@@ -635,6 +638,20 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
         }
     }
     (parts.len() > 1 && !known.is_empty()).then_some(known)
+}
+
+/// "Word und Excel öffnen", "Mach Roblox und Discord zu": the verb at the end is for all of them.
+fn one_verb(said: &str) -> Option<Vec<Parsed>> {
+    let (names, verb) = said.rsplit_once(' ')?;
+    let opens = match verb {
+        "öffnen" | "starten" | "aufmachen" | "auf" => true,
+        "schließen" | "beenden" | "zumachen" | "zu" => false,
+        _ => return None,
+    };
+    let names: Vec<&str> = names.strip_prefix("mach ").unwrap_or(names).split(" und ").map(|name| bare_name(name).0).collect();
+    // A site is a tab in the browser, and that isn't closed for it.
+    let meant = names.len() > 1 && names.iter().all(|name| is_program(name) && !careful(name) && (opens || site(name).is_none()));
+    meant.then(|| names.iter().map(|name| Parsed::Fast(if opens { Command::Open(name.to_string()) } else { Command::Close(name.to_string()) })).collect())
 }
 
 /// "Öffne Paint, nein, Word", "Öffne Paint, ich meine Word": what was said first, and what is meant.
@@ -1421,6 +1438,10 @@ fn is_name(name: &str) -> bool {
     if name.split(' ').any(|w| w.strip_suffix("mal").is_some_and(|often| count::number(often).is_some())) {
         return false;
     }
+    // "Schließ zwei Tabs", "Öffne einen privaten Tab."
+    if name.rsplit(' ').next().is_some_and(|last| matches!(last, "tab" | "tabs" | "fenster")) {
+        return false;
+    }
     // "Datei-Explorer", "Video Player": those are.
     let thing = THINGS.contains(&first) && !(name.contains(' ') && is_program(name));
     PROGRAMS.contains(&name) || (name.chars().count() > 1 && !thing && !ORDINALS.contains(&first) && !name.split(' ').any(|w| NO_NAME.contains(&w)) && !["mein", "dein", "sein", "unser", "euer", "eure"].iter().any(|w| first.starts_with(w)))
@@ -1977,6 +1998,8 @@ fn open(said: &str) -> Option<String> {
         return (is_name(name) && (!article || known(name)) && name.split(' ').count() <= 3).then(|| name.to_string());
     }
     let (name, _) = bare_name(name.strip_suffix(" auf").unwrap_or(name));
+    // "Öffne einen YouTube-Tab", "ein Chrome-Fenster".
+    let name = name.strip_suffix(" tab").filter(|name| site(name).is_some()).or_else(|| name.strip_suffix(" fenster").filter(|name| is_program(name))).unwrap_or(name);
     // "Geh auf Einstellungen", "Zeig mir Katzen": only a place NOVA knows, the rest is on the
     // screen or in the user's head.
     let sure = match verb {
@@ -2203,6 +2226,12 @@ mod tests {
 
     #[test]
     fn several_commands_in_one_breath() {
+        assert_eq!(all_fast("Word und Excel öffnen"), [Command::Open("word".into()), Command::Open("excel".into())]);
+        assert_eq!(all_fast("Mach Paint und Discord zu"), [Command::Close("paint".into()), Command::Close("discord".into())]);
+        assert_eq!(fast("Öffne einen YouTube-Tab"), Command::Open("youtube".into()));
+        for said in ["Mach Paint und die Tür zu", "Schließ zwei Tabs", "Öffne einen privaten Tab"] {
+            assert_eq!(parse_all(said), [Parsed::Ai], "{said}");
+        }
         for said in ["Öffne Paint und danach Word", "Öffne Paint, danach Word", "Öffne Paint und auch noch Word", "Öffne Paint sowie Word", "Öffne Paint & Word"] {
             assert_eq!(all_fast(said), all_fast("Öffne Paint und Word"), "{said}");
         }
