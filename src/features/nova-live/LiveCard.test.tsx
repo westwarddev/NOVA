@@ -28,7 +28,7 @@ describe("Settings → NOVA Live", () => {
     expect(examples).toHaveTextContent("„Zeig Nummern“, dann „Zwölf“");
     expect(examples).toHaveTextContent("„Stopp“ hält an, was gerade läuft");
     expect(examples).toHaveTextContent("„Live beenden“ macht NOVA Live aus");
-    expect(screen.getByText("Im Live-Modus fragt NOVA nicht nach. Maus und Tastatur benutzt sie frei, auch auf Webseiten, und der Mauszeiger wird so lange zu ihrem eigenen. Bewegst du deine Maus oder drückst eine Taste, hört sie sofort auf. Gelöschtes landet im Papierkorb. Mails, Bilder für Discord und PowerShell-Befehle zeigt sie dir trotzdem vorher.")).toBeInTheDocument();
+    expect(screen.getByText("Im Live-Modus fragt NOVA nicht nach. Maus und Tastatur benutzt sie frei, auch auf Webseiten, und der Mauszeiger wird so lange zu ihrem eigenen. Klickst du dabei selbst, tippst oder drückst Esc, hört sie sofort auf. Gelöschtes landet im Papierkorb. Mails, Bilder für Discord und PowerShell-Befehle zeigt sie dir trotzdem vorher.")).toBeInTheDocument();
     await waitFor(() => expect(callNative).toHaveBeenCalledWith("nova_live_status"));
   });
 
@@ -58,6 +58,13 @@ describe("Settings → NOVA Live", () => {
     await user.click(screen.getByRole("button", { name: "Starten" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Für NOVA Live fehlt das Offline-Gehör.");
     expect(screen.getByRole("button", { name: "Starten" })).toBeEnabled();
+  });
+
+  it("says why Live ended by itself", async () => {
+    const ended = "Zehn Minuten war es still, darum habe ich NOVA Live beendet.";
+    callNative.mockResolvedValue({ ...LIVE_OFF, did: ended });
+    render(<LiveCard />);
+    expect(await screen.findByText(ended)).toBeInTheDocument();
   });
 
   it("writes a log for finding faults only once it is switched on, and shows where it is", async () => {
