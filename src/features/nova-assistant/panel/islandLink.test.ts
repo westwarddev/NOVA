@@ -76,6 +76,30 @@ describe("what the island is told", () => {
     expect(now.active).toBe(true);
   });
 
+  it("shows nothing for talk in the room, also when the AI looked at the screen first", () => {
+    const answer = (name: string) => exchange({ kind: "assistant", id: "a1", segments: [{ type: "tool", tool: tool({ name, state: "done", card: { kind: "screenshot", label: "Bildschirm 1", dataUrl: "data:image/png;base64,AAAA" } as never }) }, { type: "text", text: "…" }], streaming: false, usage: [], error: null });
+    expect(islandAssistantOf(input({ items: answer("look_at_screen"), state: "completed" }))).toMatchObject({ state: "idle", reply: "", result: null });
+    // Something was done: that is worth its tick.
+    expect(islandAssistantOf(input({ items: answer("open_app"), state: "completed" })).state).toBe("completed");
+  });
+
+  it("doesn't call a step done that failed or was turned down, when the AI has no word about it", () => {
+    const ended = (state: ToolItem["state"], text?: string) =>
+      islandAssistantOf(input({ items: exchange({ kind: "assistant", id: "a1", segments: [{ type: "tool", tool: tool({ state }) }, ...(text ? [{ type: "text" as const, text }] : [])], streaming: false, usage: [], error: null }), state: "completed" }));
+    expect(ended("done")).toMatchObject({ state: "completed", problem: null });
+    expect(ended("failed")).toMatchObject({ state: "error", problem: "Das hat gerade nicht geklappt. Versuch es noch mal." });
+    expect(ended("declined")).toMatchObject({ state: "idle", problem: null });
+    // It said how it stands itself.
+    expect(ended("failed", "Der Papierkorb ist schon leer.")).toMatchObject({ state: "completed", problem: null, reply: "Der Papierkorb ist schon leer." });
+  });
+
+  it("says why it takes longer while the AI is overloaded", () => {
+    const items = exchange({ kind: "assistant", id: "a1", segments: [], streaming: true, usage: [], error: null });
+    const detail = "Wartet kurz, die KI ist überlastet";
+    expect(islandAssistantOf(input({ items, busy: true, state: "thinking", detail })).task).toBe(detail);
+    expect(islandAssistantOf(input({ items, busy: true, state: "thinking" })).task).toBeNull();
+  });
+
   it("passes on the latest result it can act on", () => {
     const items = exchange({
       kind: "assistant",
