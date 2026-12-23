@@ -342,8 +342,10 @@ pub fn listen_to(
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
                                 /// A fifth of a second more on both sides: of a short word too little may be in
-                                /// what is looked at. (In simulated rooms 54 instead of 83 of 240 single words
-                                /// were lost so, and a few more sentences of the video got through.)
+                                /// what is looked at. (In simulated rooms 75 instead of 123 of 560 single words
+                                /// were lost so, and 262 instead of 151 of 2,355 sentences of the video got
+                                /// through. Only for phrases with up to 0.7, 0.9 or 1.2 s of speech it was 78 or
+                                /// 79, and 234 to 244: what lets the words in lets the video in.)
                                 const AROUND: usize = 12;
                                 if !echo.is_the_pc(now - pause, now) {
                                     phrase.somebody = true;
