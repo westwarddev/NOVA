@@ -189,7 +189,9 @@ pub fn called(wanted: &str, title: &str, process: &str, browser: bool) -> Option
     let wanted = said_words(wanted);
     let sure = |name: &str| fit(&wanted, name).is_some_and(|fit| !matches!(fit, Fit::Within | Fit::Initials));
     let known = RUNS_AS.iter().find(|(runs, _)| *runs == process).map(|(_, name)| *name);
-    if sure(known.unwrap_or(process)) || (known.is_some() && wanted.concat() == process) {
+    // "Schließ Google" is about a page, not about all of Google Chrome.
+    let only_a_page = browser && super::command::site(&wanted.join(" ")).is_some();
+    if !only_a_page && (sure(known.unwrap_or(process)) || (known.is_some() && wanted.concat() == process)) {
         return Some(Called::Program);
     }
     if is_a_thing(&wanted.join(" ")) {
@@ -291,10 +293,13 @@ pub fn page(name: &str) -> Option<Site> {
     PAGES.iter().find(|(names, ..)| names.contains(&name)).map(|(_, site)| *site)
 }
 
-/// A program everybody means the same by, installed or not: "mein Spotify", "ein Chrome-Fenster".
-pub fn is_an_app(name: &str) -> bool {
-    let wanted = words(name);
-    page(name).is_some() || matches!(name, "chrome" | "edge" | "firefox" | "opera") || RUNS_AS.iter().any(|(_, title)| matches!(fit(&wanted, title), Some(Fit::Exact | Fit::Known(_))))
+/// The browser an app is, by its name, and what Windows starts it by.
+pub fn browser(app: &str) -> Option<&'static str> {
+    let words = words(app);
+    if !words.iter().all(|w| matches!(w.as_str(), "google" | "microsoft" | "mozilla" | "gx" | "browser" | "chrome" | "edge" | "firefox" | "opera" | "brave" | "vivaldi")) {
+        return None;
+    }
+    [("chrome", "chrome.exe"), ("edge", "msedge.exe"), ("firefox", "firefox.exe"), ("opera", "opera.exe"), ("brave", "brave.exe"), ("vivaldi", "vivaldi.exe")].iter().find(|(name, _)| words.iter().any(|w| w == name)).map(|(_, program)| *program)
 }
 
 /// Whether an app called just like this site is installed. "Google" is the search, whatever else
@@ -523,6 +528,7 @@ mod tests {
             // Only letters or a word in it.
             ("ab", "Labor", "winword", false, None), ("mund", "Rotmund.docx - Word", "winword", false, None), ("team", "Steam", "steam", false, None), ("word", "WordPress installieren - Google Chrome", "chrome", true, None), ("discord", "Discord herunterladen - Google Suche - Google Chrome", "chrome", true, None),
             ("gta", "Grand Theft Auto V", "gta5", false, Some(Program)), ("g t a 5", "Grand Theft Auto V", "gta5", false, Some(Program)), ("o b s", "OBS 30.1", "obs64", false, Some(Program)), ("sie", "Super Idle Empire", "game", false, None),
+            ("google", "Katzen - Google Suche - Google Chrome", "chrome", true, Some(Page)), ("google", "Lofi - YouTube - Google Chrome", "chrome", true, None), ("google chrome", "Lofi - YouTube - Google Chrome", "chrome", true, Some(Program)),
             ("explorer", "Program Manager", "explorer", false, None), ("explorer", "Downloads - Datei-Explorer", "explorer", false, Some(Program)),
             ("sie", "Sie haben Post - Word", "winword", false, None), ("video", "Video.mp4 - VLC media player", "vlc", false, None), ("spotify", "Freunde - Discord", "discord", false, None),
         ] {
@@ -553,12 +559,9 @@ mod tests {
     }
 
     #[test]
-    fn programs_everybody_knows_are_told_from_what_is_ones_own() {
-        for name in ["spotify", "discord", "chrome", "firefox", "word", "paint", "whatsapp"] {
-            assert!(is_an_app(name), "{name}");
-        }
-        for name in ["projekt", "code", "team", "konto", "haus", "studio", "player", "musik", "brief", "ordner"] {
-            assert!(!is_an_app(name), "{name}");
+    fn a_page_goes_to_the_browser_that_was_just_opened() {
+        for (app, program) in [("Google Chrome", Some("chrome.exe")), ("Microsoft Edge", Some("msedge.exe")), ("Firefox", Some("firefox.exe")), ("Opera GX Browser", Some("opera.exe")), ("Chrome Remote Desktop", None), ("Paint", None), ("Microsoft Store", None), ("", None)] {
+            assert_eq!(browser(app), program, "{app}");
         }
     }
 

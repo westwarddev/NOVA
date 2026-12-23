@@ -362,6 +362,9 @@ struct Hands {
     opened: Option<(Site, Instant)>,
     /// When it opened a program last: a search is for that one then.
     started: Option<Instant>,
+    /// The browser among them: "Öffne Chrome und geh auf YouTube" is about Chrome, whatever
+    /// browser Windows opens links with.
+    browser: Option<(&'static str, Instant)>,
     /// "Such auf YouTube nach …": the rest is still to come.
     held: Option<Held>,
     /// What was done last, for "nochmal" and "noch mehr".
@@ -789,8 +792,8 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
 /// drawing that is still in front, not one stroke of it, its window or the next song.
 fn about_the_ais_work(memory: &Hands, text: &str, commands: &[Command]) -> bool {
     use crate::control::draw;
-    let [command] = commands else { return false };
-    match command {
+    // "Mach es größer und schieb es nach links", "Zweimal zurück": each of them is about it.
+    !commands.is_empty() && commands.iter().all(|command| match command {
         Command::Press { keys, .. } if keys == "ctrl+z" => draw::as_nova_left_it(),
         Command::Again(Some(or)) => match &memory.last {
             Some(deeds::Last::Asked(wish)) => match or.as_ref() {
@@ -802,7 +805,7 @@ fn about_the_ais_work(memory: &Hands, text: &str, commands: &[Command]) -> bool 
         // "Mach Discord kleiner" names a program, whatever is in front.
         Command::Window { name, .. } if !name.is_empty() && deeds::runs(name) => false,
         command => command::fits_a_picture(text, command) && draw::drew_in_front(),
-    }
+    })
 }
 
 /// The AI finds another way, or works out what was meant. It is told what is done already, and
@@ -1159,7 +1162,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, name: &str) -> Resul
     // "Paint.net" and "Battle.net" are apps, if they are here.
     if !matches!(found, tools::Found::Sure(names::Fit::Exact | names::Fit::Known(_), ..)) {
         if let Some(url) = command::address(name) {
-            crate::shell::open_url(&url)?;
+            open_link(memory.browser, &url)?;
             return Ok(Done::Did(format!("{name} geöffnet")));
         }
     }
@@ -1212,7 +1215,7 @@ fn page_called(name: &str) -> Option<Site> {
 }
 
 fn open_page(memory: &mut Hands, site: Site) -> Result<Done, String> {
-    open_link(site.home)?;
+    open_link(memory.browser, site.home)?;
     (memory.opened, memory.started) = (Some((site, Instant::now())), None);
     Ok(Done::Did(format!("{} geöffnet", site.name)))
 }
@@ -1226,6 +1229,7 @@ fn start_app<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, action: &tools:
     if started.is_ok() {
         // What comes next is about this one, not about the page before it.
         (memory.started, memory.opened) = (Some(Instant::now()), None);
+        memory.browser = names::browser(title.strip_suffix(" öffnen").unwrap_or(title)).map(|program| (program, Instant::now()));
     }
     match started {
         Ok(_) => Ok(Done::Did(title.strip_suffix(" öffnen").map(|n| format!("{n} geöffnet")).or_else(|| title.strip_suffix(" starten").map(|n| format!("{n} gestartet"))).unwrap_or_else(|| title.to_string()))),
@@ -1275,12 +1279,13 @@ fn go_to<R: Runtime>(app: &AppHandle<R>, place: places::Place) -> Result<Done, S
 }
 
 fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site: Option<Site>) -> Result<Done, String> {
+    let opened_browser = memory.browser;
     let on_site = |site: Site| -> Result<Done, String> {
         if site.name == "Spotify" {
             return search_spotify(app, query).map(Done::Did);
         }
         if site.search.is_some() {
-            open_link(&command::search_url(Some(site), query))?;
+            open_link(opened_browser, &command::search_url(Some(site), query))?;
         } else {
             return Ok(Done::Ai);
         }
@@ -1326,17 +1331,24 @@ fn search<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, query: &str, site:
             return Ok(Done::Ai);
         }
     }
-    crate::shell::open_url(&command::search_url(None, query))?;
+    open_link(opened_browser, &command::search_url(None, query))?;
     Ok(Done::Did(format!("Sucht „{query}“ bei Google")))
 }
 
-/// A site, a search page, or the Microsoft Store.
-fn open_link(url: &str) -> Result<(), String> {
+/// A site, a search page, or the Microsoft Store. In the browser that was opened a moment ago, if
+/// Windows knows it by its program's name; else in the one Windows opens links with.
+fn open_link(browser: Option<(&'static str, Instant)>, url: &str) -> Result<(), String> {
     if url.starts_with("ms-windows-store://") {
-        crate::shell::open_store(url)
-    } else {
-        crate::shell::open_url(url)
+        return crate::shell::open_store(url);
     }
+    // One address and nothing the browser could take for more.
+    let plain = url.starts_with("https://") && !url.contains([' ', '"']);
+    if let Some((program, _)) = browser.filter(|(_, at)| plain && at.elapsed() < Duration::from_secs(20)) {
+        if crate::shell::run_program(program, url).is_ok() {
+            return Ok(());
+        }
+    }
+    crate::shell::open_url(url)
 }
 
 /// A window as the PC helpers expect it, labelled "Title (program)".
