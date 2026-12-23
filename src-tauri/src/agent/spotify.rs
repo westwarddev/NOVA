@@ -237,6 +237,20 @@ fn spotify_now() -> Option<Now> {
     crate::media::platform::state_from("spotify").ok()?.map(|state| Now { track: state.track(), playing: state.is_playing() })
 }
 
+/// "Play" is said to Spotify then, and not to the video that stands still in the browser behind it.
+pub fn in_front() -> bool {
+    pc::windows().iter().any(|window| window.foreground && window.process == "spotify")
+}
+
+/// Plays on what was paused. Just opened, Spotify has nothing to go on with: the AI picks something.
+pub fn go_on() -> Result<&'static str, String> {
+    if spotify_now().is_some_and(|now| now.playing) {
+        return Ok("Läuft schon");
+    }
+    crate::media::platform::control_from("spotify", "play").map_err(|_| "In Spotify ist gerade nichts, was weiterlaufen kann")?;
+    Ok("Weiter")
+}
+
 /// How Spotify changed from before the press to now.
 #[derive(Debug, Clone, PartialEq)]
 enum Change {

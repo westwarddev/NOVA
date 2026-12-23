@@ -570,8 +570,8 @@ fn verb_first(words: &[&str]) -> Option<String> {
 fn polite(said: &str) -> String {
     let unchanged = || said.to_string();
     let Some(rest) = ASKING.iter().find_map(|a| said.strip_prefix(a)) else { return unchanged() };
-    // "Magst du Minecraft spielen?" asks somebody along.
-    if said.starts_with("magst du ") && said.ends_with(" spielen") {
+    // "Magst du Minecraft spielen?", "Lass mal Fortnite spielen" ask somebody along.
+    if ["magst du ", "lass "].iter().any(|asks| said.starts_with(asks)) && said.ends_with(" spielen") {
         return unchanged();
     }
     let mut words: Vec<&str> = rest.split(' ').collect();
@@ -680,15 +680,25 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if parts.iter().any(|part| matches!(part, Command::Search { .. })) && parts.contains(&Command::Media("play")) {
         return vec![Parsed::Ai];
     }
+    // "Öffne Spotify und spiel Musik ab": it has nothing to go on with yet, and the video that stands
+    // still in the browser would.
+    if parts.windows(2).any(|two| two[0] == Command::Open("spotify".into()) && two[1] == Command::Media("play")) {
+        return vec![Parsed::Ai];
+    }
     // "Such ein Video über Vulkane und mach es groß": the video is to be big, not the list of them.
     let bigger = |part: &Command| matches!(part, Command::Window { name, how: WindowMove::Maximize | WindowMove::FullScreen } if name.is_empty());
     if parts.iter().any(|part| matches!(part, Command::Search { site: Some(site), .. } if site.name == "YouTube")) && parts.iter().any(bigger) && !said.contains("fenster") {
         return vec![Parsed::Ai];
     }
-    // "Öffne Pinterest und such nach …": straight to Pinterest's search.
+    // "Öffne Pinterest und such nach …": straight to Pinterest's search. "Geh auf YouTube und
+    // google Lofi" means YouTube's as well.
+    let there = |place: Option<Site>| place.is_none() || place == site("google") && said.contains(" und google ");
     let mut merged: Vec<Command> = Vec::new();
     for part in parts {
-        if let (Some(Command::Open(name) | Command::SwitchTo(name)), Command::Search { query, site: None }) = (merged.last(), &part) {
+        if let Some((name, query)) = match (merged.last(), &part) {
+            (Some(Command::Open(name) | Command::SwitchTo(name)), Command::Search { query, site }) if there(*site) => Some((name, query)),
+            _ => None,
+        } {
             // Spotify as well: its search opens it.
             if let Some(site) = site(name).or_else(|| (name == "spotify").then(|| place_to_search(name))?).filter(|s| s.search.is_some()) {
                 let query = query.clone();
@@ -1145,6 +1155,12 @@ pub fn draws_on_a_new_sheet(text: &str) -> bool {
     in_paint && the_first_break(text).is_some_and(|at| paints(&text[at + 1..]) || ["malen", "zeichnen"].iter().any(|verb| normalize(text).ends_with(verb)))
 }
 
+/// "Öffne YouTube" … "Mach es wieder zu": in a browser that is the page, and its window would take
+/// every other tab with it. Whoever wants that names the window or the program.
+pub fn closes_only_that(text: &str) -> bool {
+    !["fenster", "programm", "app", "anwendung"].iter().any(|whole| normalize(text).contains(whole))
+}
+
 /// "Stopp" also stands for what plays; "Warte" and "Fertig" only for NOVA.
 pub fn stops_sound(text: &str) -> bool {
     normalize(text).split(' ').any(|w| matches!(w, "stopp" | "stop" | "halt" | "aus" | "anhalten"))
@@ -1217,7 +1233,7 @@ pub fn is_halt(text: &str) -> bool {
     let said = normalize(text);
     let mut words: Vec<&str> = said.split(' ').filter(|w| !matches!(*w, "nova" | "hey" | "nein" | "bitte" | "ok" | "okay" | "sofort" | "mal" | "jetzt" | "und" | "kurz")).collect();
     words.dedup();
-    matches!(words.join(" ").as_str(), "stopp" | "stop" | "stoppen" | "stopp das" | "warte einen moment" | "halt" | "halt stopp" | "halt stop" | "halt an" | "anhalten" | "warte" | "abbrechen" | "abbruch" | "brich ab" | "brich das ab" | "hör auf" | "hör auf damit" | "aufhören" | "lass das" | "lass es" | "vergiss es" | "vergiss das" | "schluss" | "aus")
+    matches!(words.join(" ").as_str(), "stopp" | "stop" | "stoppen" | "stopp das" | "warte einen moment" | "halt" | "halt stopp" | "halt stop" | "halt an" | "anhalten" | "warte" | "abbrechen" | "abbruch" | "brich ab" | "brich das ab" | "hör auf" | "hör auf damit" | "aufhören" | "lass das" | "lass es" | "lass gut sein" | "lass es gut sein" | "vergiss es" | "vergiss das" | "schluss" | "aus")
 }
 
 /// "Stopp", "Live beenden": NOVA is to be quiet, also in the middle of a reply it reads aloud.
@@ -1273,7 +1289,8 @@ pub fn meanwhile(text: &str) -> Meanwhile {
         return Meanwhile::Nothing;
     }
     // "Stellt euch vor, …", "Spielt er heute?": talk between people.
-    let of_others = words[0].ends_with('t') && !WISHES.contains(&words[0]) && matches!(words[1], "er" | "ihr" | "du" | "man" | "euch");
+    // "Nee, mach ich nicht", "Nein, geh du schon mal vor" as well.
+    let of_others = words[0].ends_with('t') && !WISHES.contains(&words[0]) && matches!(words[1], "er" | "ihr" | "du" | "man" | "euch") || matches!(words[1], "ich" | "du");
     let wish = (!of_others && WISHES.iter().any(|w| words[0].starts_with(w))) || ["kannst du ", "könntest du ", "kannste ", "ich will ", "ich möchte ", "ich hätte gern", "mit einem ", "mit einer ", "ohne "].iter().any(|w| rest.starts_with(w));
     // "Nächster Tab", "YouTube öffnen": a command whatever it begins with.
     match (wish || is_command(&rest), no) {
@@ -1283,6 +1300,13 @@ pub fn meanwhile(text: &str) -> Meanwhile {
         (false, false) if more => Meanwhile::After,
         (false, _) => Meanwhile::Nothing,
     }
+}
+
+/// A sentence the AI got that may just as well be out of a video, or said to somebody in the room.
+pub fn may_be_talk(text: &str) -> bool {
+    const ASKED: &[&str] = &["erklär", "fass", "übersetz", "rechne", "erinner", "erzähl", "hilf", "ich brauch"];
+    let said = text.to_lowercase();
+    meanwhile(text) == Meanwhile::Nothing && !said.trim_end().ends_with('?') && !ASKED.iter().any(|w| said.starts_with(w))
 }
 
 /// Words around an answer that change nothing about it.
@@ -1477,7 +1501,7 @@ fn fixed(said: &str) -> Option<Command> {
         "nächster tab" | "nächsten tab" | "nächsten tab öffnen" | "öffne nächsten tab" | "auf nächsten tab" | "in nächsten tab" | "ein tab weiter" | "tab vor" | "einen tab weiter" | "tab nach rechts" | "tab weiter" | "nächstes tab" | "tab wechseln" | "wechsel den tab" | "wechsel tab" | "anderer tab" | "next tab" => Command::Browser(NextTab),
         "vorheriger tab" | "vorherigen tab" | "auf vorherigen tab" | "in vorherigen tab" | "auf letzten tab" | "einen tab zurück" | "ein tab zurück" | "tab nach links" | "voriger tab" | "vorigen tab" | "letzter tab" | "letzten tab" | "tab zurück" | "vorheriges tab" | "previous tab" => Command::Browser(PreviousTab),
         "tab zu" | "seite zu" | "tab schließen" | "den tab schließen" | "diesen tab schließen" | "tab weg" | "mach diesen tab zu" | "schließ den tab wieder" | "schließ diesen tab wieder" | "schließ den tab" | "schließe den tab" | "schließ tab" | "schließ diesen tab" | "mach den tab zu" | "close tab" => Command::Browser(CloseTab),
-        "tab wieder auf" | "tab wiederherstellen" | "letzten tab wiederherstellen" | "öffne letzten geschlossenen tab" | "tab wieder öffnen" | "den tab wieder öffnen" | "letzten tab wieder öffnen" | "den letzten tab wieder öffnen" | "mach den letzten tab wieder auf" | "öffne den geschlossenen tab" | "öffne den geschlossenen tab wieder" | "öffne den tab nochmal" | "letzten tab wieder auf" | "öffne den letzten tab wieder" | "öffne den tab wieder" | "mach den tab wieder auf" | "geschlossenen tab öffnen" => Command::Browser(ReopenTab),
+        "tab wieder auf" | "tab wiederherstellen" | "letzten tab wiederherstellen" | "öffne letzten geschlossenen tab" | "tab wieder öffnen" | "den tab wieder öffnen" | "letzten tab wieder öffnen" | "den letzten tab wieder öffnen" | "mach den letzten tab wieder auf" | "öffne den geschlossenen tab" | "öffne den geschlossenen tab wieder" | "öffne den tab nochmal" | "letzten tab wieder auf" | "öffne den letzten tab wieder" | "öffne den tab wieder" | "mach den tab wieder auf" | "mach tab wieder auf" | "mach letzten tab wieder auf" | "mach den geschlossenen tab wieder auf" | "geschlossenen tab öffnen" => Command::Browser(ReopenTab),
         "zurück" | "geh zurück" | "wieder zurück" | "geh wieder zurück" | "nochmal zurück" | "noch zurück" | "vorherige seite" | "geh auf vorherige seite" | "auf vorherige seite" | "zurück zur vorherigen seite" | "zurück zur letzten seite" | "einmal zurück" | "geh einmal zurück" | "geh eine seite zurück" | "gehe zurück" | "eine seite zurück" | "seite zurück" | "back" | "go back" => Command::Browser(Back),
         "vor" | "vorwärts" | "geh vor" | "wieder vor" | "einmal vor" | "geh eine seite vor" | "eine seite vor" | "forward" => Command::Browser(Forward),
         "neu laden" | "aktualisieren" | "aktualisier" | "aktualisier die seite" | "aktualisier diese seite" | "refresh" | "lad nochmal neu" | "lad das neu" | "lad diese seite neu" | "lad den tab neu" | "tab neu laden" | "nochmal neu laden" | "lad neu" | "seite neu laden" | "lad die seite neu" | "seite aktualisieren" | "reload" => Command::Browser(Reload),
@@ -2084,7 +2108,8 @@ fn click(said: &str) -> Option<Command> {
         [one] if count::number(one).is_some() && !matches!(*one, "ein" | "eine" | "einen") => count::number(one)?.to_string(),
         words => words.join(" "),
     };
-    let clear = !matches!(name.as_str(), "" | "auf" | "an" | "in" | "weg") && words.len() <= 5 && !words.iter().enumerate().any(|(at, w)| ONLY_SEEN.contains(w) && !on_a_button(&words, at)) && !(words.len() == 1 && PARTS.contains(&words[0]) && !words[0].ends_with("feld"));
+    // "Drück ab!", "Drück zu!": no button is called that, but "Weiter zu PayPal" has the word in it.
+    let clear = !matches!(name.as_str(), "" | "auf" | "an" | "in" | "weg") && (said.contains(" auf ") || !matches!(name.as_str(), "ab" | "zu" | "aus" | "rein" | "raus" | "durch" | "um" | "nach" | "du" | "mich" | "dich")) && words.len() <= 5 && !words.iter().enumerate().any(|(at, w)| ONLY_SEEN.contains(w) && !on_a_button(&words, at)) && !(words.len() == 1 && PARTS.contains(&words[0]) && !words[0].ends_with("feld"));
     clear.then_some(Command::Click { name, how })
 }
 
@@ -2348,6 +2373,11 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
     }
     // "Google ist langsam" is about Google; "Google, was ist ein Quasar" isn't.
     // "Google das mal": what was talked about just now, and only the AI knows that.
+    // "Google ich nachher", "Google doch mal": said to somebody, and nothing to look for.
+    const NO_QUERY: &[&str] = &["ich", "du", "das", "es", "doch", "mal", "halt", "eben", "einfach", "schnell", "gleich", "nachher", "später", "selber", "selbst"];
+    if !rest.is_empty() && rest.split(' ').all(|w| NO_QUERY.contains(&w)) {
+        return None;
+    }
     if googles && (matches!(rest, "nicht" | "das nicht" | "es nicht" | "das" | "es" | "das hier" | "einfach" | "danach" | "das einfach") || rest.split(' ').next().is_some_and(|w| matches!(w, "ist" | "war" | "hat" | "sagt" | "meint" | "findet" | "weiß" | "nervt" | "spinnt" | "auf" | "zu" | "macht"))) {
         return None;
     }
@@ -2477,11 +2507,10 @@ pub fn search(said: &str) -> Option<(Option<Site>, Option<String>)> {
         words.remove(0);
     }
     let query = corrected(&words.join(" "));
-    // "Google" alone opens Google; "Such" alone is still being said.
-    if query.is_empty() {
-        return Some((site_named.or_else(|| googles.then(|| site("google")).flatten()), None));
-    }
-    Some((site_named, Some(query)))
+    // "Google Pizza" is a wish for Google, whatever page or app is in front: with YouTube open it
+    // went into YouTube's search. "Google" alone opens it; "Such" alone is still being said.
+    let site_named = site_named.or_else(|| googles.then(|| site("google")).flatten());
+    Some((site_named, Some(query).filter(|query| !query.is_empty())))
 }
 
 /// "youtube nach katzen" → YouTube and "nach katzen": the longest name, so that "google maps" isn't Google.
@@ -2749,7 +2778,7 @@ mod tests {
 
     #[test]
     fn stopp_means_the_work_and_live_only_by_name() {
-        for said in ["Stopp kurz", "Stopp das", "Warte mal kurz", "Warte einen Moment", "Stopp!", "Nein, stopp.", "Hey NOVA, stopp", "Halt", "Stopp, stopp!", "Hör auf damit", "Brich ab"] {
+        for said in ["Stopp kurz", "Stopp das", "Warte mal kurz", "Warte einen Moment", "Stopp!", "Nein, stopp.", "Hey NOVA, stopp", "Halt", "Stopp, stopp!", "Hör auf damit", "Brich ab", "Lass gut sein", "Lass es mal gut sein"] {
             assert!(is_halt(said), "{said}");
             assert_eq!(meanwhile(said), Meanwhile::Nothing, "{said}");
         }
@@ -2785,7 +2814,10 @@ mod tests {
         assert_eq!(fast("Such nach einem Porsche"), Command::Search { query: "porsche".into(), site: None });
         assert_eq!(fast("Such auf YouTube nach Lofi Musik"), Command::Search { query: "lofi musik".into(), site: site("youtube") });
         assert_eq!(fast("such rote Sneaker auf Pinterest"), Command::Search { query: "rote sneaker".into(), site: site("pinterest") });
-        assert_eq!(fast("Google Wetter Berlin"), Command::Search { query: "wetter berlin".into(), site: None });
+        // With YouTube or Discord in front that is still a wish for Google, not for their search.
+        for said in ["Google Wetter Berlin", "Google mal Wetter Berlin", "Kannst du mal Wetter Berlin googeln?"] {
+            assert_eq!(fast(said), Command::Search { query: "wetter berlin".into(), site: site("google") }, "{said}");
+        }
         assert_eq!(fast("Such bei Amazon nach einer Maus"), Command::Search { query: "maus".into(), site: site("amazon") });
         assert_eq!(fast("Such auf YouTube"), Command::Open("youtube".into()));
         assert_eq!(search_url(site("youtube"), "lofi musik"), "https://www.youtube.com/results?search_query=lofi+musik");
@@ -2796,7 +2828,7 @@ mod tests {
         assert_eq!(search("such nach einem"), Some((None, None)));
         assert_eq!(search("öffne youtube"), None);
         // Typed along only once it is clear that it is for the page in front.
-        for (said, typed) in [("such nach por", Some("por")), ("such rote sneaker", Some("rote sneaker")), ("such auf", None), ("such auf you", None), ("such auf youtube nach lo", None), ("such in dis", None), ("such bei", None), ("such", None)] {
+        for (said, typed) in [("such nach por", Some("por")), ("such rote sneaker", Some("rote sneaker")), ("such auf", None), ("such auf you", None), ("such auf youtube nach lo", None), ("such in dis", None), ("such bei", None), ("such", None), ("google mal wet", None)] {
             assert_eq!(to_type_along(said).as_deref(), typed, "{said}");
         }
         // In an app or a file: no words for Google.
@@ -3100,14 +3132,15 @@ mod tests {
         assert_eq!(fast("Google öffnen"), Command::Open("google".into()));
         assert_eq!(fast("Google Chrome öffnen"), Command::Open("google chrome".into()));
         assert_eq!(fast("Google Drive bitte öffnen"), Command::Open("google drive".into()));
-        assert_eq!(fast("Google Dosen öffnen"), search_for("dosen öffnen", None));
+        assert_eq!(fast("Google Dosen öffnen"), search_for("dosen öffnen", Some("google")));
         assert_eq!(all_fast("Geh auf YouTube und such da nach roten Schuhen"), [search_for("roten schuhen", Some("youtube"))]);
         assert_eq!(parse("Öffne eine leere Seite"), Parsed::Ai);
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
         assert_ne!(parse("Vielleicht hol Discord nach vorne"), Parsed::Fast(Command::SwitchTo("vielleicht hol discord".into())));
-        assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", None)]);
+        assert_eq!(all_fast("Öffne Paint und google Katzen"), [Command::Open("paint".into()), search_for("katzen", Some("google"))]);
+        assert_eq!(all_fast("Geh auf YouTube und google Lofi"), all_fast("Such auf YouTube nach Lofi"));
         for said in ["Könntest du vielleicht mal Paint öffnen?", "Kannst du Paint vielleicht öffnen?", "Sei so lieb und öffne Paint", "Wärst du so nett und öffnest Paint?", "Öffne Paint Paint", "Öffne mein Paint", "Öffne Paint, los!", "Öffne Paint, aber schnell!"] {
             assert_eq!(fast(said), Command::Open("paint".into()), "{said}");
         }
@@ -3163,6 +3196,11 @@ mod tests {
         let spotify = |query: &str| vec![Parsed::Fast(Command::Search { query: query.into(), site: place_to_search("spotify") })];
         assert_eq!(parse_all("Öffne Spotify und such nach Daft Punk"), spotify("daft punk"));
         assert_eq!(parse_all("Starte die App Spotify und such nach Daft Punk"), spotify("daft punk"));
+        // The play button would start whatever was on before.
+        for said in ["Öffne Spotify und spiel Musik ab", "Mach Spotify an und mach Musik an"] {
+            assert_eq!((parse_all(said), lead(said)), (vec![Parsed::Ai], Some(Command::Open("spotify".into()))), "{said}");
+        }
+        assert_eq!(all_fast("Mach Musik an und öffne Spotify"), [Command::Media("play"), Command::Open("spotify".into())]);
         assert_eq!(parse_all("Neuer Tab und dann öffne YouTube"), vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)), Parsed::Fast(Command::Open("youtube".into()))]);
         // "und" inside a search is part of the words.
         assert_eq!(parse_all("Such nach Tom und Jerry"), vec![Parsed::Fast(Command::Search { query: "tom und jerry".into(), site: None })]);
@@ -3176,6 +3214,9 @@ mod tests {
         assert_eq!(fast("Runter."), Command::Scroll(Scroll::Down));
         assert_eq!(fast("Ganz nach oben!"), Command::Scroll(Scroll::Top));
         assert_eq!(fast("Neuer Tab"), Command::Browser(BrowserMove::NewTab));
+        for said in ["Tab wieder aufmachen", "Den Tab wieder aufmachen", "Letzten Tab wieder aufmachen", "Mach den geschlossenen Tab wieder auf"] {
+            assert_eq!(fast(said), Command::Browser(BrowserMove::ReopenTab), "{said}");
+        }
         assert_eq!(fast("Nächster Tab"), Command::Browser(BrowserMove::NextTab));
         assert_eq!(fast("Zurück"), Command::Browser(BrowserMove::Back));
         assert_eq!(fast("Lauter"), Command::Media("volume_up"));
@@ -3237,6 +3278,7 @@ mod tests {
         // "Das" is the window in front, never one with "das" in its title.
         for said in ["Mach das zu", "Schließ das", "Mach zu", "Fenster zu", "Mach das Fenster zu"] {
             assert_eq!(fast(said), Command::Close(String::new()), "{said}");
+            assert_eq!(closes_only_that(said), !said.contains("Fenster"), "in a browser: {said}");
         }
         for said in ["Mach die Tür zu", "Schließ alles", "Geh zu deinem Bruder", "Mach das Licht aus", "Das ist mir zu laut"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
@@ -3306,8 +3348,9 @@ mod tests {
         assert_eq!(fast("Klick nochmal auf Weiter"), click("weiter", Hand::Left));
         assert_eq!(fast("Zeig Nummern"), Command::Numbers(true));
         assert_eq!(fast("Nummern weg"), Command::Numbers(false));
+        assert_eq!(fast("Klick auf Aus"), click("aus", Hand::Left));
         // What only the eye finds, and what sends or deletes, is the AI's.
-        for said in ["Klick auf das erste Ergebnis", "Klick oben rechts", "Klick auf Senden", "Klick auf Löschen", "Klick auf das Video mit der Katze", "Klick auf Jetzt kaufen"] {
+        for said in ["Drück ab!", "Drück zu!", "Drück durch.", "Klick du mal.", "Klick auf das erste Ergebnis", "Klick oben rechts", "Klick auf Senden", "Klick auf Löschen", "Klick auf das Video mit der Katze", "Klick auf Jetzt kaufen"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(picked("Die Drei"), Some((3, Hand::Left)));
@@ -3419,14 +3462,14 @@ mod tests {
 
     #[test]
     fn talk_about_finding_and_google_searches_nothing() {
-        for said in ["Such die Katze", "Such den Ball", "Such, such!", "Finde ich gut", "Such ich gleich", "Finde heraus, wie alt Obama ist", "Google ist doof", "Google hat das gesagt", "Google das mal", "Such dir was aus", "Ich muss das mal googeln", "Das kann man googeln", "Ich muss den Schlüssel suchen"] {
+        for said in ["Such die Katze", "Such den Ball", "Such, such!", "Finde ich gut", "Such ich gleich", "Such doch mal.", "Google ich nachher.", "Google ich mal schnell.", "Google doch mal.", "Google das doch einfach.", "Google du mal.", "Finde heraus, wie alt Obama ist", "Google ist doof", "Google hat das gesagt", "Google das mal", "Such dir was aus", "Ich muss das mal googeln", "Das kann man googeln", "Ich muss den Schlüssel suchen"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
     }
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Such da oben", "Lass uns gleich eine Runde Fortnite spielen", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Such da oben", "Lass uns gleich eine Runde Fortnite spielen", "Lass mal Fortnite spielen", "Lass uns Minecraft spielen", "Öffne YouTube und such nach Katzen, nein, nach Hunden", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
@@ -3710,11 +3753,21 @@ mod tests {
     }
 
     #[test]
+    fn stopp_is_for_the_video_when_nova_only_has_a_sentence_of_it() {
+        for said in ["Und jetzt zum Wetter.", "Das ist ja unglaublich.", "Willkommen zurück auf meinem Kanal.", "Er ist gestern nach Hause gegangen."] {
+            assert!(may_be_talk(said), "{said}");
+        }
+        for said in ["Mal ein Haus", "Mach das Dach blau.", "Wie hoch ist der Eiffelturm?", "Erklär mir Quantenphysik.", "Fass die Seite zusammen", "Kannst du das übersetzen", "Und daneben noch ein Baum."] {
+            assert!(!may_be_talk(said), "{said}");
+        }
+    }
+
+    #[test]
     fn what_goes_on_with_the_work_is_a_wish_too() {
         for said in ["Und daneben noch ein Baum.", "Und eine Sonne.", "Noch einen Baum dazu", "Das Dach soll rot sein.", "Nächster Tab", "YouTube öffnen", "Zeig Nummern"] {
             assert_eq!(meanwhile(said), Meanwhile::After, "{said}");
         }
-        for said in ["Stellt euch vor, das war gestern.", "Spielt er heute?", "Liest du das?", "Und ein weiterer Punkt ist die Kälte.", "Das sieht aber toll aus.", "Ganz oben", "Noch mehr", "Und eine Frage habe ich noch an euch da draußen vor den Bildschirmen."] {
+        for said in ["Stellt euch vor, das war gestern.", "Spielt er heute?", "Liest du das?", "Nee, mach ich nicht.", "Nein, sag ich doch.", "Nee, geh du schon mal vor.", "Ja, mach ich gleich.", "Schreib ich dir nachher.", "Und ein weiterer Punkt ist die Kälte.", "Das sieht aber toll aus.", "Ganz oben", "Noch mehr", "Und eine Frage habe ich noch an euch da draußen vor den Bildschirmen."] {
             assert_eq!(meanwhile(said), Meanwhile::Nothing, "{said}");
         }
         assert_eq!(meanwhile("Nein, nächster Tab"), Meanwhile::Instead("nächster Tab".into()));

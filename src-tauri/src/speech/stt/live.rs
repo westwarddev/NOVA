@@ -103,6 +103,8 @@ struct Phrase {
     from: usize,
     audio: Vec<f32>,
     frames: u32,
+    /// Those of them with a voice in them.
+    said: u32,
     /// The look taken in the quiet it may be ending with, and what came of it.
     early: Option<u64>,
     words: Option<String>,
@@ -112,7 +114,7 @@ struct Phrase {
 
 impl Phrase {
     fn new(first: u64, from: usize, audio: Vec<f32>) -> Self {
-        Self { first, began: Instant::now(), from, audio, frames: 0, early: None, words: None, somebody: false }
+        Self { first, began: Instant::now(), from, audio, frames: 0, said: 0, early: None, words: None, somebody: false }
     }
 }
 
@@ -333,6 +335,7 @@ pub fn listen_to(
                             phrase.frames += 1;
                             let quiet = segmenter.quiet();
                             if quiet == 0 {
+                                phrase.said += 1;
                                 // It goes on: what was read in the quiet wasn't all of it.
                                 (phrase.early, phrase.words) = (None, None);
                             }
@@ -341,15 +344,14 @@ pub fn listen_to(
                             let now = echo.now();
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
-                                /// A fifth of a second more on both sides: of a short word too little may be in
-                                /// what is looked at. (In simulated rooms 54 instead of 83 of 240 single words
-                                /// were lost so, and a few more sentences of the video got through.)
-                                const AROUND: usize = 12;
+                                // A wider look, so that less of a short word is lost, isn't worth it: in simulated rooms
+                                // 40 instead of 49 of 640 requests of one or two words by real people were lost so, and 230
+                                // instead of 157 of 2,690 sentences of the video went to the AI as if the user had said them.
                                 if !echo.is_the_pc(now - pause, now) {
                                     phrase.somebody = true;
-                                } else if phrase.somebody || !echo.is_the_pc(now.saturating_sub(pause + AROUND), now) {
+                                } else if phrase.somebody {
                                     pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS));
-                                    let the_pc = echo.is_the_pc(phrase.from.saturating_sub(AROUND), now - pause + AROUND);
+                                    let the_pc = echo.is_the_pc(phrase.from, now - pause);
                                     // The last sound may reach a little into what was looked at.
                                     phrase.audio.truncate(phrase.audio.len().saturating_sub(samples(ms_of(pause) - 150)));
                                     (phrase.early, phrase.words) = (None, None);
@@ -706,7 +708,7 @@ mod tests {
     #[test]
     fn a_short_word_into_a_video_counts_whenever_it_is_said() {
         // What was heard is looked at half a second at a time, again and again: wherever a word
-        // lies in that, it is found. (This is also so without `AROUND`, which only the recordings show.)
+        // lies in that, it is found.
         for at in (3_000..3_600).step_by(40) {
             let events = beside_a_video(Some((at, 130, 3.0)), 1.0, "Öffne Paint.");
             assert!(events.contains(&LiveEvent::Final("Öffne Paint.".into())), "at {at} ms");

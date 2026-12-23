@@ -87,7 +87,7 @@ const QUOTES: &[&[&str]] = &[
 /// "Komm rein", "Ich schaue mal rein": there the word belongs to the text.
 const GOES_IN: &[&str] = &["komm", "kam", "geh", "ging", "schau", "guck", "pass", "lass", "fall", "regn", "darf", "kann", "will", "muss", "leg", "steck", "bring", "mach"];
 /// How it is written, said on its own: "Schreib langsamer", "Schreib nicht so schnell".
-const MANNERS: &[&str] = &["langsam", "langsamer", "schnell", "schneller", "lauter", "leiser", "leserlich", "leserlicher", "kürzer", "länger", "ordentlich", "ordentlicher", "richtig", "deutlich", "deutlicher", "klein", "kleiner", "groß", "größer", "schöner", "besser", "genauer", "sauber", "sauberer", "freundlicher", "höflicher", "förmlicher"];
+const MANNERS: &[&str] = &["langsam", "langsamer", "schnell", "schneller", "laut", "lauter", "leise", "leiser", "leserlich", "leserlicher", "kürzer", "länger", "ordentlich", "ordentlicher", "richtig", "deutlich", "deutlicher", "klein", "kleiner", "groß", "größer", "schöner", "besser", "genauer", "sauber", "sauberer", "freundlicher", "höflicher", "förmlicher"];
 /// What follows "Schreib" when something is to be made up, sent or drawn: the AI's work.
 const NOT_WORDS: &[&str] = &[
     "ein", "eine", "einen", "einem", "einer", "mir", "uns", "ihm", "ihr", "ihnen", "an", "dem", "was", "etwas", "irgendwas", "weiter", "noch", "darunter", "drunter", "darüber", "drüber", "daneben", "unten", "oben", "links", "rechts", "auf", "in", "ins", "im", "unter", "über", "dazu", "dahinter",
@@ -229,6 +229,9 @@ pub fn typed(text: &str) -> Option<Typed> {
     if !place && MANNERS.contains(&last) && rest[..rest.len() - 1].iter().all(|(.., w)| matches!(w.as_str(), "nicht" | "so" | "viel" | "etwas" | "noch" | "ein" | "bisschen" | "wieder" | "immer" | "zu" | "ganz" | "alles" | "das" | "es")) {
         return None;
     }
+    if !place && !text[..rest[0].0].trim_end().ends_with(':') && about_writing(text, rest) {
+        return None;
+    }
     // "Tippe ins Suchfeld Katzen", "Schreib Hallo in den Chat", "… auf Englisch", "… darunter".
     if elsewhere(rest) || (rest.len() > 1 && WHERE_TO.contains(&last)) || times(rest) {
         return None;
@@ -256,6 +259,22 @@ pub fn typed(text: &str) -> Option<Typed> {
         text = spoken(&tidy(raw, 1));
     }
     (!text.trim().is_empty()).then_some(Typed { text, enter, sure })
+}
+
+/// "Schreib ich dir gleich", "Schreib, wenn du da bist", "Schreib mal wieder", "Schreib Tim an": said
+/// about writing, on the phone or in the room, and no words to write. In "Schreib ich komme gleich"
+/// the verb follows, as in every sentence.
+fn about_writing(text: &str, rest: &[Word]) -> bool {
+    const NO_VERB: &[&str] = &[
+        "dir", "ihm", "ihr", "ihnen", "euch", "dem", "der", "den", "das", "es", "mir", "mal", "gleich", "später", "nachher", "morgen", "heute", "jetzt", "noch", "nicht", "nie", "doch", "gerade", "grade", "dann", "immer", "schon", "nur", "lieber", "halt", "eben", "um", "am", "bis", "zu", "selber", "selbst",
+    ];
+    let word = |at: usize| rest.get(at).map_or("", |(.., w)| w.as_str());
+    match word(0) {
+        "ich" | "du" | "wir" => NO_VERB.contains(&word(1)) || rest.get(1).is_some_and(|(at, ..)| text[*at..].starts_with(char::is_uppercase)),
+        "wenn" | "sobald" | "falls" => matches!(word(1), "du" | "ihr" | "was"),
+        "wieder" | "ab" => rest.len() == 1,
+        _ => rest.len() == 2 && word(1) == "an",
+    }
 }
 
 /// "Schreib den Satz", and nothing after it yet.
@@ -987,6 +1006,21 @@ mod tests {
             "Gib ein Beispiel", "Schreib Luca Hallo", "Schreib der Oma Hallo", "Schreib den Text neu", "Schreib den Text etwas freundlicher", "Schreib den Satz zu Ende", "Schreib Hallo in die Gruppe", "Schreib Hallo und mach das fett", "Schreib Hallo Welt und dann öffne Paint", "Schreib Hallo in das erste Feld und Tschüss in das zweite", "Schreibt mir einer mal rein", "Schreiben Sie hier rein", "Schreib Python Code für Tetris", "Schreib als Überschrift Einkaufsliste", "Tippe als Antwort Hallo", "Schreib die Zahlen von eins bis zehn", "Schreib das Wort 3 mal", "Schreib langsamer", "Schreib da nicht rein", "Schreib es rein", "Schreib Hallo ohne Punkt", "Schreib Hallo mit drei Ausrufezeichen", "Schreib Hallo in Anführungszeichen", "Schreib Hallo groß", "Schreib stattdessen Tschüss", "Schreib lieber Tschüss", "Schreib Hallo statt Tschüss", "Tippe Escape", "Schreib den Namen Müller rein", "Schreib bei Name Max", "Schreib Hallo in Zelle B2", "Schreib den Code Zeile für Zeile", "Tippe Hallo und drück Tab", "Tippe Hallo und drück Strg S", "Schreib Hallo Welt, drück Enter und schreib wie geht's", "Schreib hier Hallo und mach das fett", "Schreib Hallo und drück auf Senden", "Schreib nicht so schnell", "Tippe schneller", "Schreib mein Passwort rein", "Schreib Max auf Discord Hallo", "Schreib Max im Teams Chat Hallo",
         ] {
             assert_eq!(super::typed(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn talk_about_writing_is_typed_nowhere() {
+        for said in [
+            "Schreib ich dir gleich.", "Ja, schreib ich dir nachher.", "Okay, dann schreib ich ihm mal.", "Schreibe ich dir.", "Schreib ich heute noch.", "Schreib ich nicht.", "Schreib ich Mama später.", "Schreib du ihm doch.", "Tippe ich gerade.", "Schreib, wenn du da bist.", "Ja, schreib, wenn du zu Hause bist.", "Schreib einfach, wenn was ist.",
+            "Schreib, sobald du da bist.", "Schreib mal wieder.", "Schreib ab.", "Schreib ihn an.", "Schreib Tim an.", "Tipp nicht so laut!",
+        ] {
+            assert_eq!(super::typed(said), None, "{said}");
+        }
+        for (said, text) in [
+            ("Schreib ich komme um acht", "ich komme um acht"), ("Schreib ich bin gleich da", "ich bin gleich da"), ("Schreib ich auch", "ich auch"), ("Schreib: Ich dir auch", "Ich dir auch"), ("Schreib wir kommen später", "wir kommen später"), ("Schreib du fehlst mir", "du fehlst mir"), ("Schreib ich hab dich lieb", "ich hab dich lieb"), ("Schreib hier rein wenn du da bist", "wenn du da bist"),
+        ] {
+            assert_eq!(super::typed(said).map(|t| t.text).as_deref(), Some(text), "{said}");
         }
     }
 
