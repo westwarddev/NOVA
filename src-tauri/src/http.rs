@@ -88,11 +88,14 @@ pub fn describe(error: reqwest::Error) -> String {
 pub fn api_error_message(status: reqwest::StatusCode, body: &str) -> String {
     let detail = serde_json::from_str::<serde_json::Value>(body)
         .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(str::to_string));
+        // Google puts the error of a streamed answer into a list.
+        .and_then(|v| v.get(0).unwrap_or(&v)["error"]["message"].as_str().map(str::to_string));
     match (status.as_u16(), detail) {
         (401 | 403, Some(d)) => format!("Der API-Schlüssel wurde abgelehnt: {d}"),
         (401 | 403, None) => "Der API-Schlüssel wurde abgelehnt".into(),
         (429, Some(d)) => format!("Zu viele Anfragen: {d}"),
+        // The number says that it is their side, in whatever words ("The server had an error …").
+        (500.., Some(d)) => format!("{d} (HTTP {})", status.as_u16()),
         (_, Some(d)) => d,
         (code, None) => format!("Das ging nicht (HTTP {code})"),
     }
@@ -117,5 +120,7 @@ mod tests {
         assert_eq!(api_error_message(reqwest::StatusCode::BAD_REQUEST, body), "model not found");
         assert!(api_error_message(reqwest::StatusCode::UNAUTHORIZED, "{}").contains("abgelehnt"));
         assert_eq!(api_error_message(reqwest::StatusCode::BAD_GATEWAY, "<html>"), "Das ging nicht (HTTP 502)");
+        assert_eq!(api_error_message(reqwest::StatusCode::BAD_REQUEST, r#"[{"error":{"code":400,"message":"model not found"}}]"#), "model not found", "Google's list");
+        assert_eq!(api_error_message(reqwest::StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":{"message":"The server had an error"}}"#), "The server had an error (HTTP 500)");
     }
 }

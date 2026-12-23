@@ -134,6 +134,18 @@ export const pc = {
     void pc.emit("assistant://agent", pc.agent);
   },
 
+  /** NOVA Live's state goes to every window (nova_live/mod.rs `update`); on, listening, unless told otherwise. */
+  live(patch: Record<string, unknown> = {}) {
+    void pc.emit("nova-live://state", { on: true, phase: "listening", heard: "", final: true, did: null, problem: null, dictating: false, level: 0, since: 1, ...patch });
+  },
+
+  /** Live hands a request to the AI (nova_live/mod.rs `ask_ai`, assistant.rs `hand_on`): without opening the panel. */
+  handOn(request: string) {
+    pc.live({ phase: "thinking", heard: request });
+    void pc.emit("assistant://wake", { source: "typed", listen: false, hears: true, chime: false, headless: !(pc.open && !pc.collapsing), request, toggle: false } satisfies WakeCall);
+    pc.live({ heard: request });
+  },
+
   /** The user speaks: the words come in, then the turn ends with them. */
   say(text: string) {
     const { mic } = pc;

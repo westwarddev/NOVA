@@ -29,10 +29,10 @@ pub enum Kind {
 impl Kind {
     pub fn parse(raw: &str) -> Option<Kind> {
         match raw {
-            "song" => Some(Kind::Song),
+            "song" | "track" | "single" => Some(Kind::Song),
             "album" => Some(Kind::Album),
             "playlist" => Some(Kind::Playlist),
-            "artist" => Some(Kind::Artist),
+            "artist" | "band" => Some(Kind::Artist),
             _ => None,
         }
     }
@@ -125,6 +125,12 @@ fn read(target: &Target) -> Result<Vec<Element>, String> {
     crate::shell::with_com(false, || pc::read_window(target))
 }
 
+/// For waiting: a page that is just being built up can't be read for a moment, and that is no
+/// reason to give the song up.
+fn glance(target: &Target) -> Vec<Element> {
+    read(target).unwrap_or_default()
+}
+
 fn press(target: &Target, pick: &dyn Fn(&[Element]) -> Option<usize>) -> Result<Option<String>, String> {
     crate::shell::with_com(false, || pc::act_on(target, pick, None))
 }
@@ -156,7 +162,7 @@ fn open_spotify() -> Result<Target, String> {
     let found = wait_for(STARTING, || Ok(spotify_window()))?;
     found.ok_or("Spotify ist nicht rechtzeitig aufgegangen.")?;
     let target = pc::pick_window(&pc::windows(), "spotify")?;
-    let ready = wait_for(STARTING, || Ok(read(&target)?.iter().any(|(kind, ..)| kind == "slider").then_some(())))?;
+    let ready = wait_for(STARTING, || Ok(glance(&target).iter().any(|(kind, ..)| kind == "slider").then_some(())))?;
     ready.ok_or("Spotify war nicht rechtzeitig bereit. Bist du dort angemeldet?")?;
     Ok(target)
 }
@@ -217,8 +223,10 @@ struct Now {
     playing: bool,
 }
 
-fn spotify_now() -> Result<Option<Now>, String> {
-    Ok(crate::media::platform::state()?.filter(|state| state.describe().contains("Spotify")).map(|state| Now { track: state.track(), playing: state.is_playing() }))
+/// None too when Windows can't say: between two songs it now and then can't for a moment, and a
+/// song that had just begun was reported as failed, and started a second time.
+fn spotify_now() -> Option<Now> {
+    crate::media::platform::state().ok()?.filter(|state| state.describe().contains("Spotify")).map(|state| Now { track: state.track(), playing: state.is_playing() })
 }
 
 /// How Spotify changed from before the press to now.
@@ -327,7 +335,7 @@ fn confirm_playing(before: Option<&Now>, asked: &Asked) -> Result<Played, String
     let started = Instant::now();
     let mut held: Option<(Change, Instant)> = None;
     let change = loop {
-        let change = Change::between(before, spotify_now()?.as_ref());
+        let change = Change::between(before, spotify_now().as_ref());
         let since = match &held {
             Some((last, since)) if *last == change => *since,
             _ => Instant::now(),
@@ -344,7 +352,7 @@ fn confirm_playing(before: Option<&Now>, asked: &Asked) -> Result<Played, String
     if let Change::Paused(_) = change {
         // The press paused what was already on; play it on from where it is.
         crate::media::platform::control("play").map_err(|e| format!("{track} lief schon und ist jetzt angehalten; weiterspielen ging nicht: {e}"))?;
-        if let Some(now) = wait_for(Duration::from_secs(3), || Ok(spotify_now()?.filter(|now| now.playing)))? {
+        if let Some(now) = wait_for(Duration::from_secs(3), || Ok(spotify_now().filter(|now| now.playing)))? {
             track = now.track;
         }
     }
@@ -353,16 +361,16 @@ fn confirm_playing(before: Option<&Now>, asked: &Asked) -> Result<Played, String
 
 /// Searches for `query` and plays the first result of this kind.
 pub fn play(query: &str, kind: Kind) -> Result<Played, String> {
-    let before = spotify_now().ok().flatten();
+    let before = spotify_now();
     with_spotify(|target| {
-        let old_result = first_result(&read(target)?, Kind::Song);
+        let old_result = first_result(&glance(target), Kind::Song);
         let link = format!("spotify:search:{}", crate::shell::encode_query(query));
         crate::shell::open_system_link_owned(&link)?;
-        let mut shown = wait_for(RESULTS / 2, || Ok(shows_search(&read(target)?, query).then_some(())))?;
+        let mut shown = wait_for(RESULTS / 2, || Ok(shows_search(&glance(target), query).then_some(())))?;
         // Spotify sometimes drops a link it gets while it's busy.
         if shown.is_none() {
             crate::shell::open_system_link_owned(&link)?;
-            shown = wait_for(RESULTS, || Ok(shows_search(&read(target)?, query).then_some(())))?;
+            shown = wait_for(RESULTS, || Ok(shows_search(&glance(target), query).then_some(())))?;
         }
         if shown.is_none() {
             let field = read(target)?.into_iter().find(|(kind, ..)| kind == "dropdown").and_then(|element| element.2);
@@ -371,7 +379,7 @@ pub fn play(query: &str, kind: Kind) -> Result<Played, String> {
         // The search field changes before the results do, and pressing now would
         // start something from the search before. The same search gives the same
         // first result, so this only waits so long.
-        let replaced = wait_for(RESULTS_CHANGE, || Ok(first_result(&read(target)?, Kind::Song).filter(|result| Some(result) != old_result.as_ref())))?;
+        let replaced = wait_for(RESULTS_CHANGE, || Ok(first_result(&glance(target), Kind::Song).filter(|result| Some(result) != old_result.as_ref())))?;
         if replaced.is_none() && first_result(&read(target)?, Kind::Song).is_none() {
             return Err(format!("Spotify hat zu „{query}“ keine Lieder gefunden."));
         }
@@ -404,7 +412,7 @@ pub fn library_items() -> Result<Vec<String>, String> {
 
 /// Opens something from the user's library and plays it.
 pub fn play_from_library(wanted: &str) -> Result<Played, String> {
-    let before = spotify_now().ok().flatten();
+    let before = spotify_now();
     with_spotify(|target| {
         press(target, &|elements| pick_library(elements, wanted))?.ok_or_else(|| format!("„{wanted}“ ist nicht in deiner Spotify-Bibliothek."))?;
         let pressed = wait_for(RESULTS, || press(target, &|elements| pick_page_play(elements, wanted)))?;
@@ -646,6 +654,7 @@ mod tests {
     #[test]
     fn kinds_come_from_the_tool() {
         assert_eq!(Kind::parse("album"), Some(Kind::Album));
+        assert_eq!(Kind::parse("track"), Some(Kind::Song));
         assert_eq!(Kind::parse("podcast"), None);
     }
 

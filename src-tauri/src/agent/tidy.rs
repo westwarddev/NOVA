@@ -129,9 +129,18 @@ fn move_files(plan: &Plan) -> (LastSort, Vec<String>) {
 /// Sorts as planned and remembers it for `undo`. Says how many moved and why others didn't.
 pub fn apply<R: Runtime>(app: &AppHandle<R>, plan: &Plan) -> Result<(usize, Vec<String>), String> {
     let (last, failed) = move_files(plan);
-    let raw = serde_json::to_string(&last).map_err(|e| e.to_string())?;
-    app.state::<Database>().with(|c| storage::kv_set(c, LAST_KEY, &raw))?;
+    note(&app.state::<Database>(), &last)?;
     Ok((last.moves.len(), failed))
+}
+
+/// Keeps a sort so it can be taken back. One that moved nothing isn't kept: what can be taken back
+/// is still the one before.
+fn note(db: &Database, sort: &LastSort) -> Result<(), String> {
+    if sort.moves.is_empty() {
+        return Ok(());
+    }
+    let raw = serde_json::to_string(sort).map_err(|e| e.to_string())?;
+    db.with(|c| storage::kv_set(c, LAST_KEY, &raw))
 }
 
 pub fn last<R: Runtime>(app: &AppHandle<R>) -> LastSort {
@@ -211,6 +220,16 @@ mod tests {
         assert!(dir.join("Pictures").join("a.png").is_file() && dir.join("Documents").join("c.pdf").is_file());
         assert!(!dir.join("a.png").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sort_that_moved_nothing_leaves_the_one_before_to_take_back() {
+        let db = Database::in_memory_for_tests();
+        let kept = || db.with(|c| storage::kv_get(c, LAST_KEY)).unwrap();
+        let first = LastSort { moves: vec![("a.png".into(), "Bilder/a.png".into())] };
+        note(&db, &first).unwrap();
+        note(&db, &LastSort::default()).unwrap();
+        assert_eq!(serde_json::from_str::<LastSort>(&kept().unwrap()).unwrap(), first);
     }
 
     #[test]

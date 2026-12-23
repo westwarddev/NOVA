@@ -44,11 +44,16 @@ fn cursor(window: &pc::Target) -> Cursor {
         match pc::focused(Duration::from_millis(700)) {
             None => return Cursor::Unknown,
             Some(field) if field.secret || (is_browser(window) && pc::refused_on_page(&field.name, true).is_some()) => return Cursor::Secret,
-            Some(field) if field.writes || pc::is_for_writing(&window.label) => return Cursor::Field,
+            Some(field) if field.writes || writes_anywhere(window) => return Cursor::Field,
             Some(_) => {}
         }
     }
     Cursor::Nowhere
+}
+
+/// An editor that doesn't say so itself. Not its dialogs: "n" is "Nicht speichern" there.
+fn writes_anywhere(window: &pc::Target) -> bool {
+    pc::is_for_writing(&window.label) && !pc::is_dialog(window.hwnd)
 }
 
 const NO_SECRETS: &str = "Passwörter und Kartennummern tippe ich nicht. Das machst du selbst.";
@@ -58,7 +63,7 @@ const NO_FIELD: &str = "Klick zuerst in das Feld, in das ich schreiben soll.";
 pub fn once(typed: &Typed) -> Result<Done, String> {
     let Some(front) = front_window() else { return Ok(Done::Ai) };
     // A command for a terminal is the AI's: it looks at what it would run, and asks.
-    if pc::is_terminal(&front.label) || (!typed.sure && hands_off(&front).is_some()) {
+    if pc::runs_what_is_typed(&front) || (!typed.sure && hands_off(&front).is_some()) {
         return Ok(Done::Ai);
     }
     if let Some(no) = hands_off(&front) {
@@ -92,7 +97,7 @@ fn write(window: &pc::Target, text: &str) -> Result<(), String> {
 
 pub fn begin<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) -> Done {
     if let Some(front) = front_window() {
-        if pc::is_terminal(&front.label) {
+        if pc::runs_what_is_typed(&front) {
             return Done::No("In ein Terminal diktiere ich nichts: Dort wäre jeder Satz ein Befehl.".into());
         }
         if let Some(no) = hands_off(&front) {
@@ -140,7 +145,7 @@ fn note(memory: &mut Hands, what: Dictated) -> Result<Option<String>, String> {
     let Some(dictation) = memory.writing.as_mut() else { return Ok(None) };
     // Wherever the cursor is now: a dictation can go on in another window.
     let window = front_window().ok_or(NO_FIELD)?;
-    if pc::is_terminal(&window.label) {
+    if pc::runs_what_is_typed(&window) {
         return Err("In ein Terminal diktiere ich nichts: Dort wäre jeder Satz ein Befehl.".into());
     }
     if let Some(Done::No(why)) = hands_off(&window) {
@@ -153,7 +158,11 @@ fn note(memory: &mut Hands, what: Dictated) -> Result<Option<String>, String> {
     }
     let keys = |keys: &str, times: u32| -> Result<(), String> { pc::send_input(&window, &[pc::parse_combo(keys)?], times, None).map(|_| ()) };
     // Shift+Enter: in a chat Enter alone would send it.
-    let line = if pc::is_for_writing(&window.label) { "enter" } else { "shift+enter" };
+    let line = if writes_anywhere(&window) { "enter" } else { "shift+enter" };
+    if pc::is_dialog(window.hwnd) && matches!(what, Dictated::NewLine | Dictated::NewParagraph) {
+        // Enter in any form is its button there.
+        return Err("Hier gibt es keine neue Zeile.".into());
+    }
     let before = dictation.pieces.last().filter(|piece| piece.window == window.hwnd).map(|piece| (piece.characters, piece.line));
     let mut wrote = |characters: u32, line: bool| dictation.pieces.push(Piece { window: window.hwnd, characters, line });
     match what {

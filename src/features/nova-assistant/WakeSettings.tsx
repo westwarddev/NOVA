@@ -70,12 +70,12 @@ export function WakeSettings() {
     <SettingsSection id="wake" title={TITLE} description={DESCRIPTION} icon={Ear}>
       <WakeTest testing={status?.testing ?? false} clap={prefs?.clap ?? false} />
 
-      <SettingCard title="„Hey NOVA“" description="Windows erkennt die zwei Wörter offline, auf diesem PC." icon={MessageCircle}>
+      <SettingCard title="„Hey NOVA“" description="Erkannt wird das auf diesem PC, ohne Internet." icon={MessageCircle}>
         <SettingLine label="Mit „Hey NOVA“ wecken" description={<ListenerLine listener={status?.phrase} on={prefs?.phrase} onResume={() => update({ muted: false })} />}>
           <Switch label="Mit „Hey NOVA“ wecken" checked={prefs?.phrase ?? false} disabled={busy} onChange={(phrase) => update({ phrase })} />
         </SettingLine>
         {prefs?.phrase && (
-          <SettingLine label="Wie sicher NOVA sein muss" description="„Nur wenn eindeutig“ überhört alles, bei dem Windows sich nicht sicher ist.">
+          <SettingLine label="Wie sicher NOVA sein muss" description="„Nur wenn eindeutig“ überhört alles, was nicht ganz deutlich war.">
             <SegmentedControl label="Wie sicher NOVA sein muss" value={prefs.phraseSensitivity} options={PHRASE_SENSITIVITY} onChange={(phraseSensitivity) => update({ phraseSensitivity })} />
           </SettingLine>
         )}
@@ -117,7 +117,7 @@ export function WakeSettings() {
       </MoreOptions>
 
       <PrivacyNote>
-        Solange eins von beiden an ist, bleibt das Mikrofon offen, und Windows zeigt sein Mikrofon-Symbol. Der Ton wird auf diesem PC geprüft, während er ankommt, und nie aufgenommen, gespeichert oder gesendet. „Hey NOVA“ erkennt Windows offline. Ist der PC gesperrt, pausiert das Zuhören.
+        Solange eins von beiden an ist, bleibt das Mikrofon offen, und Windows zeigt sein Mikrofon-Symbol. Der Ton wird auf diesem PC geprüft, während er ankommt, und nie aufgenommen, gespeichert oder gesendet. Ist der PC gesperrt, pausiert das Zuhören.
       </PrivacyNote>
     </SettingsSection>
   );
