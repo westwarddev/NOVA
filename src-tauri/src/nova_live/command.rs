@@ -754,16 +754,6 @@ fn open_where(said: &str) -> Option<(String, WindowMove)> {
     }
 }
 
-/// Whether a command is about the window in front: after "Öffne Paint und …" that is Paint's, once it is there.
-pub fn about_the_front(command: &Command) -> bool {
-    match command {
-        Command::Window { name, .. } | Command::Close(name) | Command::Click { name, .. } => name.is_empty() || matches!(command, Command::Click { .. }),
-        Command::Search { site, .. } => site.is_none(),
-        Command::Scroll(_) | Command::Browser(_) | Command::Tabs(_) | Command::Tab(_) | Command::Press { .. } | Command::Numbers(true) | Command::Type(_) | Command::Dictation => true,
-        _ => false,
-    }
-}
-
 /// The commands of a phrase in parts, if there are several and NOVA Live knows each of them.
 fn all_known(parts: &[String]) -> Option<Vec<Command>> {
     let mut known: Vec<Command> = Vec::new();
@@ -3527,9 +3517,6 @@ mod tests {
         assert_eq!(all_fast("Öffne erst Paint und dann Word"), [open("paint"), open("word")]);
         assert_eq!(all_fast("Öffne drei neue Tabs"), vec![Command::Browser(BrowserMove::NewTab); 3]);
         assert_eq!(all_fast("Schließ Paint und Word"), [Command::Close("paint".into()), Command::Close("word".into())]);
-        // The window meant is the one that opens, not the one in front until then.
-        assert!(about_the_front(&front(WindowMove::Maximize)) && about_the_front(&search_for("katzen", None)));
-        assert!(!about_the_front(&open("word")) && !about_the_front(&Command::Media("play")) && !about_the_front(&Command::Window { name: "discord".into(), how: WindowMove::Minimize }));
     }
 
     #[test]

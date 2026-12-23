@@ -8,7 +8,6 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -54,14 +53,6 @@ pub fn note(what: &str, text: impl FnOnce() -> String) {
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{}  {what:<8} {line}", now());
-    }
-}
-
-/// How a step went and how long it took.
-pub fn went<T>(took: Duration, result: &Result<T, String>, said: impl FnOnce(&T) -> String) -> String {
-    match result {
-        Ok(done) => format!("ok nach {} ms: {}", took.as_millis(), said(done)),
-        Err(why) => format!("FEHLER nach {} ms: {why}", took.as_millis()),
     }
 }
 
@@ -321,11 +312,5 @@ mod tests {
         let said = std::thread::Builder::new().name("nova-live-hands".into()).spawn(|| crashed(Some(std::panic::Location::caller()))).unwrap().join().unwrap();
         assert!(said.contains(".rs:") && said.contains("nova-live-hands"), "{said}");
         assert!(crashed(None).starts_with("ABSTURZ in ?"));
-    }
-
-    #[test]
-    fn a_step_says_how_it_went() {
-        assert_eq!(went(Duration::from_millis(12), &Ok("Haus"), |s| s.to_string()), "ok nach 12 ms: Haus");
-        assert_eq!(went(Duration::from_millis(3), &Err::<(), _>("weg".into()), |()| String::new()), "FEHLER nach 3 ms: weg");
     }
 }
