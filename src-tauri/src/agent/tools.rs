@@ -2722,7 +2722,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         Action::OpenApp { id, name } => {
             let db = app.state::<crate::storage::Database>();
             let path = app.state::<crate::apps::AppCatalog>().resolve(&db, id)?;
-            crate::shell::open_path(&path)?;
+            crate::control::draw::opening(name, || crate::shell::open_path(&path))?;
             Ok(Outcome { for_model: format!("Started {name}"), summary: format!("{name} geöffnet"), card: Some(json!({ "kind": "app", "name": name })), image: None })
         }
         Action::StartLive => {

@@ -15,7 +15,7 @@ mod paint;
 mod pixels;
 
 use std::sync::{mpsc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tauri::{AppHandle, Runtime};
@@ -520,6 +520,61 @@ fn is_paint(window: &pc::WindowInfo) -> bool {
     window.process == "mspaint"
 }
 
+/// Paint itself, not paint.net or Paint 3D.
+fn is_paints_name(app: &str) -> bool {
+    matches!(app.trim().to_lowercase().as_str(), "paint" | "mspaint" | "mspaint.exe" | "ms paint" | "microsoft paint")
+}
+
+/// Paint was told to open a moment ago.
+struct Coming {
+    since: Instant,
+    /// Its windows that were open before.
+    known: Vec<isize>,
+}
+
+static COMING: Mutex<Option<Coming>> = Mutex::new(None);
+/// So long Paint may take to come up on a slow PC, and where another of its windows would do as well.
+const COMES_UP: Duration = Duration::from_secs(12);
+const ANOTHER_COMES_UP: Duration = Duration::from_secs(3);
+
+impl Coming {
+    /// It may still come up.
+    fn may_come(&self) -> bool {
+        self.since.elapsed() < if self.known.is_empty() { COMES_UP } else { ANOTHER_COMES_UP }
+    }
+}
+
+/// Starts an app. If it is Paint, a drawing right after that ("Öffne Paint und mal ein Haus")
+/// waits for this window, instead of opening Paint once more because none is there yet.
+pub fn opening(name: &str, open: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let known = is_paints_name(name).then(|| pc::open_windows().iter().filter(|w| is_paint(w)).map(|w| w.hwnd).collect());
+    open()?;
+    if let Some(known) = known {
+        *COMING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Coming { since: Instant::now(), known });
+    }
+    Ok(())
+}
+
+/// Paint is still on its way up.
+fn is_coming() -> bool {
+    COMING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(Coming::may_come)
+}
+
+/// The Paint window to draw in. None: there is none (yet).
+fn paint_window() -> Option<pc::Target> {
+    let windows = pc::open_windows();
+    paint_among(&windows, COMING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()).map(|w| pc::Target { hwnd: w.hwnd, pid: w.pid, label: format!("{} ({})", w.title, w.process) })
+}
+
+/// The one that was just told to open, else the one in front, else the one nearest to it.
+fn paint_among<'a>(windows: &'a [pc::WindowInfo], coming: Option<&Coming>) -> Option<&'a pc::WindowInfo> {
+    let paints = || windows.iter().filter(|w| is_paint(w));
+    match coming.filter(|coming| coming.may_come()) {
+        Some(coming) => paints().find(|w| !coming.known.contains(&w.hwnd)),
+        None => paints().find(|w| w.foreground).or_else(|| paints().next()),
+    }
+}
+
 /// Reads what the AI wants, and where. Nothing is drawn yet.
 pub fn read(input: &Value) -> Result<Job, String> {
     let mut job = head(input)?;
@@ -744,13 +799,15 @@ fn place(input: &Value) -> Result<Place, String> {
 
 /// Draws it, shape by shape as they come, and shows how it turned out.
 fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item = Shape>) -> Result<Done, String> {
+    // Called off before it began: the mouse stays the user's.
+    input::check()?;
     super::take_over(app);
     #[cfg(debug_assertions)]
     let since = std::time::Instant::now();
     crate::shell::with_com(false, || {
         let mut hands: Box<dyn Hands> = match &job.place {
-            Place::Paint(Some(target)) => Box::new(paint::Paint::open(target.clone())?),
-            Place::Paint(None) => Box::new(paint::Paint::open(paint::start(app)?)?),
+            Place::Paint(Some(target)) if !is_coming() => Box::new(paint::Paint::open(target.clone())?),
+            Place::Paint(_) => Box::new(paint::Paint::open(paint::start(app)?)?),
             Place::Area(target, area) => Box::new(paint::Pen::new(target.clone(), *area)?),
         };
         let (window, canvas) = hands.canvas();
@@ -1040,6 +1097,23 @@ mod tests {
             fake.strokes = 0;
             let said = put(&mut fake, &sheet, &read_shape(&shape).unwrap(), &mut seen).unwrap_err();
             assert!(said.contains("kein Strich") && fake.strokes == 3, "{said}");
+        }
+    }
+
+    #[test]
+    fn paint_that_was_just_told_to_open_is_waited_for() {
+        let window = |hwnd: isize, process: &str, foreground: bool| pc::WindowInfo { hwnd, title: "Unbenannt – Paint".into(), process: process.into(), pid: 1, app_pid: 1, hung: false, minimized: false, foreground };
+        let picked = |windows: &[pc::WindowInfo], coming: Option<&Coming>| paint_among(windows, coming).map(|w| w.hwnd);
+        let open = [window(1, "opera", false), window(2, "mspaint", false), window(3, "mspaint", true)];
+        assert_eq!((picked(&open, None), picked(&open[..2], None), picked(&open[..1], None)), (Some(3), Some(2), None), "the one in front, else the nearest");
+        // "Öffne Paint und mal ein Haus": its window isn't there yet, and must not come up a second time.
+        let coming = |known: &[isize], ago: Duration| Coming { since: Instant::now().checked_sub(ago).unwrap(), known: known.to_vec() };
+        assert!(coming(&[], Duration::from_secs(5)).may_come() && !coming(&[], Duration::from_secs(13)).may_come());
+        assert_eq!(picked(&open, Some(&coming(&[2], Duration::from_secs(1)))), Some(3), "the new one, whatever is in front");
+        assert_eq!(picked(&open, Some(&coming(&[2, 3], Duration::from_secs(1)))), None, "not the old ones while it comes");
+        assert_eq!(picked(&open, Some(&coming(&[2, 3], Duration::from_secs(5)))), Some(3), "it didn't, so one of those");
+        for (name, is) in [("Paint", true), (" mspaint.exe ", true), ("Microsoft Paint", true), ("paint.net", false), ("Paint 3D", false), ("Paint-Tipps – Opera", false)] {
+            assert_eq!(is_paints_name(name), is, "{name}");
         }
     }
 

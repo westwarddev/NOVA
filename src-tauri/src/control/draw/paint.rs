@@ -387,19 +387,34 @@ fn palette(controls: &[Control], colours: &[usize]) -> Vec<(Rgb, usize)> {
     colours.iter().zip(&rects).filter_map(|(at, (x, y, w, h))| Some((picture.at((x + w / 2, y + h / 2))?, *at))).collect()
 }
 
-/// Opens Paint and waits for its window.
+/// Waits for Paint's window, and opens Paint unless that was done a moment ago.
 pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<Target, String> {
-    use crate::agent::tools;
-    let opened = tools::prepare(app, "open_app", &serde_json::json!({ "name": "Paint" }))?;
-    tools::execute(app, &opened.action)?;
-    let until = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < until {
-        input::pause(Duration::from_millis(100))?;
-        if let Some(window) = pc::windows().into_iter().find(super::is_paint) {
-            return Ok(Target { hwnd: window.hwnd, pid: window.pid, label: format!("{} ({})", window.title, window.process) });
+    for open in [false, true] {
+        if open {
+            launch(app)?;
+        }
+        loop {
+            let coming = super::is_coming();
+            if let Some(window) = super::paint_window() {
+                return Ok(window);
+            }
+            if !coming {
+                break;
+            }
+            input::pause(Duration::from_millis(100))?;
         }
     }
     Err("Paint ist nicht aufgegangen.".into())
+}
+
+fn launch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    use crate::agent::tools;
+    // Where Paint isn't in the Start menu, its name also finds paint.net or Paint 3D.
+    let found = tools::prepare(app, "open_app", &serde_json::json!({ "name": "Paint" })).ok().map(|prepared| prepared.action);
+    match found.filter(|action| matches!(action, tools::Action::OpenApp { name, .. } if super::is_paints_name(name))) {
+        Some(action) => tools::execute(app, &action).map(|_| ()),
+        None => super::opening("Paint", || std::process::Command::new("mspaint.exe").spawn().map(|_| ()).map_err(|_| "Paint ist auf diesem PC nicht zu finden.".to_string())),
+    }
 }
 
 #[cfg(test)]
