@@ -927,6 +927,9 @@ struct Drawn {
     /// For each shape: the canvas before it, and how many steps it took.
     shapes: Vec<(Picture, u32)>,
     after: Picture,
+    /// And before the stroke NOVA was stopped in. The pointer still lay on the canvas in `after` then,
+    /// and what the pen would draw shows under it: with the pointer gone, this is there again.
+    before: Option<Picture>,
     /// All that is on the sheet is NOVA's: it was empty when NOVA began.
     own: bool,
 }
@@ -938,9 +941,20 @@ impl Drawn {
         let blank = seen.blank().is_some();
         // The window has another size now, and the canvas looks otherwise: nothing to compare with.
         match last.filter(|drawn| drawn.window == window && (drawn.after.width, drawn.after.height) == (now.width, now.height)) {
-            Some(drawn) => Drawn { own: blank || drawn.own && now.same_as(&drawn.after), ..drawn },
-            None => Drawn { window, shapes: Vec::new(), after: now, own: blank },
+            Some(drawn) => Drawn { own: blank || drawn.own && drawn.is_still(&now), ..drawn },
+            None => Drawn { window, shapes: Vec::new(), after: now, before: None, own: blank },
         }
+    }
+
+    /// Remembers the canvas as it is now that NOVA is done with it, or was stopped.
+    fn leave(&mut self, hands: &mut dyn Hands, stopped: bool, seen: &mut Picture) {
+        self.before = stopped.then(|| hands.glance().ok()).flatten().map(|now| std::mem::replace(seen, now).small());
+        self.after = seen.small();
+    }
+
+    /// Nobody has changed anything since.
+    fn is_still(&self, now: &Picture) -> bool {
+        now.same_as(&self.after) || self.before.as_ref().is_some_and(|before| now.is_between(&self.after, before))
     }
 }
 
@@ -960,7 +974,7 @@ pub fn as_nova_left_it() -> bool {
     let _left_out = crate::capture::leave_out_all_of_nova();
     let Some(rgba) = drew_in_front().then(|| crate::capture::grab(left, top, width, height).ok()).flatten() else { return false };
     let now = Picture { left, top, width, height, rgba }.small();
-    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| now.same_as(&drawn.after))
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|drawn| drawn.is_still(&now))
 }
 
 /// One drawing at a time: the one before may still be letting go of the mouse.
@@ -1472,7 +1486,7 @@ fn place(input: &Value) -> Result<Place, String> {
 /// "Mal eine Katze" with a photo open in Paint, and the photo was gone. An empty sheet that is asked
 /// for as such (no shape follows) is another matter.
 fn is_the_users(job: &Job, seen: &Picture, drawn: Option<&Drawn>) -> bool {
-    job.clear && matches!(job.place, Place::Paint(_)) && seen.blank().is_none() && !drawn.is_some_and(|drawn| drawn.own && seen.small().same_as(&drawn.after))
+    job.clear && matches!(job.place, Place::Paint(_)) && seen.blank().is_none() && !drawn.is_some_and(|drawn| drawn.own && drawn.is_still(&seen.small()))
 }
 
 /// The sheet once it is empty or NOVA's, or once it stays as it is: a Paint that has only just come up
@@ -1576,10 +1590,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
                 Err(why) => stopped = Some(why),
             }
         }
-        if let Some(now) = stopped.as_ref().and_then(|_| hands.glance().ok()) {
-            seen = now;
-        }
-        drawn.after = seen.small();
+        drawn.leave(&mut *hands, stopped.is_some(), &mut seen);
         if drawn.shapes.len() > MOST_SHAPES {
             let too_many = drawn.shapes.len() - MOST_SHAPES;
             drawn.shapes.drain(..too_many);
@@ -1807,13 +1818,13 @@ fn take_back(hands: &mut dyn Hands, last: &mut Option<Drawn>, count: usize, seen
         return Ok("There is nothing of NOVA's to take back here.".into());
     };
     hands.aside()?;
-    *seen = watch::watch(hands, seen, watch::CHANGE, &|picture| picture.small().same_as(&drawn.after))?;
+    *seen = watch::watch(hands, seen, watch::CHANGE, &|picture| drawn.is_still(&picture.small()))?;
     let now = seen.small();
     if (now.width, now.height) != (drawn.after.width, drawn.after.height) {
         *last = None;
         return Ok("Nothing was taken back: the canvas has another size on the screen now, so NOVA can't tell what is its own.".into());
     }
-    if !now.same_as(&drawn.after) {
+    if !drawn.is_still(&now) {
         *last = None;
         return Ok("Nothing was taken back: the canvas was changed since, and undo would take back the user's own work.".into());
     }
@@ -1919,6 +1930,10 @@ mod tests {
         held: Option<usize>,
         /// The mouse is the user's from this stroke on.
         stopped: Option<usize>,
+        /// Half of that one is there, and the pointer a bit further already.
+        half: bool,
+        /// How far the dot reaches.
+        reach: i32,
         /// How often a stroke came before its tool or colour was in hand.
         soon: usize,
         /// The canvas goes on beyond what can be drawn on.
@@ -1930,7 +1945,7 @@ mod tests {
     impl Fake {
         fn new(width: i32, height: i32) -> Fake {
             let now = Picture { left: AT.0, top: AT.1, width, height, rgba: vec![255; (width * height * 4) as usize] };
-            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, fixed: None, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, soon: 0, cropped: false, way: 0.0 }
+            Fake { now, before: Vec::new(), lost: Vec::new(), holed: Vec::new(), strokes: 0, pours: 0, bucket: true, blind: false, soft: false, fixed: None, after: Vec::new(), late: 0, shown: Default::default(), dot: false, pointer: None, poured: Vec::new(), off: None, taught: Vec::new(), cut: None, held: None, stopped: None, half: false, reach: 4, soon: 0, cropped: false, way: 0.0 }
         }
 
         fn set(&mut self, x: i32, y: i32, colour: Rgb) {
@@ -1969,6 +1984,19 @@ mod tests {
         }
     }
 
+    impl Fake {
+        /// What the pen would draw lies under the pointer.
+        fn with_dot(&mut self, mut picture: Picture) -> Picture {
+            if let Some((x, y)) = self.pointer.filter(|_| self.dot) {
+                std::mem::swap(&mut self.now, &mut picture);
+                let reach = -self.reach..=self.reach;
+                reach.clone().for_each(|dy| reach.clone().for_each(|dx| self.set(x - AT.0 + dx, y - AT.1 + dy, [120, 120, 120])));
+                std::mem::swap(&mut self.now, &mut picture);
+            }
+            picture
+        }
+    }
+
     impl Hands for Fake {
         fn mix(&self, colour: Rgb) -> Option<Rgb> {
             let known = |colour: Rgb| self.taught.iter().find(|(of, _)| *of == colour).map_or(colour, |(_, comes)| *comes);
@@ -1987,6 +2015,13 @@ mod tests {
             let number = self.strokes;
             self.strokes += 1;
             if self.stopped.is_some_and(|from| number >= from) {
+                self.pointer = path.first().copied();
+                if std::mem::take(&mut self.half) {
+                    let ((x, y), to, stopped) = (path[0], path[path.len() - 1], self.stopped.take());
+                    let middle = ((x + to.0) / 2, (y + to.1) / 2);
+                    self.stroke(&[(x, y), middle], colour, width, false)?;
+                    (self.stopped, self.reach, self.pointer) = (stopped, (width / 2.0) as i32, Some((middle.0 + 9, middle.1 + 5)));
+                }
                 return Err("Du hast die Maus übernommen.".into());
             }
             self.pointer = path.last().copied();
@@ -2098,17 +2133,12 @@ mod tests {
             while self.shown.len() > self.late + 1 {
                 self.shown.pop_front();
             }
-            let mut picture = self.shown[0].clone();
-            if let Some((x, y)) = self.pointer.filter(|_| self.dot) {
-                std::mem::swap(&mut self.now, &mut picture);
-                (-4..=4).for_each(|dy| (-4..=4).for_each(|dx| self.set(x - AT.0 + dx, y - AT.1 + dy, [120, 120, 120])));
-                std::mem::swap(&mut self.now, &mut picture);
-            }
-            Ok(picture)
+            let picture = self.shown[0].clone();
+            Ok(self.with_dot(picture))
         }
 
         fn glance(&mut self) -> Result<Picture, String> {
-            Ok(self.now.clone())
+            Ok(self.with_dot(self.now.clone()))
         }
 
         fn clear(&mut self) -> Result<u32, String> {
@@ -2391,12 +2421,15 @@ mod tests {
         let _one = input::tests::FLAGS.lock().unwrap_or_else(|e| e.into_inner());
         let sheet = Sheet::on(fake.canvas().1);
         let mut seen = fake.look().unwrap();
-        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small(), own: true };
+        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small(), before: None, own: true };
         let mut shapes = shapes.as_array().unwrap().iter().enumerate().flat_map(|(i, shape)| read_entry(shape, i + 1).unwrap());
         let how = one_by_one(fake, &sheet, &mut shapes, &mut seen, &mut drawn);
-        fake.aside().unwrap();
-        seen = if how.stopped.is_none() { watch::still(fake).unwrap() } else { fake.glance().unwrap() };
-        drawn.after = seen.small();
+        // Once it was stopped the pointer stays where it is.
+        if how.stopped.is_none() {
+            fake.aside().unwrap();
+            seen = watch::still(fake).unwrap();
+        }
+        drawn.leave(fake, how.stopped.is_some(), &mut seen);
         assert_eq!(drawn.shapes.len(), how.done + usize::from(how.begun), "what the AI is told is what undo counts");
         (drawn, seen, (how.done, how.problems, how.stopped))
     }
@@ -2518,6 +2551,41 @@ mod tests {
     }
 
     #[test]
+    fn what_the_pen_showed_when_nova_was_stopped_is_not_the_users() {
+        let cat = Job { what: "Katze".into(), place: Place::Paint(None), undo: 0, clear: true, shapes: Vec::new(), left_out: Vec::new() };
+        // Between two strokes, and in the middle of one.
+        let stopped = |half: bool| {
+            let mut fake = Fake::new(1000, 600);
+            (fake.dot, fake.stopped, fake.half) = (true, Some(2), half);
+            let (drawn, _, (done, _, why)) = all(&mut fake, json!([{ "line": [[100, 100], [600, 100]], "width": 6 }, { "line": [[100, 200], [600, 200]], "width": 6 }, { "line": [[100, 300], [600, 380]], "width": 40, "color": "gray" }]));
+            assert!(done == 2 && why.is_some());
+            fake.stopped = None;
+            // The next thing NOVA does is move the pointer off the canvas.
+            fake.aside().unwrap();
+            let seen = fake.look().unwrap();
+            (fake, drawn, seen)
+        };
+        for half in [false, true] {
+            // "Stopp", "Mal lieber eine Katze": on the same sheet.
+            let (_, drawn, seen) = stopped(half);
+            assert!(!is_the_users(&cat, &seen, Some(&drawn)), "half: {half}");
+            assert!(!is_the_users(&cat, &seen, Some(&Drawn::on(Some(drawn), 1, &seen))));
+            // "Stopp", "Nimm das zurück".
+            let (mut fake, drawn, mut seen) = stopped(half);
+            let count = drawn.shapes.len();
+            let said = take_back(&mut fake, &mut Some(drawn), count, &mut seen).unwrap();
+            assert!(said.contains("as it was") && seen.blank().is_some(), "{said}");
+        }
+        // What the user draws there is theirs, right where the pen was as well.
+        let (mut fake, drawn, _) = stopped(false);
+        fake.stroke(&[(AT.0 + 96, AT.1 + 296), (AT.0 + 108, AT.1 + 304)], named("blue"), 9.0, false).unwrap();
+        fake.aside().unwrap();
+        let mut seen = fake.look().unwrap();
+        assert!(is_the_users(&cat, &seen, Some(&drawn)));
+        assert!(take_back(&mut fake, &mut Some(drawn), 1, &mut seen).unwrap().contains("changed since"));
+    }
+
+    #[test]
     fn a_small_eye_goes_back_as_well_and_nothing_more() {
         let mut fake = Fake::new(1152, 648);
         let shapes = json!([{ "ellipse": [500, 300, 200, 150], "width": 6 }, { "line": [[430, 250], [431, 250]], "width": 7 }, { "line": [[570, 250], [571, 250]], "width": 7 }]);
@@ -2624,7 +2692,7 @@ mod tests {
         let mut fake = Fake::new(1000, 600);
         let sheet = Sheet::on(fake.canvas().1);
         let mut seen = fake.look().unwrap();
-        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small(), own: true };
+        let mut drawn = Drawn { window: 1, shapes: Vec::new(), after: seen.small(), before: None, own: true };
         for shape in house().as_array().unwrap() {
             let before = seen.small();
             let (steps, _) = put(&mut fake, &sheet, &read_shape(shape).unwrap(), &mut seen).unwrap();
@@ -2667,7 +2735,7 @@ mod tests {
         assert!(is_the_users(&cat, &seen, Some(&Drawn::on(Some(drawn), 1, &seen))));
         // A photo that was open in Paint, and a picture in another window of it.
         assert!(is_the_users(&cat, &seen, Some(&Drawn::on(None, 1, &seen))));
-        let elsewhere = Drawn { window: 2, shapes: Vec::new(), after: seen.small(), own: true };
+        let elsewhere = Drawn { window: 2, shapes: Vec::new(), after: seen.small(), before: None, own: true };
         assert!(is_the_users(&cat, &seen, Some(&Drawn::on(Some(elsewhere), 1, &seen))));
         // Paint has just come up, and its window is still being drawn: no reason to open another.
         let mut opening = Fake::new(1000, 600);
@@ -2837,7 +2905,7 @@ mod tests {
                 let shot = crate::capture::capture_as(x, y, width, height, SHEET.0 as u32, SHEET.1 as u32, "test")?;
                 std::fs::write(format!("{out}-{name}.{}", shot.mime.rsplit('/').next().unwrap_or("png")), base64::engine::general_purpose::STANDARD.decode(shot.data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
             };
-            let mut drawn = Drawn { window, shapes: Vec::new(), after: seen.small(), own: true };
+            let mut drawn = Drawn { window, shapes: Vec::new(), after: seen.small(), before: None, own: true };
             for (i, shape) in shapes.iter().enumerate() {
                 let (since, before) = (std::time::Instant::now(), seen.small());
                 let (hand, eyes) = (HAND.swap(0, std::sync::atomic::Ordering::Relaxed), EYES.swap(0, std::sync::atomic::Ordering::Relaxed));

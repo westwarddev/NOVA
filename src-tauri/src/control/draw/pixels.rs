@@ -51,6 +51,13 @@ impl Picture {
         (self.width, self.height) == (other.width, other.height) && self.differing(other) <= 3
     }
 
+    /// As `same_as`, where each pixel may be as it is in one, in the other, or a blend of both: at an
+    /// edge a pixel of a small picture is half of each.
+    pub fn is_between(&self, one: &Picture, other: &Picture) -> bool {
+        let fits = |is: Rgb, a: Rgb, b: Rgb| (0..3).all(|i| (a[i].min(b[i]).saturating_sub(20)..=a[i].max(b[i]).saturating_add(20)).contains(&is[i]));
+        (self.width, self.height) == (one.width, one.height) && self.changed(one).filter(|(spot, was, is)| !fits(*is, *was, other.at(*spot).unwrap_or(*was))).count() <= 3
+    }
+
     /// Nothing at all differs. On a small picture an eye or a button is only a pixel or two, and
     /// pale ones: `same_as` doesn't see whether they are there.
     pub fn exactly(&self, other: &Picture) -> bool {
