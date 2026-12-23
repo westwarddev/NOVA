@@ -261,9 +261,9 @@ pub enum Origin {
     Phone(Phone),
 }
 
-/// Added to a request from the phone: the user isn't at the PC.
 /// NOVA Live (nova_live): spoken commands, done at once, nobody asked back.
 const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it only if the request needs the screen and no screenshot came: at the beginning, or after opening an app or a site you still have to work in (it waits until that is up). Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
+/// Added to a request from the phone: the user isn't at the PC.
 const PHONE_NOTE: &str = "\n\n[Sent from the user's phone through NOVA Companion: they aren't at the PC and read your reply as text on the phone. Keep it short and lead with the answer. You can still work the PC for them: mouse, keyboard (send_input, also into terminals), apps and games. Nobody watches the screen, so don't use show_on_screen with wait: true or ask them to click: do it yourself with mouse, then look_at_screen to check it worked, and say in a sentence what you did. Some actions need their approval on the phone, NOVA asks for it by itself; a few aren't allowed from the phone at all.]";
 /// A phone conversation starts over after this long without a task.
 const PHONE_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -328,11 +328,6 @@ fn session_of<R: Runtime>(app: &AppHandle<R>) -> &Mutex<Session> {
     }
 }
 
-/// An AI provider with a key is set up (without one, NOVA still opens apps and finds files).
-pub fn ai_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
-    resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
-}
-
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
@@ -381,7 +376,7 @@ fn ai_tab_model(db: &Database, provider: Provider) -> Option<String> {
     value["state"]["models"][provider.id()].as_str().filter(|m| crate::ai::is_valid_model_id(m)).map(str::to_string)
 }
 
-/// Whether an AI is connected that can answer.
+/// An AI provider with a key is set up (without one, NOVA still opens apps and finds files).
 pub fn has_ai<R: Runtime>(app: &AppHandle<R>) -> bool {
     resolve_provider(&app.state::<Database>(), &prefs(app)).is_some()
 }
@@ -2158,8 +2153,6 @@ pub async fn run_phone<R: Runtime>(app: &AppHandle<R>, phone: Phone, text: Strin
         *last = Some(Instant::now());
         None
     };
-    // Whatever stopped the last request at the PC doesn't hold up this one.
-    crate::control::turn_started();
     let result = run_turn(app, text, false, channel).await;
     wind_up(app, &result).await;
     if let Some(saved) = saved {

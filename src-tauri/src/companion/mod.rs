@@ -416,7 +416,7 @@ pub fn status<R: Runtime>(app: &AppHandle<R>, device_id: &str) -> PcMessage {
         ts: protocol::now(),
         pc_name: pc_name(),
         busy: crate::agent::busy(app),
-        ai_ready: crate::agent::ai_ready(app),
+        ai_ready: crate::agent::has_ai(app),
         in_game: crate::assistant::in_game(app),
         media: media(),
         pending_approvals: tasks::pending_approvals(device_id),

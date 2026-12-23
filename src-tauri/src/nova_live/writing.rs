@@ -47,7 +47,7 @@ enum Cursor {
 
 /// That, and what the app calls the field.
 fn cursor(window: &pc::Target) -> (Cursor, String) {
-    if pc::runs_what_is_typed(window) || is_command_line(&window.label, "") {
+    if pc::runs_what_is_typed(window) {
         return (Cursor::CommandLine, String::new());
     }
     // Apps made of web pages only tell once someone has asked.
@@ -64,11 +64,10 @@ fn cursor(window: &pc::Target) -> (Cursor, String) {
     (Cursor::Nowhere, String::new())
 }
 
-/// Terminals that go by another name, and the one an editor has at the bottom ("Terminal 1, bash").
-/// A file called "terminal.rs" isn't one.
+/// The terminal an editor has at the bottom ("Terminal 1, bash"). A file called "terminal.rs" isn't
+/// one.
 fn is_command_line(label: &str, field: &str) -> bool {
-    const TERMINALS: &[&str] = &["putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm"];
-    TERMINALS.iter().any(|name| label.ends_with(&format!("({name})"))) || (pc::may_hold_a_command_line(label) && field.split([' ', ',']).next().is_some_and(|word| word.eq_ignore_ascii_case("terminal")))
+    pc::may_hold_a_command_line(label) && field.split([' ', ',']).next().is_some_and(|word| word.eq_ignore_ascii_case("terminal"))
 }
 
 /// Where Enter could start something: Explorer's address bar and the Start menu, or a program with
@@ -484,7 +483,6 @@ mod tests {
         assert!(!enter_may_start(Cursor::Field, "main.rs – Visual Studio Code (code)"));
         assert!(!enter_may_start(Cursor::Unknown, "Brief (winword)"));
         assert!(enter_may_start(Cursor::Field, "Downloads (explorer)"), "the address bar runs what stands in it");
-        assert!(is_command_line("server (putty)", ""));
         assert!(!is_command_line("Terminalplan – Editor (notepad)", "Texteditor"));
         assert!(!is_command_line("Chat (discord)", "Nachricht an #terminal"));
     }

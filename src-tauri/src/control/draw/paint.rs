@@ -850,8 +850,6 @@ fn unasked(target: &Target) -> Result<(), String> {
     Ok(())
 }
 
-/// Paint's controls and what they are. A window that just opened isn't ready at once, and one that
-/// is busy answers a little later.
 /// All that Paint says about itself, for the log, in lines that fit there.
 fn list(controls: &[Control]) {
     if !faultlog::on() {
@@ -862,6 +860,8 @@ fn list(controls: &[Control]) {
     }
 }
 
+/// Paint's controls and what they are. A window that just opened isn't ready at once, and one that
+/// is busy answers a little later.
 fn look_around(target: &Target, patience: Duration) -> Result<(Vec<Control>, Found), String> {
     let until = Instant::now() + patience;
     loop {
