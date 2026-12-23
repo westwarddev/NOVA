@@ -282,6 +282,10 @@ pub fn normalize(text: &str) -> String {
         words.pop();
         words.push("aus");
     }
+    if words.len() > 2 && words[0] == "schalt" && words.last() == Some(&"ein") {
+        words.pop();
+        words.push("an");
+    }
     // "Wechsel wieder zu Paint."
     if words.len() > 3 && matches!(words[0], "wechsel" | "geh") && words[1] == "wieder" {
         words.remove(1);
@@ -397,6 +401,10 @@ const SHORT_ARTICLES: &[(&str, &str)] = &[("nen", "einen"), ("ne", "eine"), ("ne
 /// button "Nicht speichern" is one all the same.
 fn refuses(said: &str) -> bool {
     let words: Vec<&str> = said.split(' ').collect();
+    // "Klick nicht" looked for a button with "nicht" in its name.
+    if words.len() == 2 && begins_command(words[0]) && matches!(words[1], "nicht" | "nichts" | "nie" | "niemals" | "nirgends") {
+        return true;
+    }
     if words.len() < 3 || !begins_command(words[0]) {
         return false;
     }
@@ -1081,7 +1089,7 @@ fn fixed(said: &str) -> Option<Command> {
         "neu laden" | "aktualisieren" | "aktualisier" | "aktualisier die seite" | "aktualisier diese seite" | "refresh" | "lad nochmal neu" | "lad das neu" | "lad diese seite neu" | "lad den tab neu" | "tab neu laden" | "nochmal neu laden" | "lad neu" | "seite neu laden" | "lad die seite neu" | "seite aktualisieren" | "reload" => Command::Browser(Reload),
         "lauter" | "mach lauter" | "lauter machen" | "louder" => Command::Media("volume_up"),
         "leiser" | "mach leiser" | "leiser machen" | "quieter" => Command::Media("volume_down"),
-        "stumm" | "auf stumm" | "stumm schalten" | "lautstärke aus" | "ton aus" | "ton weg" | "ton stumm" | "sound aus" | "pc stumm" | "lautlos" | "mute" | "stummschalten" => Command::Media("mute"),
+        "stumm" | "auf stumm" | "auf lautlos" | "stumm schalten" | "lautstärke aus" | "ton aus" | "ton weg" | "ton stumm" | "sound aus" | "pc stumm" | "lautlos" | "mute" | "stummschalten" => Command::Media("mute"),
         "ton an" | "ton ein" | "lautstärke an" | "unmute" | "sound an" | "stummschaltung aus" | "stummschaltung aufheben" | "ton wieder an" | "stumm aus" => Command::Media("unmute"),
         "pause" | "pausier" | "pausieren" | "auf pause" | "pause machen" | "pause drücken" | "drück pause" | "drück auf pause" | "drück die pause taste" | "pausier das" | "pausier es" | "video pause" | "musik pause" | "beende die musik" | "beende das video" | "beende das lied" | "musik beenden" | "video beenden" | "video auf pause" | "musik auf pause" | "lied auf pause" | "song auf pause" | "setz das video auf pause" | "setz die musik auf pause" | "setz das lied auf pause" | "pausier den song" | "film pause" | "stopp den film" | "stopp das lied" | "pausier den film" | "pausier das lied" | "lied aus" | "song aus" | "film anhalten" | "film stoppen" | "musik aus" | "musik stoppen" | "musik pausieren" | "musik anhalten" | "stopp die musik" | "stopp musik" | "stopp das video" | "stopp video" | "halt die musik an" | "halt musik an" | "halt das video an" | "halt video an" | "halt den film an" | "halt das lied an" | "musik stopp" | "video stopp" | "film stopp" | "video aus" | "video stoppen" | "video pausieren" | "video anhalten"
         | "pausier die musik" | "pausier musik" | "pausier das video" | "pausier video" | "halt an" | "anhalten" => Command::Media("pause"),
@@ -2255,6 +2263,7 @@ mod tests {
         assert_eq!(all_fast("Drück dreimal runter"), all_fast("Drück dreimal Pfeil runter"));
         assert_eq!(fast("Mach mal Enter"), fast("Drück Enter"));
         assert_eq!(fast("Zoome rein"), fast("Zoom rein"));
+        assert_eq!(fast("Schalt die Musik ein"), fast("Schalt die Musik an"));
         assert_eq!(fast("Halt den Film an"), fast("Halt das Video an"));
         assert_eq!(fast("Mach mir mal ein bisschen Musik an"), Command::Media("play"));
         assert_eq!(parse_all("Klick auf Weiter und Fertig"), [Parsed::Ai]);
@@ -2518,7 +2527,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick nicht", "Such nicht", "Klick jetzt nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
