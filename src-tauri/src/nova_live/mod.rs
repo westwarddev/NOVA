@@ -1178,6 +1178,9 @@ fn act<R: Runtime>(app: &AppHandle<R>, stop: &AtomicBool, memory: &mut Hands, te
                 Some(command) => command,
                 None => return show(app, Some("Es gibt noch nichts zum Wiederholen.".into()), None),
             },
+            // "Wechsel zu Word und mach es groß" while Word isn't open starts it: what comes next waits
+            // for its window, or it would be done to the one in front now.
+            Command::SwitchTo(name) if !deeds::is_open(&name) => Command::Open(name),
             command => command,
         };
         if command == Command::Halt {
@@ -1349,11 +1352,13 @@ pub fn open_only<R: Runtime>(app: &AppHandle<R>, text: &str) -> Option<Result<St
         .into_iter()
         .map(|p| match p {
             Parsed::Fast(command @ (Command::Open(_) | Command::Search { site: Some(_), .. })) => Some(command),
+            // "Zeig mir Word". "Wechsel zu Deutsch" is said to the AI.
+            Parsed::Fast(Command::SwitchTo(name)) if command::is_program(&name) => Some(Command::SwitchTo(name)),
             _ => None,
         })
         .collect::<Option<_>>()?;
     // All of it or nothing: the AI, which gets the whole request, would open the first one again.
-    if commands.len() > 1 && !commands.iter().all(|command| !matches!(command, Command::Open(name) if !knows(app, name))) {
+    if commands.len() > 1 && !commands.iter().all(|command| !matches!(command, Command::Open(name) | Command::SwitchTo(name) if !knows(app, name))) {
         return None;
     }
     let mut memory = Hands::default();
