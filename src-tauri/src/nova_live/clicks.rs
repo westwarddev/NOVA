@@ -80,9 +80,7 @@ pub fn here(hand: Hand) -> Result<Done, String> {
         if window.label.ends_with("(smartscreen)") {
             return Ok(Done::No("Diese Frage von Windows beantwortest du lieber selbst.".into()));
         }
-        let there = pc::control_at(x, y, Duration::from_millis(400));
-        let is_file = |kind: &str| matches!(kind, "item" | "tree" | "cell" | "input");
-        if let Some(there) = there.filter(|there| if is_file(there.kind) { starts_a_program(&window.label, &there.name, hand) } else { for_the_ai(&window, &there.name, hand) }) {
+        if let Some(there) = pc::control_at(x, y, Duration::from_millis(400)).filter(|there| for_the_ai_there(&window, there.kind, &there.name, hand)) {
             return Err(format!("Unter dem Mauszeiger liegt „{}“, und das klicke ich nicht einfach so an.", short(&there.name)));
         }
         if pc::is_dialog(hwnd) && super::grave(&window) {
@@ -93,6 +91,23 @@ pub fn here(hand: Hand) -> Result<Done, String> {
         Ok(_) => Ok(Done::Did(match hand { Hand::Left => "Geklickt", Hand::Double => "Doppelt geklickt", Hand::Right => "Rechts geklickt" }.into())),
         Err(why) => Ok(Done::No(why)),
     }
+}
+
+/// Whether a click on what lies under the pointer is one for the AI, by its kind and name.
+fn for_the_ai_there(window: &pc::Target, kind: &str, name: &str, hand: Hand) -> bool {
+    match kind {
+        "item" | "tree" | "cell" | "input" => starts_a_program(&window.label, name, hand),
+        "link" => for_the_ai(window, &without_the_part(name), hand),
+        _ => for_the_ai(window, name, hand),
+    }
+}
+
+/// "Let's Play Teil 3" is a video and shares nothing: a title without the number of its part. All
+/// its other words go on counting.
+fn without_the_part(title: &str) -> String {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let numbered = |i: usize| words[i].trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("teil") && words.get(i + 1).is_some_and(|next| next.starts_with(|c: char| c.is_ascii_digit()));
+    (0..words.len()).filter(|&i| !numbered(i)).map(|i| words[i]).collect::<Vec<_>>().join(" ")
 }
 
 /// Buying, sending, deleting, logging in, installing: by its name on the button, however it was picked.
@@ -1275,6 +1290,21 @@ mod tests {
         let (asked, note) = wish(&spots, 2, Hand::Right);
         assert!(asked == "Rechtsklick auf Nummer 13" && note.contains("„Teilen“ there, number 2 of 2 with that name, counted from the top."), "{asked}: {note}");
         assert_eq!(wish(&spots, 1, Hand::Double).0, "Doppelklick auf Nummer 12");
+    }
+
+    #[test]
+    fn klick_on_a_video_opens_it_though_it_is_teil_3_of_something() {
+        let chrome = pc::Target { hwnd: 1, pid: 1, label: "YouTube - Google Chrome (chrome)".into() };
+        for title in ["Minecraft Let's Play Teil 3 von Gronkh 20 Minuten", "Mathe Klausur Vorbereitung (Teil 2) 30 Minuten", "Teil 1: Der Anfang"] {
+            assert!(!for_the_ai_there(&chrome, "link", title, Hand::Left), "{title}");
+        }
+        for (kind, name) in [
+            ("link", "Teil 3 jetzt kaufen"), ("link", "Sony Kopfhörer schwarz jetzt kaufen"), ("link", "Alle 12 Nachrichten aus dem Ordner löschen"), ("link", "Beitrag teilen"), ("link", "Teil das mit 3 Freunden"),
+            ("link", "obs-studio.exe Teil 1"), ("button", "Senden"), ("button", "Teil 3"),
+        ] {
+            assert!(for_the_ai_there(&chrome, kind, name, Hand::Left), "{name}");
+        }
+        assert!(!for_the_ai_there(&chrome, "item", "Rechnung bezahlt.pdf", Hand::Left), "a file is only marked");
     }
 
     #[test]
