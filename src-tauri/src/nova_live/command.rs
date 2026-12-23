@@ -1233,7 +1233,7 @@ pub fn is_halt(text: &str) -> bool {
     let said = normalize(text);
     let mut words: Vec<&str> = said.split(' ').filter(|w| !matches!(*w, "nova" | "hey" | "nein" | "bitte" | "ok" | "okay" | "sofort" | "mal" | "jetzt" | "und" | "kurz")).collect();
     words.dedup();
-    matches!(words.join(" ").as_str(), "stopp" | "stop" | "stoppen" | "stopp das" | "warte einen moment" | "halt" | "halt stopp" | "halt stop" | "halt an" | "anhalten" | "warte" | "abbrechen" | "abbruch" | "brich ab" | "brich das ab" | "hör auf" | "hör auf damit" | "aufhören" | "lass das" | "lass es" | "vergiss es" | "vergiss das" | "schluss" | "aus")
+    matches!(words.join(" ").as_str(), "stopp" | "stop" | "stoppen" | "stopp das" | "warte einen moment" | "halt" | "halt stopp" | "halt stop" | "halt an" | "anhalten" | "warte" | "abbrechen" | "abbruch" | "brich ab" | "brich das ab" | "hör auf" | "hör auf damit" | "aufhören" | "lass das" | "lass es" | "lass gut sein" | "lass es gut sein" | "vergiss es" | "vergiss das" | "schluss" | "aus")
 }
 
 /// "Stopp", "Live beenden": NOVA is to be quiet, also in the middle of a reply it reads aloud.
@@ -2764,7 +2764,7 @@ mod tests {
 
     #[test]
     fn stopp_means_the_work_and_live_only_by_name() {
-        for said in ["Stopp kurz", "Stopp das", "Warte mal kurz", "Warte einen Moment", "Stopp!", "Nein, stopp.", "Hey NOVA, stopp", "Halt", "Stopp, stopp!", "Hör auf damit", "Brich ab"] {
+        for said in ["Stopp kurz", "Stopp das", "Warte mal kurz", "Warte einen Moment", "Stopp!", "Nein, stopp.", "Hey NOVA, stopp", "Halt", "Stopp, stopp!", "Hör auf damit", "Brich ab", "Lass gut sein", "Lass es mal gut sein"] {
             assert!(is_halt(said), "{said}");
             assert_eq!(meanwhile(said), Meanwhile::Nothing, "{said}");
         }
