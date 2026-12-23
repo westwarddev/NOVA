@@ -1556,9 +1556,9 @@ fn window(said: &str) -> Option<Command> {
 
 /// "Wechsel zu Discord", "Hol Spotify nach vorne", "Geh zu Word".
 fn switch(said: &str) -> Option<String> {
-    let name = ["wechsel zurück zu ", "wechsel zu ", "wechsel zum ", "wechsel zur ", "wechsel auf ", "wechsel in ", "wechsel nach ", "spring zu ", "geh zurück zu ", "geh rüber zu ", "zurück zu ", "geh wieder zu ", "geh zu ", "geh in "]
+    let name = ["wechsel zurück zu ", "wechsel zu ", "wechsel zum ", "wechsel zur ", "wechsel auf ", "wechsel in ", "wechsel nach ", "spring zu ", "geh zurück zu ", "geh rüber zu ", "rüber zu ", "zurück zu ", "zurück zum ", "zurück zur ", "zurück in ", "geh wieder zu ", "geh zu ", "geh in "]
         .iter()
-        .find_map(|verb| said.strip_prefix(verb).filter(|name| *verb != "geh in " || is_program(name)))
+        .find_map(|verb| said.strip_prefix(verb).filter(|name| !matches!(*verb, "geh in " | "rüber zu " | "zurück zum " | "zurück zur " | "zurück in ") || is_program(name)))
         .or_else(|| ["hol ", "bring ", "zeig ", "mach "].iter().find_map(|verb| {
             let rest = said.strip_prefix(verb)?;
             [" nach vorne", " nach vorn", " in den vordergrund", " wieder vor", " her"].iter().find_map(|end| rest.strip_suffix(end)).or_else(|| rest.strip_suffix(" zurück").filter(|name| is_program(bare_name(name).0)))
@@ -1567,6 +1567,8 @@ fn switch(said: &str) -> Option<String> {
         .or_else(|| said.strip_suffix(" nach vorne").or_else(|| said.strip_suffix(" nach vorn")).filter(|name| name.split(' ').count() <= 2 || is_program(bare_name(name).0)))
         .or_else(|| said.strip_prefix("wechsel ").filter(|name| is_program(name)))?;
     let name = name.strip_prefix("mir ").unwrap_or(name);
+    // "Geh zu Discord zurück."
+    let name = name.strip_suffix(" zurück").unwrap_or(name);
     window_name(name).filter(|name| !name.is_empty() && site(name).is_none())
 }
 
@@ -1578,7 +1580,7 @@ const CLICK_VERBS: &[(&str, Hand)] = &[
 /// Words of a place or a look: what is meant shows only on the screen, and the AI sees it.
 const ONLY_SEEN: &[&str] = &[
     "oben", "unten", "links", "rechts", "hier", "da", "dort", "daneben", "darunter", "darüber", "drüber", "drunter", "erste", "ersten", "erstes", "zweite", "zweiten", "dritte", "dritten", "letzte", "letzten", "letztes", "das", "es", "ihn", "sie", "irgendwo", "mitte", "rote", "roten", "blaue", "blauen", "grüne", "grünen", "gelbe", "gelben",
-    "geht", "klappt", "geklappt", "funktioniert", "sagt", "ganze", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
+    "geht", "klappt", "geklappt", "funktioniert", "sagt", "ganze", "passiert", "nichts", "bild", "video", "drauf", "darauf", "stelle", "neben", "unter", "über", "große", "großen", "kleine", "kleinen", "und", "dann", "was", "wo", "der", "die", "den", "dem", "mit", "von", "irgendwas", "etwas", "dieses", "diesen", "diese",
 ];
 const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "tab", "feld", "textfeld", "menü", "menüpunkt", "symbol", "icon", "eintrag", "option", "punkt", "ordner", "datei", "wort", "farbe"];
 
@@ -2033,6 +2035,8 @@ fn open(said: &str) -> Option<String> {
         return (is_name(name) && (!article || known(name)) && name.split(' ').count() <= 3).then(|| name.to_string());
     }
     let (name, _) = bare_name(name.strip_suffix(" auf").unwrap_or(name));
+    // "Öffne noch schnell Word."
+    let name = name.strip_prefix("schnell ").unwrap_or(name);
     // "Öffne mein Spotify", "meinen Browser". "Meine Fotos" are pictures, not the app.
     let name = ["mein ", "meine ", "meinen ", "unser ", "unseren "].iter().find_map(|mine| name.strip_prefix(mine)).filter(|name| is_program(name) && !matches!(*name, "fotos" | "kalender" | "mail")).unwrap_or(name);
     // "Öffne Paint Paint": said twice, or heard twice.
@@ -2268,6 +2272,9 @@ mod tests {
         assert_eq!(fast("Bring das Fenster auf den anderen Monitor"), Command::Window { name: String::new(), how: WindowMove::OtherScreen });
         assert_eq!(fast("Verschieb Chrome auf Monitor 2"), Command::Window { name: "chrome".into(), how: WindowMove::OtherScreen });
         assert_eq!(fast("Schließ das Chrome-Fenster"), Command::Close("chrome".into()));
+        assert_eq!(fast("Geh zu Discord zurück"), Command::SwitchTo("discord".into()));
+        assert_eq!(fast("Zurück zum Browser"), Command::SwitchTo("browser".into()));
+        assert_eq!(parse("Zurück zum Thema"), Parsed::Ai);
         assert_eq!(fast("Hol Discord zurück"), Command::SwitchTo("discord".into()));
         assert_eq!(fast("Schließe bitte den Microsoft Store"), Command::Close("microsoft store".into()));
         assert_eq!(fast("Mach Discord zu"), Command::Close("discord".into()));
@@ -2511,7 +2518,7 @@ mod tests {
 
     #[test]
     fn what_nova_is_told_not_to_do_is_not_done() {
-        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
+        for said in ["Klick nicht auf Senden", "Klick bloß nicht auf Senden", "Drück nicht Enter", "Drück bloß nicht auf Enter", "Such nicht nach Katzen", "Schließ nie Discord", "Öffne kein Paint", "Google das nicht", "Mach ihn zu", "Öffne Paint um 5 Uhr", "Öffne später Paint", "Schließ Discord nachher", "Klick auf Weiter in 10 Minuten", "Such später nach Katzen", "Klick auf Weiter geht nicht", "Klick auf Weiter hat nichts gebracht", "Such das auf YouTube", "Such ihn auf Instagram", "Such auf Spotify Drake", "Öffne Spotify und such Drake", "Such mir was Schönes", "Öffne Paint statt Word", "Öffne Paint als Administrator", "Drück die ganze Zeit E", "Öffne das oberste", "Mach den Rechner aus", "Rechner aus"] {
             assert_eq!(parse(said), Parsed::Ai, "{said}");
         }
         assert_eq!(lead("Öffne Paint, sobald Word zu ist"), None);
