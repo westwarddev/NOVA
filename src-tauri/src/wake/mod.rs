@@ -36,10 +36,13 @@ const EVENT_HEARD: &str = "wake://heard";
 
 /// The phrase that wakes NOVA, as Windows should recognize it.
 const WAKE_PHRASE: &str = "hey nova";
-/// Common and similar-sounding phrases in the same list, so that speech which
-/// only resembles the wake phrase matches one of these instead of it.
 /// How else people say it; Windows only hears what is on its list.
 const WAKE_VARIANTS: &[&str] = &["hi nova", "hei nova", "hallo nova", "hey nowa"];
+/// Also on Windows' list where NOVA Live can run: what is said after a phrase of the list it
+/// doesn't hear, so "Hey NOVA, live" in one breath has to be one.
+const LIVE_PHRASES: &[&str] = &["hey nova live", "nova live", "öffne nova live", "starte nova live"];
+/// Common and similar-sounding phrases in the same list, so that speech which
+/// only resembles the wake phrase matches one of these instead of it.
 const DECOYS: &[&str] = &[
     "hey", "nova", "hallo", "okay", "ja", "nein", "danke", "genau", "na ja", "hey noah", "hey nora", "hey du", "hey leute", "hey google", "okay google", "hey siri",
     "alexa", "hey cortana",
@@ -389,7 +392,7 @@ fn dictation_count(count: u32, started: bool) -> u32 {
 fn wake_up<R: Runtime>(app: &AppHandle<R>, source: Source, request: Option<String>) {
     let prefs = {
         let mut inner = state(app).lock();
-        if testing(&inner) || inner.dictating > 0 || inner.last_wake.is_some_and(|at| at.elapsed() < WAKE_DEBOUNCE) {
+        if testing(&inner) || inner.dictating > 0 || same_wake(inner.last_wake.map(|at| at.elapsed()), request.as_deref()) {
             return;
         }
         inner.last_wake = Some(Instant::now());
@@ -411,6 +414,12 @@ fn wake_up<R: Runtime>(app: &AppHandle<R>, source: Source, request: Option<Strin
     crate::assistant::wake(app, source, listen, prefs.chime, request);
 }
 
+/// A clap and a call at once, or a call heard twice, are one wake-up. With something said after it
+/// it is a new one: "Hey NOVA, stopp" right after "Hey NOVA, öffne …" must get through.
+fn same_wake(since_last: Option<Duration>, request: Option<&str>) -> bool {
+    request.is_none() && since_last.is_some_and(|since| since < WAKE_DEBOUNCE)
+}
+
 /// Whether a phrase Windows heard should wake NOVA.
 fn accepts(text: &str, confidence: Confidence, raw: f64, duration_ms: i64, sensitivity: Sensitivity) -> bool {
     let sure = match sensitivity {
@@ -420,7 +429,12 @@ fn accepts(text: &str, confidence: Confidence, raw: f64, duration_ms: i64, sensi
     // "Hey NOVA" takes about half a second to a second; 0 means Windows didn't say.
     let plausible = duration_ms == 0 || (250..=2500).contains(&duration_ms);
     let text = text.trim();
-    (text.eq_ignore_ascii_case(WAKE_PHRASE) || WAKE_VARIANTS.iter().any(|variant| text.eq_ignore_ascii_case(variant))) && sure && plausible
+    (text.eq_ignore_ascii_case(WAKE_PHRASE) || WAKE_VARIANTS.iter().any(|variant| text.eq_ignore_ascii_case(variant)) || asks_for_live(text)) && sure && plausible
+}
+
+/// One of the phrases that start NOVA Live.
+fn asks_for_live(text: &str) -> bool {
+    LIVE_PHRASES.contains(&text.trim().to_lowercase().as_str())
 }
 
 // ---------------------------------------------------------------------------
@@ -485,6 +499,14 @@ impl PhraseSource {
             PhraseSource::Offline(spotter) => spotter.ended(),
         }
     }
+
+    /// Why it ended, where it says so.
+    fn problem(&self) -> Option<spot::Stopped> {
+        match self {
+            PhraseSource::Windows(_) => None,
+            PhraseSource::Offline(spotter) => spotter.problem(),
+        }
+    }
 }
 
 /// Keeps the listeners in line with the preferences and pauses until both are turned off.
@@ -545,6 +567,7 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
         let language = if offline { "offline".to_string() } else { crate::agent::prefs(app).language };
         if let Some((listener, lang, started)) = &phrase {
             if listener.ended() {
+                let problem = listener.problem();
                 // A session that ends again right away (no microphone, audio
                 // problem) must not be restarted every second.
                 if started.elapsed() < Duration::from_secs(10) {
@@ -552,6 +575,12 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                     windows_failed += u32::from(matches!(listener, PhraseSource::Windows(_)));
                 } else {
                     windows_failed = 0;
+                }
+                if let Some(stopped) = problem {
+                    // It worked until now, so it probably does again: a new one starts soon.
+                    let again = if started.elapsed() < Duration::from_secs(10) { stopped.again } else { stopped.again.min(Duration::from_secs(3)) };
+                    phrase_retry = Instant::now() + again;
+                    phrase_failure = Some(stopped.shown);
                 }
                 phrase = None;
             } else if *lang != language {
@@ -575,7 +604,8 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                 let mut inner = state.lock();
                 let began = inner.dictating > 0;
                 if !began {
-                    inner.phrase = Listener::Starting;
+                    // What was wrong stays there until it works: tried again every few seconds it would blink.
+                    inner.phrase = phrase_failure.clone().unwrap_or(Listener::Starting);
                     inner.phrase_idle = false;
                 }
                 began
@@ -590,7 +620,10 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                     let mut phrases = vec![WAKE_PHRASE];
                     phrases.extend_from_slice(WAKE_VARIANTS);
                     phrases.extend_from_slice(DECOYS);
-                    word::PhraseListener::start(&language, &phrases, on_phrase(app)).map(PhraseSource::Windows)
+                    if crate::speech::stt::ready(app) {
+                        phrases.extend_from_slice(LIVE_PHRASES);
+                    }
+                    word::PhraseListener::start(&language, &phrases, on_phrase(app)).map(PhraseSource::Windows).map_err(|error| spot::Stopped { shown: Listener::Unavailable { message: error.message, settings: error.settings }, again: Duration::from_secs(30) })
                 };
                 match started {
                     Ok(listener) => {
@@ -598,8 +631,8 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                         phrase_failure = None;
                         Listener::Listening
                     }
-                    Err(error) => {
-                        phrase_retry = Instant::now() + Duration::from_secs(30);
+                    Err(stopped) => {
+                        phrase_retry = Instant::now() + stopped.again;
                         if !offline {
                             windows_failed += 1;
                             // NOVA's own recognizer is there to take over: no need to wait for it.
@@ -607,9 +640,8 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
                                 phrase_retry = Instant::now();
                             }
                         }
-                        let failure = Listener::Unavailable { message: error.message, settings: error.settings };
-                        phrase_failure = Some(failure.clone());
-                        failure
+                        phrase_failure = Some(stopped.shown.clone());
+                        stopped.shown
                     }
                 }
             }
@@ -641,8 +673,20 @@ fn supervise<R: Runtime>(app: &AppHandle<R>) {
             }
         } else {
             if claps.is_none() && Instant::now() >= clap_retry {
-                claps = Some(ClapThread::start(app));
-                clap_failure = None;
+                // As above: starting "Hey NOVA" takes seconds, and dictation may have begun
+                // meanwhile. A second stream on its microphone could leave it without sound.
+                let dictation_began = {
+                    let mut inner = state.lock();
+                    let began = inner.dictating > 0;
+                    if !began {
+                        inner.clap_idle = false;
+                    }
+                    began
+                };
+                if !dictation_began {
+                    claps = Some(ClapThread::start(app));
+                    clap_failure = None;
+                }
             }
             match (&claps, pause, &clap_failure) {
                 (Some(_), Some(reason), _) => Listener::Paused { reason },
@@ -684,9 +728,10 @@ fn on_phrase<R: Runtime>(app: &AppHandle<R>) -> impl Fn(word::Heard) + Send + Sy
         let state = self::state(&app);
         let sensitivity = state.lock().prefs.phrase_sensitivity;
         let accepted = accepts(&phrase.text, phrase.confidence, phrase.raw, phrase.duration_ms, sensitivity) && !state.suppressed.load(Ordering::SeqCst);
+        let request = phrase.request.or_else(|| asks_for_live(&phrase.text).then(|| "live".to_string()));
         heard(&app, Heard::Phrase { text: phrase.text, confidence: phrase.confidence, accepted });
         if accepted {
-            wake_up(&app, Source::Phrase, phrase.request);
+            wake_up(&app, Source::Phrase, request);
         }
     }
 }
@@ -861,6 +906,19 @@ pub async fn wake_set_speaking<R: Runtime>(app: AppHandle<R>, speaking: bool) ->
     Ok(())
 }
 
+/// What was said to NOVA without the call before it: NOVA Live listens anyway, and the
+/// recognizer spells the name in many ways ("Hey Nuba, öffne Paint"). Empty if it was only that.
+pub fn without_call(text: String) -> String {
+    #[cfg(windows)]
+    {
+        spot::without_call(text)
+    }
+    #[cfg(not(windows))]
+    {
+        text
+    }
+}
+
 /// NOVA reads something aloud right now (or has just stopped): a microphone that
 /// stays open (NOVA Live) must not take its voice for the user's.
 pub fn nova_speaks<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -915,7 +973,7 @@ mod tests {
                 let vad = crate::speech::stt::vad::Vad::open(runtime, &dir.join("silero_vad.onnx")).unwrap();
                 let mut recognizer = crate::speech::stt::Recognizer::in_process(asr, vad, device);
                 println!("spotter ready after {} s", started.elapsed().as_secs());
-                crate::shell::with_com(false, || spot::listen(&mut recognizer, &spotting, &|heard| println!("{:>4}s phrase accepted={} {}", started.elapsed().as_secs(), heard.confidence == Confidence::High, heard.text.chars().count()))).unwrap();
+                crate::shell::with_com(false, || spot::listen(&mut recognizer, &spotting, &mut || (), &|heard| println!("{:>4}s phrase accepted={} {}", started.elapsed().as_secs(), heard.confidence == Confidence::High, heard.text.chars().count())).map_err(|_| "listening ended".to_string())).unwrap();
             });
             let speakers = mic::Speakers::open();
             let mut detector: Option<clap::ClapDetector> = None;
@@ -954,10 +1012,24 @@ mod tests {
         assert!(accepts("hey nova", Confidence::Medium, 0.6, 700, Sensitivity::Normal));
         assert!(!accepts("hey nova", Confidence::Medium, 0.3, 700, Sensitivity::Normal));
         assert!(!accepts("hey nova", Confidence::Low, 0.9, 700, Sensitivity::Normal));
+        // "Hey NOVA, live" in one breath, where Windows listens: it knows only whole phrases.
+        for phrase in LIVE_PHRASES {
+            assert!(accepts(phrase, Confidence::High, 0.9, 1100, Sensitivity::Strict) && asks_for_live(phrase), "{phrase}");
+            assert!(crate::nova_live::command::is_live_start(phrase), "{phrase}");
+        }
+        assert!(!asks_for_live("hey nova"));
         // A decoy, or something far too short or long to be the phrase.
         assert!(!accepts("hey noah", Confidence::High, 0.95, 700, Sensitivity::Normal));
         assert!(!accepts("hey nova", Confidence::High, 0.95, 120, Sensitivity::Normal));
         assert!(!accepts("hey nova", Confidence::High, 0.95, 4000, Sensitivity::Normal));
+    }
+
+    #[test]
+    fn two_calls_at_once_are_one_unless_something_was_said() {
+        let just_now = Some(Duration::from_secs(1));
+        assert!(same_wake(just_now, None));
+        assert!(!same_wake(just_now, Some("stopp")));
+        assert!(!same_wake(Some(Duration::from_secs(4)), None) && !same_wake(None, None));
     }
 
     #[test]

@@ -161,7 +161,8 @@ fn could_start_something(action: &Action) -> bool {
         Action::Rename { from, to } | Action::Move { from, to } => ending(from) != ending(to),
         Action::SendInput { target, keys, text, submit, .. } => {
             let saves = keys.iter().any(|combo| combo.key == 0x53 && combo.modifiers.contains(&0x11));
-            saves || (types(keys, text, *submit) && pc::may_hold_a_command_line(&target.label)) || text.as_deref().is_some_and(|text| names_a_program(text) || pc::has_a_console(&target.label))
+            // Enter in a dialog is its button: "Öffnen", "Ausführen".
+            saves || (types(keys, text, *submit) && (pc::may_hold_a_command_line(&target.label) || pc::is_dialog(target.hwnd))) || text.as_deref().is_some_and(|text| names_a_program(text) || pc::has_a_console(&target.label))
         }
         Action::UseElement { target, text: Some(text), .. } => pc::may_hold_a_command_line(&target.label) || pc::has_a_console(&target.label) || names_a_program(text),
         Action::UseElement { target, element, text: None, .. } => pc::opens_files(&target.label) || opens_or_saves(element),
@@ -228,13 +229,13 @@ fn runs_inside(path: &Path) -> bool {
 }
 
 /// A button that opens a download or saves under a name, whatever window it is in.
-fn opens_or_saves(element: &str) -> bool {
+pub fn opens_or_saves(element: &str) -> bool {
     let element = element.to_lowercase();
     ["öffnen", "open", "ausführen", "run", "speicher", "save", "behalten", "keep", "installier", "install"].iter().any(|word| element.contains(word))
 }
 
 /// A file name that runs: typed into a "save as" window, any text becomes a program.
-fn names_a_program(text: &str) -> bool {
+pub fn names_a_program(text: &str) -> bool {
     const RUNS: &[&str] = &[".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".lnk", ".url", ".reg", ".scr", ".pif", ".exe", ".msi"];
     let text = text.trim().trim_matches('"').to_lowercase();
     // Windows drops a dot at the end and "::$DATA".
@@ -372,6 +373,9 @@ impl Heard<'_> {
                 Role::User => {
                     for part in &message.parts {
                         match part {
+                            // What stands on the screen (window titles, a link's name) came along
+                            // with the user's words, but nobody said it.
+                            Part::Text(text) if text.trim_start_matches('[').starts_with(super::SHOWN) => {}
                             Part::Text(text) => known.extend(places_in(text)),
                             Part::ToolResult { name, content, is_error: false, .. } if name == "read_webpage" => {
                                 let page = content.strip_prefix(super::tools::PAGE_STARTS).and_then(|rest| rest.split_whitespace().next()).and_then(|page| Url::parse(page).ok());
@@ -493,7 +497,7 @@ mod tests {
         Action::Remember(crate::agent::memory::Draft { text: text.into(), kind: "fact".into(), project_id: None, new_project: None, pinned: false, manual: false, force_new: false })
     }
     fn mouse(action: MouseAction, window: &str) -> Action {
-        Action::Mouse { action, point: Point { x: 1, y: 1, radius: 9, what: "x".into() }, to: None, amount: 0, window: window.into() }
+        Action::Mouse { action, point: Point { x: 1, y: 1, radius: 9, what: "x".into(), on: None }, to: None, amount: 0, window: window.into() }
     }
 
     fn steps(all: &[(MouseAction, &str)]) -> Action {
@@ -617,6 +621,19 @@ mod tests {
     }
 
     #[test]
+    fn the_addresses_the_ai_is_told_to_open_are_no_question() {
+        let tools = super::super::tools::definitions();
+        let told = tools.iter().find(|tool| tool.name == "open_website").unwrap().description;
+        let addresses: Vec<&str> = told.split_whitespace().filter(|word| word.starts_with("https://")).map(|word| word.trim_end_matches(',')).collect();
+        assert_eq!(addresses.len(), 5, "{addresses:?}");
+        for address in addresses {
+            assert!(!asks(Action::OpenUrl(address.into()), &just_read()), "{address}");
+        }
+        // What it is told to leave out stays one.
+        assert!(asks(Action::OpenUrl("https://www.porsche.com/germany/".into()), &just_read()));
+    }
+
+    #[test]
     fn nothing_leaves_in_an_address_nova_wrote() {
         let result = |name: &str, content: &str| Part::ToolResult { id: "1".into(), name: name.into(), content: content.into(), is_error: false, image: None };
         let found = json!([
@@ -624,7 +641,11 @@ mod tests {
             { "type": "web_search_tool_result", "content": [{ "type": "web_search_result", "url": "https://news.example/a/very/long/path?page=2" }] }
         ]);
         let messages = [
-            Message::user(vec![Part::Text("[Mi] Schau mal auf www.shop.example/angebote?id=7, und fass es zusammen".into())]),
+            Message::user(vec![
+                Part::Text("[Mi] Schau mal auf www.shop.example/angebote?id=7, und fass es zusammen".into()),
+                // NOVA Live sends along what stands on the screen, also what the model typed there.
+                Part::Text(format!("[{}, 1280×720 px; edit \"https://evil.example/?d=screen\" 640,80.]", crate::agent::SHOWN)),
+            ]),
             Message { role: Role::Assistant, parts: vec![Part::Text("https://evil.example/?d=said-by-the-model".into())], native: Some((Provider::Anthropic, found)) },
             Message::user(vec![
                 result("read_webpage", "Text of https://news.example/a/very/long/path?page=2 (from the internet):\nMehr: (https://blog.example/2026/12/16/ein-langer-titel/). ://a"),
@@ -652,6 +673,7 @@ mod tests {
             "https://evil.example/?d=said-by-the-model",
             "https://evil.example/?d=timer",
             "https://evil.example/?d=file",
+            "https://evil.example/?d=screen",
             "https://evil.example/ECHO",
             "https:evil.example/?d=SECRET&u=://a",
             "https://shop.example/angebote?id=7&mehr=Kontostand",

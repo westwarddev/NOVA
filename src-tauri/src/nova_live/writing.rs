@@ -12,6 +12,7 @@ use super::command::{self, Command, Parsed};
 use super::deeds::hands_off;
 use super::dictate::{self, Dictated, Typed};
 use super::{front_window, is_browser, lock, show, update, Done, Hands, Phase};
+use crate::agent::guard::names_a_program;
 use crate::agent::pc;
 
 /// A dictation that runs, with what was written so far (to take it back).
@@ -46,7 +47,7 @@ enum Cursor {
 
 /// That, and what the app calls the field.
 fn cursor(window: &pc::Target) -> (Cursor, String) {
-    if is_command_line(&window.label, "") {
+    if pc::runs_what_is_typed(window) || is_command_line(&window.label, "") {
         return (Cursor::CommandLine, String::new());
     }
     // Apps made of web pages only tell once someone has asked.
@@ -63,48 +64,49 @@ fn cursor(window: &pc::Target) -> (Cursor, String) {
     (Cursor::Nowhere, String::new())
 }
 
-/// An editor that doesn't say so itself.
-fn writes_anywhere(window: &pc::Target) -> bool {
-    pc::is_for_writing(&window.label)
-}
-
 /// Terminals that go by another name, and the one an editor has at the bottom ("Terminal 1, bash").
 /// A file called "terminal.rs" isn't one.
 fn is_command_line(label: &str, field: &str) -> bool {
     const TERMINALS: &[&str] = &["putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm"];
-    pc::is_terminal(label) || TERMINALS.iter().any(|name| label.ends_with(&format!("({name})"))) || (pc::may_hold_a_command_line(label) && field.split([' ', ',']).next().is_some_and(|word| word.eq_ignore_ascii_case("terminal")))
+    TERMINALS.iter().any(|name| label.ends_with(&format!("({name})"))) || (pc::may_hold_a_command_line(label) && field.split([' ', ',']).next().is_some_and(|word| word.eq_ignore_ascii_case("terminal")))
 }
 
-/// A program with a terminal in it that doesn't tell where the keyboard is: Enter could run what
-/// stands there.
-fn enter_is_blind(cursor: Cursor, label: &str) -> bool {
-    cursor == Cursor::Unknown && pc::may_hold_a_command_line(label)
+/// Where Enter could start something: Explorer's address bar and the Start menu, or a program with
+/// a terminal in it that doesn't tell where the keyboard is.
+fn enter_may_start(cursor: Cursor, label: &str) -> bool {
+    pc::opens_files(label) || cursor == Cursor::Unknown && pc::may_hold_a_command_line(label)
+}
+
+/// An editor that doesn't say so itself. Not its dialogs: "n" is "Nicht speichern" there.
+fn writes_anywhere(window: &pc::Target) -> bool {
+    pc::is_for_writing(&window.label) && !pc::is_dialog(window.hwnd)
 }
 
 const NO_SECRETS: &str = "Passwörter und Kartennummern tippe ich nicht. Das machst du selbst.";
 const NO_FIELD: &str = "Klick zuerst in das Feld, in das ich schreiben soll.";
-const NO_ENTER: &str = "Ich sehe hier nicht, ob das ein Terminal ist. Drück Enter bitte selbst.";
+const NO_ENTER: &str = "Enter könnte hier etwas starten. Drück es bitte selbst.";
 const NO_TERMINAL: &str = "In ein Terminal diktiere ich nichts: Dort wäre jeder Satz ein Befehl.";
 
 /// "Schreib …", "Tippe … und drück Enter".
 pub fn once(typed: &Typed) -> Result<Done, String> {
     let Some(front) = front_window() else { return Ok(Done::Ai) };
     // A command for a terminal is the AI's: it looks at what it would run, and asks.
-    if pc::is_terminal(&front.label) || (!typed.sure && hands_off(&front).is_some()) {
+    if pc::runs_what_is_typed(&front) || (!typed.sure && hands_off(&front).is_some()) {
         return Ok(Done::Ai);
     }
     if let Some(no) = hands_off(&front) {
         return Ok(no);
     }
-    // "Tippe cmd und drück Enter" in the Start menu or behind Windows+R: that starts a terminal.
-    if typed.enter && pc::opens_files(&front.label) && command::careful(&typed.text) {
+    // "Tippe cmd" in the Start menu or Explorer's address bar is the beginning of a terminal, and a
+    // file called "start.bat" runs once it is saved.
+    if pc::opens_files(&front.label) && command::careful(&typed.text) || typed.enter && names_a_program(&typed.text) {
         return Ok(Done::Ai);
     }
     let (cursor, field) = cursor(&front);
     match cursor {
         Cursor::Secret => return Ok(Done::No(NO_SECRETS.into())),
         Cursor::CommandLine => return Ok(Done::Ai),
-        Cursor::Unknown if enter_is_blind(cursor, &front.label) && (typed.enter || typed.text.contains('\n')) => return Ok(Done::Ai),
+        _ if (typed.enter || typed.text.contains('\n')) && enter_may_start(cursor, &front.label) => return Ok(Done::Ai),
         Cursor::Field => {}
         Cursor::Unknown if typed.sure => {}
         // "Schreib Max, dass ich später komme" is no text for a field. And with nothing to write
@@ -120,8 +122,15 @@ pub fn once(typed: &Typed) -> Result<Done, String> {
     }
 }
 
-/// The single sentence NOVA wrote last: "Schreib Hallo", "Schreib wie geht's" are two words apart.
+/// What NOVA wrote last, a single sentence or the end of a dictation: "Schreib Hallo", "Schreib wie
+/// geht's" are two words apart.
 static WROTE: Mutex<Option<(Piece, Instant)>> = Mutex::new(None);
+
+/// "Drück Enter" as a sentence of its own, right after NOVA wrote where Enter could start that.
+pub fn enter_runs_it(window: &pc::Target) -> bool {
+    let wrote = lock(&WROTE).as_ref().is_some_and(|(piece, at)| piece.window == window.hwnd && at.elapsed() < Duration::from_secs(60));
+    wrote && pc::may_hold_a_command_line(&window.label) && enter_may_start(cursor(window).0, &window.label)
+}
 
 fn write_behind(window: &pc::Target, field: &str, text: &str, enter: bool) -> Result<(), String> {
     let last = lock(&WROTE).take().filter(|(piece, at)| piece.window == window.hwnd && at.elapsed() < Duration::from_secs(60)).map(|(piece, _)| piece);
@@ -182,6 +191,10 @@ fn line_key(window: &pc::Target) -> &'static str {
 
 fn write(window: &pc::Target, text: &str) -> Result<(), String> {
     let text: String = text.chars().take(pc::MAX_TEXT).collect();
+    if text.contains('\n') && pc::is_dialog(window.hwnd) {
+        // Enter in any form is its button there.
+        return Err("Hier gibt es keine neue Zeile.".into());
+    }
     for (at, line) in text.split('\n').enumerate() {
         if at > 0 {
             pc::send_input(window, &[pc::parse_combo(line_key(window))?], 1, None)?;
@@ -196,7 +209,7 @@ fn write(window: &pc::Target, text: &str) -> Result<(), String> {
 pub fn begin<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) -> Done {
     let mut did = "Ich schreibe mit. „Diktat beenden“ hört auf.";
     if let Some(front) = front_window() {
-        if pc::is_terminal(&front.label) {
+        if pc::runs_what_is_typed(&front) {
             return Done::No(NO_TERMINAL.into());
         }
         if let Some(no) = hands_off(&front) {
@@ -219,7 +232,9 @@ pub fn begin<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) -> Done {
 }
 
 pub fn end<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands) {
-    memory.writing = None;
+    if let Some(piece) = memory.writing.take().and_then(|mut dictation| dictation.pieces.pop()) {
+        *lock(&WROTE) = Some((piece, Instant::now()));
+    }
     crate::speech::stt::live::PATIENT.store(false, Ordering::SeqCst);
     update(app, |state| state.dictating = false);
 }
@@ -271,7 +286,7 @@ fn note(memory: &mut Hands, parts: Vec<Dictated>) -> Result<Option<String>, Stri
         Cursor::CommandLine => return Err(NO_TERMINAL.into()),
         Cursor::Field | Cursor::Unknown => {}
     }
-    let no_enter = enter_is_blind(cursor, &window.label);
+    let no_enter = enter_may_start(cursor, &window.label);
     let mut did = None;
     for (at, part) in parts.into_iter().enumerate() {
         if no_enter && matches!(part, Dictated::NewLine | Dictated::NewParagraph | Dictated::Enter) {
@@ -441,9 +456,10 @@ mod tests {
         assert!(is_command_line("main.rs – Visual Studio Code (code)", "Terminal 1, bash"));
         assert!(!is_command_line("main.rs – Visual Studio Code (code)", "main.rs, Editor Group 1"));
         assert!(!is_command_line("terminal.rs – Visual Studio Code (code)", "terminal.rs, Editor Group 1"));
-        assert!(enter_is_blind(Cursor::Unknown, "main.rs – Visual Studio Code (code)"));
-        assert!(!enter_is_blind(Cursor::Field, "main.rs – Visual Studio Code (code)"));
-        assert!(!enter_is_blind(Cursor::Unknown, "Brief (winword)"));
+        assert!(enter_may_start(Cursor::Unknown, "main.rs – Visual Studio Code (code)"));
+        assert!(!enter_may_start(Cursor::Field, "main.rs – Visual Studio Code (code)"));
+        assert!(!enter_may_start(Cursor::Unknown, "Brief (winword)"));
+        assert!(enter_may_start(Cursor::Field, "Downloads (explorer)"), "the address bar runs what stands in it");
         assert!(is_command_line("server (putty)", ""));
         assert!(!is_command_line("Terminalplan – Editor (notepad)", "Texteditor"));
         assert!(!is_command_line("Chat (discord)", "Nachricht an #terminal"));

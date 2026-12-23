@@ -18,6 +18,7 @@ mod closing;
 mod control;
 mod dock;
 mod documents;
+mod faultlog;
 mod files;
 mod finder;
 mod games_library;
@@ -184,6 +185,7 @@ pub fn run() {
             let performance_prefs = performance::load_prefs(&database);
             let pulse_enabled = pulse::load_enabled(&database);
             app.state::<desktop::DesktopState>().close_to_tray.store(close_to_tray, Ordering::Relaxed);
+            faultlog::start(app.handle(), &database);
             app.manage(database);
             // Saved decisions first: creating the tray and the assistant's windows lets the
             // page's first questions through, and they must not get "nothing decided yet".
@@ -516,6 +518,9 @@ pub fn run() {
             nova_live::nova_live_start,
             nova_live::nova_live_stop,
             nova_live::nova_live_status,
+            faultlog::fault_log_status,
+            faultlog::fault_log_set,
+            faultlog::fault_log_show,
             island::island_nova,
             island::island_shown,
             island::island_status,

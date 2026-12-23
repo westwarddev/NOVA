@@ -65,6 +65,19 @@ pub fn with_com<T>(apartment_threaded: bool, f: impl FnOnce() -> Result<T, Strin
     result
 }
 
+static OPENED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Windows says at once that something was started; its window comes seconds later.
+#[cfg(windows)]
+fn just_opened() {
+    *OPENED.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+}
+
+/// Whether NOVA opened something within this time, so that its window may still be on the way.
+pub fn opened_within(time: std::time::Duration) -> bool {
+    OPENED.lock().unwrap_or_else(|p| p.into_inner()).is_some_and(|at| at.elapsed() < time)
+}
+
 /// Opens a file, folder, shortcut or app with its registered handler.
 #[cfg(windows)]
 pub fn open_path(path: &Path) -> Result<(), String> {
@@ -85,6 +98,7 @@ pub fn open_path(path: &Path) -> Result<(), String> {
         let result = unsafe { ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
         let code = result.0 as isize;
         if code > 32 {
+            just_opened();
             Ok(())
         } else {
             Err(format!("Windows could not open “{}” (error {code})", path.display()))
@@ -120,6 +134,7 @@ fn shell_open(url: &str) -> Result<(), String> {
         // SAFETY: valid NUL-terminated wide strings for the duration of the call.
         let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
         if result.0 as isize > 32 {
+            just_opened();
             Ok(())
         } else {
             Err("Windows konnte den Link nicht öffnen".into())
@@ -167,6 +182,7 @@ pub fn run_program(program: &str, arguments: &str) -> Result<(), String> {
         // SAFETY: valid NUL-terminated wide strings for the duration of the call.
         let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(program), &HSTRING::from(arguments), None, SW_SHOWNORMAL) };
         if result.0 as isize > 32 {
+            just_opened();
             Ok(())
         } else {
             Err(format!("Windows konnte das nicht starten (Fehler {})", result.0 as isize))

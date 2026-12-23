@@ -152,11 +152,19 @@ impl Speaking {
     }
 }
 
+/// "Stopp" in NOVA Live: a reply being read aloud ends.
+pub fn hush<R: Runtime>(app: &AppHandle<R>) {
+    if super::nova_speaks(app) {
+        let _ = app.emit_to(PANEL_LABEL, EVENT_BARGE, ());
+    }
+}
+
 /// NOVA started or stopped speaking: listen for the user meanwhile, if wanted here.
 pub fn speaking<R: Runtime>(app: &AppHandle<R>, speaking: bool) {
     let state = app.state::<BargeState>();
     state.speaking.set(speaking, Instant::now());
-    if !speaking || state.running.swap(true, Ordering::SeqCst) {
+    // NOVA Live has the microphone open: a second stream could leave it without sound.
+    if !speaking || crate::nova_live::on() || state.running.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
