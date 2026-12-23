@@ -680,6 +680,11 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     if parts.iter().any(|part| matches!(part, Command::Search { .. })) && parts.contains(&Command::Media("play")) {
         return vec![Parsed::Ai];
     }
+    // "Öffne Spotify und spiel Musik ab": it has nothing to go on with yet, and the video that stands
+    // still in the browser would.
+    if parts.windows(2).any(|two| two[0] == Command::Open("spotify".into()) && two[1] == Command::Media("play")) {
+        return vec![Parsed::Ai];
+    }
     // "Such ein Video über Vulkane und mach es groß": the video is to be big, not the list of them.
     let bigger = |part: &Command| matches!(part, Command::Window { name, how: WindowMove::Maximize | WindowMove::FullScreen } if name.is_empty());
     if parts.iter().any(|part| matches!(part, Command::Search { site: Some(site), .. } if site.name == "YouTube")) && parts.iter().any(bigger) && !said.contains("fenster") {
@@ -3171,6 +3176,11 @@ mod tests {
         let spotify = |query: &str| vec![Parsed::Fast(Command::Search { query: query.into(), site: place_to_search("spotify") })];
         assert_eq!(parse_all("Öffne Spotify und such nach Daft Punk"), spotify("daft punk"));
         assert_eq!(parse_all("Starte die App Spotify und such nach Daft Punk"), spotify("daft punk"));
+        // The play button would start whatever was on before.
+        for said in ["Öffne Spotify und spiel Musik ab", "Mach Spotify an und mach Musik an"] {
+            assert_eq!((parse_all(said), lead(said)), (vec![Parsed::Ai], Some(Command::Open("spotify".into()))), "{said}");
+        }
+        assert_eq!(all_fast("Mach Musik an und öffne Spotify"), [Command::Media("play"), Command::Open("spotify".into())]);
         assert_eq!(parse_all("Neuer Tab und dann öffne YouTube"), vec![Parsed::Fast(Command::Browser(BrowserMove::NewTab)), Parsed::Fast(Command::Open("youtube".into()))]);
         // "und" inside a search is part of the words.
         assert_eq!(parse_all("Such nach Tom und Jerry"), vec![Parsed::Fast(Command::Search { query: "tom und jerry".into(), site: None })]);

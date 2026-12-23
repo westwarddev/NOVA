@@ -3150,6 +3150,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         Action::Media { action, level } => {
             use crate::media::platform;
             let said = match action {
+                MediaAction::Play if spotify::in_front() => spotify::go_on()?.to_string(),
                 MediaAction::Play if platform::playing()? => "Läuft schon".to_string(),
                 MediaAction::Pause if !platform::playing()? => "Es läuft nichts".to_string(),
                 // Not a toggle: a browser reports its state late, and that would do the opposite.
