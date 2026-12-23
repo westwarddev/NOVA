@@ -1490,6 +1490,7 @@ mod tests {
         assert!(in_window(label("regedit"), 0, MouseAction::Click).is_err());
         assert!(in_window(label("mmc"), 0, MouseAction::Click).is_err());
         assert!(in_window(label("mspaint"), 0, MouseAction::Click).is_ok());
+        assert!(in_window(label("putty"), 0, MouseAction::RightClick).is_err() && in_window(label("putty"), 0, MouseAction::Click).is_ok(), "it pastes and runs with the right button");
     }
 
     #[test]

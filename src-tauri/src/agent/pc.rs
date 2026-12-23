@@ -29,7 +29,7 @@ const PROTECTED: &[&str] = &[
 ];
 /// Terminals and command lines: what is typed there runs. Allowed since 1.13.4 (decided
 /// 2026-12-03), shown with the exact text and asked as a high risk (agent/mod.rs).
-const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh"];
+const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm"];
 /// Typing or clicking into these changes Windows itself, which NOVA AI must not do.
 const NO_INPUT: &[&str] = &["regedit", "mmc"];
 
@@ -352,7 +352,7 @@ pub fn is_explorer(process_label: &str) -> bool {
 pub fn may_hold_a_command_line(process_label: &str) -> bool {
     const HOLDERS: &[&str] = &[
         "explorer", "searchhost", "startmenuexperiencehost", "code", "code - insiders", "vscodium", "cursor", "windsurf", "zed", "devenv", "idea64", "pycharm64", "webstorm64", "rider64", "clion64", "rustrover64", "goland64", "phpstorm64",
-        "studio64", "sublime_text", "putty", "tabby", "warp", "wezterm-gui", "alacritty", "hyper", "termius", "mobaxterm", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
+        "studio64", "sublime_text", "trae", "kiro", "antigravity", "notepad++", "taskmgr", "powertoys.powerlauncher",
         // Assistants that can run commands themselves.
         "claude", "codex", "chatgpt", "copilot",
     ];
@@ -2855,6 +2855,7 @@ mod tests {
         assert!(!accepts_input("Computerverwaltung (mmc)"));
         assert!(is_terminal("Windows PowerShell (powershell)"));
         assert!(is_terminal("✳ Claude Code (windowsterminal)"));
+        assert!(is_terminal("server (putty)") && may_hold_a_command_line("server (putty)"), "\"Drück Enter\" runs a command there as well");
         assert!(!is_terminal("YouTube – Opera (opera)"));
         assert!(is_explorer("Downloads (explorer)"));
         assert!(!is_explorer("Explorer-Tipps – Opera (opera)"));
