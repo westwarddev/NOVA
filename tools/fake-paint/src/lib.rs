@@ -50,6 +50,19 @@ pub mod dock {
     }
 }
 
+/// NOVA's log. Here it says what it would write.
+pub mod faultlog {
+    pub fn on() -> bool {
+        std::env::var_os("NOVA_LOG").is_some()
+    }
+
+    pub fn note(what: &str, text: impl FnOnce() -> String) {
+        if on() {
+            println!("{what}  {}", text());
+        }
+    }
+}
+
 pub mod nova_live {
     pub fn on() -> bool {
         true

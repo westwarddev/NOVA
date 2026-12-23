@@ -24,6 +24,7 @@ use tauri::{AppHandle, Runtime};
 
 use super::{input, may_click_at, Done, MouseAction};
 use crate::agent::pc;
+use crate::faultlog;
 use pixels::{apart, arrived, gaps, hatch, Area, Inside, Picture, Rgb, Spot};
 
 /// The sheet the AI draws on.
@@ -656,6 +657,7 @@ fn draw_line(hands: &mut dyn Hands, path: &[Spot], colour: Rgb, width: f64, seen
             return Ok((left + 1, None));
         }
         let changed = now.differing(seen) > 0;
+        faultlog::note("Paint", || format!("Strich {:?} bis {:?} in {colour:?}, Versuch {tries}: {:.0} % sind da, {} Bildpunkte anders{}", path.first(), path.last(), share(path, &now) * 100.0, now.differing(seen), if flooded { ", übergelaufen" } else { "" }));
         if tries == 3 {
             let share = share(path, &now);
             let other = look.and_then(|_| watch::other_colour(path, seen, &now)).filter(|_| !flooded && share < ENOUGH);
@@ -1428,8 +1430,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
     // window takes the mouse right over the lower half of the canvas.
     let dock = crate::dock::step_aside();
     dock.wait();
-    #[cfg(debug_assertions)]
-    let since = std::time::Instant::now();
+    let since = Instant::now();
     // The canvas is compared stroke by stroke, and the island says what NOVA draws right over Paint's
     // colours: they were read off the island then, and strokes that were there counted as lost.
     let _left_out = crate::capture::leave_out_all_of_nova();
@@ -1493,6 +1494,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         }
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(drawn);
         if let Some(why) = stopped {
+            faultlog::note("Paint", || format!("Nach {done} Formen und {} ms aufgehört: {why}", since.elapsed().as_millis()));
             // The user took the mouse back, or the window is gone: nobody goes on after that. For
             // anything else the AI may, but not from the beginning, over what is there.
             return Err(match done {
@@ -1511,6 +1513,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, job: &Job, shapes: &mut dyn Iterator<Item
         if done > 0 && matches!(job.place, Place::Area(..)) {
             said.push("The pen in hand here keeps its colour and width, so only surfaces of its own colour were filled; of all others there is the outline. That is as intended: don't draw them again because of it.".into());
         }
+        faultlog::note("Paint", || format!("{done} Formen in {} ms: {}", since.elapsed().as_millis(), said.join(" ")));
         #[cfg(debug_assertions)]
         eprintln!("[NOVA] drew {done} shapes in {:?}: {}", since.elapsed(), said.join(" "));
         let (x, y, width, height) = sheet.area();
@@ -1550,11 +1553,20 @@ fn one_by_one(hands: &mut dyn Hands, sheet: &Sheet, shapes: &mut dyn Iterator<It
     let mut lost = false;
     for shape in shapes {
         let before = seen.small();
+        let since = Instant::now();
         let mut counted = Counted { hands: &mut *hands, steps: 0 };
         let result = input::at_it(|| put(&mut counted, sheet, &shape, seen));
         // Everything NOVA did, also what this PC hadn't shown yet when it was looked at: one step
         // too many is noticed while taking back, many that are missing stay there.
         let steps = counted.steps;
+        faultlog::note("Paint", || {
+            let how = match &result {
+                Ok((_, None)) => "da".to_string(),
+                Ok((_, Some(problem))) => format!("da, aber: {problem}"),
+                Err(why) => format!("FEHLER: {why}"),
+            };
+            format!("Form {} (Linie {:?}, Füllung {:?}, Breite {:.0}) nach {} ms, {steps} Schritte: {how}", shape.entry, shape.line, shape.fill, shape.width, since.elapsed().as_millis())
+        });
         // Writing on a form: for the AI, and for its undo, one shape.
         let same = how.entry == shape.entry;
         let gone = result.as_ref().is_err_and(|why| why.starts_with(LOST));

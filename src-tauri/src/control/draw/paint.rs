@@ -9,6 +9,7 @@ use super::pixels::{apart, Picture, Rgb, Spot};
 use super::Hands;
 use crate::agent::pc::{self, Control, Target};
 use crate::control::input::{self, Pace};
+use crate::faultlog;
 
 type Rect = (i32, i32, i32, i32);
 
@@ -376,7 +377,35 @@ impl Paint {
         let colours = palette(&controls, &found.colours);
         let mut paint = Paint { target, controls, found, canvas, colours, colour: None, tool: None, width: None, doubt: 0, plain: false, keyed: None, no_undo: false, blind, pace: QUICK, settles: Duration::ZERO, soon: false, taught: Vec::new() };
         paint.ready();
+        paint.report("Paint gefunden");
         Ok(paint)
+    }
+
+    /// What was found in this Paint, for the log: its versions differ, and so do its languages.
+    fn report(&self, when: &str) {
+        let found = &self.found;
+        let named = |at: Option<usize>| at.map_or("fehlt".to_string(), |i| format!("„{}“", self.controls[i].name));
+        faultlog::note("Paint", || {
+            format!(
+                "{when}: Zeichenfläche {:?} von {:?} in {:?}, eigene Größe {:?}, {}Pinsel {}, Stift {}, Eimer {}, Größe {}, Deckkraft {}, Rückgängig {}, Einpassen {}, Farbe 1 {}, {} Farben",
+                self.canvas,
+                found.canvas,
+                found.view,
+                found.own,
+                if self.blind { "nur mit den Augen gefunden, " } else { "" },
+                named(found.brush),
+                named(found.pencil),
+                named(found.bucket),
+                named(found.size),
+                named(found.opacity),
+                named(found.undo),
+                named(found.fit),
+                named(found.first),
+                self.colours.len()
+            )
+        });
+        faultlog::note("Paint", || self.colours.iter().map(|(look, at)| format!("#{:02x}{:02x}{:02x} „{}“", look[0], look[1], look[2], self.controls[*at].name)).collect::<Vec<_>>().join(", "));
+        list(&self.controls);
     }
 
     /// Colour 1 is the one that is chosen, and it covers fully.
@@ -823,6 +852,16 @@ fn unasked(target: &Target) -> Result<(), String> {
 
 /// Paint's controls and what they are. A window that just opened isn't ready at once, and one that
 /// is busy answers a little later.
+/// All that Paint says about itself, for the log, in lines that fit there.
+fn list(controls: &[Control]) {
+    if !faultlog::on() {
+        return;
+    }
+    for (row, some) in controls.chunks(14).take(16).enumerate() {
+        faultlog::note("Paint", || some.iter().enumerate().map(|(i, c)| format!("{}:{} „{}“ {} {:?}", row * 14 + i, c.kind, c.name.chars().take(28).collect::<String>(), c.id.chars().take(20).collect::<String>(), c.rect)).collect::<Vec<_>>().join(" | "));
+    }
+}
+
 fn look_around(target: &Target, patience: Duration) -> Result<(Vec<Control>, Found), String> {
     let until = Instant::now() + patience;
     loop {
@@ -849,6 +888,10 @@ fn look_around(target: &Target, patience: Duration) -> Result<(Vec<Control>, Fou
             Err(why) => why,
         };
         if Instant::now() > until {
+            faultlog::note("Paint", || format!("In „{}“ nichts gefunden, {}: {problem}", target.label, if classic.is_some() { "klassisch" } else { "neu" }));
+            if faultlog::on() {
+                list(&pc::controls(target, PATIENCE).unwrap_or_default());
+            }
             return Err(problem);
         }
         input::pause(Duration::from_millis(120))?;
