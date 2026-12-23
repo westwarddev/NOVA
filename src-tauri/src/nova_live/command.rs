@@ -1091,7 +1091,8 @@ pub fn fits_a_picture(text: &str, command: &Command) -> bool {
 /// "Weiter" after such a wish means the song.
 pub fn about_sound(wish: &str) -> bool {
     let wish = wish.to_lowercase();
-    ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
+    // Not anywhere in it: "Display".
+    wish.starts_with("play ") || ["spiel", "musik", "lied", "song", "titel", "album", "playlist", "podcast", "video", "youtube", "spotify", "lauter", "leiser"].iter().any(|word| wish.contains(word))
 }
 
 /// "Stopp", "Halt", "Hör auf": what NOVA is doing right now, not Live itself.
@@ -2758,7 +2759,7 @@ mod tests {
             let all = all_fast(said);
             assert!(all.len() == 2 && all.iter().all(|command| fits_a_picture(said, command)), "{said}");
         }
-        assert!(about_sound("Spiel Lofi auf YouTube") && !about_sound("Mal eine Katze"));
+        assert!(about_sound("Spiel Lofi auf YouTube") && about_sound("Play Drake") && !about_sound("Mal eine Katze") && !about_sound("Mach das Display heller"));
     }
 
     #[test]

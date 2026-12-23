@@ -687,7 +687,7 @@ pub fn halt(said: &str, since_work: Option<Duration>) -> Done {
 /// The last thing done, for "nochmal" and "weiter".
 pub enum Last {
     Command(Command, Instant),
-    /// A request to the AI.
+    /// A request to the AI, or for a song or a video.
     Asked(String),
 }
 
