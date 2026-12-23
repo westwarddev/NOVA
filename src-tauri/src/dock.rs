@@ -33,7 +33,7 @@ mod system;
 pub(crate) mod taskbar;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -1438,6 +1438,98 @@ impl Rest {
     }
 }
 
+// NOVA works with the mouse in other programs, and the dock lies over all of them. Its window
+// reaches far up the display, and takes the mouse everywhere there while the pointer is on the bar:
+// after Paint was started from the dock, the whole lower half of its canvas.
+
+/// How many of NOVA's errands with the mouse want the dock out of their way right now.
+static ERRANDS: AtomicU32 = AtomicU32::new(0);
+/// The dock's window takes the mouse, or is about to.
+static AWAKE: AtomicBool = AtomicBool::new(false);
+/// The bar as it is on the screen, and its window. None: there is none, or it made way.
+static ON_SCREEN: Mutex<Option<OnScreen>> = Mutex::new(None);
+
+#[derive(Clone, Copy)]
+struct OnScreen {
+    hwnd: isize,
+    pill: (f64, f64, f64, f64),
+    reach: f64,
+    place: Place,
+}
+
+fn on_screen_now() -> Option<OnScreen> {
+    *ON_SCREEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn now_on_screen(bar: Option<OnScreen>) {
+    *ON_SCREEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = bar;
+}
+
+/// Whether the bar is what one sees at this point of the screen (physical px). Around it, its
+/// window shows what is behind.
+pub(crate) fn shows_at(point: (i32, i32)) -> bool {
+    on_screen_now().is_some_and(|bar| over_bar(bar.pill, bar.reach, bar.place, AWAKE.load(Ordering::SeqCst), point))
+}
+
+/// One of NOVA's errands with the mouse, for which the dock lets the mouse through (`step_aside`).
+/// It takes it again when this is dropped, however the errand ended.
+pub(crate) struct Aside(());
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        ERRANDS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// NOVA is about to click or draw in a program: whatever lies under the dock gets it, and the
+/// pointer doesn't bring a dock back that made way.
+pub(crate) fn step_aside() -> Aside {
+    ERRANDS.fetch_add(1, Ordering::SeqCst);
+    Aside(())
+}
+
+/// The dock lets the mouse through for NOVA, or will before NOVA clicks.
+pub(crate) fn gives_way() -> bool {
+    ERRANDS.load(Ordering::SeqCst) > 0
+}
+
+impl Aside {
+    /// Waits until the mouse really goes through. Not for long: a dock that hangs is no reason not
+    /// to try, and whoever clicks looks at what is there anyway.
+    pub(crate) fn wait(&self) {
+        const PATIENCE: Duration = Duration::from_millis(400);
+        let asked = Instant::now();
+        while !crate::control::input::stopped() && asked.elapsed() < PATIENCE && (AWAKE.load(Ordering::SeqCst) || on_screen_now().is_some_and(|bar| !lets_through(bar.hwnd))) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// The pointer came onto the bar: whether the dock may take the mouse. Said before it is looked at
+/// once more, so an errand that begins right now is either seen here, or sees this and waits.
+fn may_wake(stopped: bool) -> bool {
+    AWAKE.store(true, Ordering::SeqCst);
+    let may = stopped || !gives_way();
+    if !may {
+        AWAKE.store(false, Ordering::SeqCst);
+    }
+    may
+}
+
+#[cfg(windows)]
+fn lets_through(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT};
+    // SAFETY: reads the extended style of NOVA's own window; one that is gone has none.
+    let style = unsafe { GetWindowLongPtrW(HWND(hwnd as *mut _), GWL_EXSTYLE) };
+    style == 0 || style & WS_EX_TRANSPARENT.0 as isize != 0
+}
+
+#[cfg(not(windows))]
+fn lets_through(_hwnd: isize) -> bool {
+    true
+}
+
 /// While the dock exists, every 40 ms (and rarely while the screen is locked or dark, see
 /// away.rs): clicks only over the bar, out of the way of a fullscreen
 /// app (and, when asked, of the window in front), the taskbar kept away, and the preview ended
@@ -1473,6 +1565,8 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
             if hwnd != seen {
                 seen = hwnd;
                 inside = false;
+                AWAKE.store(false, Ordering::SeqCst);
+                now_on_screen(None);
                 hidden_for_fullscreen = None;
                 covered = false;
                 revealed_until = None;
@@ -1517,6 +1611,9 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
                 }
             }
             let (Some(pill), Some(place), Some(point)) = (pill, place, cursor()) else { continue };
+            // The user's own hand on the mouse ends NOVA's errand, whether it knows yet or not.
+            let stopped = crate::control::input::stopped();
+            let aside = gives_way() && !stopped;
             // Making way: the window in front lies where the bar is (or always, when asked);
             // the pointer at the bottom edge or on the bar brings it back for a while. Without a
             // strip of its own (the taskbar hid itself before) it makes way too.
@@ -1530,7 +1627,9 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
                 let resting = at_edge(place, point, if beyond { EDGE_BAND } else { 2 });
                 resting_since = if resting { resting_since.or_else(|| Some(Instant::now())) } else { None };
                 let long_enough = !beyond || resting_since.is_some_and(|since| since.elapsed() >= EDGE_REST);
-                if (resting && long_enough) || inside {
+                if aside {
+                    revealed_until = None;
+                } else if (resting && long_enough) || inside {
                     revealed_until = Some(Instant::now() + REVEAL);
                 }
             }
@@ -1545,16 +1644,21 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
             // Hidden for a fullscreen game, it has no pointer either: with something open on the dock
             // the whole strip counts as the bar, and a game's pointer often rests in it. What was
             // open closes (and asks nothing more) instead of staying open unseen under the game.
-            let now = !peeking && !tucked && hidden_for_fullscreen != Some(true) && over_bar(pill, reach, place, inside, point);
-            if now != inside {
+            let there = !peeking && !tucked && hidden_for_fullscreen != Some(true);
+            now_on_screen(there.then_some(OnScreen { hwnd, pill, reach, place }));
+            let now = there && !aside && over_bar(pill, reach, place, inside, point);
+            if now != inside && (!now || may_wake(stopped)) {
                 inside = now;
                 if !inside {
                     previews::clear();
                 }
                 let _ = window.set_ignore_cursor_events(!inside);
+                AWAKE.store(inside, Ordering::SeqCst);
                 let _ = app.emit_to(DOCK_LABEL, EVENT_HOVER, inside);
             }
         }
+        AWAKE.store(false, Ordering::SeqCst);
+        now_on_screen(None);
         state(&app).watching.store(false, Ordering::SeqCst);
         // A new dock may have started just as this one ended (and found this watcher still on).
         if app.get_webview_window(DOCK_LABEL).is_some() && !state(&app).closing.load(Ordering::SeqCst) {
@@ -2365,6 +2469,44 @@ mod tests {
         assert_eq!(big.thickness(), THICKEST.min(f64::from(56 + 32 + 14 + 32 + 4)));
         let edge = DockLook { form: DockForm::Edge, ..DockLook::default() };
         assert_eq!(edge.thickness(), 60.0, "no gap on the edge");
+    }
+
+    #[test]
+    fn gets_out_of_the_way_while_nova_clicks_and_comes_back_whatever_happens() {
+        let place = place_for((0, 0, 1920, 1080), (0, 0, 1920, 1080), 1.0, true, DockPosition::Bottom);
+        let (icon, canvas) = ((960, 1040), (960, 700));
+        assert!(!shows_at(icon), "no dock");
+        now_on_screen(Some(OnScreen { hwnd: 0, pill: (560.0, 480.0, 800.0, 68.0), reach: REACH, place }));
+        // The window reaches up there, but there is nothing of it to see.
+        assert!(canvas.1 > place.y && shows_at(icon) && !shows_at(canvas));
+        assert!(may_wake(false), "the user's own pointer");
+        // An errand waits for the dock that just took the mouse, and it doesn't take it again.
+        let watcher = std::thread::spawn(|| {
+            while !gives_way() {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            AWAKE.store(false, Ordering::SeqCst);
+        });
+        let errand = step_aside();
+        errand.wait();
+        assert!(!AWAKE.load(Ordering::SeqCst) || crate::control::input::stopped());
+        watcher.join().unwrap();
+        assert!(!may_wake(false) && !AWAKE.load(Ordering::SeqCst));
+        assert!(may_wake(true), "unless the user took the mouse back");
+        AWAKE.store(false, Ordering::SeqCst);
+        // One errand in another, and one that fails.
+        drop(step_aside());
+        assert!(gives_way());
+        drop(errand);
+        assert!(!gives_way());
+        let failed = std::panic::catch_unwind(|| {
+            let _errand = step_aside();
+            panic!("on purpose");
+        });
+        assert!(failed.is_err() && !gives_way() && may_wake(false));
+        AWAKE.store(false, Ordering::SeqCst);
+        now_on_screen(None);
     }
 
     #[test]
