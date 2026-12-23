@@ -212,8 +212,6 @@ pub fn turn_started() {
 
 /// The request is over: control goes back to the user.
 pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
-    // A drawing begun while the AI was still writing, and never asked for in the end.
-    draw::abandon();
     // Baritone never goes on alone after NOVA's request ended, and Minecraft pauses on focus loss again.
     let job = std::mem::take(&mut *lock(&BRIDGE_JOB));
     let touched = std::mem::take(&mut *lock(&BRIDGE_TOUCHED));
@@ -647,7 +645,7 @@ pub fn click_named<R: Runtime>(app: &AppHandle<R>, target: &pc::Target, name: &s
     Ok(format!("„{found}“ angeklickt"))
 }
 
-/// Until when a click of NOVA Live's own is on its way.
+/// Until when a click of NOVA Live's own is still on its way, once it was made.
 static CLICKS: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// NOVA has the mouse: what NOVA shows on the screen lets it through.
@@ -661,8 +659,6 @@ pub fn click_now(x: i32, y: i32, action: MouseAction) -> Result<String, String> 
     // "Klick" is for what the pointer is on, the dock too. All else is a control of some window.
     let dock = dock_aside(action, input::cursor().filter(|at| *at == (x, y)));
     let window = may_click_at(x, y, action, &pc::windows())?;
-    // The browser's tabs lie behind the island, which takes the mouse once the pointer is over it.
-    *lock(&CLICKS) = Some(Instant::now() + Duration::from_secs(3));
     let clicked = input::by_itself(|| {
         if let Some(dock) = &dock {
             dock.wait();
@@ -1495,6 +1491,7 @@ mod tests {
         assert!(in_window(label("regedit"), 0, MouseAction::Click).is_err());
         assert!(in_window(label("mmc"), 0, MouseAction::Click).is_err());
         assert!(in_window(label("mspaint"), 0, MouseAction::Click).is_ok());
+        assert!(in_window(label("putty"), 0, MouseAction::RightClick).is_err() && in_window(label("putty"), 0, MouseAction::Click).is_ok(), "it pastes and runs with the right button");
     }
 
     #[test]
