@@ -190,7 +190,7 @@ pub fn typed(text: &str) -> Option<Typed> {
     match verb {
         // "Gib Berlin ein." But "Gib Berlin als Ziel ein" says where.
         // "Gib ein: Berlin". But "Gib ein Beispiel".
-        Verb::Give if end > at + 1 && said[at].2 == "ein" && text[..said[at].1].ends_with([':', ',']) => {
+        Verb::Give | Verb::Type if end > at + 1 && said[at].2 == "ein" && text[..said[at].1].ends_with([':', ',']) => {
             at += 1;
             sure = true;
         }
@@ -957,6 +957,7 @@ mod tests {
             ("Nein, schreib Hallo Welt.", "Hallo Welt", false),
             ("Schreib ein Berlin", "", false),
             ("Gib ein: Berlin", "Berlin", true),
+            ("Tippe ein: Hallo Welt", "Hallo Welt", true),
             ("Tippe was machst du heute", "was machst du heute", true),
             ("Schreib hier rein: ein Bier bitte", "ein Bier bitte", true),
             ("Schreib Hallo Luca", "Hallo Luca", false),

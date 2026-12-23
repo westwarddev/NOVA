@@ -210,7 +210,8 @@ pub fn normalize(text: &str) -> String {
             words.remove(0);
         }
         // "Schließ NOVA" is about NOVA's own window; "Stopp, NOVA" only calls her.
-        while matches!(words.last(), Some(&("bitte" | "nova" | "mal" | "danke" | "dankeschön" | "jetzt"))) && !(words.len() == 2 && words[1] == "nova" && ABOUT_A_WINDOW.contains(&words[0])) {
+        // "Klick auf Nicht jetzt" is a button.
+        while matches!(words.last(), Some(&("bitte" | "nova" | "mal" | "danke" | "dankeschön" | "jetzt"))) && !words.ends_with(&["auf", "nicht", "jetzt"]) && !(words.len() == 2 && words[1] == "nova" && ABOUT_A_WINDOW.contains(&words[0])) {
             words.pop();
         }
         if words.len() > 3 && words.ends_with(&["bitte", "schnell"]) {
@@ -465,7 +466,7 @@ fn begins_command(word: &str) -> bool {
 
 /// Verbs of commands in their other forms, as one.
 const VERBS_AS_ONE: &[(&str, &str)] = &[
-    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
+    ("scrolle", "scroll"), ("scrollt", "scroll"), ("scrol", "scroll"), ("skroll", "scroll"), ("skrolle", "scroll"), ("klicke", "klick"), ("klickt", "klick"), ("click", "klick"), ("drücke", "drück"), ("wechsle", "wechsel"), ("wechsele", "wechsel"), ("minimiere", "minimier"), ("maximiere", "maximier"), ("stelle", "stell"), ("mache", "mach"), ("wähle", "wähl"), ("kopiere", "kopier"),
     ("markiere", "markier"), ("pausiere", "pausier"), ("stoppe", "stopp"), ("stoppt", "stopp"), ("halte", "halt"), ("machs", "mach es"), ("zoome", "zoom"), ("zoomt", "zoom"), ("ofne", "öffne"), ("schließe", "schließ"), ("schließt", "schließ"), ("schlies", "schließ"), ("schliess", "schließ"), ("schliesse", "schließ"), ("schiebe", "schieb"), ("verschiebe", "verschieb"), ("schalte", "schalt"), ("lade", "lad"), ("spiele", "spiel"), ("suche", "such"), ("gehe", "geh"),
     ("hole", "hol"), ("bringe", "bring"), ("zeige", "zeig"), ("lege", "leg"), ("setze", "setz"), ("packe", "pack"), ("drehe", "dreh"), ("ziehe", "zieh"), ("überspringe", "überspring"), ("skippe", "skip"), ("googele", "google"), ("aktualisiere", "aktualisier"), ("doppelklicke", "doppelklick"), ("speichere", "speicher"), ("füge", "füg"), ("wiederhole", "wiederhol"),
     ("erhöhe", "erhöh"), ("verringere", "verringer"), ("reduziere", "reduzier"), ("senke", "senk"),
@@ -562,6 +563,10 @@ pub fn parse_all(text: &str) -> Vec<Parsed> {
     }
     if let Some(all) = one_verb(&said) {
         return all;
+    }
+    // "Drück Windows und D" is one press.
+    if let Some(press) = said.strip_prefix("drück ").and_then(|_| keys(&said)) {
+        return vec![Parsed::Fast(press)];
     }
     // "Öffne Paint, nein, Word": only the second is still wanted.
     if let Some((first, rest)) = taken_back(text) {
@@ -701,9 +706,10 @@ fn all_known(parts: &[String]) -> Option<Vec<Command>> {
                 }
                 _ => return None,
             },
+            // "Klick auf Weiter und Fertig", "… und Abbrechen": there these are buttons. And "Klick auf
+            // Zustimmen und weiter" is one, and not the next song.
+            _ if matches!(known.last(), Some(Command::Click { name, .. }) if !name.is_empty()) && matches!(part.as_str(), "fertig" | "abbrechen" | "okay" | "weiter" | "zurück" | "beenden" | "schließen" | "speichern" | "zahlen") => return None,
             // "Stopp, öffne Paint" stops first; "Öffne Paint und warte" stops nothing.
-            // "Klick auf Weiter und Fertig", "… und Abbrechen": there these are buttons.
-            Parsed::Fast(Command::Halt) | Parsed::Nothing if matches!(known.last(), Some(Command::Click { name, .. }) if !name.is_empty()) && matches!(part.as_str(), "fertig" | "abbrechen" | "okay") => return None,
             Parsed::Fast(Command::Halt) if !known.is_empty() => {}
             Parsed::Nothing => {}
             Parsed::Fast(command) => known.push(command),
@@ -870,7 +876,8 @@ fn understood(text: &str) -> Parsed {
     // short ones, and searches only where they say so: "Ich muss den Schlüssel suchen" is talk.
     const TALK: &[&str] = &["ich", "du", "er", "wir", "ihr", "man", "muss", "musst", "müssen", "kann", "können", "soll", "sollen", "sollte", "will", "wollen", "würde", "darf", "zu", "nicht", "kein", "keine", "keinen", "gerade", "beim"];
     let words = if words.len() <= 8 && AS_COMMAND.iter().any(|(asked, ..)| words.last() == Some(asked)) && !words.iter().enumerate().any(|(i, w)| TALK.contains(w) && !(i == 0 && *w == "zu")) { words } else { Vec::new() };
-    if let Some(told) = verb_first(&words) {
+    // "Klick auf Alles auswählen": there the verb is part of the button's name.
+    if let Some(told) = verb_first(&words).filter(|_| !matches!(words[0], "klick" | "doppelklick" | "rechtsklick")) {
         let here = match *words.last().unwrap_or(&"") {
             "suchen" => matches!(words[0], "nach" | "auf" | "bei" | "im" | "in") || search(&told).is_some_and(|(site, _)| site.is_some()),
             "klicken" | "drücken" => words[0] == "auf" || words.len() == 2,
@@ -1604,11 +1611,19 @@ fn keys(said: &str) -> Option<Command> {
         return keys(&format!("drück pfeil {arrow}"));
     }
     let words: Vec<&str> = said.split(' ').collect();
+    // Windows' own key belongs to no window, so the AI's keys refuse it. What it does has names.
+    if let Some(rest) = said.strip_prefix("drück ") {
+        match rest.split(' ').filter(|w| !matches!(*w, "die" | "auf" | "mal" | "und" | "plus" | "taste")).collect::<Vec<_>>().as_slice() {
+            ["windows" | "windowstaste"] => return Some(Command::Open("startmenü".into())),
+            ["windows" | "windowstaste", "d"] => return Some(Command::Window { name: String::new(), how: WindowMove::Desktop }),
+            _ => {}
+        }
+    }
     // "Enter-Taste", "Pfeiltaste runter": named so, it can only be the key.
     let asked = matches!(words[0], "drück" | "press") || (words.len() == 2 && words[1] == "taste") || (matches!(words[0], "pfeiltaste" | "entertaste") && words.len() <= 3);
     // "Strg Plus" is the key; "Strg plus S" is only how it is said.
     let last = words.len() - 1;
-    let rest: Vec<&str> = words.iter().enumerate().skip(usize::from(matches!(words[0], "drück" | "press"))).filter(|(i, w)| **w != "plus" || (*i == last && last > 0)).map(|(_, w)| w).filter(|w| !matches!(**w, "die" | "taste" | "auf" | "mal" | "und" | "den" | "ein" | "einmal" | "tasten" | "drücken" | "nach")).copied().collect();
+    let rest: Vec<&str> = words.iter().enumerate().skip(usize::from(matches!(words[0], "drück" | "press"))).filter(|(i, w)| **w != "plus" || (*i == last && last > 0)).map(|(i, w)| if *w == "auf" && i > 0 && words[i - 1] == "bild" { &"hoch" } else { w }).filter(|w| !matches!(**w, "die" | "taste" | "auf" | "mal" | "und" | "den" | "ein" | "einmal" | "tasten" | "drücken" | "nach")).copied().collect();
     if rest.is_empty() || rest.len() > 5 {
         return None;
     }
@@ -1875,6 +1890,36 @@ const ONLY_SEEN: &[&str] = &[
 ];
 const PARTS: &[&str] = &["button", "knopf", "schaltfläche", "link", "reiter", "tab", "feld", "textfeld", "menü", "menüpunkt", "symbol", "icon", "eintrag", "option", "punkt", "ordner", "datei", "wort", "farbe"];
 
+/// What a thing is, and never part of what is written on it: "den Knopf Weiter". The others can be:
+/// "Link kopieren", "Neuer Ordner".
+const ONLY_KINDS: &[&str] = &["button", "knopf", "schaltfläche", "reiter", "menüpunkt", "symbol", "icon", "eintrag", "wort", "farbe"];
+
+/// "Ordner Bilder", "YouTube Tab", "Chat mit Mama", "Kanal Allgemein": the name without what it is,
+/// where nothing is called all that.
+pub fn without_kind(name: &str) -> Option<&str> {
+    let first = name.split_once(' ').filter(|(kind, _)| PARTS.contains(kind) || matches!(*kind, "chat" | "kanal" | "server" | "gruppe")).map(|(_, rest)| rest);
+    let first = first.map(|rest| rest.strip_prefix("mit ").or_else(|| rest.strip_prefix("von ")).unwrap_or(rest));
+    first.or_else(|| name.rsplit_once(' ').filter(|(_, kind)| PARTS.contains(kind)).map(|(rest, _)| rest))
+}
+
+/// Whether that word of `ONLY_SEEN` may as well be written on a button.
+fn on_a_button(words: &[&str], at: usize) -> bool {
+    let next = words.get(at + 1).copied();
+    match words[at] {
+        // "Zustimmen und weiter", "Netzwerk und Internet". But "Weiter und schreib Hallo".
+        "und" => at > 0 && matches!(words.len() - at, 2 | 3) && next.is_some_and(|word| !begins_command(word) && !matches!(word, "und" | "dann" | "danach" | "auf" | "fertig" | "abbrechen" | "okay" | "ok" | "schreib" | "tippe" | "tipp" | "gib" | "sag" | "lies" | "warte" | "nimm" | "tu" | "lass" | "ich")),
+        // "Den Chat mit Mama".
+        "mit" | "von" if words[..at] == ["chat"] => next.is_some(),
+        // "Weiter mit Google", "Öffnen mit". But "das Video mit der Katze".
+        "mit" => at > 0 && matches!(words[at - 1], "weiter" | "fortfahren" | "öffnen" | "verbinden") && (next.is_some() || words[at - 1] == "öffnen"),
+        // "Über uns", "Von vorne".
+        "über" | "von" => at == 0 && next.is_some(),
+        // "Bild einfügen", "Video hochladen". Otherwise it is the one that is on the screen.
+        "bild" | "video" => at == 0 && words.len() == 2 && next.is_some_and(|word| word.len() > 4 && word.ends_with("en")),
+        _ => false,
+    }
+}
+
 /// "Klick auf Anmelden", "Doppelklick auf Bilder", "Drück auf den Knopf Weiter", "Klick".
 fn click(said: &str) -> Option<Command> {
     // "Drück Tab, Tab, Enter": several keys, and no button "Enter".
@@ -1896,7 +1941,7 @@ fn click(said: &str) -> Option<Command> {
     };
     // "Wähl Rot aus", "Klick Speichern an".
     let rest = if said.starts_with("wähl ") { rest.strip_suffix(" aus").unwrap_or(rest) } else { rest.strip_suffix(" an").unwrap_or(rest) };
-    // "Drück Entf", "Drück Windows D": keys NOVA has to look at first, and no button's name.
+    // "Drück Entf", "Drück Windows R": keys NOVA has to look at first, and no button's name.
     if said.starts_with("drück") && rest.split(' ').any(|w| matches!(w, "strg" | "steuerung" | "alt" | "shift" | "umschalt" | "windows" | "windowstaste" | "taste" | "entf" | "mich" | "daumen" | "zum")) {
         return None;
     }
@@ -1905,14 +1950,17 @@ fn click(said: &str) -> Option<Command> {
         return None;
     }
     // The menu is called "Datei" and the command in it "Speichern unter".
-    if matches!(rest, "datei" | "menü" | "speichern unter" | "optionen") {
-        return Some(Command::Click { name: rest.to_string(), how });
+    if matches!(rest, "datei" | "menü" | "das menü" | "speichern unter" | "optionen") {
+        return Some(Command::Click { name: rest.trim_start_matches("das ").to_string(), how });
     }
     let mut words: Vec<&str> = rest.split(' ').collect();
-    while words.len() > 1 && (ARTICLES.contains(&words[0]) || PARTS.contains(&words[0]) || matches!(words[0], "auf" | "namens" | "mit" | "nummer")) {
+    // "Den Link Impressum" is a link. "Link kopieren" can be all of the name.
+    let mut told = false;
+    while words.len() > 1 && (ARTICLES.contains(&words[0]) || ONLY_KINDS.contains(&words[0]) || (told && PARTS.contains(&words[0])) || matches!(words[0], "auf" | "namens" | "mit" | "nummer")) {
+        told |= ARTICLES.contains(&words[0]);
         words.remove(0);
     }
-    if words.len() > 1 && words.last().is_some_and(|w| PARTS.contains(w)) {
+    if words.len() > 1 && words.last().is_some_and(|w| ONLY_KINDS.contains(w) || (told && PARTS.contains(w))) {
         words.pop();
     }
     // "Klick auf die Drei": what is written there is the digit.
@@ -1920,7 +1968,7 @@ fn click(said: &str) -> Option<Command> {
         [one] if count::number(one).is_some() && !matches!(*one, "ein" | "eine" | "einen") => count::number(one)?.to_string(),
         words => words.join(" "),
     };
-    let clear = !matches!(name.as_str(), "" | "auf" | "an" | "in" | "weg") && words.len() <= 5 && !words.iter().any(|w| ONLY_SEEN.contains(w)) && !(words.len() == 1 && PARTS.contains(&words[0]));
+    let clear = !matches!(name.as_str(), "" | "auf" | "an" | "in" | "weg") && words.len() <= 5 && !words.iter().enumerate().any(|(at, w)| ONLY_SEEN.contains(w) && !on_a_button(&words, at)) && !(words.len() == 1 && PARTS.contains(&words[0]) && !words[0].ends_with("feld"));
     clear.then_some(Command::Click { name, how })
 }
 
@@ -1986,13 +2034,15 @@ pub fn unfinished(text: &str) -> bool {
     if lacks_the_rest(&said) {
         return true;
     }
-    // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all.
+    // "Minimier" is whole for the window in front; so is "Spiel" for nothing at all. And "Schreib
+    // danke" says what to write.
     if BARE.contains(&said.as_str()) || HALF.contains(&said.as_str()) {
-        return fixed(&said).is_none();
+        return fixed(&said).is_none() && dictate::typed(text).is_none();
     }
     // A question ends in "von"? ("Was hältst du davon" doesn't.) Short ones only: a sentence
     // from a video that breaks off is nothing to wait for.
-    GO_ON.contains(&last) && fixed(&said).is_none() && said.split(' ').count() <= 14
+    // "Klick auf Öffnen mit" is Explorer's.
+    GO_ON.contains(&last) && !said.ends_with(" öffnen mit") && fixed(&said).is_none() && said.split(' ').count() <= 14
 }
 
 /// A name on a button that sends, deletes, buys or runs something: never clicked just so.
@@ -2316,13 +2366,18 @@ fn without_small_words(query: &str) -> String {
     query.to_string()
 }
 
-/// "Gib bei Google Katzen ein", "Gib Katzen in die Suche ein": the site if one is named, and the words.
+/// "Gib bei Google Katzen ein", "Schreib Katzen in die Suche": the site if one is named, and the words.
 fn entered(said: &str) -> Option<(Option<Site>, String)> {
-    let rest = ["gib ", "tippe ", "tipp "].iter().find_map(|verb| said.strip_prefix(verb))?.strip_suffix(" ein")?;
+    let words = ["gib ", "tippe ", "tipp ", "schreib ", "schreibe "].iter().find_map(|verb| said.strip_prefix(verb))?;
+    let rest = words.strip_suffix(" ein").unwrap_or(words);
     for place in ["in die suche ", "in die suchleiste ", "ins suchfeld ", "in das suchfeld ", "in der suche ", "in der suchleiste "] {
         if let Some(query) = rest.strip_prefix(place).or_else(|| rest.strip_suffix(place.trim_end()).filter(|query| query.ends_with(' '))) {
             return Some((None, query.trim().to_string())).filter(|(_, query)| !query.is_empty());
         }
+    }
+    // "Schreib auf Google …" can be a message or a review.
+    if rest == words || said.starts_with("schreib") {
+        return None;
     }
     let (found, query) = ["bei ", "auf ", "in "].iter().find_map(|prep| {
         rest.strip_prefix(prep).and_then(leading_site).or_else(|| rest.rsplit_once(&format!(" {prep}")).and_then(|(query, name)| Some((site(name)?, query))))
@@ -3256,6 +3311,57 @@ mod tests {
         for (said, name) in [("Klick auf Schließen", "schließen"), ("Auf Anmelden klicken", "anmelden"), ("Klick auf Datei", "datei"), ("Klick auf Speichern unter", "speichern unter"), ("Klick ins Suchfeld", "suchfeld"), ("Klick auf die Farbe Rot", "rot"), ("Klick da drauf", "")] {
             assert_eq!(fast(said), Command::Click { name: name.into(), how: Hand::Left }, "{said}");
         }
+    }
+
+    #[test]
+    fn small_words_and_things_are_written_on_buttons_too() {
+        for (said, name) in [
+            // This one clicked "Zustimmen" and went on to the next song.
+            ("Klick auf Zustimmen und weiter", "zustimmen und weiter"), ("Klick auf Speichern und beenden", "speichern und beenden"), ("Klick auf Alle akzeptieren und schließen", "alle akzeptieren und schließen"),
+            ("Klick auf Netzwerk und Internet", "netzwerk und internet"), ("Klick auf Datenschutz & Sicherheit", "datenschutz und sicherheit"), ("Klick auf Weiter mit Google", "weiter mit google"), ("Klick auf Über uns", "über uns"),
+            ("Klick auf Bild einfügen", "bild einfügen"), ("Klick auf Öffnen mit", "öffnen mit"), ("Klick auf Nicht jetzt", "nicht jetzt"), ("Klick auf Alles auswählen", "alles auswählen"),
+            // What a thing is can be a part of its name, unless it is said so.
+            ("Klick auf Link kopieren", "link kopieren"), ("Klick auf Neuer Ordner", "neuer ordner"), ("Klick auf den Link Impressum", "impressum"), ("Klick auf den YouTube Tab", "youtube"), ("Klick auf das Lautsprecher Symbol", "lautsprecher"),
+            ("Klick ins Textfeld", "textfeld"), ("Klick in das Feld", "feld"), ("Click auf Weiter", "weiter"),
+            ("Klick auf den Chat mit Mama", "chat mit mama"), ("Klick auf den Kanal Allgemein", "kanal allgemein"), ("Klick auf das Menü", "menü"),
+        ] {
+            assert_eq!(all_fast(said), [Command::Click { name: name.into(), how: Hand::Left }], "{said}");
+            assert!(!unfinished(said), "{said}");
+        }
+        assert_eq!((without_kind("ordner bilder"), without_kind("youtube tab"), without_kind("speichern"), without_kind("tab")), (Some("bilder"), Some("youtube"), None, None));
+        // Two wishes, and what only the eye finds.
+        assert_eq!(all_fast("Klick auf Weiter und scroll runter").len(), 2);
+        for said in ["Klick auf Weiter und schreib Hallo", "Klick auf das Bild", "Klick auf das Video", "Klick auf das Bild mit dem Hund", "Klick auf die Nachricht von Max", "Klick auf Datei und dann auf Drucken", "Klick auf Zustimmen und zahlen"] {
+            assert_eq!(parse_all(said), [Parsed::Ai], "{said}");
+        }
+    }
+
+    #[test]
+    fn a_word_written_into_the_search_is_looked_for() {
+        for said in ["Gib Katzen in die Suche ein", "Schreib Katzen in die Suche", "Schreib in das Suchfeld Katzen", "Tippe Katzen ins Suchfeld"] {
+            assert_eq!(fast(said), Command::Search { query: "katzen".into(), site: None }, "{said}");
+        }
+        for said in ["Schreib auf Google eine Bewertung", "Schreib Max auf Discord Hallo", "Schreib in die Suche PowerShell"] {
+            assert_eq!(parse(said), Parsed::Ai, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_thank_you_is_something_to_write() {
+        for said in ["Schreib danke", "Schreib Danke!", "Tippe danke"] {
+            assert!(matches!(fast(said), Command::Type(_)) && !unfinished(said), "{said}");
+        }
+        for said in ["Schreib", "Schreib bitte", "Schreib mal"] {
+            assert!(unfinished(said), "{said}");
+        }
+        assert_eq!(fast("Drück Bild auf"), fast("Drück Bild hoch"));
+        for said in ["Drück die Windows-Taste", "Drück auf die Windowstaste", "Drück Windows"] {
+            assert_eq!(all_fast(said), [Command::Open("startmenü".into())], "{said}");
+        }
+        for said in ["Drück Windows D", "Drück Windows und D", "Drück Windows plus D"] {
+            assert_eq!(all_fast(said), all_fast("Zeig den Desktop"), "{said}");
+        }
+        assert_eq!(all_fast("Drück Strg C und dann Strg V").len(), 2);
     }
 
     #[test]
