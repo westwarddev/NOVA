@@ -391,6 +391,15 @@ mod tests {
     const BOTH: Situation = Situation { pref: SttPref::Auto, mode: Mode::Auto, downloaded: true, fast: true, room: true, windows_listens: true };
 
     #[test]
+    fn prepares_any_level_for_reading() {
+        let audio = prepared(&[0.01, -0.02], 16_000);
+        assert_eq!(audio.len(), 2 + 2 * 3200);
+        assert!((audio[3201] - -0.24).abs() < 0.001, "amplified, but limited");
+        assert!((prepared(&[0.8, -0.2], 16_000)[3200] - 0.5).abs() < 0.001, "brought down too");
+        assert_eq!(prepared(&[], 16_000).len(), 2 * 3200);
+    }
+
+    #[test]
     fn auto_takes_the_offline_recognizer_where_it_keeps_up() {
         assert!(listens_offline(&BOTH));
         assert!(!listens_offline(&Situation { fast: false, ..BOTH }));
