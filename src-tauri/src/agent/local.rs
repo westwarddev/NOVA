@@ -195,6 +195,10 @@ fn to_play(query: &str) -> Option<Intent> {
     let begins = |text: &str, heads: &[&str]| heads.iter().find(|head| text.to_ascii_lowercase().starts_with(**head)).map(|head| text[head.len()..].trim().to_string());
     let mut query = ends(query, &[" ab"]).unwrap_or_else(|| query.to_string());
     let mut youtube = false;
+    // "Spiel endlich Drake", "Spiel doch einfach Lofi."
+    while let Some(rest) = begins(&query, &["endlich ", "jetzt ", "doch ", "einfach "]) {
+        query = rest;
+    }
     // "Lofi auf YouTube", "auf YouTube Lofi".
     if let Some(rest) = ends(&query, &[" auf youtube", " bei youtube", " on youtube"]).or_else(|| begins(&query, &["auf youtube ", "bei youtube "])) {
         (query, youtube) = (rest, true);
@@ -224,7 +228,7 @@ fn to_play(query: &str) -> Option<Intent> {
     if let Some(rest) = begins(&query, &["ein video von ", "videos von ", "ein video über ", "videos über ", "ein youtube video von "]) {
         return Some(Intent::YouTube(rest));
     }
-    if words.is_empty() || matches!(lower.as_str(), "musik" | "irgendwas" | "irgendeine musik" | "ein lied" | "einen song" | "lieder" | "was" | "etwas" | "was vor" | "etwas vor" | "ein lied vor" | "musik vor" | "ab" | "es" | "das" | "das lied" | "den song" | "den titel" | "die musik" | "etwas musik" | "bisschen musik" | "ein bisschen musik" | "music" | "some music" | "the music" | "the song") {
+    if words.is_empty() || matches!(lower.as_str(), "endlich" | "los" | "musik" | "irgendwas" | "irgendeine musik" | "ein lied" | "einen song" | "lieder" | "was" | "etwas" | "was vor" | "etwas vor" | "ein lied vor" | "musik vor" | "ab" | "es" | "das" | "das lied" | "den song" | "den titel" | "die musik" | "etwas musik" | "bisschen musik" | "ein bisschen musik" | "music" | "some music" | "the music" | "the song") {
         return Some(Intent::Media("play")).filter(|_| !youtube);
     }
     // What stands on the screen, was on just now, or is the user's own: a search finds something else.
@@ -349,6 +353,8 @@ mod tests {
         assert_eq!(parse("Spiel mir was vor"), Intent::Media("play"));
         assert_eq!(parse("Spiel den Song ab"), Intent::Media("play"));
         assert_eq!(parse("Spiel ein bisschen Musik"), Intent::Media("play"));
+        assert_eq!(parse("Spiel endlich"), Intent::Media("play"));
+        assert_eq!(parse("Spiel doch einfach Drake"), Intent::Spotify("Drake".into()));
         // No titles to look for.
         for said in ["Spiel das erste Video", "Spiel dieses Video ab", "Spiel das letzte Lied nochmal", "Spiel was anderes", "Spiel mit mir", "Spiel später Drake", "Spiel Drake um 5 Uhr", "Spiel Stranger Things auf Netflix", "Spiel auf Netflix Stranger Things", "Spiel Lofi auf dem Handy", "Spiel keine Musik", "Spiel Drake und mach lauter", "Spiel meine Playlist", "Spiel vorbei", "Spiel leiser"] {
             assert!(!matches!(parse(said), Intent::Spotify(_) | Intent::YouTube(_)), "{said}");
