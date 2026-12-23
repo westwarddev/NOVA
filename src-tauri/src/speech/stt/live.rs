@@ -344,22 +344,14 @@ pub fn listen_to(
                             let now = echo.now();
                             let pause = if writes() { looks_in(DICTATED_END_MS) } else { ENOUGH };
                             if quiet == 0 && phrase.frames % 3 == 0 && now >= phrase.from + pause {
-                                /// A fifth of a second more on both sides: of a short word too little may be in
-                                /// what is looked at. (In simulated rooms 78 instead of 123 of 560 single words
-                                /// were lost so, and 234 instead of 151 of 2,355 sentences of the video got
-                                /// through. For phrases of any length it was 75 and 262. Those were synthetic
-                                /// voices; of 640 requests of one or two words by real people it was 40 instead
-                                /// of 49, and 230 instead of 157 of 2,690 sentences.)
-                                const AROUND: usize = 12;
-                                /// That is for a word or two: so much was said before what is looked at.
-                                const SHORT_MS: u32 = 1_200;
-                                let spoken = phrase.said.saturating_sub(ms_of(pause) / FRAME_MS) * FRAME_MS;
-                                let around = if spoken <= SHORT_MS { AROUND } else { 0 };
+                                // A wider look, so that less of a short word is lost, isn't worth it: in simulated rooms
+                                // 40 instead of 49 of 640 requests of one or two words by real people were lost so, and 230
+                                // instead of 157 of 2,690 sentences of the video went to the AI as if the user had said them.
                                 if !echo.is_the_pc(now - pause, now) {
                                     phrase.somebody = true;
-                                } else if phrase.somebody || around > 0 && !echo.is_the_pc(now.saturating_sub(pause + around), now) {
+                                } else if phrase.somebody {
                                     pre_roll = super::quiet_end(&phrase.audio, samples(super::PRE_ROLL_MS));
-                                    let the_pc = echo.is_the_pc(phrase.from.saturating_sub(around), now - pause + around);
+                                    let the_pc = echo.is_the_pc(phrase.from, now - pause);
                                     // The last sound may reach a little into what was looked at.
                                     phrase.audio.truncate(phrase.audio.len().saturating_sub(samples(ms_of(pause) - 150)));
                                     (phrase.early, phrase.words) = (None, None);
@@ -716,7 +708,7 @@ mod tests {
     #[test]
     fn a_short_word_into_a_video_counts_whenever_it_is_said() {
         // What was heard is looked at half a second at a time, again and again: wherever a word
-        // lies in that, it is found. (This is also so without `AROUND`, which only the recordings show.)
+        // lies in that, it is found.
         for at in (3_000..3_600).step_by(40) {
             let events = beside_a_video(Some((at, 130, 3.0)), 1.0, "Öffne Paint.");
             assert!(events.contains(&LiveEvent::Final("Öffne Paint.".into())), "at {at} ms");
