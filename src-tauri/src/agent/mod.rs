@@ -262,7 +262,7 @@ pub enum Origin {
 }
 
 /// NOVA Live (nova_live): spoken commands, done at once, nobody asked back.
-const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it only if the request needs the screen and no screenshot came: at the beginning, or after opening an app or a site you still have to work in (it waits until that is up). Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. Only buying, paying, logging in and signing up stay the user's, whichever tool could do it: go up to that last button, then say which one to click. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open: if they are clearly not meant for you (a video, talk with somebody else, half a sentence without a wish), do nothing at all and reply with just \"…\". Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
+const LIVE_NOTE: &str = "\n\n[NOVA Live is on: the user speaks short commands and wants them done right now, without questions or explanations. Act at once, in as few rounds as possible, with no words before or between tool calls. Everything you already know how to do goes into one round: several tool calls together, and mouse with steps for several clicks in a row. Anything to draw or paint goes through draw, the whole picture in one call, never through mouse, and without looking first: draw opens Paint itself. A wish is always for now: if something like it is already on the screen (a house in Paint from before), do it again all the same, a new picture with clear: true, and add to the old one only if they say so. With a screenshot comes a list of the controls of the window in front: use those places or names (element) and never guess where a button is; keys (send_input) are fine where you know the shortcut for sure. After a round that worked the screen a fresh screenshot comes with the results by itself, so never call look_at_screen after acting; call it only if the request needs the screen and no screenshot came: at the beginning, or after opening an app or a site you still have to work in (it waits until that is up). Check yourself: before you say anything is done, compare the last picture with what was asked. Wrong, missing, or nothing changed: put it right at once, first taking back what went wrong (ctrl+z, Esc, or undo in draw), then another way than before, never the same click again. Don't give up early: a tool that reports an error is no reason to stop, there is nearly always another way (the control by its name with use_element, the mouse on its place in the picture, a keyboard shortcut, the menu, the app's own search field, scrolling to what isn't in view yet, waiting a second for something that still loads, opening the site or app directly). Only when four different ways have failed, say in one sentence what is in the way; never claim something the picture doesn't show. Only buying, paying, logging in and signing up stay the user's, whichever tool could do it: go up to that last button, then say which one to click. open_website with a search address instead of reading or typing into windows. You may use the mouse and keyboard freely, nobody has to allow it. No show_on_screen unless they ask where something is. The words come from speech recognition and may be slightly off; read them as German. The microphone is always open, so much of what comes is not for you: a video or a call (\"dann klickt ihr auf Speichern\", \"abonniert den Kanal\", \"und jetzt zum Wetter\"), talk with somebody else (\"mach ich gleich\", \"schreib mir, wenn du da bist\", \"drück ab\"), a remark, a curse, a lone \"ja\", half a sentence without a wish. Then call no tool, not even to look, and reply with just \"…\". A wish stays a wish, however short or sloppy it is. Reply in German in at most one short sentence, after acting, and stop as soon as it is right.]";
 /// Added to a request from the phone: the user isn't at the PC.
 const PHONE_NOTE: &str = "\n\n[Sent from the user's phone through NOVA Companion: they aren't at the PC and read your reply as text on the phone. Keep it short and lead with the answer. You can still work the PC for them: mouse, keyboard (send_input, also into terminals), apps and games. Nobody watches the screen, so don't use show_on_screen with wait: true or ask them to click: do it yourself with mouse, then look_at_screen to check it worked, and say in a sentence what you did. Some actions need their approval on the phone, NOVA asks for it by itself; a few aren't allowed from the phone at all.]";
 /// A phone conversation starts over after this long without a task.
@@ -864,6 +864,8 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
     let mut opened = Opened::default();
     // The provider took this request, as part of the conversation as it is.
     let mut answered = false;
+    // The AI did something, and more than look.
+    let mut acted = false;
     // The whole conversation, while the AI is asked with only its end (`refuses_the_conversation`).
     let mut whole: Option<Vec<Message>> = None;
     let mut garbled = 0;
@@ -980,6 +982,9 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             // Live hears the whole room: what gets no answer twice wasn't meant for NOVA, and the
             // island goes back to listening (`LIVE_NOTE`).
             emit(channel, AgentEvent::Text { text: "…".into() });
+            if from == From::Live {
+                crate::nova_live::not_meant();
+            }
             return Ok(());
         }
 
@@ -1012,6 +1017,12 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             Stop::Other(reason) if reason == "pause_turn" && turn.calls.is_empty() => continue,
             Stop::Other(reason) if turn.calls.is_empty() => return Err(format!("Die KI hat mittendrin aufgehört ({reason}). Versuch es noch mal.")),
             _ if turn.calls.is_empty() => {
+                // Talk in the room. After steps there was a wish, and that is all there is to say.
+                if from == From::Live && !acted && only_dots(&turn.text) {
+                    crate::nova_live::not_meant();
+                    crate::control::hud::done(app);
+                    return Ok(());
+                }
                 // The answer also in the game's chat, for a player who hears it but can't see NOVA.
                 crate::control::hud::reply(app, &turn.text);
                 return Ok(());
@@ -1021,6 +1032,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
 
         // Run the requested tools; every call gets a result, also when skipped.
         opened.changed = Changed::Nothing;
+        acted |= turn.calls.iter().any(|call| call.name != "look_at_screen");
         let mut results = Vec::new();
         let mut stumbled = false;
         for call in &turn.calls {
@@ -1105,6 +1117,11 @@ fn unchanged(acted: Changed) -> &'static str {
         // Said as an order it made the AI copy, save or skip a song four times over.
         Changed::Screen => " NOTHING on it changed since the last screenshot. If something should have, what you just did had no effect: try it another way. Copying, saving, sound and the like don't show, that is fine.",
     }
+}
+
+/// What Live's AI answers to what wasn't meant for NOVA (`LIVE_NOTE`).
+fn only_dots(answer: &str) -> bool {
+    answer.chars().all(|c| c.is_whitespace() || matches!(c, '.' | '…'))
 }
 
 /// The AI ended its answer as usual, only that there is nothing in it.
@@ -2640,6 +2657,7 @@ mod tests {
         };
         assert!(says_nothing(&turn("", Stop::EndTurn, 0)) && says_nothing(&turn(" \n", Stop::EndTurn, 0)));
         assert!(!says_nothing(&turn("…", Stop::EndTurn, 0)), "that is what Live's AI says to talk in the room");
+        assert!(only_dots("…") && only_dots("...\n") && !only_dots("Fertig.") && LIVE_NOTE.contains("reply with just \"…\""));
         assert!(!says_nothing(&turn("", Stop::ToolUse, 1)) && !says_nothing(&turn("", Stop::MaxTokens, 0)));
     }
 
