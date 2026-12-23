@@ -1721,7 +1721,7 @@ const PROGRAMS: &[&str] = &[
 /// What the last word of a program's name often is: "Epic Games Launcher", "Wallpaper Engine".
 const PROGRAM_KINDS: &[&str] = &["launcher", "browser", "player", "mediaplayer", "explorer", "dateiexplorer", "editor", "manager", "rechner", "taschenrechner", "kalender", "app", "studio", "engine", "client", "store", "tool"];
 
-fn is_program(name: &str) -> bool {
+pub fn is_program(name: &str) -> bool {
     name.split(' ').count() <= 4 && (PROGRAMS.contains(&name) || site(name).is_some() || (name.split(' ').next_back().is_some_and(|last| PROGRAM_KINDS.contains(&last)) && !name.split(' ').next().is_some_and(begins_command)))
 }
 

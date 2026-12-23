@@ -1322,6 +1322,17 @@ fn comes_up(name: &str, before: Option<isize>) {
         }
         std::thread::sleep(Duration::from_millis(60));
     }
+    // It stayed behind: what comes next would be done to the window that is still in front.
+    if stopped_before || !input::stopped() {
+        if let Some((window, names::Called::Program)) = window_called(&pc::windows(), name) {
+            let _ = pc::window_action(&labelled(window), pc::WindowVerb::Focus);
+        }
+    }
+}
+
+/// The open window that goes by this name.
+fn window_called<'a>(windows: &'a [pc::WindowInfo], name: &str) -> Option<(&'a pc::WindowInfo, names::Called)> {
+    names::window_called(name, windows.iter().map(|w| (w.title.as_str(), w.process.as_str(), pc::BROWSERS.contains(&w.process.as_str())))).map(|(at, how)| (&windows[at], how))
 }
 
 fn goes_by(window: &pc::WindowInfo, name: &str) -> Option<names::Called> {
@@ -1555,7 +1566,8 @@ fn carry_out<R: Runtime>(app: &AppHandle<R>, memory: &mut Hands, command: Comman
 /// "Schließ Paint": what the AI's window_action does, without asking: in Live NOVA may do
 /// everything. The app still asks about unsaved work itself. Not found: the AI looks.
 fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
-    if name == "nova" {
+    // "Schließ das Fenster" with NOVA's own in front: the AI doesn't get to see that one.
+    if name == "nova" || (name.is_empty() && pc::own_in_front().is_some()) {
         if let Some(window) = app.get_webview_window(crate::desktop::MAIN_LABEL) {
             window.close().map_err(|e| e.to_string())?;
         }
@@ -1568,8 +1580,7 @@ fn close<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<Done, String> {
         windows.iter().find(|w| pc::BROWSERS.contains(&w.process.as_str())).map(|w| (w.hwnd, names::Called::Program))
     } else {
         let name = [" tab", " seite", " webseite"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(name);
-        let found = |how: names::Called| windows.iter().find(|w| goes_by(w, name) == Some(how)).map(|w| (w.hwnd, how));
-        found(names::Called::Program).or_else(|| found(names::Called::Page))
+        window_called(&windows, name).map(|(w, how)| (w.hwnd, how))
     };
     let Some((window, how)) = window else { return Ok(Done::Ai) };
     let what = if name.is_empty() { "Fenster".to_string() } else { capitalized(name) };
